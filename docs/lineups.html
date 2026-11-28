@@ -208,17 +208,34 @@
         import { apiFetch } from './js/core/api.js';
         import { getStartParam } from './js/core/tg.js';
 
+        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
         let currentGameId = null;
         let hasStartapp = false;
         let teams = [
             { id: null, localKey: 'local_1', name: 'Команда 1' },
             { id: null, localKey: 'local_2', name: 'Команда 2' }
         ];
-        let allPlayers = []; // { id, name, teamKey: string | null }
+        let allPlayers = []; // { id, isUuid, name, teamKey: string | null }
         let draggedPlayerIdx = null;
 
         function getTeamKey(team) {
             return team.id != null ? String(team.id) : team.localKey;
+        }
+
+        function extractPlayerUuid(p) {
+            const candidates = [
+                p?.player_id,
+                p?.player?.id,
+                p?.user?.player_id,
+                p?.id
+            ];
+            for (const c of candidates) {
+                if (c != null && UUID_RE.test(String(c))) {
+                    return String(c);
+                }
+            }
+            return null;
         }
 
         function formatErrorMessage(err) {
@@ -406,11 +423,17 @@
                     }
                 });
 
-                allPlayers = roster.map((p) => {
-                    const pid = p.user_id ?? p.player_id ?? p.id;
-                    const pname = p.user_name || p.name || `Игрок #${pid}`;
-                    const mappedTeamId = pid != null ? playerToTeamMap.get(String(pid)) || null : null;
-                    return { id: pid, name: pname, teamKey: mappedTeamId };
+                allPlayers = roster.map((p, i) => {
+                    const uuid = extractPlayerUuid(p);
+                    const fallbackId = p.user_id ?? p.id ?? i;
+                    const pname = p.user_name || p.name || `Игрок #${fallbackId}`;
+                    const mappedTeamId = uuid ? playerToTeamMap.get(uuid) || null : null;
+                    return {
+                        id: uuid,
+                        isUuid: Boolean(uuid),
+                        name: pname,
+                        teamKey: mappedTeamId
+                    };
                 });
 
                 renderTeamsAndPlayers();
@@ -596,6 +619,13 @@
             }
         }
 
+        async function runInBatches(items, batchSize, worker) {
+            for (let i = 0; i < items.length; i += batchSize) {
+                const chunk = items.slice(i, i + batchSize);
+                await Promise.all(chunk.map(worker));
+            }
+        }
+
         async function saveTeamsAndLineups() {
             if (!currentGameId) {
                 showStatus('Сначала выберите игру', true);
@@ -639,9 +669,11 @@
                     }
                 });
 
-                const assignedPlayers = allPlayers.filter((p) => p.teamKey && p.id != null);
-                for (const p of assignedPlayers) {
-                    await apiFetch('/api/match/lineups', {
+                const assignedPlayers = allPlayers.filter((p) => p.teamKey && p.id && p.isUuid);
+                const skippedWithoutUuid = allPlayers.filter((p) => p.teamKey && !p.isUuid);
+
+                await runInBatches(assignedPlayers, 3, (p) =>
+                    apiFetch('/api/match/lineups', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -649,17 +681,20 @@
                             team_id: String(p.teamKey),
                             player_id: String(p.id)
                         })
-                    });
-                }
+                    })
+                );
 
                 renderTeamsAndPlayers();
-                showStatus('✅ Составы и команды сохранены', false);
+                if (skippedWithoutUuid.length > 0) {
+                    showStatus(
+                        `✅ Сохранено (пропущены без UUID: ${skippedWithoutUuid.map((x) => x.name).join(', ')})`,
+                        false
+                    );
+                } else {
+                    showStatus('✅ Составы и команды сохранены', false);
+                }
             } catch (e) {
-                const msg = formatErrorMessage(e);
-                const hint = msg === 'Failed to fetch'
-                    ? 'Failed to fetch (проверьте доступность API, CORS и авторизацию)'
-                    : msg;
-                showStatus('Ошибка сохранения: ' + hint, true);
+                showStatus('Ошибка сохранения: ' + formatErrorMessage(e), true);
             } finally {
                 btn.disabled = false;
             }
@@ -680,3 +715,4 @@
     </script>
 </body>
 </html>
+```[cite: 1, 2, 3, 4, 5]

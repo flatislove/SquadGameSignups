@@ -1,0 +1,196 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Создать анонс - Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="css/match-and-menu.css">
+    <style>
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        .modal.is-open {
+            display: flex;
+        }
+        .modal-content {
+            background: var(--tg-theme-bg-color, #fff);
+            color: var(--tg-theme-text-color, #000);
+            padding: 20px;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 400px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <h2>🏐 Создать анонс</h2>
+            <a href="menu.html" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
+        </div>
+
+        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
+
+        <form id="gameForm">
+            <div class="form-group">
+                <label for="chatSelect">Группа:</label>
+                <select id="chatSelect" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+            </div>
+            <div class="form-group">
+                <label for="gameDate">Дата:</label>
+                <input type="date" id="gameDate" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+            </div>
+            <div class="form-group">
+                <label for="startTime">Начало:</label>
+                <input type="time" id="startTime" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+            </div>
+            <div class="form-group">
+                <label for="endTime">Конец:</label>
+                <input type="time" id="endTime" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+            </div>
+            <div class="form-group">
+                <label for="publishTime">Публикация:</label>
+                <select id="publishTime" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+                    <option value="now">Сразу в группу</option>
+                    <option value="draft">Только сохранить</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="venueSelect">Площадка:</label>
+                <div style="display: flex; gap: 8px;">
+                    <select id="venueSelect" style="flex: 3; padding: 8px; border-radius: 6px; border: 1px solid #ccc;" required disabled></select>
+                    <button type="button" id="open-venue-modal" class="btn-secondary btn-sm" style="flex: 1; margin-top: 0;" disabled title="Сначала выберите группу">➕</button>
+                </div>
+                <small id="venueHelperText" style="display: block; color: #e68a1e; font-size: 11px; margin-top: 3px;">⚠️ Сначала выберите группу</small>
+            </div>
+            <div class="form-group">
+                <label for="cost">Стоимость:</label>
+                <input type="text" id="cost" value="2500 kzt" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+            </div>
+            <div class="form-group">
+                <label for="maxPlayers">Лимит игроков:</label>
+                <input type="number" id="maxPlayers" value="18" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+            </div>
+            <div class="form-group">
+                <label for="orgName">Организатор:</label>
+                <input type="text" id="orgName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+            </div>
+            <div class="form-group">
+                <label for="orgPhone">Телефон:</label>
+                <input type="tel" id="orgPhone" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+            </div>
+            <button type="submit" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 10px;">Создать анонс</button>
+        </form>
+    </div>
+
+    <!-- Модалка новой площадки -->
+    <div id="venueModal" class="modal">
+        <div class="modal-content">
+            <h3 style="margin-top: 0;">Новая площадка</h3>
+            <form id="venueForm">
+                <div class="form-group">
+                    <label for="venueName">Название:</label>
+                    <input type="text" id="venueName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                </div>
+                <div class="form-group">
+                    <label for="venueMapUrl">Карта (URL):</label>
+                    <input type="url" id="venueMapUrl" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                </div>
+                <div style="display: flex; gap: 10px; margin-top: 15px;">
+                    <button type="submit" class="btn-primary" style="flex: 1; padding: 10px;">Добавить</button>
+                    <button type="button" id="close-venue-modal" class="btn-secondary" style="flex: 1; padding: 10px;">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { apiFetch } from './js/core/api.js';
+        import { openModal, closeModal } from './js/core/ui.js';
+        import { initVenues } from './js/modules/venues.js';
+        import { initAnnouncements } from './js/modules/announcements.js';
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        async function init() {
+            try {
+                if (window.Telegram && window.Telegram.WebApp) {
+                    Telegram.WebApp.ready();
+                    if (typeof Telegram.WebApp.expand === 'function') {
+                        Telegram.WebApp.expand();
+                    }
+                }
+
+                // Initialize existing announcement and venue modules
+                initAnnouncements();
+                initVenues();
+
+                // Wire modal buttons explicitly if needed
+                const openBtn = document.getElementById('open-venue-modal');
+                const closeBtn = document.getElementById('close-venue-modal');
+                const venueModal = document.getElementById('venueModal');
+
+                if (openBtn && venueModal) {
+                    openBtn.addEventListener('click', () => {
+                        if (typeof openModal === 'function') {
+                            openModal('venueModal');
+                        } else {
+                            venueModal.classList.add('is-open');
+                        }
+                    });
+                }
+
+                if (closeBtn && venueModal) {
+                    closeBtn.addEventListener('click', () => {
+                        if (typeof closeModal === 'function') {
+                            closeModal('venueModal');
+                        } else {
+                            venueModal.classList.remove('is-open');
+                        }
+                    });
+                }
+
+                venueModal?.addEventListener('click', (e) => {
+                    if (e.target === venueModal) {
+                        if (typeof closeModal === 'function') {
+                            closeModal('venueModal');
+                        } else {
+                            venueModal.classList.remove('is-open');
+                        }
+                    }
+                });
+
+            } catch (err) {
+                console.error(err);
+                const el = document.getElementById('statusMessage');
+                if (el) {
+                    el.style.color = 'red';
+                    el.textContent = 'Ошибка инициализации: ' + err.message;
+                }
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

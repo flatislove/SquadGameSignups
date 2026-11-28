@@ -1,0 +1,190 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Площадки - Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="css/match-and-menu.css">
+    <style>
+        .venue-card {
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 10px;
+            padding: 14px;
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        .modal.is-open {
+            display: flex;
+        }
+        .modal-content {
+            background: var(--tg-theme-bg-color, #fff);
+            color: var(--tg-theme-text-color, #000);
+            padding: 20px;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 400px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <h2>📍 Площадки</h2>
+            <div style="display: flex; gap: 8px;">
+                <a href="menu.html" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
+                <a href="announce.html" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">Анонс</a>
+            </div>
+        </div>
+
+        <div style="margin-bottom: 15px;">
+            <button type="button" id="btnAddVenueModal" class="btn-primary" style="width: 100%; padding: 10px; border-radius: 8px;">➕ Добавить площадку</button>
+        </div>
+
+        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
+        <div id="venuesListContainer">Загрузка площадок...</div>
+    </div>
+
+    <!-- Модалка новой площадки -->
+    <div id="venueModal" class="modal">
+        <div class="modal-content">
+            <h3 style="margin-top: 0;">Новая площадка</h3>
+            <form id="venueForm">
+                <div class="form-group" style="margin-bottom: 10px;">
+                    <label for="venueName">Название *:</label>
+                    <input type="text" id="venueName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                </div>
+                <div class="form-group" style="margin-bottom: 15px;">
+                    <label for="venueMapUrl">Ссылка на карту (URL) *:</label>
+                    <input type="url" id="venueMapUrl" placeholder="https://maps.google.com/..." required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button type="submit" class="btn-primary" style="flex: 1; padding: 10px;">Добавить</button>
+                    <button type="button" id="close-venue-modal" class="btn-secondary" style="flex: 1; padding: 10px;">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { apiFetch } from './js/core/api.js';
+        import { escapeHtml, openModal, closeModal } from './js/core/ui.js';
+
+        async function init() {
+            try {
+                if (window.Telegram && window.Telegram.WebApp) {
+                    Telegram.WebApp.ready();
+                    if (typeof Telegram.WebApp.expand === 'function') {
+                        Telegram.WebApp.expand();
+                    }
+                }
+
+                await loadVenues();
+
+                const modal = document.getElementById('venueModal');
+                document.getElementById('btnAddVenueModal')?.addEventListener('click', () => {
+                    if (typeof openModal === 'function') openModal('venueModal');
+                    else modal.classList.add('is-open');
+                });
+
+                document.getElementById('close-venue-modal')?.addEventListener('click', () => {
+                    if (typeof closeModal === 'function') closeModal('venueModal');
+                    else modal.classList.remove('is-open');
+                });
+
+                document.getElementById('venueForm')?.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    await saveVenue();
+                });
+
+            } catch (err) {
+                console.error(err);
+                showStatus('Ошибка инициализации: ' + err.message, true);
+            }
+        }
+
+        async function loadVenues() {
+            showStatus('Загрузка площадок...', false);
+            try {
+                const venues = await apiFetch('/api/venues').catch(async () => {
+                    return await apiFetch('/api/signups/venues');
+                });
+
+                const container = document.getElementById('venuesListContainer');
+                if (!Array.isArray(venues) || venues.length === 0) {
+                    container.innerHTML = '<p style="color: gray; text-align: center; margin-top: 20px;">Площадки не найдены.</p>';
+                    return;
+                }
+
+                container.innerHTML = venues.map(v => {
+                    const name = escapeHtml(v.name || v.title || 'Без названия');
+                    const mapUrl = v.map_url || v.url || '#';
+                    return `
+                        <div class="venue-card">
+                            <div>
+                                <div style="font-weight: bold; font-size: 15px; margin-bottom: 4px;">${name}</div>
+                                ${mapUrl && mapUrl !== '#' ? `<a href="${escapeHtml(mapUrl)}" target="_blank" style="font-size: 13px; color: var(--tg-theme-link-color, #2481cc);">🗺️ Открыть карту</a>` : ''}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                showStatus('', false);
+            } catch (e) {
+                showStatus('Не удалось загрузить площадки: ' + e.message, true);
+                document.getElementById('venuesListContainer').innerHTML = '<p style="color: gray; text-align: center;">Список пуст или эндпоинт недоступен.</p>';
+            }
+        }
+
+        async function saveVenue() {
+            const name = document.getElementById('venueName').value.trim();
+            const mapUrl = document.getElementById('venueMapUrl').value.trim();
+
+            if (!name || !mapUrl) return;
+
+            try {
+                await apiFetch('/api/venues', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, map_url: mapUrl })
+                });
+
+                if (typeof closeModal === 'function') closeModal('venueModal');
+                else document.getElementById('venueModal').classList.remove('is-open');
+
+                document.getElementById('venueForm').reset();
+                await loadVenues();
+                showStatus('✅ Площадка успешно добавлена', false);
+            } catch (e) {
+                showStatus('Ошибка сохранения площадки: ' + e.message, true);
+            }
+        }
+
+        function showStatus(msg, isError) {
+            const el = document.getElementById('statusMessage');
+            if (el) {
+                el.style.color = isError ? 'red' : 'green';
+                el.textContent = msg;
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

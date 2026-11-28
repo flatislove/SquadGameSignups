@@ -1,0 +1,323 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Составы команд - Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="css/match-and-menu.css">
+    <style>
+        .teams-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-top: 15px;
+        }
+        @media (max-width: 600px) {
+            .teams-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .team-column {
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 10px;
+            padding: 12px;
+            min-height: 200px;
+        }
+        .team-header-input {
+            width: 100%;
+            padding: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            border: 1px solid var(--tg-theme-hint-color, #ccc);
+            border-radius: 6px;
+            margin-bottom: 10px;
+            background: var(--tg-theme-bg-color, #fff);
+            color: var(--tg-theme-text-color, #000);
+        }
+        .player-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--tg-theme-bg-color, #fff);
+            padding: 8px 10px;
+            border-radius: 6px;
+            margin-bottom: 6px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            font-size: 14px;
+        }
+        .unassigned-box {
+            margin-top: 15px;
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 10px;
+            padding: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <h2>👥 Составы команд</h2>
+            <div style="display: flex; gap: 8px;">
+                <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
+                <a href="signup.html" id="signupLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Запись</a>
+                <a href="match.html" id="matchLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Игра</a>
+            </div>
+        </div>
+
+        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
+            <label for="gameSelect">Выберите игру:</label>
+            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+        </div>
+
+        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
+
+        <div class="teams-grid">
+            <div class="team-column" id="teamLeftCol">
+                <input type="text" id="teamNameLeft" class="team-header-input" value="Команда 1">
+                <div id="playersLeft" style="min-height: 150px;"></div>
+            </div>
+            <div class="team-column" id="teamRightCol">
+                <input type="text" id="teamNameRight" class="team-header-input" value="Команда 2">
+                <div id="playersRight" style="min-height: 150px;"></div>
+            </div>
+        </div>
+
+        <div class="unassigned-box">
+            <h4 style="margin-top: 0; margin-bottom: 8px;">Нераспределенные игроки</h4>
+            <div id="playersUnassigned" style="min-height: 80px;"></div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <button type="button" id="btnSaveTeams" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 8px; font-weight: bold;">💾 Сохранить команды и составы</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { apiFetch } from './js/core/api.js';
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        let currentGameId = null;
+        let allPlayers = []; // { id, name, team_side ('left'|'right'|null) }
+
+        async function init() {
+            try {
+                if (window.Telegram && window.Telegram.WebApp) {
+                    Telegram.WebApp.ready();
+                    if (typeof Telegram.WebApp.expand === 'function') {
+                        Telegram.WebApp.expand();
+                    }
+                }
+
+                const params = new URLSearchParams(window.location.search);
+                currentGameId = params.get('game_id') || params.get('gameId');
+
+                if (currentGameId) {
+                    updateNavLinks(currentGameId);
+                    await loadMatchData(currentGameId);
+                } else {
+                    await loadGamesList();
+                }
+
+                document.getElementById('btnSaveTeams').addEventListener('click', saveTeamsAndLineups);
+                document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
+                    currentGameId = e.target.value;
+                    if (currentGameId) {
+                        updateNavLinks(currentGameId);
+                        await loadMatchData(currentGameId);
+                    }
+                });
+
+            } catch (err) {
+                console.error(err);
+                showStatus('Ошибка инициализации: ' + err.message, true);
+            }
+        }
+
+        function updateNavLinks(gameId) {
+            const menuLink = document.getElementById('menuLink');
+            const signupLink = document.getElementById('signupLink');
+            const matchLink = document.getElementById('matchLink');
+            const qs = `?game_id=${encodeURIComponent(gameId)}`;
+
+            if (menuLink) menuLink.href = 'menu.html' + qs;
+            if (signupLink) {
+                signupLink.href = 'signup.html' + qs;
+                signupLink.style.display = 'inline-block';
+            }
+            if (matchLink) {
+                matchLink.href = 'match.html' + qs;
+                matchLink.style.display = 'inline-block';
+            }
+        }
+
+        async function loadGamesList() {
+            const selContainer = document.getElementById('gameSelectorContainer');
+            const sel = document.getElementById('gameSelect');
+            selContainer.style.display = 'block';
+
+            try {
+                const games = await apiFetch('/api/signups/my-games');
+                if (!Array.isArray(games) || games.length === 0) {
+                    showStatus('Нет доступных игр', true);
+                    return;
+                }
+
+                sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map(g => {
+                    const id = g.game_id || g.id;
+                    const title = g.game_title || g.title || `Игра #${id}`;
+                    return `<option value="${id}">${escapeHtml(title)}</option>`;
+                }).join('');
+            } catch (e) {
+                showStatus('Не удалось загрузить список игр: ' + e.message, true);
+            }
+        }
+
+        async function loadMatchData(gameId) {
+            showStatus('Загрузка состава...', false);
+            try {
+                const [stateRes, signupRes] = await Promise.all([
+                    apiFetch(`/api/match/${gameId}/state`).catch(() => null),
+                    apiFetch(`/api/signups/status?game_id=${gameId}`).catch(() => null)
+                ]);
+
+                if (stateRes && stateRes.team_name_left) {
+                    document.getElementById('teamNameLeft').value = stateRes.team_name_left;
+                }
+                if (stateRes && stateRes.team_name_right) {
+                    document.getElementById('teamNameRight').value = stateRes.team_name_right;
+                }
+
+                const roster = signupRes?.players || signupRes?.confirmed_players || stateRes?.players || [];
+                
+                // Map roster and current side assignments from stateRes if present
+                const leftIds = new Set(stateRes?.players_left || stateRes?.team_left_ids || []);
+                const rightIds = new Set(stateRes?.players_right || stateRes?.team_right_ids || []);
+
+                allPlayers = roster.map(p => {
+                    const pid = p.user_id || p.id;
+                    const pname = p.user_name || p.name || `Игрок #${pid}`;
+                    let side = null;
+                    if (leftIds.has(pid)) side = 'left';
+                    else if (rightIds.has(pid)) side = 'right';
+                    else if (p.team_side) side = p.team_side;
+
+                    return { id: pid, name: pname, side: side };
+                });
+
+                renderPlayers();
+                showStatus('', false);
+            } catch (e) {
+                showStatus('Ошибка загрузки матча: ' + e.message, true);
+            }
+        }
+
+        function renderPlayers() {
+            const leftContainer = document.getElementById('playersLeft');
+            const rightContainer = document.getElementById('playersRight');
+            const unassignedContainer = document.getElementById('playersUnassigned');
+
+            let leftHtml = '';
+            let rightHtml = '';
+            let unassignedHtml = '';
+
+            for (const p of allPlayers) {
+                const item = `
+                    <div class="player-item">
+                        <span>${escapeHtml(p.name)}</span>
+                        <select onchange="window.changePlayerSide(${p.id}, this.value)" style="padding: 4px; border-radius: 4px; border: 1px solid #ccc;">
+                            <option value="" ${!p.side ? 'selected' : ''}>-- Без команды --</option>
+                            <option value="left" ${p.side === 'left' ? 'selected' : ''}>Команда 1</option>
+                            <option value="right" ${p.side === 'right' ? 'selected' : ''}>Команда 2</option>
+                        </select>
+                    </div>
+                `;
+
+                if (p.side === 'left') leftHtml += item;
+                else if (p.side === 'right') rightHtml += item;
+                else unassignedHtml += item;
+            }
+
+            leftContainer.innerHTML = leftHtml || '<p style="color: gray; font-size: 13px;">Пусто</p>';
+            rightContainer.innerHTML = rightHtml || '<p style="color: gray; font-size: 13px;">Пусто</p>';
+            unassignedContainer.innerHTML = unassignedHtml || '<p style="color: gray; font-size: 13px;">Все игроки распределены</p>';
+        }
+
+        window.changePlayerSide = function(playerId, newSide) {
+            const p = allPlayers.find(x => x.id === playerId);
+            if (p) {
+                p.side = newSide || null;
+                renderPlayers();
+            }
+        };
+
+        async function saveTeamsAndLineups() {
+            if (!currentGameId) {
+                showStatus('Сначала выберите игру', true);
+                return;
+            }
+
+            const btn = document.getElementById('btnSaveTeams');
+            btn.disabled = true;
+            showStatus('Сохранение...', false);
+
+            try {
+                const teamNameLeft = document.getElementById('teamNameLeft').value.trim();
+                const teamNameRight = document.getElementById('teamNameRight').value.trim();
+
+                const leftIds = allPlayers.filter(p => p.side === 'left').map(p => p.id);
+                const rightIds = allPlayers.filter(p => p.side === 'right').map(p => p.id);
+
+                // Save teams names
+                await apiFetch('/api/match/teams', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        game_id: Number(currentGameId),
+                        team_name_left: teamNameLeft,
+                        team_name_right: teamNameRight
+                    })
+                });
+
+                // Save lineups
+                await apiFetch('/api/match/lineups', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        game_id: Number(currentGameId),
+                        players_left: leftIds,
+                        players_right: rightIds
+                    })
+                });
+
+                showStatus('✅ Успешно сохранено!', false);
+            } catch (e) {
+                showStatus('Ошибка сохранения: ' + e.message, true);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function showStatus(msg, isError) {
+            const el = document.getElementById('statusMessage');
+            el.style.color = isError ? 'red' : 'green';
+            el.textContent = msg;
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

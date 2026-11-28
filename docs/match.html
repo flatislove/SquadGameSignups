@@ -34,7 +34,10 @@
             display: inline-flex;
             align-items: center;
             gap: 5px;
-            padding: 6px 12px;
+            padding: 6px 11px;
+            width: auto;
+            flex: 0 0 auto;
+            margin: 0;
             border-radius: 9px;
             border: 1px solid rgba(128, 128, 128, 0.25);
             background: var(--tg-theme-secondary-bg-color, #1f2228);
@@ -51,6 +54,9 @@
             justify-content: center;
             gap: 5px;
             padding: 6px 12px;
+            width: auto;
+            flex: 0 0 auto;
+            margin: 0;
             border-radius: 9px;
             font-size: 13px;
             font-weight: 600;
@@ -101,6 +107,7 @@
             gap: 10px;
             line-height: 1;
             padding: 2px 0;
+            touch-action: pan-y;
         }
         .match-score-digit {
             font-size: 56px;
@@ -108,6 +115,8 @@
             min-width: 64px;
             text-align: center;
             letter-spacing: -1px;
+            user-select: none;
+            touch-action: pan-y;
         }
         .match-score-colon {
             font-size: 36px;
@@ -153,6 +162,9 @@
         }
         .btn-team-sub {
             padding: 3px 7px;
+            width: auto;
+            flex: 0 0 auto;
+            margin: 0;
             border-radius: 7px;
             border: 1px solid rgba(128, 128, 128, 0.3);
             background: var(--tg-theme-bg-color, #ffffff);
@@ -160,7 +172,6 @@
             font-size: 11px;
             font-weight: 600;
             cursor: pointer;
-            flex-shrink: 0;
             white-space: nowrap;
         }
         .match-players-list {
@@ -281,14 +292,14 @@
                 <div class="match-players-col">
                     <div class="match-col-header">
                         <h4 id="teamLeftTitle">Команда 1</h4>
-                        <button type="button" id="btnSubTeamLeft" class="btn-team-sub" title="Замена в команде слева">⇄ Замена</button>
+                        <button type="button" id="btnSwapTeamLeft" class="btn-team-sub" title="Замена в команде слева">⇄ Замена</button>
                     </div>
                     <div id="playersLeft" class="match-players-list"></div>
                 </div>
                 <div class="match-players-col">
                     <div class="match-col-header">
                         <h4 id="teamRightTitle">Команда 2</h4>
-                        <button type="button" id="btnSubTeamRight" class="btn-team-sub" title="Замена в команде справа">⇄ Замена</button>
+                        <button type="button" id="btnSwapTeamRight" class="btn-team-sub" title="Замена в команде справа">⇄ Замена</button>
                     </div>
                     <div id="playersRight" class="match-players-list"></div>
                 </div>
@@ -376,9 +387,6 @@
         import { openModal, closeModal } from './js/core/ui.js';
         import { getStartParam } from './js/core/tg.js';
 
-        let activeGameId = null;
-        let activeSideForSub = 'left';
-
         function openModalSafe(id) {
             if (typeof openModal === 'function') openModal(id);
             document.getElementById(id)?.classList.add('is-open');
@@ -433,68 +441,7 @@
             }
         }
 
-        async function openSubstitutionModalForSide(side) {
-            activeSideForSub = side;
-            const modalTitle = document.getElementById('replaceModalTitle');
-            const outSelect = document.getElementById('replaceOutSelect');
-            const inSelect = document.getElementById('replaceInSelect');
-            if (!outSelect || !inSelect) return;
-
-            const sideLabel = side === 'left'
-                ? (document.getElementById('teamLeftTitle')?.textContent || 'Команда слева')
-                : (document.getElementById('teamRightTitle')?.textContent || 'Команда справа');
-            if (modalTitle) modalTitle.textContent = `Замена — ${sideLabel}`;
-
-            outSelect.innerHTML = '<option value="">Загрузка...</option>';
-            inSelect.innerHTML = '<option value="">Загрузка...</option>';
-            openModalSafe('replacePlayerModal');
-
-            if (!activeGameId) return;
-
-            try {
-                const [stateRes, signupRes] = await Promise.all([
-                    apiFetch(`/api/match/${encodeURIComponent(activeGameId)}/state`).catch(() => null),
-                    apiFetch(`/api/signups/status?game_id=${encodeURIComponent(activeGameId)}`).catch(() => null)
-                ]);
-
-                const roster =
-                    signupRes?.signups ||
-                    signupRes?.players ||
-                    signupRes?.confirmed_players ||
-                    stateRes?.players ||
-                    [];
-
-                const leftIds = new Set((stateRes?.players_left || stateRes?.team_left_ids || []).map(String));
-                const rightIds = new Set((stateRes?.players_right || stateRes?.team_right_ids || []).map(String));
-
-                const normalized = roster.map((p) => {
-                    const pid = p.user_id ?? p.player_id ?? p.id;
-                    const pname = p.user_name || p.name || `Игрок #${pid}`;
-                    let pSide = null;
-                    if (pid != null && leftIds.has(String(pid))) pSide = 'left';
-                    else if (pid != null && rightIds.has(String(pid))) pSide = 'right';
-                    else if (p.team_side === 'left' || p.team_side === 'right') pSide = p.team_side;
-                    return { id: pid, name: pname, side: pSide };
-                });
-
-                const teamPlayers = normalized.filter((p) => p.side === side);
-                const otherPlayers = normalized.filter((p) => p.side !== side);
-
-                outSelect.innerHTML = teamPlayers.length
-                    ? teamPlayers.map((p) => `<option value="${String(p.id)}">${String(p.name)}</option>`).join('')
-                    : '<option value="">Нет игроков в команде</option>';
-
-                inSelect.innerHTML = otherPlayers.length
-                    ? otherPlayers.map((p) => `<option value="${String(p.id)}">${String(p.name)}</option>`).join('')
-                    : '<option value="">Нет доступных игроков</option>';
-            } catch (_) {
-                outSelect.innerHTML = '<option value="">Ошибка загрузки</option>';
-                inSelect.innerHTML = '<option value="">Ошибка загрузки</option>';
-            }
-        }
-
         async function activateGameMatch(gameId, hasStartapp) {
-            activeGameId = gameId;
             window.CURRENT_GAME_ID = gameId;
             syncLinks(gameId, hasStartapp);
             document.getElementById('gameSelectorContainer').style.display = 'none';
@@ -532,53 +479,6 @@
 
                 document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
-
-                document.getElementById('btnSubTeamLeft')?.addEventListener('click', () => openSubstitutionModalForSide('left'));
-                document.getElementById('btnSubTeamRight')?.addEventListener('click', () => openSubstitutionModalForSide('right'));
-
-                document.getElementById('replacePlayerCancel')?.addEventListener('click', () => {
-                    closeModalSafe('replacePlayerModal');
-                });
-
-                document.getElementById('replacePlayerConfirm')?.addEventListener('click', async () => {
-                    const outId = document.getElementById('replaceOutSelect')?.value;
-                    const inId = document.getElementById('replaceInSelect')?.value;
-                    if (!activeGameId || !outId || !inId || outId === inId) {
-                        closeModalSafe('replacePlayerModal');
-                        return;
-                    }
-                    try {
-                        const stateRes = await apiFetch(`/api/match/${encodeURIComponent(activeGameId)}/state`).catch(() => ({}));
-                        let leftIds = (stateRes?.players_left || stateRes?.team_left_ids || []).map(String);
-                        let rightIds = (stateRes?.players_right || stateRes?.team_right_ids || []).map(String);
-
-                        if (activeSideForSub === 'left') {
-                            leftIds = leftIds.filter((id) => id !== String(outId) && id !== String(inId));
-                            leftIds.push(String(inId));
-                            rightIds = rightIds.filter((id) => id !== String(inId));
-                        } else {
-                            rightIds = rightIds.filter((id) => id !== String(outId) && id !== String(inId));
-                            rightIds.push(String(inId));
-                            leftIds = leftIds.filter((id) => id !== String(inId));
-                        }
-
-                        const parsedGameId = /^\d+$/.test(String(activeGameId)) ? Number(activeGameId) : activeGameId;
-                        await apiFetch('/api/match/lineups', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                game_id: parsedGameId,
-                                players_left: leftIds,
-                                players_right: rightIds
-                            })
-                        });
-                        closeModalSafe('replacePlayerModal');
-                        await initMatchView(activeGameId);
-                        syncTeamTitlesFromSelectors();
-                    } catch (_) {
-                        closeModalSafe('replacePlayerModal');
-                    }
-                });
 
                 document.getElementById('btnFinishMatch')?.addEventListener('click', () => {
                     openModalSafe('finishMatchModal');

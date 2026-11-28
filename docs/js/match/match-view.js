@@ -198,16 +198,20 @@ function renderPlayersColumn(containerId, teamId) {
 function renderLog() {
     const container = document.getElementById('matchLogList');
     if (!container) return;
-    if (!Array.isArray(matchState.actions) || matchState.actions.length === 0) {
+
+    const validEntries = (matchState.actions || [])
+        .filter(act => act && typeof act === 'object' && (act.description || act.action_type))
+        .map(act => String(act.description || act.action_type).trim())
+        .filter(Boolean);
+
+    if (validEntries.length === 0) {
         container.innerHTML = '<div class="match-empty">Лог действий пуст</div>';
         return;
     }
-    container.innerHTML = matchState.actions
+
+    container.innerHTML = validEntries
         .slice()
         .reverse()
-        .map(act => {
-            const label = act.description || act.action_type || act.type || 'Действие';
-            return `<div style="padding: 2px 0; border-bottom: 1px solid rgba(128,128,128,0.12);">${String(label)}</div>`;
-        })
+        .map(label => `<div style="padding: 2px 0; border-bottom: 1px solid rgba(128,128,128,0.12);">${label}</div>`)
         .join('');
 }

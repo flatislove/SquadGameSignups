@@ -229,25 +229,26 @@ export function initMatchSwipeAndModals() {
         }
     });
 
-    let touchStartY = 0;
+    // Свайпы по счёту влево (-1) и вправо (+1)
+    let touchStartX = 0;
     ['scoreLeft', 'scoreRight'].forEach((id) => {
         const el = document.getElementById(id);
         el?.addEventListener(
             'touchstart',
             (e) => {
                 if (e.touches && e.touches[0]) {
-                    touchStartY = e.touches[0].clientY;
+                    touchStartX = e.touches[0].clientX;
                 }
             },
             { passive: true }
         );
         el?.addEventListener('touchend', (e) => {
             if (!e.changedTouches || !e.changedTouches[0]) return;
-            const touchEndY = e.changedTouches[0].clientY;
-            const diff = touchStartY - touchEndY;
+            const touchEndX = e.changedTouches[0].clientX;
+            const diffX = touchEndX - touchStartX;
             const isLeft = id === 'scoreLeft';
-            if (Math.abs(diff) > 30) {
-                const delta = diff > 0 ? 1 : -1;
+            if (Math.abs(diffX) > 30) {
+                const delta = diffX > 0 ? 1 : -1;
                 el.classList.add('swipe-anim');
                 setTimeout(() => el.classList.remove('swipe-anim'), 300);
                 updateScore(isLeft, delta);

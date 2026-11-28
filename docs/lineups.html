@@ -17,13 +17,16 @@
         .back-pill-btn {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 7px 13px;
-            border-radius: 10px;
+            gap: 5px;
+            padding: 6px 11px;
+            width: auto;
+            flex: 0 0 auto;
+            margin: 0;
+            border-radius: 9px;
             border: 1px solid rgba(128, 128, 128, 0.25);
             background: var(--tg-theme-secondary-bg-color, #1f2228);
             color: var(--tg-theme-text-color, #ffffff);
-            font-size: 14px;
+            font-size: 13px;
             font-weight: 600;
             text-decoration: none;
             cursor: pointer;
@@ -39,6 +42,7 @@
         .btn-add-team {
             flex: 1;
             padding: 8px 12px;
+            margin: 0;
             border-radius: 10px;
             border: 1px dashed rgba(128, 128, 128, 0.45);
             background: var(--tg-theme-secondary-bg-color, #1f2228);
@@ -51,6 +55,7 @@
             width: 38px;
             height: 36px;
             flex: 0 0 38px;
+            margin: 0;
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -78,7 +83,7 @@
             border: 1px solid rgba(128, 128, 128, 0.18);
             border-radius: 12px;
             padding: 10px;
-            min-height: 160px;
+            min-height: 150px;
             transition: border-color 0.15s ease, background-color 0.15s ease;
         }
         .team-column.is-drop-target {
@@ -107,6 +112,7 @@
             width: 30px;
             height: 30px;
             flex: 0 0 30px;
+            margin: 0;
             border-radius: 8px;
             border: none;
             background: rgba(229, 83, 83, 0.16);
@@ -116,7 +122,7 @@
             padding: 0;
         }
         .drop-zone {
-            min-height: 110px;
+            min-height: 100px;
             display: flex;
             flex-direction: column;
             gap: 6px;
@@ -124,11 +130,10 @@
         .player-item {
             display: flex;
             align-items: center;
-            justify-content: space-between;
-            gap: 8px;
+            gap: 10px;
             background: var(--tg-theme-bg-color, #121316);
             border: 1px solid rgba(128, 128, 128, 0.18);
-            padding: 8px 10px;
+            padding: 9px 12px;
             border-radius: 8px;
             font-size: 14px;
             cursor: grab;
@@ -143,7 +148,7 @@
         }
         .player-drag-handle {
             opacity: 0.55;
-            font-size: 13px;
+            font-size: 14px;
             flex-shrink: 0;
         }
         .player-name-label {
@@ -152,15 +157,6 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-        }
-        .player-team-select {
-            padding: 4px 6px;
-            border-radius: 6px;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            background: var(--tg-theme-secondary-bg-color, #1f2228);
-            color: var(--tg-theme-text-color, #ffffff);
-            font-size: 12px;
-            max-width: 115px;
         }
         .unassigned-box {
             margin-top: 14px;
@@ -180,8 +176,8 @@
     <div class="container">
         <div class="lineups-topbar">
             <button type="button" id="lineupsBackBtn" class="back-pill-btn">← Назад</button>
-            <h2 style="margin: 0; font-size: 18px; flex: 1; text-align: center;">👥 Составы команд</h2>
-            <span style="width: 72px;"></span>
+            <h2 style="margin: 0; font-size: 17px; flex: 1; text-align: center;">👥 Составы команд</h2>
+            <span style="width: 66px;"></span>
         </div>
 
         <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 14px;">
@@ -270,16 +266,15 @@
             }
 
             backBtn.style.display = 'inline-flex';
-            backBtn.addEventListener('click', () => {
-                const fallbackUrl = currentGameId
-                    ? `match.html?game_id=${encodeURIComponent(currentGameId)}`
-                    : 'menu.html';
-                if (window.history.length > 1 && document.referrer) {
+            backBtn.onclick = () => {
+                if (currentGameId) {
+                    window.location.href = `match.html?game_id=${encodeURIComponent(currentGameId)}`;
+                } else if (window.history.length > 1 && document.referrer) {
                     window.history.back();
                 } else {
-                    window.location.href = fallbackUrl;
+                    window.location.href = 'menu.html';
                 }
-            });
+            };
         }
 
         async function init() {
@@ -300,11 +295,12 @@
 
                 document.getElementById('btnAddTeam')?.addEventListener('click', handleAddTeam);
                 document.getElementById('btnAutoSplitIcon')?.addEventListener('click', () => {
-                    showStatus('⚡ Авторазделение: заглушка (скоро будет)', false);
+                    showStatus('⚡ Авторазделение: заглушка', false);
                 });
                 document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
                 document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
                     currentGameId = e.target.value;
+                    setupBackButton();
                     if (currentGameId) {
                         await loadMatchData(currentGameId);
                     }
@@ -504,24 +500,8 @@
             nameEl.className = 'player-name-label';
             nameEl.textContent = player.name;
 
-            const select = document.createElement('select');
-            select.className = 'player-team-select';
-            const optionsHtml = [
-                `<option value="" ${!player.teamKey ? 'selected' : ''}>Без команды</option>`,
-                ...teams.map((t) => {
-                    const k = getTeamKey(t);
-                    return `<option value="${k}" ${player.teamKey === k ? 'selected' : ''}>${t.name}</option>`;
-                })
-            ].join('');
-            select.innerHTML = optionsHtml;
-            select.addEventListener('change', (e) => {
-                allPlayers[playerIdx].teamKey = e.target.value || null;
-                renderTeamsAndPlayers();
-            });
-
             card.appendChild(handle);
             card.appendChild(nameEl);
-            card.appendChild(select);
             return card;
         }
 
@@ -645,7 +625,6 @@
                     }
                 }
 
-                // Обновляем привязку игроков к сохранённым ID команд
                 allPlayers.forEach((p) => {
                     if (p.teamKey && keyToSavedTeamId.has(p.teamKey)) {
                         p.teamKey = keyToSavedTeamId.get(p.teamKey);

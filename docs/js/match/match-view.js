@@ -104,37 +104,23 @@ export async function initMatchView(gameId) {
 
         matchState.chatId = gameObj.group_id ?? gameObj.chatId ?? gameObj.chat_id ?? null;
 
-        matchState.leftTeamIndex = 0;
-        matchState.rightTeamIndex = matchState.teams.length > 1 ? 1 : 0;
+        if (matchState.leftTeamIndex >= matchState.teams.length) matchState.leftTeamIndex = 0;
+        if (matchState.rightTeamIndex >= matchState.teams.length) {
+            matchState.rightTeamIndex = matchState.teams.length > 1 ? 1 : 0;
+        }
 
         const matches = Array.isArray(stateRes?.matches) ? stateRes.matches : [];
-        const liveMatch = matches.find(m => m.status === 'live') || matches[0];
+        const liveMatch = matches.find(m => m.status === 'live');
         if (liveMatch) {
             matchState.matchId = liveMatch.id;
             matchState.scoreLeft = liveMatch.left_score || 0;
             matchState.scoreRight = liveMatch.right_score || 0;
             matchState.status = liveMatch.status || 'live';
         } else {
-            const leftTeam = matchState.teams[0] || null;
-            const rightTeam = matchState.teams[1] || null;
-
-            if (leftTeam?.id && rightTeam?.id) {
-                const createRes = await apiFetch('/api/match/matches', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        game_id: gameId,
-                        left_team_id: leftTeam.id,
-                        right_team_id: rightTeam.id
-                    })
-                });
-                matchState.matchId = createRes?.match?.id || null;
-            } else {
-                matchState.matchId = null;
-            }
-
+            matchState.matchId = null;
             matchState.scoreLeft = 0;
             matchState.scoreRight = 0;
-            matchState.status = 'live';
+            matchState.status = 'idle';
         }
 
         if (titleEl) {
@@ -201,11 +187,11 @@ function syncTeamSelectors() {
 export function renderMatchUI() {
     syncTeamSelectors();
 
-    const leftTeam = matchState.teams[matchState.leftTeamIndex] || matchState.teams[0] || { id: '', name: 'Команда слева' };
-    const rightTeam = matchState.teams[matchState.rightTeamIndex] || matchState.teams[1] || { id: '', name: 'Команда справа' };
+    const leftTeam = matchState.teams[matchState.leftTeamIndex] || matchState.teams[0] || { id: '', name: 'Команда 1' };
+    const rightTeam = matchState.teams[matchState.rightTeamIndex] || matchState.teams[1] || { id: '', name: 'Команда 2' };
 
-    const leftName = leftTeam.name || 'Команда слева';
-    const rightName = rightTeam.name || 'Команда справа';
+    const leftName = leftTeam.name || 'Команда 1';
+    const rightName = rightTeam.name || 'Команда 2';
 
     setElementText('btnTeamNameLeft', leftName);
     setElementText('btnTeamNameRight', rightName);
@@ -232,7 +218,7 @@ function renderPlayersColumn(containerId, teamId) {
     container.innerHTML = '';
     const players = getLineupForTeam(teamId);
     if (players.length === 0) {
-        container.innerHTML = '<div class="match-empty">Нет игроков</div>';
+        container.innerHTML = '<div class="match-empty" style="font-size: 14px;">Нет игроков</div>';
         return;
     }
     players.forEach(pl => {
@@ -243,6 +229,9 @@ function renderPlayersColumn(containerId, teamId) {
         btn.style.width = '100%';
         btn.style.boxSizing = 'border-box';
         btn.style.textAlign = 'left';
+        btn.style.fontSize = '16px';
+        btn.style.fontWeight = '600';
+        btn.style.padding = '10px 12px';
         btn.textContent = pl.name;
         btn.dataset.playerId = pl.player_id;
         btn.addEventListener('click', () => {
@@ -280,7 +269,8 @@ function renderLog() {
 
     const entries = sourceLogs
         .map(formatLogEntry)
-        .filter(Boolean);
+        .filter(Boolean)
+        .slice(0, 3);
 
     if (entries.length === 0) {
         container.innerHTML = '<div class="match-empty">Лог действий пуст</div>';
@@ -288,6 +278,6 @@ function renderLog() {
     }
 
     container.innerHTML = entries
-        .map(label => `<div style="padding: 2px 0; border-bottom: 1px solid rgba(128,128,128,0.12);">${escapeHtml(label)}</div>`)
+        .map(label => `<div style="padding: 3px 0; border-bottom: 1px solid rgba(128,128,128,0.12); font-size: 13px; line-height: 1.25;">${escapeHtml(label)}</div>`)
         .join('');
 }

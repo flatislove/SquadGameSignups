@@ -1,9 +1,22 @@
-import { getMatchState, renderMatchUI, getLineupForTeam, loadMatchState } from './match-view.js';
+import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView } from './match-view.js';
 import { apiFetch } from '../core/api.js';
+
+let swipeAndModalsInitialized = false;
+
+function escapeText(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function getPlayerLabel(signup) {
     const u = signup?.user || {};
     return (
+        signup?.user_name ||
+        signup?.name ||
         signup?.first_name ||
         signup?.username ||
         u.first_name ||
@@ -15,7 +28,9 @@ function getPlayerLabel(signup) {
 export function initMatchControls(setActiveView) {
     document.getElementById('matchBackBtn')?.addEventListener('click', (e) => {
         e.preventDefault();
-        setActiveView('signup');
+        if (typeof setActiveView === 'function') {
+            setActiveView('signup');
+        }
     });
 
     ['Left', 'Right'].forEach((side) => {
@@ -49,6 +64,10 @@ export function initMatchControls(setActiveView) {
 
         const team = (matchState.teams || []).find((t) => String(t.id) === String(newTeamId));
         if (!team) return;
+
+        if (!Array.isArray(matchState.teams)) {
+            matchState.teams = [];
+        }
 
         if (matchState.activeSide === 'Left') {
             matchState.teams[0] = team;
@@ -84,8 +103,8 @@ export function initMatchControls(setActiveView) {
             await apiFetch(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}`, {
                 method: 'POST',
             });
-            if (typeof loadMatchState === 'function') {
-                await loadMatchState(matchState.gameId);
+            if (typeof initMatchView === 'function') {
+                await initMatchView(matchState.gameId);
             } else {
                 renderMatchUI();
             }
@@ -129,9 +148,14 @@ export function initMatchControls(setActiveView) {
             console.error('Finish failed:', err);
         }
     });
+
+    initMatchSwipeAndModals();
 }
 
 export function initMatchSwipeAndModals() {
+    if (swipeAndModalsInitialized) return;
+    swipeAndModalsInitialized = true;
+
     document.getElementById('replacePlayerConfirm')?.addEventListener('click', async () => {
         const outSelect = document.getElementById('replaceOutSelect');
         const inSelect = document.getElementById('replaceInSelect');
@@ -234,7 +258,7 @@ export function openActionModal(playerId, playerName) {
         }
 
         const weightText = numW !== null && !Number.isNaN(numW) ? numW : '-';
-        btn.innerHTML = `${a.title || 'Действие'} (<span class="${weightClass}">вес: ${weightText}</span>)`;
+        btn.innerHTML = `${escapeText(a.title || 'Действие')} (<span class="${weightClass}">вес: ${escapeText(weightText)}</span>)`;
         btn.addEventListener('click', () => {
             logAction(playerId, a.action_type || a.title, numW);
             closeModal('actionModal');
@@ -247,6 +271,10 @@ export function openActionModal(playerId, playerName) {
 async function logAction(playerId, actionType, weight) {
     const matchState = getMatchState();
     if (!matchState.gameId) return;
+    const parsedActorId = playerId != null && Number.isSafeInteger(Number(playerId))
+        ? Number(playerId)
+        : (playerId ?? null);
+
     try {
         await apiFetch('/api/match/logs', {
             method: 'POST',
@@ -254,7 +282,7 @@ async function logAction(playerId, actionType, weight) {
                 game_id: String(matchState.gameId),
                 match_id: matchState.matchId || null,
                 action_type: actionType,
-                actor_id: playerId != null ? Number(playerId) || null : null,
+                actor_id: parsedActorId,
                 payload: { weight },
             }),
         });

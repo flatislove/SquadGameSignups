@@ -14,6 +14,20 @@ let matchState = {
     activeSide: null
 };
 
+function resolvePlayerName(signup, fallbackPlayerId) {
+    if (!signup) return `Игрок ${fallbackPlayerId}`;
+    const nested = signup.user || {};
+    return (
+        signup.user_name ||
+        signup.name ||
+        signup.first_name ||
+        signup.username ||
+        nested.first_name ||
+        nested.username ||
+        `Игрок ${signup.user_id ?? fallbackPlayerId}`
+    );
+}
+
 export function getMatchState() {
     return matchState;
 }
@@ -29,11 +43,13 @@ export async function initMatchView(gameId) {
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`)
         ]);
 
+        const gameObj = statusRes?.game || {};
+
         matchState.teams = Array.isArray(stateRes?.teams) ? stateRes.teams : [];
         matchState.lineups = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
         matchState.actions = Array.isArray(stateRes?.actions) ? stateRes.actions : [];
         matchState.signups = Array.isArray(statusRes?.signups) ? statusRes.signups : [];
-        matchState.chatId = (statusRes.game || {}).group_id || (statusRes.game || {}).chatId || (statusRes.game || {}).chat_id;
+        matchState.chatId = gameObj.group_id ?? gameObj.chatId ?? gameObj.chat_id ?? null;
 
         const matches = Array.isArray(stateRes?.matches) ? stateRes.matches : [];
         const liveMatch = matches.find(m => m.status === 'live');
@@ -43,24 +59,30 @@ export async function initMatchView(gameId) {
             matchState.scoreRight = liveMatch.right_score || 0;
             matchState.status = liveMatch.status || 'live';
         } else {
-            const leftTeam = matchState.teams[0] || {};
-            const rightTeam = matchState.teams[1] || {};
-            const createRes = await apiFetch('/api/match/matches', {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: gameId,
-                    left_team_id: leftTeam.id || '',
-                    right_team_id: rightTeam.id || ''
-                })
-            });
-            matchState.matchId = createRes.match?.id || null;
+            const leftTeam = matchState.teams[0] || null;
+            const rightTeam = matchState.teams[1] || null;
+
+            if (leftTeam?.id && rightTeam?.id) {
+                const createRes = await apiFetch('/api/match/matches', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        game_id: gameId,
+                        left_team_id: leftTeam.id,
+                        right_team_id: rightTeam.id
+                    })
+                });
+                matchState.matchId = createRes?.match?.id || null;
+            } else {
+                matchState.matchId = null;
+            }
+
             matchState.scoreLeft = 0;
             matchState.scoreRight = 0;
             matchState.status = 'live';
         }
 
         if (titleEl) {
-            titleEl.textContent = (statusRes.game || {}).title || (statusRes.game || {}).name || 'Игра';
+            titleEl.textContent = gameObj.title || gameObj.name || 'Игра';
         }
         renderMatchUI();
     } catch (err) {
@@ -70,17 +92,28 @@ export async function initMatchView(gameId) {
 }
 
 export function getLineupForTeam(teamId) {
-    return matchState.lineups.filter(l => l.team_id === teamId).map(l => {
-        const p = matchState.signups.find(s => s.user_id === l.player_id);
-        const pName = p ? (p.first_name || p.username || (p.user && (p.user.first_name || p.user.username)) || `Игрок ${p.user_id}`) : `Игрок ${l.player_id}`;
-        return { ...l, name: pName };
-    });
+    const targetTeamId = teamId != null ? String(teamId) : '';
+    if (!targetTeamId) return [];
+
+    return matchState.lineups
+        .filter(l => l.team_id != null && String(l.team_id) === targetTeamId)
+        .map(l => {
+            const pidStr = l.player_id != null ? String(l.player_id) : '';
+            const p = matchState.signups.find(
+                s => (s.user_id != null && String(s.user_id) === pidStr) ||
+                     (s.player_id != null && String(s.player_id) === pidStr)
+            );
+            return {
+                ...l,
+                name: resolvePlayerName(p, l.player_id)
+            };
+        });
 }
 
 export function renderMatchUI() {
     const leftTeam = matchState.teams[0] || { id: '', name: 'Команда слева' };
     const rightTeam = matchState.teams[1] || { id: '', name: 'Команда справа' };
-    
+
     setElementText('btnTeamNameLeft', leftTeam.name || 'Команда слева');
     setElementText('btnTeamNameRight', rightTeam.name || 'Команда справа');
     setElementText('teamLeftLabel', leftTeam.name || 'Команда слева');

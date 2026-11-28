@@ -74,7 +74,7 @@ function ensurePlayerInfoModal() {
     document.body.appendChild(modal);
 
     modal.addEventListener('click', (e) => {
-        if (e.target === modal || e.target.id === 'closePlayerInfoPopup') {
+        if (e.target === modal || e.target.closest('#closePlayerInfoPopup')) {
             modal.style.display = 'none';
         }
     });
@@ -511,6 +511,7 @@ export async function initSignups() {
                 refs.details.textContent = `❌ Ошибка загрузки состава: ${e?.message || 'неизвестная ошибка'}`;
             }
             if (refs.players) refs.players.innerHTML = '';
+            syncPaymentIcon();
         }
     }
 

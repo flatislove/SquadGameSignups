@@ -11,8 +11,7 @@ export async function initVenues() {
     const venueHelperText = document.getElementById('venueHelperText');
 
     function getSelectedChatId() {
-        const val = chatSelect ? String(chatSelect.value || '').trim() : '';
-        return val;
+        return chatSelect ? String(chatSelect.value || '').trim() : '';
     }
 
     function updateVenueState() {
@@ -100,6 +99,14 @@ export async function initVenues() {
         };
     }
 
+    if (venueModal) {
+        venueModal.addEventListener('click', (e) => {
+            if (e.target === venueModal) {
+                venueModal.style.display = 'none';
+            }
+        });
+    }
+
     if (venueForm) {
         let isSubmitting = false;
         const submitBtn = venueForm.querySelector('button[type="submit"]');
@@ -113,8 +120,9 @@ export async function initVenues() {
             const name = (nameInput?.value || '').trim();
             const mapUrl = (mapUrlInput?.value || '').trim();
             const chatId = getSelectedChatId();
+            const parsedChatId = Number.parseInt(chatId, 10);
 
-            if (!chatId) {
+            if (!chatId || Number.isNaN(parsedChatId)) {
                 tg.showAlert('⚠️ Сначала выберите группу!');
                 return;
             }
@@ -130,7 +138,7 @@ export async function initVenues() {
                 const res = await apiFetch('/api/venues', {
                     method: 'POST',
                     body: JSON.stringify({
-                        chat_id: parseInt(chatId, 10),
+                        chat_id: parsedChatId,
                         name,
                         map_url: mapUrl,
                     }),

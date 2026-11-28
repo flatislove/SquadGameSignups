@@ -139,6 +139,63 @@
     <script type="module">
         import { initNavigation } from './js/menu/navigation.js';
 
+        (function installDebugLogBox() {
+            if (document.getElementById('__menuDebugBox')) return;
+            const box = document.createElement('div');
+            box.id = '__menuDebugBox';
+            box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:38vh;overflow:auto;z-index:99999;background:rgba(25,10,10,0.95);color:#ffb4b4;border:1px solid #d9534f;border-radius:10px;padding:10px 12px;font-family:monospace;font-size:11px;line-height:1.35;display:none;';
+
+            const head = document.createElement('div');
+            head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:bold;color:#fff;';
+            head.innerHTML = '<span>DEBUG LOGS</span>';
+
+            const list = document.createElement('div');
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.textContent = 'Скрыть';
+            closeBtn.style.cssText = 'width:auto;margin:0;padding:3px 8px;font-size:11px;background:#555;color:#fff;border-radius:6px;';
+            closeBtn.onclick = () => {
+                list.innerHTML = '';
+                box.style.display = 'none';
+            };
+
+            head.appendChild(closeBtn);
+            box.appendChild(head);
+            box.appendChild(list);
+
+            const pushMsg = (tag, text) => {
+                if (document.body && !box.isConnected) document.body.appendChild(box);
+                const row = document.createElement('div');
+                row.style.cssText = 'padding:4px 0;border-top:1px solid rgba(255,255,255,0.1);word-break:break-word;';
+                row.textContent = `[${new Date().toLocaleTimeString()}] ${tag}: ${text}`;
+                list.prepend(row);
+                box.style.display = 'block';
+            };
+
+            window.addEventListener('error', (e) => pushMsg('ERR', e?.error?.stack || e?.message || 'Error'));
+            window.addEventListener('unhandledrejection', (e) => {
+                const r = e?.reason;
+                pushMsg('PROMISE', r?.stack || r?.message || String(r || 'Rejection'));
+            });
+
+            const origFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input?.url || '';
+                const method = init?.method || 'GET';
+                try {
+                    const res = await origFetch(input, init);
+                    if (!res.ok) {
+                        const body = await res.clone().text().catch(() => '');
+                        pushMsg('HTTP', `${method} ${url} -> ${res.status} ${body.slice(0, 160)}`);
+                    }
+                    return res;
+                } catch (err) {
+                    pushMsg('FETCH_FAIL', `${method} ${url} -> ${err?.message || String(err)}`);
+                    throw err;
+                }
+            };
+        })();
+
         function startMenu() {
             initNavigation();
         }

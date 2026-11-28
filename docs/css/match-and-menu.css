@@ -1,4 +1,6 @@
-* {
+*,
+*::before,
+*::after {
     box-sizing: border-box;
 }
 
@@ -39,7 +41,8 @@ label {
     margin-bottom: 4px;
 }
 
-select, input {
+select,
+input {
     width: 100%;
     padding: 10px;
     box-sizing: border-box;
@@ -47,8 +50,11 @@ select, input {
     border-radius: 8px;
     font-size: 15px;
     background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    color: inherit;
+}
+
 .game-header {
-    background: rgba(0,123,255,0.08);
+    background: rgba(0, 123, 255, 0.08);
     padding: 12px;
     border-radius: 8px;
     margin-bottom: 15px;
@@ -103,14 +109,18 @@ select, input {
 .modal {
     display: none;
     position: fixed;
-    top: 0;
-    left: 0;
+    inset: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0,0,0,0.5);
+    background: rgba(0, 0, 0, 0.5);
     justify-content: center;
     align-items: center;
     z-index: 100;
+}
+
+.modal.is-open,
+.modal.open {
+    display: flex;
 }
 
 .modal-content {
@@ -127,7 +137,7 @@ select, input {
 .db-players-scroll {
     max-height: 270px;
     overflow-y: auto;
-    border: 1px solid rgba(128,128,128,0.25);
+    border: 1px solid rgba(128, 128, 128, 0.25);
     border-radius: 8px;
     padding: 6px;
     margin-top: 8px;
@@ -139,7 +149,7 @@ select, input {
     align-items: center;
     gap: 6px;
     padding: 8px;
-    border-bottom: 1px solid rgba(128,128,128,0.15);
+    border-bottom: 1px solid rgba(128, 128, 128, 0.15);
     font-size: 13px;
 }
 
@@ -151,9 +161,6 @@ select, input {
     font-size: 11px;
     color: gray;
     margin-top: 2px;
-}
-
-    color: inherit;
 }
 
 button {
@@ -197,7 +204,7 @@ button:hover {
     margin-top: 15px;
     padding: 12px;
     border-radius: 8px;
-    background: rgba(0,0,0,0.04);
+    background: rgba(0, 0, 0, 0.04);
     text-align: center;
 }
 
@@ -222,6 +229,7 @@ button:hover {
     background: var(--tg-theme-button-color, #2481cc);
     color: #fff;
 }
+
 /* ---------- Match mode styles (adaptive & robust) ---------- */
 .match-header {
     display: flex;
@@ -229,7 +237,7 @@ button:hover {
     align-items: center;
     margin-bottom: 10px;
     padding-bottom: 8px;
-    border-bottom: 1px solid rgba(128,128,128,0.16);
+    border-bottom: 1px solid rgba(128, 128, 128, 0.16);
 }
 
 .match-game-title {
@@ -263,7 +271,7 @@ button:hover {
     border-radius: 50%;
     background: var(--tg-theme-secondary-bg-color, #e0e0e0);
     color: inherit;
-    border: 1px solid rgba(128,128,128,0.16);
+    border: 1px solid rgba(128, 128, 128, 0.16);
     font-size: 13px;
     display: flex;
     align-items: center;
@@ -280,7 +288,7 @@ button:hover {
     border-radius: 8px;
     background: var(--tg-theme-secondary-bg-color, #f0f0f0);
     color: inherit;
-    border: 1px solid rgba(128,128,128,0.16);
+    border: 1px solid rgba(128, 128, 128, 0.16);
     font-weight: 600;
     font-size: 13px;
     cursor: pointer;
@@ -343,7 +351,7 @@ button:hover {
     border-radius: 8px;
     background: var(--tg-theme-secondary-bg-color, #e8e8e8);
     color: inherit;
-    border: 1px solid rgba(128,128,128,0.16);
+    border: 1px solid rgba(128, 128, 128, 0.16);
     text-align: left;
     font-size: 13px;
     cursor: pointer;
@@ -358,7 +366,7 @@ button:hover {
 }
 
 .match-log {
-    border-top: 1px solid rgba(128,128,128,0.16);
+    border-top: 1px solid rgba(128, 128, 128, 0.16);
     padding-top: 8px;
     margin-top: 8px;
 }
@@ -415,7 +423,6 @@ button:hover {
 .finish-modal-row input {
     flex: 1;
 }
-
 
 .menu-list {
     display: flex;
@@ -534,5 +541,3 @@ button:hover {
 .game-card:hover {
     opacity: 0.92;
 }
-
-

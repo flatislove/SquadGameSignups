@@ -9,7 +9,7 @@
 </head>
 <body>
     <div class="container">
-        <!-- Раздел записи / игры -->
+        <!-- Раздел записи на игру -->
         <div id="signupSection" class="section">
             <div id="game-details" class="game-header">Загрузка информации...</div>
             <div id="status-container" class="status-box" style="display: none;">
@@ -89,7 +89,7 @@
             </form>
         </div>
 
-        <!-- Раздел матча -->
+        <!-- Раздел матча (менеджмент матча) -->
         <div id="matchSection" class="section">
             <div class="match-header">
                 <button type="button" id="matchBackBtn" class="btn-secondary btn-sm" style="width: auto;">← Назад</button>
@@ -350,39 +350,49 @@
             return null;
         }
 
-        function setActiveView(viewName) {
+        async function setActiveView(viewName, gameId = null) {
             const signupEl = document.getElementById('signupSection');
             const createEl = document.getElementById('createSection');
             const matchEl = document.getElementById('matchSection');
+
             if (signupEl) signupEl.classList.toggle('active', viewName === 'signup');
             if (createEl) createEl.classList.toggle('active', viewName === 'create');
             if (matchEl) matchEl.classList.toggle('active', viewName === 'match');
+
+            if (viewName === 'signup') {
+                await initSignups();
+            } else if (viewName === 'match') {
+                const targetGameId = gameId || resolveInitialGameId();
+                initMatchControls((nextView) => setActiveView(nextView, targetGameId));
+                if (targetGameId) {
+                    await initMatchView(targetGameId);
+                }
+            }
         }
 
         async function bootApp() {
             window.Telegram?.WebApp?.ready?.();
             window.Telegram?.WebApp?.expand?.();
 
+            const params = new URLSearchParams(window.location.search);
+            const viewParam = params.get('view');
             const gameId = resolveInitialGameId();
-            const viewParam = new URLSearchParams(window.location.search).get('view');
-
-            if (gameId) {
-                setActiveView('match');
-                initMatchControls(setActiveView);
-                await initMatchView(gameId);
-                return;
-            }
 
             if (viewParam === 'create') {
-                setActiveView('create');
+                await setActiveView('create');
                 await initRouter();
                 await initVenues();
                 initAnnouncements();
                 return;
             }
 
-            setActiveView('signup');
-            await initSignups();
+            if (viewParam === 'match') {
+                await setActiveView('match', gameId);
+                return;
+            }
+
+            // По умолчанию (включая вход из группы по game_id / startapp) открываем экран записи и оплаты
+            await setActiveView('signup', gameId);
         }
 
         if (document.readyState === 'loading') {

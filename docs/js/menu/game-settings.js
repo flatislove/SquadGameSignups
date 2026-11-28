@@ -3,6 +3,7 @@ import { apiFetch } from '../core/api.js';
 
 let selectedGameId = null;
 let currentSettingsGameId = null;
+let isSavingTeams = false;
 
 function getPlayerDisplayName(player) {
     const nested = player?.user || {};
@@ -162,6 +163,7 @@ export async function loadGameSettings(gameId) {
 
         renderTeams(teamsContainer, teamsToRender, signups, playerTeamMap);
         renderPlayers(playersList, signups, playerTeamMap);
+        syncTeamSelectLabels();
 
         const commActions = await import('./community-actions.js');
         commActions.renderActions(actionsList, actions);
@@ -171,11 +173,37 @@ export async function loadGameSettings(gameId) {
     } catch (err) {
         console.error('Failed to load game settings:', err);
         if (errorEl) {
-            errorEl.textContent = `Ошибка загрузки: ${escapeHtml(err?.message || 'Неизвестная ошибка')}`;
+            errorEl.textContent = `Ошибка загрузки: ${err?.message || 'Неизвестная ошибка'}`;
             errorEl.style.color = '#d9534f';
             errorEl.style.display = 'block';
         }
     }
+}
+
+function syncTeamSelectLabels() {
+    const teamInputs = Array.from(document.querySelectorAll('input[data-team-id]'));
+    const teamOptions = teamInputs.map((input) => ({
+        id: String(input.dataset.teamId || ''),
+        name: (input.value || '').trim() || 'Команда',
+    }));
+
+    document.querySelectorAll('select[data-player-id]').forEach((select) => {
+        const currentVal = String(select.value || '');
+        select.innerHTML = '';
+
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = '— Без команды —';
+        select.appendChild(noneOpt);
+
+        teamOptions.forEach((t) => {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.name;
+            if (t.id === currentVal) opt.selected = true;
+            select.appendChild(opt);
+        });
+    });
 }
 
 function renderTeams(container, teams, signups, playerTeamMap) {
@@ -203,6 +231,7 @@ function renderTeams(container, teams, signups, playerTeamMap) {
         nameInput.style.color = 'inherit';
         nameInput.style.background = 'var(--tg-theme-bg-color, #fff)';
         nameInput.dataset.teamId = teamIdStr;
+        nameInput.addEventListener('input', syncTeamSelectLabels);
         teamEl.appendChild(nameInput);
 
         const zone = document.createElement('div');
@@ -262,6 +291,7 @@ function createPlayerCard(playerId, name, teamId) {
     const tidStr = teamId ? String(teamId) : '';
 
     const card = document.createElement('div');
+    card.className = 'game-player-card';
     card.style.padding = '8px 10px';
     card.style.borderRadius = '8px';
     card.style.background = 'var(--tg-theme-bg-color, #fff)';
@@ -303,7 +333,7 @@ function createPlayerCard(playerId, name, teamId) {
     const teamInputs = document.querySelectorAll('input[data-team-id]');
     teamInputs.forEach((input) => {
         const tid = String(input.dataset.teamId || '');
-        const tname = input.value || 'Команда';
+        const tname = (input.value || '').trim() || 'Команда';
         const opt = document.createElement('option');
         opt.value = tid;
         opt.textContent = tname;
@@ -350,7 +380,7 @@ function setupDropZones() {
         zone.addEventListener('drop', (e) => {
             e.preventDefault();
             const playerId = e.dataTransfer.getData('text/plain');
-            const playerCard = document.querySelector(`[data-player-id="${playerId}"]`);
+            const playerCard = document.querySelector(`.game-player-card[data-player-id="${playerId}"]`);
             if (playerCard) {
                 const newTid = String(zone.dataset.teamId || '');
                 playerCard.dataset.teamId = newTid;
@@ -370,13 +400,19 @@ function wireSaveButton(gameId, teamsToRender) {
     if (saveBtn) {
         const newBtn = saveBtn.cloneNode(true);
         saveBtn.parentNode.replaceChild(newBtn, saveBtn);
-        newBtn.addEventListener('click', () => saveTeamsAndLineups(gameId, teamsToRender));
+        newBtn.disabled = isSavingTeams;
+        newBtn.addEventListener('click', () => saveTeamsAndLineups(gameId, teamsToRender, newBtn));
     }
 }
 
-async function saveTeamsAndLineups(gameId, teamsToRender) {
+async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
+    if (isSavingTeams) return;
+    isSavingTeams = true;
+
+    const btn = saveBtnEl || document.getElementById('btnSaveTeams');
     const errorEl = document.getElementById('gameSettingsError');
     if (errorEl) errorEl.style.display = 'none';
+    if (btn) btn.disabled = true;
 
     if (!gameId) {
         if (errorEl) {
@@ -384,6 +420,8 @@ async function saveTeamsAndLineups(gameId, teamsToRender) {
             errorEl.style.color = '#d9534f';
             errorEl.style.display = 'block';
         }
+        isSavingTeams = false;
+        if (btn) btn.disabled = false;
         return;
     }
 
@@ -416,7 +454,7 @@ async function saveTeamsAndLineups(gameId, teamsToRender) {
         }
 
         const updatedMap = {};
-        document.querySelectorAll('[data-player-id]').forEach((card) => {
+        document.querySelectorAll('.game-player-card[data-player-id]').forEach((card) => {
             const rawTid = card.dataset.teamId ? String(card.dataset.teamId) : '';
             const pid = card.dataset.playerId ? String(card.playerId) : '';
             if (pid && rawTid) {
@@ -444,10 +482,13 @@ async function saveTeamsAndLineups(gameId, teamsToRender) {
     } catch (err) {
         console.error('Failed to save teams/lineups:', err);
         if (errorEl) {
-            errorEl.textContent = `Ошибка сохранения: ${escapeHtml(err?.message || 'Неизвестная ошибка')}`;
+            errorEl.textContent = `Ошибка сохранения: ${err?.message || 'Неизвестная ошибка'}`;
             errorEl.style.color = '#d9534f';
             errorEl.style.display = 'block';
         }
+    } finally {
+        isSavingTeams = false;
+        if (btn) btn.disabled = false;
     }
 }
 

@@ -16,7 +16,8 @@ export function escapeHtml(value) {
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 export function initNavigation() {
@@ -38,13 +39,27 @@ export function initNavigation() {
         });
     });
 
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeAllSections();
+        }
+    });
+
     initGameSection();
     initMySignups();
 }
 
 function initMySignups() {
     const myList = document.getElementById('mySignupsList');
-    document.getElementById('menu-my-signups')?.addEventListener('click', async () => {
+    const menuBtn = document.getElementById('menu-my-signups');
+    if (!menuBtn) return;
+
+    let isLoading = false;
+
+    menuBtn.addEventListener('click', async () => {
+        if (isLoading) return;
+        isLoading = true;
+
         if (myList) {
             myList.className = 'empty-placeholder';
             myList.innerHTML = 'Загрузка ваших записей...';
@@ -66,24 +81,32 @@ function initMySignups() {
                 myList.className = '';
                 myList.innerHTML = games.map(item => {
                     const g = item.game || {};
+                    const rawGameId = g.id ?? item.game_id ?? '';
+                    const gameId = encodeURIComponent(String(rawGameId));
                     const isReserve = item.signup_status === 'reserve';
                     const statusText = isReserve ? '⚠️ В резерве' : '✅ В основном составе';
                     const paidText = item.is_paid ? '💳 Оплачено' : '⏳ Не оплачено';
                     const dateStr = escapeHtml(g.date || 'Уточняется');
                     const timeStr = g.time_start ? escapeHtml(g.time_start) : '';
                     const locStr = escapeHtml(g.loc_name || g.venue_name || 'Площадка');
-                    const gameId = encodeURIComponent(g.id ?? item.game_id ?? '');
 
-                    return `
-                        <a href="index.html?game_id=${gameId}" class="game-card">
-                            <div style="font-weight: bold; margin-bottom: 4px; color: inherit;">📅 ${dateStr} ${timeStr}</div>
-                            <div style="color: gray; margin-bottom: 6px;">📍 ${locStr}</div>
-                            <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: bold;">
-                                <span style="color: ${isReserve ? '#e68a1e' : '#2e9e5b'}">${statusText}</span>
-                                <span style="color: ${item.is_paid ? '#2e9e5b' : '#e68a1e'}">${paidText}</span>
-                            </div>
-                        </a>
+                    const statusColor = isReserve ? '#e68a1e' : '#2e9e5b';
+                    const paidColor = item.is_paid ? '#2e9e5b' : '#e68a1e';
+
+                    const cardInner = `
+                        <div style="font-weight: bold; margin-bottom: 4px; color: inherit;">📅 ${dateStr} ${timeStr}</div>
+                        <div style="color: gray; margin-bottom: 6px;">📍 ${locStr}</div>
+                        <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: bold;">
+                            <span style="color: ${statusColor}">${statusText}</span>
+                            <span style="color: ${paidColor}">${paidText}</span>
+                        </div>
                     `;
+
+                    if (!String(rawGameId).trim()) {
+                        return `<div class="game-card">${cardInner}</div>`;
+                    }
+
+                    return `<a href="index.html?game_id=${gameId}" class="game-card">${cardInner}</a>`;
                 }).join('');
             }
         } catch (err) {
@@ -95,6 +118,8 @@ function initMySignups() {
                     <p style="color: gray; font-size: 12px; margin: 0;">${escapeHtml(err?.message || '')}</p>
                 `;
             }
+        } finally {
+            isLoading = false;
         }
     });
 }

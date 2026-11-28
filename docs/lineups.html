@@ -420,6 +420,15 @@
             }
         }
 
+        function resolveDropTeamKey(clientX, clientY) {
+            const target = document.elementFromPoint(clientX, clientY);
+            const dropContainer = target?.closest('.team-column, .unassigned-box');
+            if (!dropContainer) return undefined;
+            if (dropContainer.classList.contains('unassigned-box')) return null;
+            const zone = dropContainer.querySelector('.drop-zone');
+            return zone ? (zone.dataset.teamKey || null) : null;
+        }
+
         function attachDropZoneEvents(zoneEl, targetTeamKey) {
             zoneEl.addEventListener('dragover', (e) => {
                 e.preventDefault();
@@ -479,12 +488,11 @@
             card.addEventListener('touchend', (e) => {
                 if (draggedPlayerIdx === null) return;
                 const touch = e.changedTouches[0];
-                const target = touch ? document.elementFromPoint(touch.clientX, touch.clientY) : null;
-                const dropContainer = target?.closest('.team-column, .unassigned-box');
-                if (dropContainer) {
-                    const zone = dropContainer.querySelector('.drop-zone');
-                    const newKey = zone ? (zone.dataset.teamKey || null) : null;
-                    allPlayers[draggedPlayerIdx].teamKey = newKey;
+                if (touch) {
+                    const newKey = resolveDropTeamKey(touch.clientX, touch.clientY);
+                    if (newKey !== undefined) {
+                        allPlayers[draggedPlayerIdx].teamKey = newKey;
+                    }
                 }
                 draggedPlayerIdx = null;
                 card.classList.remove('is-dragging');
@@ -647,7 +655,11 @@
                 renderTeamsAndPlayers();
                 showStatus('✅ Составы и команды сохранены', false);
             } catch (e) {
-                showStatus('Ошибка сохранения: ' + formatErrorMessage(e), true);
+                const msg = formatErrorMessage(e);
+                const hint = msg === 'Failed to fetch'
+                    ? 'Failed to fetch (проверьте доступность API, CORS и авторизацию)'
+                    : msg;
+                showStatus('Ошибка сохранения: ' + hint, true);
             } finally {
                 btn.disabled = false;
             }

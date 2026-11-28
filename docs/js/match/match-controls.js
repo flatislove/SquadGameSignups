@@ -229,42 +229,48 @@ export function initMatchSwipeAndModals() {
         }
     });
 
-    // Свайпы по счёту влево (-1) и вправо (+1)
+    // Горизонтальные свайпы по блокам счёта: вправо (+1) и влево (-1)
     let touchStartX = 0;
-    ['scoreLeft', 'scoreRight'].forEach((id) => {
-        const el = document.getElementById(id);
-        el?.addEventListener(
+    let touchStartY = 0;
+
+    [
+        { blockId: 'scoreBlockLeft', digitId: 'scoreLeft', isLeft: true },
+        { blockId: 'scoreBlockRight', digitId: 'scoreRight', isLeft: false }
+    ].forEach(({ blockId, digitId, isLeft }) => {
+        const swipeEl = document.getElementById(blockId) || document.getElementById(digitId);
+        const animEl = document.getElementById(digitId) || swipeEl;
+
+        swipeEl?.addEventListener(
             'touchstart',
             (e) => {
                 if (e.touches && e.touches[0]) {
                     touchStartX = e.touches[0].clientX;
+                    touchStartY = e.touches[0].clientY;
                 }
             },
             { passive: true }
         );
-        el?.addEventListener('touchend', (e) => {
+
+        swipeEl?.addEventListener('touchend', (e) => {
             if (!e.changedTouches || !e.changedTouches[0]) return;
             const touchEndX = e.changedTouches[0].clientX;
-            const diffX = touchEndX - touchStartX;
-            const isLeft = id === 'scoreLeft';
-            if (Math.abs(diffX) > 30) {
-                const delta = diffX > 0 ? 1 : -1;
-                el.classList.add('swipe-anim');
-                setTimeout(() => el.classList.remove('swipe-anim'), 300);
+            const touchEndY = e.changedTouches[0].clientY;
+            const dx = touchEndX - touchStartX;
+            const dy = touchEndY - touchStartY;
+
+            if (Math.abs(dx) > 25 && Math.abs(dx) > Math.abs(dy)) {
+                const delta = dx > 0 ? 1 : -1;
+                animEl?.classList.add('swipe-anim');
+                setTimeout(() => animEl?.classList.remove('swipe-anim'), 300);
                 updateScore(isLeft, delta);
             }
         });
     });
 
-    document.querySelectorAll('.modal .btn-secondary').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const modal = btn.closest('.modal');
-            if (modal) {
-                modal.classList.remove('is-open');
-                modal.style.display = 'none';
-            }
-        });
-    });
+    document.getElementById('actionCancel')?.addEventListener('click', () => closeModal('actionModal'));
+    document.getElementById('replacePlayerCancel')?.addEventListener('click', () => closeModal('replacePlayerModal'));
+    document.getElementById('teamChangeCancel')?.addEventListener('click', () => closeModal('teamChangeModal'));
+    document.getElementById('finishCancel')?.addEventListener('click', () => closeModal('finishMatchModal'));
 
     document.querySelectorAll('.modal').forEach((modal) => {
         modal.addEventListener('click', (e) => {
@@ -337,7 +343,11 @@ async function logAction(playerId, actionType, weight) {
                 payload: { weight },
             }),
         });
-        renderMatchUI();
+        if (typeof initMatchView === 'function') {
+            await initMatchView(matchState.gameId);
+        } else {
+            renderMatchUI();
+        }
     } catch (err) {
         console.error('Log action failed:', err);
     }

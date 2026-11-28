@@ -5,9 +5,10 @@ export const API_BASE_URL = window.location.hostname === 'localhost' || window.l
     : 'https://volleyballrender.onrender.com';
 
 export async function apiFetch(url, options = {}) {
-    const initData = tg.initData || "";
+    const initData = tg?.initData || window.Telegram?.WebApp?.initData || '';
     const method = options.method || 'GET';
     const fullUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url}`;
+    const timeoutMs = options.timeoutMs ?? 20000;
 
     const headers = {
         'Content-Type': 'application/json',
@@ -15,36 +16,51 @@ export async function apiFetch(url, options = {}) {
         ...(options.headers || {})
     };
 
+    const controller = new AbortController();
+    const timerId = options.signal ? null : setTimeout(() => controller.abort(), timeoutMs);
+
     try {
         const response = await fetch(fullUrl, {
             ...options,
-            headers
+            headers,
+            signal: options.signal || controller.signal
         });
 
-        if (!response.ok) {
-            const rawText = await response.text().catch(() => '');
-            let errorData = {};
+        const rawText = await response.text().catch(() => '');
+        let parsed = null;
+        if (rawText) {
             try {
-                errorData = rawText ? JSON.parse(rawText) : {};
+                parsed = JSON.parse(rawText);
             } catch (_) {
-                errorData = { detail: rawText };
+                parsed = null;
             }
+        }
 
-            const message = errorData.detail || `HTTP error! status: ${response.status}`;
+        if (!response.ok) {
+            const detail = parsed?.detail || parsed?.message || rawText || `HTTP error! status: ${response.status}`;
+            const message = typeof detail === 'string' ? detail : JSON.stringify(detail);
             console.error(`[apiFetch] ${method} ${fullUrl} failed:`, {
                 status: response.status,
                 hasInitData: Boolean(initData),
-                detail: message,
-                raw: rawText.slice(0, 500)
+                detail: message
             });
             throw new Error(message);
         }
 
-        return await response.json();
+        return parsed ?? {};
     } catch (err) {
-        if (!err.message?.startsWith('HTTP error!') && !err.detail) {
-            console.error(`[apiFetch] Network/parse error on ${method} ${fullUrl}:`, err);
+        if (err?.name === 'AbortError') {
+            const timeoutErr = new Error('Превышено время ожидания ответа от сервера (таймаут)');
+            console.error(`[apiFetch] Timeout on ${method} ${fullUrl}`);
+            throw timeoutErr;
+        }
+        if (err?.message === 'Failed to fetch') {
+            const netErr = new Error('Failed to fetch (сеть, CORS или сервер недоступен)');
+            console.error(`[apiFetch] Network error on ${method} ${fullUrl}:`, err);
+            throw netErr;
         }
         throw err;
+    } finally {
+        if (timerId) clearTimeout(timerId);
     }
 }

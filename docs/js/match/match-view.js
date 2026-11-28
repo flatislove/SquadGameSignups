@@ -64,11 +64,38 @@ function findPlayerNameById(playerId) {
     return lineupMatch?.player_name || '';
 }
 
+function getLogEntryKey(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    if (entry.id != null) return `id:${String(entry.id)}`;
+    const p = entry.payload && typeof entry.payload === 'object' ? entry.payload : {};
+    return [
+        entry.created_at || '',
+        entry.action_type || '',
+        p.player_id || entry.actor_id || '',
+        p.weight ?? ''
+    ].join('|');
+}
+
+function mergeRecentLogs(serverLogs, prevLogs) {
+    const combined = [...(Array.isArray(serverLogs) ? serverLogs : []), ...(Array.isArray(prevLogs) ? prevLogs : [])];
+    const seen = new Set();
+    const result = [];
+    for (const item of combined) {
+        const key = getLogEntryKey(item);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        result.push(item);
+        if (result.length >= 3) break;
+    }
+    return result;
+}
+
 export function getMatchState() {
     return matchState;
 }
 
 export async function initMatchView(gameId) {
+    const isSameGame = String(matchState.gameId) === String(gameId);
     matchState.gameId = gameId;
     const titleEl = document.getElementById('matchGameTitle');
     if (titleEl) titleEl.textContent = 'Загрузка...';
@@ -88,11 +115,12 @@ export async function initMatchView(gameId) {
         const rawLogs = Array.isArray(stateRes?.logs)
             ? stateRes.logs
             : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []);
-
-        matchState.lastAction = stateRes?.last_action || rawLogs[0] || null;
-        matchState.logs = rawLogs.length > 0
+        const serverLatest = rawLogs.length > 0
             ? rawLogs
-            : (matchState.lastAction ? [matchState.lastAction] : []);
+            : (stateRes?.last_action ? [stateRes.last_action] : []);
+
+        matchState.lastAction = serverLatest[0] || (isSameGame ? matchState.lastAction : null);
+        matchState.logs = mergeRecentLogs(serverLatest, isSameGame ? matchState.logs : []);
 
         const roster =
             statusRes?.signups ||
@@ -218,7 +246,7 @@ function renderPlayersColumn(containerId, teamId) {
     container.innerHTML = '';
     const players = getLineupForTeam(teamId);
     if (players.length === 0) {
-        container.innerHTML = '<div class="match-empty" style="font-size: 14px;">Нет игроков</div>';
+        container.innerHTML = '<div class="match-empty" style="font-size: 15px;">Нет игроков</div>';
         return;
     }
     players.forEach(pl => {
@@ -229,9 +257,15 @@ function renderPlayersColumn(containerId, teamId) {
         btn.style.width = '100%';
         btn.style.boxSizing = 'border-box';
         btn.style.textAlign = 'left';
-        btn.style.fontSize = '16px';
-        btn.style.fontWeight = '600';
-        btn.style.padding = '10px 12px';
+        btn.style.fontSize = '17px';
+        btn.style.fontWeight = '700';
+        btn.style.padding = '12px 14px';
+        btn.style.borderRadius = '10px';
+        btn.style.border = '1px solid rgba(255, 255, 255, 0.12)';
+        btn.style.background = 'rgba(255, 255, 255, 0.06)';
+        btn.style.color = 'var(--tg-theme-text-color, #ffffff)';
+        btn.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.22)';
+        btn.style.cursor = 'pointer';
         btn.textContent = pl.name;
         btn.dataset.playerId = pl.player_id;
         btn.addEventListener('click', () => {
@@ -278,6 +312,11 @@ function renderLog() {
     }
 
     container.innerHTML = entries
-        .map(label => `<div style="padding: 3px 0; border-bottom: 1px solid rgba(128,128,128,0.12); font-size: 13px; line-height: 1.25;">${escapeHtml(label)}</div>`)
+        .map((label, idx) => {
+            const borderStyle = idx < entries.length - 1
+                ? 'border-bottom: 1px solid rgba(255,255,255,0.08);'
+                : '';
+            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
+        })
         .join('');
 }

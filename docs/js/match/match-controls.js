@@ -187,6 +187,8 @@ export function initMatchControls(setActiveView) {
                 await apiFetch(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}`, {
                     method: 'POST',
                 });
+                matchState.logs = (matchState.logs || []).slice(1);
+                matchState.lastAction = matchState.logs[0] || null;
                 if (typeof initMatchView === 'function') {
                     await initMatchView(matchState.gameId);
                 } else {
@@ -317,7 +319,6 @@ export function initMatchSwipeAndModals() {
         }
     });
 
-    // Горизонтальные свайпы по блокам счёта: вправо (+1) и влево (-1)
     let touchStartX = 0;
     let touchStartY = 0;
 
@@ -374,9 +375,40 @@ export function initMatchSwipeAndModals() {
     });
 }
 
+function getActionCardStyle(numW) {
+    if (numW !== null && !Number.isNaN(numW)) {
+        if (numW > 0) {
+            return {
+                bg: 'rgba(34, 197, 94, 0.16)',
+                border: '1px solid rgba(34, 197, 94, 0.45)',
+                color: '#86efac',
+                badgeColor: '#4ade80'
+            };
+        }
+        if (numW < 0) {
+            return {
+                bg: 'rgba(239, 68, 68, 0.16)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#fca5a5',
+                badgeColor: '#f87171'
+            };
+        }
+    }
+    return {
+        bg: 'rgba(148, 163, 184, 0.14)',
+        border: '1px solid rgba(148, 163, 184, 0.32)',
+        color: 'var(--tg-theme-text-color, #ffffff)',
+        badgeColor: '#cbd5e1'
+    };
+}
+
 export function openActionModal(playerId, playerName) {
     const nameEl = document.getElementById('actionPlayerName');
-    if (nameEl) nameEl.textContent = playerName || '';
+    if (nameEl) {
+        nameEl.textContent = playerName || '';
+        nameEl.style.fontSize = '18px';
+        nameEl.style.fontWeight = '700';
+    }
     const list = document.getElementById('actionList');
     if (!list) return;
     list.innerHTML = '';
@@ -386,7 +418,7 @@ export function openActionModal(playerId, playerName) {
 
     if (actions.length === 0) {
         const emptyHint = document.createElement('div');
-        emptyHint.style.cssText = 'font-size: 13px; opacity: 0.75; padding: 6px 0;';
+        emptyHint.style.cssText = 'font-size: 14px; opacity: 0.75; padding: 6px 0;';
         emptyHint.textContent = 'Нет активностей для этой группы. Добавьте их в Настройках.';
         list.appendChild(emptyHint);
         openModal('actionModal');
@@ -394,32 +426,32 @@ export function openActionModal(playerId, playerName) {
     }
 
     actions.forEach((a) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.style.display = 'block';
-        btn.style.width = '100%';
-        btn.style.textAlign = 'left';
-        btn.style.padding = '8px';
-        btn.style.borderRadius = '6px';
-        btn.style.border = '1px solid rgba(128,128,128,0.16)';
-        btn.style.background = 'var(--tg-theme-bg-color, #fff)';
-        btn.style.color = 'inherit';
-        btn.style.fontSize = '13px';
-        btn.style.cursor = 'pointer';
-
         const rawW = a.weight ?? a.action_weight ?? a.points ?? a.payload?.weight;
         const hasWeight = rawW !== undefined && rawW !== null && rawW !== '';
         const numW = hasWeight ? Number(rawW) : null;
+        const styleCfg = getActionCardStyle(numW);
 
-        let weightClass = 'match-log-weight-neu';
-        if (numW !== null && !Number.isNaN(numW)) {
-            if (numW > 0) weightClass = 'match-log-weight-pos';
-            else if (numW < 0) weightClass = 'match-log-weight-neg';
-        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.display = 'flex';
+        btn.style.alignItems = 'center';
+        btn.style.justifyContent = 'space-between';
+        btn.style.gap = '10px';
+        btn.style.width = '100%';
+        btn.style.boxSizing = 'border-box';
+        btn.style.textAlign = 'left';
+        btn.style.padding = '12px 14px';
+        btn.style.borderRadius = '10px';
+        btn.style.border = styleCfg.border;
+        btn.style.background = styleCfg.bg;
+        btn.style.color = styleCfg.color;
+        btn.style.fontSize = '16px';
+        btn.style.fontWeight = '700';
+        btn.style.cursor = 'pointer';
 
         const weightText = numW !== null && !Number.isNaN(numW) ? numW : '-';
         const actionLabel = a.title || a.action_type || 'Действие';
-        btn.innerHTML = `${escapeText(actionLabel)} (<span class="${weightClass}">вес: ${escapeText(weightText)}</span>)`;
+        btn.innerHTML = `<span>${escapeText(actionLabel)}</span><span style="color: ${styleCfg.badgeColor}; font-size: 14px; font-weight: 700;">вес: ${escapeText(weightText)}</span>`;
         btn.addEventListener('click', () => {
             logAction(playerId, playerName, a.title || a.action_type || 'Действие', numW);
             closeModal('actionModal');
@@ -446,7 +478,7 @@ async function logAction(playerId, playerName, actionType, weight) {
     };
 
     try {
-        await apiFetch('/api/match/logs', {
+        const res = await apiFetch('/api/match/logs', {
             method: 'POST',
             body: JSON.stringify({
                 game_id: String(matchState.gameId),
@@ -457,14 +489,16 @@ async function logAction(playerId, playerName, actionType, weight) {
             }),
         });
 
-        const newEntry = {
+        const savedLog = res?.action_log || {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             action_type: actionType,
             actor_id: safeActorId,
             payload: payloadObj,
             created_at: new Date().toISOString(),
         };
-        matchState.lastAction = newEntry;
-        matchState.logs = [newEntry, ...(Array.isArray(matchState.logs) ? matchState.logs : [])].slice(0, 3);
+
+        matchState.lastAction = savedLog;
+        matchState.logs = [savedLog, ...(Array.isArray(matchState.logs) ? matchState.logs : [])].slice(0, 3);
 
         if (typeof initMatchView === 'function') {
             await initMatchView(matchState.gameId);
@@ -480,43 +514,62 @@ export function openReplaceModal(side) {
     const matchState = getMatchState();
     const sideIdx = side === 'Right' ? matchState.rightTeamIndex : matchState.leftTeamIndex;
     const teamId = matchState.teams?.[sideIdx]?.id;
-    const players = typeof getLineupForTeam === 'function' ? getLineupForTeam(teamId) : [];
+    const teamPlayers = typeof getLineupForTeam === 'function' ? getLineupForTeam(teamId) : [];
+
     const outSelect = document.getElementById('replaceOutSelect');
     const inSelect = document.getElementById('replaceInSelect');
     if (outSelect) outSelect.innerHTML = '';
     if (inSelect) inSelect.innerHTML = '';
 
-    players.forEach((pl) => {
+    teamPlayers.forEach((pl) => {
         const opt = document.createElement('option');
         opt.value = String(pl.player_id);
         opt.textContent = pl.name;
         outSelect?.appendChild(opt);
     });
 
-    const assignedIds = new Set(
-        (matchState.lineups || [])
-            .filter((l) => l.player_id != null)
-            .map((l) => String(l.player_id))
+    const teamPlayerIds = new Set(
+        teamPlayers
+            .filter((pl) => pl.player_id != null)
+            .map((pl) => String(pl.player_id))
     );
 
-    const seenCandidateIds = new Set();
+    const candidateMap = new Map();
+
+    (matchState.lineups || []).forEach((l) => {
+        const pid = l.player_id != null ? String(l.player_id) : '';
+        if (!pid || teamPlayerIds.has(pid) || candidateMap.has(pid)) return;
+        const signupMatch = (matchState.signups || []).find(
+            (s) => extractSignupPlayerId(s) === pid ||
+                   (s.user_id != null && String(s.user_id) === pid) ||
+                   (s.id != null && String(s.id) === pid)
+        );
+        const label = signupMatch ? getPlayerLabel(signupMatch) : (l.player_name || `Игрок ${pid}`);
+        candidateMap.set(pid, label);
+    });
+
     (matchState.signups || []).forEach((s) => {
         const pid = extractSignupPlayerId(s);
         if (!pid) return;
-        if (UUID_RE.test(pid) && assignedIds.has(pid)) return;
-        if (seenCandidateIds.has(pid)) return;
-        seenCandidateIds.add(pid);
+        const uid = s.user_id != null ? String(s.user_id) : '';
+        if (teamPlayerIds.has(pid) || (uid && teamPlayerIds.has(uid))) return;
+        if (UUID_RE.test(pid) && candidateMap.has(pid)) return;
+        if (!candidateMap.has(pid)) {
+            candidateMap.set(pid, getPlayerLabel(s));
+        }
+    });
 
+    candidateMap.forEach((label, pid) => {
         const opt = document.createElement('option');
         opt.value = pid;
-        opt.textContent = getPlayerLabel(s);
+        opt.textContent = label;
         inSelect?.appendChild(opt);
     });
 
     if (inSelect && inSelect.children.length === 0) {
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = '(нет свободных игроков)';
+        opt.textContent = '(нет игроков вне этой команды)';
         opt.disabled = true;
         inSelect.appendChild(opt);
     }

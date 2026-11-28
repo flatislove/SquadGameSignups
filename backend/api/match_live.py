@@ -121,18 +121,20 @@ async def get_match_state(game_id: str, user: dict = Depends(get_current_user)):
                 .select("*")
                 .eq("game_id", game_id)
                 .order("created_at", desc=True)
-                .limit(1)
+                .limit(3)
                 .execute()
             ),
         )
 
-        last_action = logs_res.data[0] if logs_res.data else None
+        logs_list = logs_res.data or []
+        last_action = logs_list[0] if logs_list else None
 
         return {
             "teams": teams_res.data or [],
             "lineups": lineups_res.data or [],
             "matches": matches_res.data or [],
             "actions": actions_res.data or [],
+            "logs": logs_list,
             "last_action": last_action,
         }
     except HTTPException:
@@ -470,15 +472,20 @@ async def create_or_update_community_action(
     if not await _check_chat_admin(db, payload.chat_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-    try:
-        data = {
-            "chat_id": payload.chat_id,
-            "title": payload.title,
-            "description": payload.description,
-            "is_active": payload.is_active,
-            "weight": payload.weight,
-        }
+    weight_val = payload.weight if payload.weight is not None else 1.0
+    desc_val = payload.description
+    if not desc_val and weight_val != 1.0:
+        desc_val = f"weight:{weight_val}"
 
+    data = {
+        "chat_id": payload.chat_id,
+        "title": payload.title,
+        "description": desc_val,
+        "is_active": payload.is_active,
+        "weight": weight_val,
+    }
+
+    try:
         if action_id:
             res = await _db(
                 lambda: db.table("community_actions").update(data).eq("id", action_id).execute()
@@ -492,6 +499,29 @@ async def create_or_update_community_action(
     except HTTPException:
         raise
     except Exception as e:
+        err_str = str(e)
+        if "weight" in err_str and ("PGRST204" in err_str or "does not exist" in err_str):
+            fallback_data = {k: v for k, v in data.items() if k != "weight"}
+            try:
+                if action_id:
+                    res = await _db(
+                        lambda: db.table("community_actions")
+                        .update(fallback_data)
+                        .eq("id", action_id)
+                        .execute()
+                    )
+                else:
+                    res = await _db(
+                        lambda: db.table("community_actions").insert(fallback_data).execute()
+                    )
+                if res.data:
+                    item = dict(res.data[0])
+                    item.setdefault("weight", weight_val)
+                    return {"success": True, "community_action": item}
+            except Exception as inner_err:
+                logger.error(f"Fallback save community action failed: {inner_err}", exc_info=True)
+                raise HTTPException(status_code=500, detail=str(inner_err))
+
         logger.error(f"Error saving community action: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 

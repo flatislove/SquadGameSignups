@@ -177,7 +177,7 @@
             overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 8px;
         }
         .match-players-list > *,
         .match-players-list button,
@@ -188,14 +188,19 @@
             width: 100%;
             box-sizing: border-box;
             text-align: left;
-            font-size: 16px;
-            font-weight: 600;
+            font-size: 17px;
+            font-weight: 700;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.06);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
         }
         .match-log {
             background: var(--tg-theme-secondary-bg-color, #f4f4f5);
             border-radius: 10px;
-            padding: 6px 10px;
-            min-height: 86px;
+            padding: 7px 12px;
+            min-height: 98px;
             flex-shrink: 0;
             display: flex;
             flex-direction: column;
@@ -429,13 +434,8 @@
         import { apiFetch } from './js/core/api.js';
         import { initMatchView } from './js/match/match-view.js';
         import { initMatchControls } from './js/match/match-controls.js';
-        import { openModal, closeModal } from './js/core/ui.js';
+        import { closeModal } from './js/core/ui.js';
         import { getStartParam } from './js/core/tg.js';
-
-        function openModalSafe(id) {
-            if (typeof openModal === 'function') openModal(id);
-            document.getElementById(id)?.classList.add('is-open');
-        }
 
         function closeModalSafe(id) {
             if (typeof closeModal === 'function') closeModal(id);
@@ -527,10 +527,6 @@
 
                 document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
-
-                document.getElementById('btnFinishMatch')?.addEventListener('click', () => {
-                    openModalSafe('finishMatchModal');
-                });
 
                 document.getElementById('finishCancel')?.addEventListener('click', () => {
                     closeModalSafe('finishMatchModal');

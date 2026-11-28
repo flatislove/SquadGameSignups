@@ -6,312 +6,20 @@
     <title>Игра - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
-    <style>
-        html, body {
-            height: 100%;
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-        }
-        .container.match-viewport {
-            height: 100dvh;
-            max-height: 100dvh;
-            display: flex;
-            flex-direction: column;
-            box-sizing: border-box;
-            padding: 10px 12px;
-            overflow: hidden;
-        }
-        .match-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 8px;
-            flex-shrink: 0;
-        }
-        .back-pill-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            padding: 6px 11px;
-            width: auto;
-            flex: 0 0 auto;
-            margin: 0;
-            border-radius: 9px;
-            border: 1px solid rgba(128, 128, 128, 0.25);
-            background: var(--tg-theme-secondary-bg-color, #1f2228);
-            color: var(--tg-theme-text-color, #ffffff);
-            font-size: 13px;
-            font-weight: 600;
-            text-decoration: none;
-            cursor: pointer;
-            white-space: nowrap;
-        }
-        .btn-lineups-link {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-            padding: 6px 11px;
-            width: auto;
-            flex: 0 0 auto;
-            margin: 0;
-            border-radius: 9px;
-            font-size: 13px;
-            font-weight: 600;
-            text-decoration: none;
-            background: var(--tg-theme-button-color, #3390ec);
-            color: var(--tg-theme-button-text-color, #ffffff);
-            white-space: nowrap;
-        }
-        #matchMainWrapper {
-            flex: 1;
-            min-height: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .match-score-card {
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 12px;
-            padding: 8px 10px;
-            flex-shrink: 0;
-        }
-        .match-team-selectors {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 4px;
-        }
-        .match-team-select-wrap {
-            flex: 1;
-            min-width: 0;
-        }
-        .match-team-select {
-            width: 100%;
-            padding: 5px 6px;
-            border-radius: 8px;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            background: var(--tg-theme-bg-color, #ffffff);
-            color: var(--tg-theme-text-color, #000000);
-            font-size: 13px;
-            font-weight: 600;
-            text-align: center;
-        }
-        .match-score-center {
-            display: flex;
-            align-items: stretch;
-            justify-content: center;
-            gap: 8px;
-            line-height: 1;
-            padding: 2px 0;
-        }
-        .match-score-block {
-            flex: 1;
-            min-height: 68px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 10px;
-            background: rgba(128, 128, 128, 0.08);
-            touch-action: none;
-            user-select: none;
-            cursor: pointer;
-        }
-        .match-score-digit {
-            font-size: 56px;
-            font-weight: 800;
-            text-align: center;
-            letter-spacing: -1px;
-            pointer-events: none;
-        }
-        .match-score-colon {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 36px;
-            font-weight: 700;
-            opacity: 0.55;
-            padding-bottom: 4px;
-        }
-        .match-players-row {
-            flex: 1;
-            min-height: 0;
-            display: flex;
-            flex-direction: row;
-            gap: 8px;
-            align-items: stretch;
-        }
-        .match-players-col {
-            flex: 1;
-            min-width: 0;
-            min-height: 0;
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 8px;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-        .btn-team-sub {
-            display: block;
-            width: 100%;
-            box-sizing: border-box;
-            padding: 6px 8px;
-            margin: 0 0 6px 0;
-            border-radius: 8px;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            background: var(--tg-theme-bg-color, #ffffff);
-            color: var(--tg-theme-text-color, #000000);
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            text-align: center;
-            flex-shrink: 0;
-        }
-        .match-players-list {
-            flex: 1;
-            min-height: 0;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .match-players-list > *,
-        .match-players-list button,
-        .match-players-list .player-item,
-        .match-players-list .player-card,
-        .match-players-list .player-btn {
-            display: block;
-            width: 100%;
-            box-sizing: border-box;
-            text-align: left;
-            font-size: 17px;
-            font-weight: 700;
-            padding: 12px 14px;
-            border-radius: 10px;
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            background: rgba(255, 255, 255, 0.06);
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-        }
-        .match-log {
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 7px 12px;
-            min-height: 98px;
-            flex-shrink: 0;
-            display: flex;
-            flex-direction: column;
-            font-size: 13px;
-        }
-        .match-log h4 {
-            margin: 0 0 4px 0;
-            font-size: 11px;
-            text-align: center;
-            opacity: 0.75;
-            flex-shrink: 0;
-        }
-        #matchLogList {
-            flex: 1;
-            min-height: 0;
-            overflow-y: auto;
-        }
-        .match-bottom-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            flex-shrink: 0;
-        }
-        .btn-undo-compact {
-            padding: 6px 12px;
-            font-size: 12px;
-            border-radius: 8px;
-            width: auto;
-            margin: 0;
-            flex: 0 0 auto;
-        }
-        .btn-finish-compact {
-            padding: 6px 14px;
-            font-size: 12px;
-            border-radius: 8px;
-            width: auto;
-            margin: 0;
-            flex: 0 0 auto;
-        }
-        .modal {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: rgba(0,0,0,0.55);
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-        }
-        .modal.is-open {
-            display: flex;
-        }
-        .modal-content {
-            background: var(--tg-theme-bg-color, #fff);
-            color: var(--tg-theme-text-color, #000);
-            padding: 18px;
-            border-radius: 12px;
-            width: 90%;
-            max-width: 380px;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.25);
-        }
-        .finish-teams-row {
-            display: flex;
-            gap: 10px;
-            margin-bottom: 4px;
-            font-size: 13px;
-            font-weight: 700;
-        }
-        .finish-teams-row span {
-            flex: 1;
-            text-align: center;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .finish-status-badge {
-            display: none;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 10px;
-            border-radius: 9px;
-            border: 1px solid transparent;
-            margin-bottom: 12px;
-            font-size: 13px;
-            font-weight: 600;
-        }
-        .finish-status-icon {
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 12px;
-            font-weight: 800;
-            flex-shrink: 0;
-        }
-    </style>
+    <link rel="stylesheet" href="css/match.css">
 </head>
 <body>
     <div class="container match-viewport">
         <div class="match-header">
             <button type="button" id="matchBackBtn" class="back-pill-btn" style="display: none;">← Назад</button>
-            <span id="matchGameTitle" style="font-weight: bold; font-size: 17px; flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Игра</span>
+            <span id="matchGameTitle" class="match-header-title">Игра</span>
             <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link" style="display: none;">👥 Составы</a>
-            <span id="matchHeaderSpacer" style="width: 66px;"></span>
+            <span id="matchHeaderSpacer" class="match-header-spacer"></span>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 12px;">
+        <div id="gameSelectorContainer" class="form-group match-game-selector" style="display: none;">
             <label for="gameSelect">Выберите игру для ведения матча:</label>
-            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+            <select id="gameSelect" class="match-game-select"></select>
         </div>
 
         <div id="matchMainWrapper" style="display: none;">
@@ -331,7 +39,7 @@
                     </div>
                 </div>
                 <div class="match-score-center">
-                    <span id="teamLeftLabel" style="display: none;">Команда 1</span>
+                    <span id="teamLeftLabel" class="match-team-label-hidden">Команда 1</span>
                     <div id="scoreBlockLeft" class="match-score-block" aria-label="Счёт команды слева">
                         <div id="scoreLeft" class="match-score-digit">0</div>
                     </div>
@@ -339,7 +47,7 @@
                     <div id="scoreBlockRight" class="match-score-block" aria-label="Счёт команды справа">
                         <div id="scoreRight" class="match-score-digit">0</div>
                     </div>
-                    <span id="teamRightLabel" style="display: none;">Команда 2</span>
+                    <span id="teamRightLabel" class="match-team-label-hidden">Команда 2</span>
                 </div>
             </div>
 
@@ -355,13 +63,12 @@
             </div>
 
             <div class="match-log">
-                <h4>Лог действий</h4>
                 <div id="matchLogList">Нет действий</div>
             </div>
 
             <div class="match-bottom-bar">
-                <button type="button" id="btnUndoAction" class="btn-secondary btn-undo-compact">↩ Отменить</button>
-                <button type="button" id="btnFinishMatch" class="btn-danger btn-finish-compact">🏁 Завершить</button>
+                <button type="button" id="btnUndoAction" class="btn-secondary btn-undo-full">↩ Отменить</button>
+                <button type="button" id="btnFinishMatch" class="btn-danger btn-finish-full">🏁 Завершить</button>
             </div>
         </div>
     </div>
@@ -369,63 +76,62 @@
     <!-- Модалки -->
     <div id="actionModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Действие игрока</h3>
-            <p id="actionPlayerName" style="font-weight: bold;"></p>
-            <div id="actionList" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 15px;"></div>
-            <button type="button" id="actionCancel" class="btn-secondary" style="width: 100%; padding: 8px;">Отмена</button>
+            <p id="actionPlayerName" class="action-player-name"></p>
+            <div id="actionList" class="action-list"></div>
+            <button type="button" id="actionCancel" class="btn-secondary modal-btn-full">Отмена</button>
         </div>
     </div>
 
     <div id="replacePlayerModal" class="modal">
         <div class="modal-content">
-            <h3 id="replaceModalTitle" style="margin-top: 0;">Замена игрока</h3>
-            <div class="form-group" style="margin-bottom: 10px;">
+            <h3 id="replaceModalTitle" class="modal-title">Замена игрока</h3>
+            <div class="form-group modal-field">
                 <label for="replaceOutSelect">Кто уходит из команды:</label>
-                <select id="replaceOutSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+                <select id="replaceOutSelect" class="modal-select"></select>
             </div>
-            <div class="form-group" style="margin-bottom: 15px;">
+            <div class="form-group modal-field-lg">
                 <label for="replaceInSelect">Кто заходит из остальных игроков:</label>
-                <select id="replaceInSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+                <select id="replaceInSelect" class="modal-select"></select>
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" id="replacePlayerConfirm" class="btn-primary" style="flex: 1; padding: 8px;">Заменить</button>
-                <button type="button" id="replacePlayerCancel" class="btn-secondary" style="flex: 1; padding: 8px;">Отмена</button>
+            <div class="modal-actions-row">
+                <button type="button" id="replacePlayerConfirm" class="btn-primary modal-btn-half">Заменить</button>
+                <button type="button" id="replacePlayerCancel" class="btn-secondary modal-btn-half">Отмена</button>
             </div>
         </div>
     </div>
 
     <div id="teamChangeModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Смена команды</h3>
-            <div class="form-group" style="margin-bottom: 15px;">
-                <label>Новая команда:</label>
-                <select id="teamChangeSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+            <h3 class="modal-title">Смена команды</h3>
+            <div class="form-group modal-field-lg">
+                <label for="teamChangeSelect">Новая команда:</label>
+                <select id="teamChangeSelect" class="modal-select"></select>
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" id="teamChangeConfirm" class="btn-primary" style="flex: 1; padding: 8px;">Применить</button>
-                <button type="button" id="teamChangeCancel" class="btn-secondary" style="flex: 1; padding: 8px;">Отмена</button>
+            <div class="modal-actions-row">
+                <button type="button" id="teamChangeConfirm" class="btn-primary modal-btn-half">Применить</button>
+                <button type="button" id="teamChangeCancel" class="btn-secondary modal-btn-half">Отмена</button>
             </div>
         </div>
     </div>
 
     <div id="finishMatchModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Завершить матч</h3>
+            <h3 class="modal-title">Завершить матч</h3>
             <div class="finish-teams-row">
                 <span id="finishTeamLeftName">Команда 1</span>
                 <span id="finishTeamRightName">Команда 2</span>
             </div>
-            <div style="display: flex; gap: 10px; margin-bottom: 12px;">
-                <input type="number" id="finishScoreLeft" placeholder="Счёт слева" min="0" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #ccc; text-align: center; font-size: 16px; font-weight: 700;">
-                <input type="number" id="finishScoreRight" placeholder="Счёт справа" min="0" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #ccc; text-align: center; font-size: 16px; font-weight: 700;">
+            <div class="finish-scores-row">
+                <input type="number" id="finishScoreLeft" class="finish-score-input" placeholder="Счёт слева" min="0">
+                <input type="number" id="finishScoreRight" class="finish-score-input" placeholder="Счёт справа" min="0">
             </div>
             <div id="finishStatusBadge" class="finish-status-badge">
                 <span id="finishStatusIcon" class="finish-status-icon"></span>
                 <span id="finishStatusText"></span>
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" id="finishConfirm" class="btn-primary" style="flex: 1; padding: 8px;">Завершить</button>
-                <button type="button" id="finishCancel" class="btn-secondary" style="flex: 1; padding: 8px;">Отмена</button>
+            <div class="modal-actions-row">
+                <button type="button" id="finishConfirm" class="btn-primary modal-btn-half">Завершить</button>
+                <button type="button" id="finishCancel" class="btn-secondary modal-btn-half">Отмена</button>
             </div>
         </div>
     </div>

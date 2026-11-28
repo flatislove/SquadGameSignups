@@ -15,6 +15,12 @@ body {
     align-items: center;
 }
 
+body:has(.match-viewport) {
+    padding: 0;
+    height: 100dvh;
+    overflow: hidden;
+}
+
 .container {
     width: 100%;
     max-width: 440px;
@@ -232,9 +238,9 @@ button:hover {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+    margin-bottom: 8px;
+    padding-bottom: 0;
+    border-bottom: none;
 }
 
 .match-game-title {
@@ -280,7 +286,7 @@ button:hover {
 .btn-team-name {
     flex: 1;
     min-width: 0;
-    text-align: left;
+    text-align: center;
     padding: 8px 6px;
     border-radius: 8px;
     background: var(--tg-theme-secondary-bg-color, #f0f0f0);
@@ -302,7 +308,7 @@ button:hover {
 }
 
 .match-score-digit {
-    font-size: 30px;
+    font-size: 56px;
     font-weight: 800;
     min-width: 36px;
     text-align: center;
@@ -321,7 +327,7 @@ button:hover {
 .match-players-row {
     display: flex;
     gap: 10px;
-    margin-bottom: 10px;
+    margin-bottom: 0;
 }
 
 .match-players-col {
@@ -337,6 +343,7 @@ button:hover {
     font-size: 13px;
     color: gray;
     font-weight: 600;
+    text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -344,13 +351,14 @@ button:hover {
 
 .match-player-btn {
     width: 100%;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--tg-theme-secondary-bg-color, #e8e8e8);
+    padding: 12px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
     color: inherit;
-    border: 1px solid rgba(128, 128, 128, 0.16);
-    text-align: left;
-    font-size: 13px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    text-align: center;
+    font-size: 17px;
+    font-weight: 700;
     cursor: pointer;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -359,13 +367,12 @@ button:hover {
 
 .match-player-btn:active {
     opacity: 0.85;
-    background: #d0d0d0;
 }
 
 .match-log {
-    border-top: 1px solid rgba(128, 128, 128, 0.16);
-    padding-top: 8px;
-    margin-top: 8px;
+    border-top: none;
+    padding-top: 7px;
+    margin-top: 0;
 }
 
 .match-log-item {
@@ -375,8 +382,9 @@ button:hover {
     margin-bottom: 6px;
     font-size: 13px;
     display: flex;
-    justify-content: space-between;
+    justify-content: center;
     align-items: center;
+    text-align: center;
 }
 
 .match-log-weight-pos {

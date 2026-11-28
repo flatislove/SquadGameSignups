@@ -174,7 +174,9 @@
                     if (!hasStartapp) {
                         backBtn.style.display = 'inline-block';
                         const gameIdForMenu = params.get('game_id') || params.get('gameId');
-                        backBtn.href = gameIdForMenu ? 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu) : 'menu.html';
+                        // Если пришли из списка записей (game_id есть) — назад в my-signups.html
+                        // Если открыли из меню без game_id — назад в menu.html
+                        backBtn.href = gameIdForMenu ? 'my-signups.html' : 'menu.html';
                     } else {
                         backBtn.style.display = 'none';
                     }
@@ -273,6 +275,65 @@
                 document.getElementById('close-player-modal-db')?.addEventListener('click', () => {
                     if (typeof closeModal === 'function') closeModal('playerModal');
                     else document.getElementById('playerModal')?.classList.remove('is-open');
+                });
+
+                // Tab switching for player modal
+                document.getElementById('tab-db-players')?.addEventListener('click', () => {
+                    document.getElementById('dbPlayersPane')?.style.display = 'block';
+                    document.getElementById('newPlayerPane')?.style.display = 'none';
+                });
+                document.getElementById('tab-new-player')?.addEventListener('click', () => {
+                    document.getElementById('dbPlayersPane')?.style.display = 'none';
+                    document.getElementById('newPlayerPane')?.style.display = 'block';
+                });
+
+                // Spinner/overlay elements
+                const spinnerOverlay = document.createElement('div');
+                spinnerOverlay.style.position = 'fixed';
+                spinnerOverlay.style.top = '0';
+                spinnerOverlay.style.left = '0';
+                spinnerOverlay.style.width = '100%';
+                spinnerOverlay.style.height = '100%';
+                spinnerOverlay.style.background = 'rgba(0,0,0,0.5)';
+                spinnerOverlay.style.display = 'flex';
+                spinnerOverlay.style.alignItems = 'center';
+                spinnerOverlay.style.justifyContent = 'center';
+                spinnerOverlay.style.zIndex = '2000';
+                spinnerOverlay.innerHTML = '<div style="border: 4px solid rgba(255,255,255,0.3); border-left-color: #fff; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite;"></div>';
+                document.body.appendChild(spinnerOverlay);
+                const style = document.createElement('style');
+                style.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
+                document.head.appendChild(style);
+
+                document.getElementById('playerForm')?.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const name = document.getElementById('modalUserName').value.trim();
+                    const gender = document.getElementById('modalUserGender').value;
+                    if (!name) { showToast('Введите имя игрока'); return; }
+                    try {
+                        showSpinner();
+                        // Get chat_id from game status
+                        const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(window.CURRENT_GAME_ID)}`);
+                        const chatId = statusRes?.game?.group_id || statusRes?.game?.chat_id;
+                        // Create player in database
+                        const createRes = await apiFetch('/api/signups/players', {
+                            method: 'POST',
+                            body: JSON.stringify({ name, gender, chat_id: chatId })
+                        });
+                        const player = createRes.player || createRes;
+                        // Add player to game
+                        await apiFetch('/api/signups/admin-add', {
+                            method: 'POST',
+                            body: JSON.stringify({ game_id: window.CURRENT_GAME_ID, player_id: player.id, is_paid: false })
+                        });
+                        hideSpinner();
+                        if (typeof closeModal === 'function') closeModal('playerModal');
+                        else document.getElementById('playerModal')?.classList.remove('is-open');
+                        await initSignups();
+                    } catch (err) {
+                        hideSpinner();
+                        showToast('Ошибка: ' + err.message);
+                    }
                 });
 
             } catch (err) {

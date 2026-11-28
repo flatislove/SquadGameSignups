@@ -187,11 +187,10 @@
                     gameId = startParam.slice('game_'.length).trim();
                 }
 
-                if (!gameId) {
-                    document.getElementById('signupSection').style.display = 'none';
-                    document.getElementById('noGameNotice').style.display = 'block';
-                    return;
-                }
+                // Если game_id нет — оставим window.CURRENT_GAME_ID undefined,
+                // initSignups() сам найдет его через resolveAnnouncementGameId()
+                // (проверяет window.CURRENT_GAME_ID, URL-парамы и start_param)
+                // и корректно загрузит данные даже из ЛС с ботом или группы
 
                 window.CURRENT_GAME_ID = gameId;
 

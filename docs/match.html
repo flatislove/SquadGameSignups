@@ -53,7 +53,7 @@
             align-items: center;
             justify-content: center;
             gap: 5px;
-            padding: 6px 12px;
+            padding: 6px 11px;
             width: auto;
             flex: 0 0 auto;
             margin: 0;
@@ -64,13 +64,6 @@
             background: var(--tg-theme-button-color, #3390ec);
             color: var(--tg-theme-button-text-color, #ffffff);
             white-space: nowrap;
-        }
-        .match-top-bar {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            margin-bottom: 4px;
-            flex-shrink: 0;
         }
         #matchMainWrapper {
             flex: 1;
@@ -162,36 +155,21 @@
             flex-direction: column;
             overflow: hidden;
         }
-        .match-col-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 6px;
-            margin-bottom: 6px;
-            flex-shrink: 0;
-        }
-        .match-col-header h4 {
-            margin: 0;
-            font-size: 13px;
-            flex: 1;
-            min-width: 0;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
         .btn-team-sub {
-            padding: 3px 7px;
-            width: auto;
-            flex: 0 0 auto;
-            margin: 0;
-            border-radius: 7px;
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            padding: 6px 8px;
+            margin: 0 0 6px 0;
+            border-radius: 8px;
             border: 1px solid rgba(128, 128, 128, 0.3);
             background: var(--tg-theme-bg-color, #ffffff);
             color: var(--tg-theme-text-color, #000000);
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             cursor: pointer;
-            white-space: nowrap;
+            text-align: center;
+            flex-shrink: 0;
         }
         .match-players-list {
             flex: 1;
@@ -199,7 +177,17 @@
             overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 6px;
+        }
+        .match-players-list > *,
+        .match-players-list button,
+        .match-players-list .player-item,
+        .match-players-list .player-card,
+        .match-players-list .player-btn {
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            text-align: left;
         }
         .match-log {
             background: var(--tg-theme-secondary-bg-color, #f4f4f5);
@@ -274,6 +262,7 @@
         <div class="match-header">
             <button type="button" id="matchBackBtn" class="back-pill-btn" style="display: none;">← Назад</button>
             <span id="matchGameTitle" style="font-weight: bold; font-size: 17px; flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Игра</span>
+            <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link" style="display: none;">👥 Составы</a>
             <span id="matchHeaderSpacer" style="width: 66px;"></span>
         </div>
 
@@ -283,10 +272,6 @@
         </div>
 
         <div id="matchMainWrapper" style="display: none;">
-            <div class="match-top-bar">
-                <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link">👥 Составы</a>
-            </div>
-
             <div class="match-score-card">
                 <div class="match-team-selectors">
                     <div class="match-team-select-wrap">
@@ -317,17 +302,11 @@
 
             <div class="match-players-row">
                 <div class="match-players-col">
-                    <div class="match-col-header">
-                        <h4 id="teamLeftTitle">Команда 1</h4>
-                        <button type="button" id="btnSwapTeamLeft" class="btn-team-sub" title="Замена в команде слева">⇄ Замена</button>
-                    </div>
+                    <button type="button" id="btnSwapTeamLeft" class="btn-team-sub" title="Замена в команде слева">⇄ Замена</button>
                     <div id="playersLeft" class="match-players-list"></div>
                 </div>
                 <div class="match-players-col">
-                    <div class="match-col-header">
-                        <h4 id="teamRightTitle">Команда 2</h4>
-                        <button type="button" id="btnSwapTeamRight" class="btn-team-sub" title="Замена в команде справа">⇄ Замена</button>
-                    </div>
+                    <button type="button" id="btnSwapTeamRight" class="btn-team-sub" title="Замена в команде справа">⇄ Замена</button>
                     <div id="playersRight" class="match-players-list"></div>
                 </div>
             </div>
@@ -442,29 +421,32 @@
                     backBtn.style.display = 'none';
                 }
             }
+
             const lineupsBtn = document.getElementById('openLineupsBtn');
-            if (lineupsBtn && gameId) {
-                lineupsBtn.href = 'lineups.html' + qs + (hasStartapp ? '&from=group' : '');
+            const spacer = document.getElementById('matchHeaderSpacer');
+            if (lineupsBtn) {
+                if (gameId) {
+                    lineupsBtn.href = 'lineups.html' + qs + (hasStartapp ? '&from=group' : '');
+                    lineupsBtn.style.display = 'inline-flex';
+                    if (spacer) spacer.style.display = 'none';
+                } else {
+                    lineupsBtn.style.display = 'none';
+                    if (spacer) spacer.style.display = hasStartapp ? 'none' : 'inline-block';
+                }
             }
         }
 
         function syncTeamTitlesFromSelectors() {
             const leftSel = document.getElementById('selectTeamLeft');
             const rightSel = document.getElementById('selectTeamRight');
-            const leftTitle = document.getElementById('teamLeftTitle');
-            const rightTitle = document.getElementById('teamRightTitle');
             const leftLabel = document.getElementById('teamLeftLabel');
             const rightLabel = document.getElementById('teamRightLabel');
 
-            if (leftSel && leftSel.selectedOptions[0]) {
-                const name = leftSel.selectedOptions[0].textContent;
-                if (leftTitle) leftTitle.textContent = name;
-                if (leftLabel) leftLabel.textContent = name;
+            if (leftSel && leftSel.selectedOptions[0] && leftLabel) {
+                leftLabel.textContent = leftSel.selectedOptions[0].textContent;
             }
-            if (rightSel && rightSel.selectedOptions[0]) {
-                const name = rightSel.selectedOptions[0].textContent;
-                if (rightTitle) rightTitle.textContent = name;
-                if (rightLabel) rightLabel.textContent = name;
+            if (rightSel && rightSel.selectedOptions[0] && rightLabel) {
+                rightLabel.textContent = rightSel.selectedOptions[0].textContent;
             }
         }
 

@@ -284,13 +284,24 @@ export function initMatchSwipeAndModals() {
 
 export function openActionModal(playerId, playerName) {
     const nameEl = document.getElementById('actionPlayerName');
-    if (nameEl) nameEl.textContent = playerName;
+    if (nameEl) nameEl.textContent = playerName || '';
     const list = document.getElementById('actionList');
     if (!list) return;
     list.innerHTML = '';
 
     const matchState = getMatchState();
-    (matchState.actions || []).forEach((a) => {
+    const actions = Array.isArray(matchState.actions) ? matchState.actions : [];
+
+    if (actions.length === 0) {
+        const emptyHint = document.createElement('div');
+        emptyHint.style.cssText = 'font-size: 13px; opacity: 0.75; padding: 6px 0;';
+        emptyHint.textContent = 'Нет активностей для этой группы. Добавьте их в Настройках.';
+        list.appendChild(emptyHint);
+        openModal('actionModal');
+        return;
+    }
+
+    actions.forEach((a) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.style.display = 'block';
@@ -315,9 +326,10 @@ export function openActionModal(playerId, playerName) {
         }
 
         const weightText = numW !== null && !Number.isNaN(numW) ? numW : '-';
-        btn.innerHTML = `${escapeText(a.title || 'Действие')} (<span class="${weightClass}">вес: ${escapeText(weightText)}</span>)`;
+        const actionLabel = a.title || a.action_type || 'Действие';
+        btn.innerHTML = `${escapeText(actionLabel)} (<span class="${weightClass}">вес: ${escapeText(weightText)}</span>)`;
         btn.addEventListener('click', () => {
-            logAction(playerId, a.action_type || a.title, numW);
+            logAction(playerId, playerName, a.title || a.action_type || 'Действие', numW);
             closeModal('actionModal');
         });
         list.appendChild(btn);
@@ -325,12 +337,21 @@ export function openActionModal(playerId, playerName) {
     openModal('actionModal');
 }
 
-async function logAction(playerId, actionType, weight) {
+async function logAction(playerId, playerName, actionType, weight) {
     const matchState = getMatchState();
     if (!matchState.gameId) return;
-    const parsedActorId = playerId != null && Number.isSafeInteger(Number(playerId))
-        ? Number(playerId)
-        : (playerId ?? null);
+
+    const numericId = Number(playerId);
+    const safeActorId =
+        playerId != null && String(playerId).trim() !== '' && Number.isSafeInteger(numericId)
+            ? numericId
+            : null;
+
+    const payloadObj = {
+        weight,
+        player_id: playerId != null ? String(playerId) : null,
+        player_name: playerName || null,
+    };
 
     try {
         await apiFetch('/api/match/logs', {
@@ -339,10 +360,20 @@ async function logAction(playerId, actionType, weight) {
                 game_id: String(matchState.gameId),
                 match_id: matchState.matchId || null,
                 action_type: actionType,
-                actor_id: parsedActorId,
-                payload: { weight },
+                actor_id: safeActorId,
+                payload: payloadObj,
             }),
         });
+
+        const newEntry = {
+            action_type: actionType,
+            actor_id: safeActorId,
+            payload: payloadObj,
+            created_at: new Date().toISOString(),
+        };
+        matchState.lastAction = newEntry;
+        matchState.logs = [newEntry, ...(Array.isArray(matchState.logs) ? matchState.logs : [])];
+
         if (typeof initMatchView === 'function') {
             await initMatchView(matchState.gameId);
         } else {

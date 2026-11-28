@@ -8,10 +8,54 @@
     <link rel="stylesheet" href="css/match-and-menu.css">
     <style>
         .settings-card {
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 15px;
-            margin-bottom: 15px;
+            background: var(--tg-theme-secondary-bg-color, #1f2228);
+            border-radius: 12px;
+            padding: 14px;
+            margin-bottom: 14px;
+        }
+        .actions-form-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .actions-input {
+            padding: 9px 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            background: var(--tg-theme-bg-color, #121316);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        .actions-input-title {
+            flex: 2;
+            min-width: 0;
+        }
+        .actions-input-weight {
+            flex: 1;
+            min-width: 78px;
+        }
+        .actions-list {
+            margin-top: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .action-row-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: var(--tg-theme-bg-color, #121316);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+            font-size: 13px;
+        }
+        .action-weight-badge {
+            font-weight: 700;
+            opacity: 0.85;
+            white-space: nowrap;
         }
     </style>
 </head>
@@ -20,10 +64,6 @@
         <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <a href="menu.html" id="settingsBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
             <h2 id="settingsTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">⚙️ Настройки</h2>
-        </div>
-    <div class="container">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <h2>⚙️ Настройки</h2>
         </div>
 
         <div class="settings-card">
@@ -35,6 +75,39 @@
             </div>
         </div>
 
+        <div class="settings-card" id="communityActionsSection">
+            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Активности матча</h3>
+            <div class="actions-form-row">
+                <input
+                    type="text"
+                    id="actionTitleInput"
+                    class="actions-input actions-input-title"
+                    placeholder="Название (например, Эйс, Блок)"
+                    maxlength="100"
+                >
+                <input
+                    type="number"
+                    id="actionWeightInput"
+                    class="actions-input actions-input-weight"
+                    placeholder="Вес"
+                    step="0.5"
+                    value="1"
+                >
+            </div>
+            <button
+                type="button"
+                id="btnAddAction"
+                class="btn-primary"
+                style="width: 100%; padding: 10px; border-radius: 8px; font-weight: 600;"
+            >
+                + Добавить активность
+            </button>
+
+            <div id="communityActionsList" class="actions-list">
+                <div style="opacity: 0.7; font-size: 13px;">Выберите группу, чтобы просмотреть или добавить активности</div>
+            </div>
+        </div>
+
         <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px; text-align: center;"></div>
     </div>
 
@@ -42,14 +115,105 @@
         import { apiFetch } from './js/core/api.js';
         import { getStartParam } from './js/core/tg.js';
 
+        let currentChatId = null;
+
         function escapeHtml(str) {
-            if (!str) return '';
+            if (str === null || str === undefined) return '';
             return String(str)
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#039;');
+        }
+
+        function formatError(err) {
+            if (!err) return 'Неизвестная ошибка';
+            if (typeof err === 'string') return err;
+            if (err.message) return err.message;
+            try {
+                return JSON.stringify(err);
+            } catch (_) {
+                return 'Ошибка запроса';
+            }
+        }
+
+        async function loadGroupActions(chatId) {
+            const listEl = document.getElementById('communityActionsList');
+            if (!listEl) return;
+
+            if (!chatId) {
+                listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Выберите группу, чтобы просмотреть или добавить активности</div>';
+                return;
+            }
+
+            listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Загрузка активностей...</div>';
+
+            try {
+                const res = await apiFetch(`/api/match/actions?chat_id=${encodeURIComponent(chatId)}`);
+                const actions = Array.isArray(res?.actions) ? res.actions : (Array.isArray(res) ? res : []);
+
+                if (actions.length === 0) {
+                    listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Активностей пока нет</div>';
+                    return;
+                }
+
+                listEl.innerHTML = actions.map((act) => {
+                    const title = act.title || act.name || act.action_type || 'Действие';
+                    const weight = act.weight ?? 1;
+                    return `
+                        <div class="action-row-item">
+                            <span>${escapeHtml(title)}</span>
+                            <span class="action-weight-badge">вес: ${escapeHtml(weight)}</span>
+                        </div>
+                    `;
+                }).join('');
+            } catch (err) {
+                listEl.innerHTML = `<div style="color: #ff6b6b; font-size: 13px;">Не удалось загрузить активности: ${escapeHtml(formatError(err))}</div>`;
+            }
+        }
+
+        async function handleAddAction() {
+            const titleEl = document.getElementById('actionTitleInput');
+            const weightEl = document.getElementById('actionWeightInput');
+            const btnEl = document.getElementById('btnAddAction');
+
+            if (!currentChatId) {
+                showStatus('Сначала выберите группу', true);
+                return;
+            }
+
+            const title = (titleEl?.value || '').trim();
+            if (!title) {
+                showStatus('Введите название активности', true);
+                titleEl?.focus();
+                return;
+            }
+
+            const parsedWeight = parseFloat(weightEl?.value ?? '1');
+            const weight = Number.isNaN(parsedWeight) ? 1 : parsedWeight;
+
+            if (btnEl) btnEl.disabled = true;
+            try {
+                await apiFetch('/api/match/community-actions', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        chat_id: Number(currentChatId),
+                        title,
+                        weight,
+                        is_active: true
+                    })
+                });
+
+                if (titleEl) titleEl.value = '';
+                if (weightEl) weightEl.value = '1';
+                showStatus('✅ Активность добавлена', false);
+                await loadGroupActions(currentChatId);
+            } catch (err) {
+                showStatus('Ошибка добавления активности: ' + formatError(err), true);
+            } finally {
+                if (btnEl) btnEl.disabled = false;
+            }
         }
 
         async function init() {
@@ -62,23 +226,27 @@
                 }
 
                 const params = new URLSearchParams(window.location.search);
-                const startParam = getStartParam();
-                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+                const startParam = typeof getStartParam === 'function' ? getStartParam() : '';
+                const hasStartapp = Boolean(
+                    (startParam && startParam.startsWith('game_')) ||
+                    params.has('startapp') ||
+                    params.has('tgWebAppStartParam')
+                );
 
                 const backBtn = document.getElementById('settingsBackBtn');
                 if (backBtn) {
                     if (!hasStartapp) {
                         backBtn.style.display = 'inline-block';
                         const gameIdForMenu = params.get('game_id') || params.get('gameId');
-                        if (gameIdForMenu) {
-                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
-                        } else {
-                            backBtn.href = 'menu.html';
-                        }
+                        backBtn.href = gameIdForMenu
+                            ? 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu)
+                            : 'menu.html';
                     } else {
                         backBtn.style.display = 'none';
                     }
                 }
+
+                document.getElementById('btnAddAction')?.addEventListener('click', handleAddAction);
 
                 const sel = document.getElementById('groupSelect');
                 let groups = [];
@@ -106,15 +274,21 @@
                     return;
                 }
 
-                sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map(g => {
+                sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map((g) => {
                     const id = g.id || g.group_id || g.chat_id;
                     const title = g.title || g.group_title || g.name || `Группа #${id}`;
                     const selected = String(id) === String(savedGroupId) ? 'selected' : '';
                     return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;
                 }).join('');
 
-                sel.addEventListener('change', (e) => {
+                if (savedGroupId) {
+                    currentChatId = savedGroupId;
+                    await loadGroupActions(currentChatId);
+                }
+
+                sel.addEventListener('change', async (e) => {
                     const val = e.target.value;
+                    currentChatId = val || null;
                     if (val) {
                         localStorage.setItem('squad_selected_group_id', val);
                         sessionStorage.setItem('squad_selected_group_id', val);
@@ -123,18 +297,18 @@
                         localStorage.removeItem('squad_selected_group_id');
                         sessionStorage.removeItem('squad_selected_group_id');
                     }
+                    await loadGroupActions(currentChatId);
                 });
-
             } catch (err) {
                 console.error(err);
-                showStatus('Ошибка загрузки групп: ' + err.message, true);
+                showStatus('Ошибка загрузки групп: ' + formatError(err), true);
             }
         }
 
         function showStatus(msg, isError) {
             const el = document.getElementById('statusMessage');
             if (el) {
-                el.style.color = isError ? 'red' : 'green';
+                el.style.color = isError ? '#ff6b6b' : '#4ade80';
                 el.textContent = msg;
                 setTimeout(() => {
                     if (el.textContent === msg) el.textContent = '';

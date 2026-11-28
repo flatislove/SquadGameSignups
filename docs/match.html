@@ -155,12 +155,7 @@
                 if (!hasStartapp) {
                     backBtn.style.display = 'inline-flex';
                     backBtn.onclick = () => {
-                        const fallback = 'menu.html' + qs;
-                        if (window.history.length > 1 && document.referrer) {
-                            window.history.back();
-                        } else {
-                            window.location.href = fallback;
-                        }
+                        window.location.href = 'menu.html' + qs;
                     };
                 } else {
                     backBtn.style.display = 'none';
@@ -259,6 +254,9 @@
                     sel.addEventListener('change', async (e) => {
                         const selectedId = e.target.value;
                         if (selectedId) {
+                            const nextUrl = new URL(window.location.href);
+                            nextUrl.searchParams.set('game_id', selectedId);
+                            window.history.replaceState({}, '', nextUrl.toString());
                             await activateGameMatch(selectedId, hasStartapp);
                         }
                     });

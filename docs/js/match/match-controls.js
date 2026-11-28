@@ -1,4 +1,4 @@
-import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView } from './match-view.js';
+import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView, persistOverrides, clearPersistedOverrides } from './match-view.js';
 import { apiFetch } from '../core/api.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -262,6 +262,7 @@ export function initMatchControls(setActiveView) {
 
                 setFinishStatusIndicator('success', 'Матч завершён');
 
+                clearPersistedOverrides(matchState.gameId, activeMatchId);
                 matchState.matchId = null;
                 matchState.scoreLeft = 0;
                 matchState.scoreRight = 0;
@@ -308,6 +309,7 @@ export function initMatchSwipeAndModals() {
             player_id: String(inId),
             player_name: inName,
         };
+        persistOverrides(matchState);
 
         renderMatchUI();
         closeModal('replacePlayerModal');
@@ -600,6 +602,7 @@ async function ensureActiveMatchId(matchState) {
     });
     matchState.matchId = created?.match?.id || null;
     matchState.status = 'live';
+    persistOverrides(matchState);
     return matchState.matchId;
 }
 

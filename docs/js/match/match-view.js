@@ -1,5 +1,7 @@
 import { apiFetch } from '../core/api.js';
 
+const STORAGE_PREFIX = 'match_lineup_overrides_v1';
+
 let matchState = {
     gameId: null,
     matchId: null,
@@ -18,6 +20,46 @@ let matchState = {
     status: 'live',
     activeSide: null
 };
+
+function getOverridesStorageKey(gameId, matchId) {
+    return `${STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
+
+export function loadSavedOverrides(gameId, matchId) {
+    if (!gameId) return {};
+    try {
+        const raw = sessionStorage.getItem(getOverridesStorageKey(gameId, matchId));
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') return parsed;
+        }
+        if (matchId) {
+            const fallbackRaw = sessionStorage.getItem(getOverridesStorageKey(gameId, 'active'));
+            if (fallbackRaw) {
+                const parsed = JSON.parse(fallbackRaw);
+                if (parsed && typeof parsed === 'object') return parsed;
+            }
+        }
+    } catch (_) {}
+    return {};
+}
+
+export function persistOverrides(state) {
+    if (!state?.gameId) return;
+    const data = JSON.stringify(state.matchLineupOverrides || {});
+    try {
+        sessionStorage.setItem(getOverridesStorageKey(state.gameId, state.matchId), data);
+        sessionStorage.setItem(getOverridesStorageKey(state.gameId, 'active'), data);
+    } catch (_) {}
+}
+
+export function clearPersistedOverrides(gameId, matchId) {
+    if (!gameId) return;
+    try {
+        sessionStorage.removeItem(getOverridesStorageKey(gameId, matchId));
+        sessionStorage.removeItem(getOverridesStorageKey(gameId, 'active'));
+    } catch (_) {}
+}
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -133,9 +175,6 @@ export function getMatchState() {
 export async function initMatchView(gameId) {
     const isSameGame = String(matchState.gameId) === String(gameId);
     matchState.gameId = gameId;
-    if (!isSameGame) {
-        matchState.matchLineupOverrides = {};
-    }
     const titleEl = document.getElementById('matchGameTitle');
     if (titleEl) titleEl.textContent = 'Загрузка...';
 
@@ -189,6 +228,11 @@ export async function initMatchView(gameId) {
             matchState.scoreRight = 0;
             matchState.status = 'idle';
         }
+
+        const saved = loadSavedOverrides(matchState.gameId, matchState.matchId);
+        matchState.matchLineupOverrides = Object.keys(saved).length > 0
+            ? saved
+            : (isSameGame ? (matchState.matchLineupOverrides || {}) : {});
 
         if (titleEl) {
             titleEl.textContent = gameObj.title || gameObj.name || gameObj.loc_name || 'Игра';
@@ -347,7 +391,7 @@ function renderLog() {
         .slice(0, 3);
 
     if (entries.length === 0) {
-        container.innerHTML = '<div class="match-empty" style="text-align: center;">Лог действий пуст</div>';
+        container.innerHTML = '<div class="match-empty" style="text-align: left; padding: 4px 2px;">Лог действий пуст</div>';
         return;
     }
 
@@ -356,7 +400,7 @@ function renderLog() {
             const borderStyle = idx < entries.length - 1
                 ? 'border-bottom: 1px solid rgba(255,255,255,0.08);'
                 : '';
-            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
+            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
         })
         .join('');
 }

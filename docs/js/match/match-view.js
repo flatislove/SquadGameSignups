@@ -6,6 +6,7 @@ let matchState = {
     chatId: null,
     teams: [],
     lineups: [],
+    matchLineupOverrides: {},
     actions: [],
     logs: [],
     lastAction: null,
@@ -46,10 +47,30 @@ function resolvePlayerName(signup, fallbackPlayerId) {
     );
 }
 
+function getEffectiveLineups() {
+    const base = Array.isArray(matchState.lineups) ? matchState.lineups : [];
+    const overrides = matchState.matchLineupOverrides && typeof matchState.matchLineupOverrides === 'object'
+        ? matchState.matchLineupOverrides
+        : {};
+
+    return base.map((item) => {
+        const pid = item.player_id != null ? String(item.player_id) : '';
+        if (pid && overrides[pid]) {
+            return {
+                ...item,
+                player_id: overrides[pid].player_id,
+                player_name: overrides[pid].player_name || item.player_name,
+            };
+        }
+        return item;
+    });
+}
+
 function findPlayerNameById(playerId) {
     if (playerId == null) return '';
     const pidStr = String(playerId);
-    const lineupMatch = (matchState.lineups || []).find(
+    const effective = getEffectiveLineups();
+    const lineupMatch = effective.find(
         l => l.player_id != null && String(l.player_id) === pidStr
     );
     const signupMatch = (matchState.signups || []).find(
@@ -90,6 +111,21 @@ function mergeRecentLogs(serverLogs, prevLogs) {
     return result;
 }
 
+function formatTimeOnly(rawDate) {
+    if (!rawDate) {
+        return new Date().toTimeString().slice(0, 8);
+    }
+
+    const str = String(rawDate).trim();
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toTimeString().slice(0, 8);
+    }
+
+    const timeMatch = str.match(/(?:T|\s|^)(\d{2}:\d{2}(?::\d{2})?)/);
+    return timeMatch ? timeMatch[1] : '';
+}
+
 export function getMatchState() {
     return matchState;
 }
@@ -97,6 +133,9 @@ export function getMatchState() {
 export async function initMatchView(gameId) {
     const isSameGame = String(matchState.gameId) === String(gameId);
     matchState.gameId = gameId;
+    if (!isSameGame) {
+        matchState.matchLineupOverrides = {};
+    }
     const titleEl = document.getElementById('matchGameTitle');
     if (titleEl) titleEl.textContent = 'Загрузка...';
 
@@ -165,7 +204,7 @@ export function getLineupForTeam(teamId) {
     const targetTeamId = teamId != null ? String(teamId) : '';
     if (!targetTeamId) return [];
 
-    return matchState.lineups
+    return getEffectiveLineups()
         .filter(l => l.team_id != null && String(l.team_id) === targetTeamId)
         .map(l => {
             const pidStr = l.player_id != null ? String(l.player_id) : '';
@@ -177,7 +216,7 @@ export function getLineupForTeam(teamId) {
             );
             return {
                 ...l,
-                name: resolvePlayerName(p, l.player_id)
+                name: l.player_name || resolvePlayerName(p, l.player_id)
             };
         });
 }
@@ -246,7 +285,7 @@ function renderPlayersColumn(containerId, teamId) {
     container.innerHTML = '';
     const players = getLineupForTeam(teamId);
     if (players.length === 0) {
-        container.innerHTML = '<div class="match-empty" style="font-size: 15px;">Нет игроков</div>';
+        container.innerHTML = '<div class="match-empty" style="font-size: 15px; text-align: center;">Нет игроков</div>';
         return;
     }
     players.forEach(pl => {
@@ -256,10 +295,10 @@ function renderPlayersColumn(containerId, teamId) {
         btn.style.display = 'block';
         btn.style.width = '100%';
         btn.style.boxSizing = 'border-box';
-        btn.style.textAlign = 'left';
+        btn.style.textAlign = 'center';
         btn.style.fontSize = '17px';
         btn.style.fontWeight = '700';
-        btn.style.padding = '12px 14px';
+        btn.style.padding = '12px 12px';
         btn.style.borderRadius = '10px';
         btn.style.border = '1px solid rgba(255, 255, 255, 0.12)';
         btn.style.background = 'rgba(255, 255, 255, 0.06)';
@@ -284,13 +323,14 @@ function formatLogEntry(act) {
         findPlayerNameById(payload.player_id || act.actor_id) ||
         '';
     const actionLabel = act.description || act.action_type || act.title || '';
-    const weight = payload.weight ?? act.weight;
-    const weightPart = weight !== undefined && weight !== null && weight !== '' ? ` (${weight})` : '';
+    const timeStr = formatTimeOnly(act.created_at || payload.created_at);
 
-    if (playerName && actionLabel) {
-        return `${playerName}: ${actionLabel}${weightPart}`;
-    }
-    return `${actionLabel || playerName}${weightPart}`.trim();
+    const core = playerName && actionLabel
+        ? `${playerName}: ${actionLabel}`
+        : (actionLabel || playerName || '');
+
+    if (!core) return '';
+    return timeStr ? `${timeStr} — ${core}` : core;
 }
 
 function renderLog() {
@@ -307,7 +347,7 @@ function renderLog() {
         .slice(0, 3);
 
     if (entries.length === 0) {
-        container.innerHTML = '<div class="match-empty">Лог действий пуст</div>';
+        container.innerHTML = '<div class="match-empty" style="text-align: center;">Лог действий пуст</div>';
         return;
     }
 
@@ -316,7 +356,7 @@ function renderLog() {
             const borderStyle = idx < entries.length - 1
                 ? 'border-bottom: 1px solid rgba(255,255,255,0.08);'
                 : '';
-            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
+            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
         })
         .join('');
 }

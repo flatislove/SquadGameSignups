@@ -266,6 +266,7 @@ export function initMatchControls(setActiveView) {
                 matchState.scoreLeft = 0;
                 matchState.scoreRight = 0;
                 matchState.status = 'idle';
+                matchState.matchLineupOverrides = {};
                 matchState.logs = [];
                 matchState.lastAction = null;
                 renderMatchUI();
@@ -290,33 +291,26 @@ export function initMatchSwipeAndModals() {
     if (swipeAndModalsInitialized) return;
     swipeAndModalsInitialized = true;
 
-    document.getElementById('replacePlayerConfirm')?.addEventListener('click', async () => {
+    document.getElementById('replacePlayerConfirm')?.addEventListener('click', () => {
         const outSelect = document.getElementById('replaceOutSelect');
         const inSelect = document.getElementById('replaceInSelect');
         const outId = outSelect?.value;
         const inId = inSelect?.value;
+        const inName = inSelect?.selectedOptions?.[0]?.textContent || '';
         const matchState = getMatchState();
-        if (!outId || !inId || !matchState.gameId) return;
+        if (!outId || !inId) return;
 
-        try {
-            const sideIdx = matchState.activeSide === 'Right' ? matchState.rightTeamIndex : matchState.leftTeamIndex;
-            const teamId = matchState.teams?.[sideIdx]?.id;
-            await apiFetch('/api/match/lineups/replace', {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: String(matchState.gameId),
-                    old_player_id: String(outId),
-                    new_player_id: String(inId),
-                    team_id: teamId ? String(teamId) : null,
-                }),
-            });
-            const res = await apiFetch(`/api/match/${encodeURIComponent(matchState.gameId)}/state`);
-            matchState.lineups = Array.isArray(res?.lineups) ? res.lineups : [];
-            renderMatchUI();
-            closeModal('replacePlayerModal');
-        } catch (err) {
-            console.error('Replace failed:', err);
+        // Замена действует только на текущий матч и не меняет постоянные составы игры
+        if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
+            matchState.matchLineupOverrides = {};
         }
+        matchState.matchLineupOverrides[String(outId)] = {
+            player_id: String(inId),
+            player_name: inName,
+        };
+
+        renderMatchUI();
+        closeModal('replacePlayerModal');
     });
 
     let touchStartX = 0;
@@ -382,7 +376,6 @@ function getActionCardStyle(numW) {
                 bg: 'rgba(34, 197, 94, 0.16)',
                 border: '1px solid rgba(34, 197, 94, 0.45)',
                 color: '#86efac',
-                badgeColor: '#4ade80'
             };
         }
         if (numW < 0) {
@@ -390,7 +383,6 @@ function getActionCardStyle(numW) {
                 bg: 'rgba(239, 68, 68, 0.16)',
                 border: '1px solid rgba(239, 68, 68, 0.45)',
                 color: '#fca5a5',
-                badgeColor: '#f87171'
             };
         }
     }
@@ -398,27 +390,43 @@ function getActionCardStyle(numW) {
         bg: 'rgba(148, 163, 184, 0.14)',
         border: '1px solid rgba(148, 163, 184, 0.32)',
         color: 'var(--tg-theme-text-color, #ffffff)',
-        badgeColor: '#cbd5e1'
     };
+}
+
+function getActionWeight(a) {
+    const rawW = a?.weight ?? a?.action_weight ?? a?.points ?? a?.payload?.weight;
+    if (rawW === undefined || rawW === null || rawW === '') return null;
+    const numW = Number(rawW);
+    return Number.isNaN(numW) ? null : numW;
 }
 
 export function openActionModal(playerId, playerName) {
     const nameEl = document.getElementById('actionPlayerName');
     if (nameEl) {
         nameEl.textContent = playerName || '';
-        nameEl.style.fontSize = '18px';
+        nameEl.style.fontSize = '19px';
         nameEl.style.fontWeight = '700';
+        nameEl.style.textAlign = 'center';
     }
     const list = document.getElementById('actionList');
     if (!list) return;
     list.innerHTML = '';
 
     const matchState = getMatchState();
-    const actions = Array.isArray(matchState.actions) ? matchState.actions : [];
+    const rawActions = Array.isArray(matchState.actions) ? [...matchState.actions] : [];
+
+    const actions = rawActions.sort((a, b) => {
+        const wa = getActionWeight(a);
+        const wb = getActionWeight(b);
+        if (wa === null && wb === null) return 0;
+        if (wa === null) return 1;
+        if (wb === null) return -1;
+        return wb - wa;
+    });
 
     if (actions.length === 0) {
         const emptyHint = document.createElement('div');
-        emptyHint.style.cssText = 'font-size: 14px; opacity: 0.75; padding: 6px 0;';
+        emptyHint.style.cssText = 'font-size: 14px; opacity: 0.75; padding: 6px 0; text-align: center;';
         emptyHint.textContent = 'Нет активностей для этой группы. Добавьте их в Настройках.';
         list.appendChild(emptyHint);
         openModal('actionModal');
@@ -426,20 +434,17 @@ export function openActionModal(playerId, playerName) {
     }
 
     actions.forEach((a) => {
-        const rawW = a.weight ?? a.action_weight ?? a.points ?? a.payload?.weight;
-        const hasWeight = rawW !== undefined && rawW !== null && rawW !== '';
-        const numW = hasWeight ? Number(rawW) : null;
+        const numW = getActionWeight(a);
         const styleCfg = getActionCardStyle(numW);
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.style.display = 'flex';
         btn.style.alignItems = 'center';
-        btn.style.justifyContent = 'space-between';
-        btn.style.gap = '10px';
+        btn.style.justifyContent = 'center';
         btn.style.width = '100%';
         btn.style.boxSizing = 'border-box';
-        btn.style.textAlign = 'left';
+        btn.style.textAlign = 'center';
         btn.style.padding = '12px 14px';
         btn.style.borderRadius = '10px';
         btn.style.border = styleCfg.border;
@@ -449,11 +454,10 @@ export function openActionModal(playerId, playerName) {
         btn.style.fontWeight = '700';
         btn.style.cursor = 'pointer';
 
-        const weightText = numW !== null && !Number.isNaN(numW) ? numW : '-';
         const actionLabel = a.title || a.action_type || 'Действие';
-        btn.innerHTML = `<span>${escapeText(actionLabel)}</span><span style="color: ${styleCfg.badgeColor}; font-size: 14px; font-weight: 700;">вес: ${escapeText(weightText)}</span>`;
+        btn.innerHTML = `<span style="width: 100%; text-align: center;">${escapeText(actionLabel)}</span>`;
         btn.addEventListener('click', () => {
-            logAction(playerId, playerName, a.title || a.action_type || 'Действие', numW);
+            logAction(playerId, playerName, actionLabel, numW);
             closeModal('actionModal');
         });
         list.appendChild(btn);
@@ -471,10 +475,12 @@ async function logAction(playerId, playerName, actionType, weight) {
             ? numericId
             : null;
 
+    const nowIso = new Date().toISOString();
     const payloadObj = {
         weight,
         player_id: playerId != null ? String(playerId) : null,
         player_name: playerName || null,
+        created_at: nowIso,
     };
 
     try {
@@ -494,7 +500,7 @@ async function logAction(playerId, playerName, actionType, weight) {
             action_type: actionType,
             actor_id: safeActorId,
             payload: payloadObj,
-            created_at: new Date().toISOString(),
+            created_at: nowIso,
         };
 
         matchState.lastAction = savedLog;

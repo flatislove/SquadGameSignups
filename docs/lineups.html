@@ -4,185 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Составы команд - Squad Game Signups</title>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="[https://telegram.org/js/telegram-web-app.js](https://telegram.org/js/telegram-web-app.js)"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
-    <style>
-        .lineups-topbar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 14px;
-        }
-        .back-pill-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            padding: 6px 11px;
-            width: auto;
-            flex: 0 0 auto;
-            margin: 0;
-            border-radius: 9px;
-            border: 1px solid rgba(128, 128, 128, 0.25);
-            background: var(--tg-theme-secondary-bg-color, #1f2228);
-            color: var(--tg-theme-text-color, #ffffff);
-            font-size: 13px;
-            font-weight: 600;
-            text-decoration: none;
-            cursor: pointer;
-            white-space: nowrap;
-        }
-        .lineups-toolbar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 12px;
-        }
-        .btn-add-team {
-            flex: 1;
-            padding: 8px 12px;
-            margin: 0;
-            border-radius: 10px;
-            border: 1px dashed rgba(128, 128, 128, 0.45);
-            background: var(--tg-theme-secondary-bg-color, #1f2228);
-            color: var(--tg-theme-text-color, #ffffff);
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-        }
-        .btn-auto-split-icon {
-            width: 38px;
-            height: 36px;
-            flex: 0 0 38px;
-            margin: 0;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 10px;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            background: var(--tg-theme-secondary-bg-color, #1f2228);
-            color: var(--tg-theme-text-color, #ffffff);
-            font-size: 17px;
-            cursor: pointer;
-            padding: 0;
-        }
-        .teams-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 12px;
-            margin-top: 8px;
-        }
-        @media (max-width: 600px) {
-            .teams-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-        .team-column {
-            background: var(--tg-theme-secondary-bg-color, #1b1d22);
-            border: 1px solid rgba(128, 128, 128, 0.18);
-            border-radius: 12px;
-            padding: 10px;
-            min-height: 150px;
-            transition: border-color 0.15s ease, background-color 0.15s ease;
-        }
-        .team-column.is-drop-target {
-            border-color: var(--tg-theme-button-color, #3390ec);
-            background: rgba(51, 144, 236, 0.08);
-        }
-        .team-col-header {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            margin-bottom: 8px;
-        }
-        .team-header-input {
-            flex: 1;
-            min-width: 0;
-            padding: 7px 9px;
-            font-size: 15px;
-            font-weight: 700;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            border-radius: 8px;
-            background: var(--tg-theme-bg-color, #121316);
-            color: var(--tg-theme-text-color, #ffffff);
-            box-sizing: border-box;
-        }
-        .btn-remove-team {
-            width: 30px;
-            height: 30px;
-            flex: 0 0 30px;
-            margin: 0;
-            border-radius: 8px;
-            border: none;
-            background: rgba(229, 83, 83, 0.16);
-            color: #ff6b6b;
-            font-size: 14px;
-            cursor: pointer;
-            padding: 0;
-        }
-        .drop-zone {
-            min-height: 100px;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-        .player-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            background: var(--tg-theme-bg-color, #121316);
-            border: 1px solid rgba(128, 128, 128, 0.18);
-            padding: 9px 12px;
-            border-radius: 8px;
-            font-size: 14px;
-            cursor: grab;
-            user-select: none;
-            touch-action: none;
-        }
-        .player-item:active {
-            cursor: grabbing;
-        }
-        .player-item.is-dragging {
-            opacity: 0.45;
-        }
-        .player-drag-handle {
-            opacity: 0.55;
-            font-size: 14px;
-            flex-shrink: 0;
-        }
-        .player-name-label {
-            flex: 1;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .unassigned-box {
-            margin-top: 14px;
-            background: var(--tg-theme-secondary-bg-color, #1b1d22);
-            border: 1px solid rgba(128, 128, 128, 0.18);
-            border-radius: 12px;
-            padding: 10px 12px;
-            transition: border-color 0.15s ease, background-color 0.15s ease;
-        }
-        .unassigned-box.is-drop-target {
-            border-color: var(--tg-theme-button-color, #3390ec);
-            background: rgba(51, 144, 236, 0.08);
-        }
-    </style>
+    <link rel="stylesheet" href="css/lineups.css">
 </head>
 <body>
     <div class="container">
         <div class="lineups-topbar">
             <button type="button" id="lineupsBackBtn" class="back-pill-btn">← Назад</button>
-            <h2 style="margin: 0; font-size: 17px; flex: 1; text-align: center;">👥 Составы команд</h2>
-            <span style="width: 66px;"></span>
+            <h2 class="lineups-title">👥 Составы команд</h2>
+            <span class="lineups-topbar-spacer"></span>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 14px;">
+        <div id="gameSelectorContainer" class="form-group lineups-game-selector" style="display: none;">
             <label for="gameSelect">Выберите игру:</label>
-            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #ccc;"></select>
+            <select id="gameSelect" class="lineups-game-select"></select>
         </div>
 
         <div class="lineups-toolbar">
@@ -190,17 +26,17 @@
             <button type="button" id="btnAutoSplitIcon" class="btn-auto-split-icon" title="Авторазделение (заглушка)" aria-label="Авторазделение">⚡</button>
         </div>
 
-        <div id="statusMessage" style="margin-bottom: 10px; font-size: 13px; min-height: 18px;"></div>
+        <div id="statusMessage" class="lineups-status"></div>
 
         <div id="teamsGrid" class="teams-grid"></div>
 
         <div class="unassigned-box" id="unassignedBox" data-team-key="">
-            <h4 style="margin: 0 0 8px 0; font-size: 14px;">Нераспределённые игроки</h4>
+            <h4 class="unassigned-title">Нераспределённые игроки</h4>
             <div id="playersUnassigned" class="drop-zone" data-team-key=""></div>
         </div>
 
-        <div style="margin-top: 18px;">
-            <button type="button" id="btnSaveTeams" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 10px; font-weight: 700;">💾 Сохранить команды и составы</button>
+        <div class="lineups-save-wrap">
+            <button type="button" id="btnSaveTeams" class="btn-primary btn-save-lineups">💾 Сохранить команды и составы</button>
         </div>
     </div>
 
@@ -216,7 +52,7 @@
             { id: null, localKey: 'local_1', name: 'Команда 1' },
             { id: null, localKey: 'local_2', name: 'Команда 2' }
         ];
-        let allPlayers = []; // { id, isUuid, name, teamKey: string | null }
+        let allPlayers = [];
         let draggedPlayerIdx = null;
 
         function getTeamKey(team) {
@@ -590,7 +426,7 @@
 
                 if (!teamPlayers.length) {
                     const emptyEl = document.createElement('div');
-                    emptyEl.style.cssText = 'color: gray; font-size: 13px; padding: 10px 4px; text-align: center;';
+                    emptyEl.className = 'drop-zone-empty';
                     emptyEl.textContent = 'Перетащите игроков сюда';
                     zone.appendChild(emptyEl);
                 } else {
@@ -611,7 +447,7 @@
                 .filter(({ p }) => !p.teamKey);
 
             if (!unassignedPlayers.length) {
-                unassignedZone.innerHTML = '<div style="color: gray; font-size: 13px; padding: 6px 2px;">Все игроки распределены</div>';
+                unassignedZone.innerHTML = '<div class="unassigned-empty">Все игроки распределены</div>';
             } else {
                 unassignedPlayers.forEach(({ p, idx }) => {
                     unassignedZone.appendChild(createPlayerCard(p, idx));
@@ -715,4 +551,3 @@
     </script>
 </body>
 </html>
-```[cite: 1, 2, 3, 4, 5]

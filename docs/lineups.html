@@ -7,11 +7,66 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <style>
+        .lineups-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .back-pill-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 13px;
+            border-radius: 10px;
+            border: 1px solid rgba(128, 128, 128, 0.25);
+            background: var(--tg-theme-secondary-bg-color, #1f2228);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-size: 14px;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .lineups-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .btn-add-team {
+            flex: 1;
+            padding: 8px 12px;
+            border-radius: 10px;
+            border: 1px dashed rgba(128, 128, 128, 0.45);
+            background: var(--tg-theme-secondary-bg-color, #1f2228);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-auto-split-icon {
+            width: 38px;
+            height: 36px;
+            flex: 0 0 38px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 10px;
+            border: 1px solid rgba(128, 128, 128, 0.3);
+            background: var(--tg-theme-secondary-bg-color, #1f2228);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-size: 17px;
+            cursor: pointer;
+            padding: 0;
+        }
         .teams-grid {
             display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 15px;
-            margin-top: 15px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 8px;
         }
         @media (max-width: 600px) {
             .teams-grid {
@@ -19,79 +74,137 @@
             }
         }
         .team-column {
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 12px;
-            min-height: 200px;
+            background: var(--tg-theme-secondary-bg-color, #1b1d22);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+            border-radius: 12px;
+            padding: 10px;
+            min-height: 160px;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .team-column.is-drop-target {
+            border-color: var(--tg-theme-button-color, #3390ec);
+            background: rgba(51, 144, 236, 0.08);
+        }
+        .team-col-header {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 8px;
         }
         .team-header-input {
-            width: 100%;
-            padding: 8px;
-            font-size: 16px;
-            font-weight: bold;
-            border: 1px solid var(--tg-theme-hint-color, #ccc);
-            border-radius: 6px;
-            margin-bottom: 10px;
-            background: var(--tg-theme-bg-color, #fff);
-            color: var(--tg-theme-text-color, #000);
+            flex: 1;
+            min-width: 0;
+            padding: 7px 9px;
+            font-size: 15px;
+            font-weight: 700;
+            border: 1px solid rgba(128, 128, 128, 0.3);
+            border-radius: 8px;
+            background: var(--tg-theme-bg-color, #121316);
+            color: var(--tg-theme-text-color, #ffffff);
             box-sizing: border-box;
+        }
+        .btn-remove-team {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            border-radius: 8px;
+            border: none;
+            background: rgba(229, 83, 83, 0.16);
+            color: #ff6b6b;
+            font-size: 14px;
+            cursor: pointer;
+            padding: 0;
+        }
+        .drop-zone {
+            min-height: 110px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
         }
         .player-item {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            background: var(--tg-theme-bg-color, #fff);
+            background: var(--tg-theme-bg-color, #121316);
+            border: 1px solid rgba(128, 128, 128, 0.18);
             padding: 8px 10px;
-            border-radius: 6px;
-            margin-bottom: 6px;
-            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+            border-radius: 8px;
             font-size: 14px;
+            cursor: grab;
+            user-select: none;
+            touch-action: none;
+        }
+        .player-item:active {
+            cursor: grabbing;
+        }
+        .player-item.is-dragging {
+            opacity: 0.45;
+        }
+        .player-drag-handle {
+            opacity: 0.55;
+            font-size: 13px;
+            flex-shrink: 0;
+        }
+        .player-name-label {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .player-team-select {
+            padding: 4px 6px;
+            border-radius: 6px;
+            border: 1px solid rgba(128, 128, 128, 0.3);
+            background: var(--tg-theme-secondary-bg-color, #1f2228);
+            color: var(--tg-theme-text-color, #ffffff);
+            font-size: 12px;
+            max-width: 115px;
         }
         .unassigned-box {
-            margin-top: 15px;
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 12px;
+            margin-top: 14px;
+            background: var(--tg-theme-secondary-bg-color, #1b1d22);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+            border-radius: 12px;
+            padding: 10px 12px;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .unassigned-box.is-drop-target {
+            border-color: var(--tg-theme-button-color, #3390ec);
+            background: rgba(51, 144, 236, 0.08);
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 15px;">
-            <h2 style="margin: 0; font-size: 18px;">👥 Составы команд</h2>
-            <div style="display: flex; gap: 8px;">
-                <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
-                <a href="signup.html" id="signupLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Запись</a>
-                <a href="match.html" id="matchLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Игра</a>
-            </div>
+        <div class="lineups-topbar">
+            <button type="button" id="lineupsBackBtn" class="back-pill-btn">← Назад</button>
+            <h2 style="margin: 0; font-size: 18px; flex: 1; text-align: center;">👥 Составы команд</h2>
+            <span style="width: 72px;"></span>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
+        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 14px;">
             <label for="gameSelect">Выберите игру:</label>
-            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #ccc;"></select>
         </div>
 
-        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
-
-        <div class="teams-grid">
-            <div class="team-column" id="teamLeftCol">
-                <input type="text" id="teamNameLeft" class="team-header-input" value="Команда 1">
-                <div id="playersLeft" style="min-height: 150px;"></div>
-            </div>
-            <div class="team-column" id="teamRightCol">
-                <input type="text" id="teamNameRight" class="team-header-input" value="Команда 2">
-                <div id="playersRight" style="min-height: 150px;"></div>
-            </div>
+        <div class="lineups-toolbar">
+            <button type="button" id="btnAddTeam" class="btn-add-team">+ Добавить команду</button>
+            <button type="button" id="btnAutoSplitIcon" class="btn-auto-split-icon" title="Авторазделение (заглушка)" aria-label="Авторазделение">⚡</button>
         </div>
 
-        <div class="unassigned-box">
-            <h4 style="margin-top: 0; margin-bottom: 8px;">Нераспределенные игроки</h4>
-            <div id="playersUnassigned" style="min-height: 80px;"></div>
+        <div id="statusMessage" style="margin-bottom: 10px; font-size: 13px; min-height: 18px;"></div>
+
+        <div id="teamsGrid" class="teams-grid"></div>
+
+        <div class="unassigned-box" id="unassignedBox" data-team-key="">
+            <h4 style="margin: 0 0 8px 0; font-size: 14px;">Нераспределённые игроки</h4>
+            <div id="playersUnassigned" class="drop-zone" data-team-key=""></div>
         </div>
 
-        <div style="margin-top: 20px;">
-            <button type="button" id="btnSaveTeams" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 8px; font-weight: bold;">💾 Сохранить команды и составы</button>
+        <div style="margin-top: 18px;">
+            <button type="button" id="btnSaveTeams" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 10px; font-weight: 700;">💾 Сохранить команды и составы</button>
         </div>
     </div>
 
@@ -99,19 +212,40 @@
         import { apiFetch } from './js/core/api.js';
         import { getStartParam } from './js/core/tg.js';
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
-
         let currentGameId = null;
         let hasStartapp = false;
-        let allPlayers = []; // { id, name, side: 'left'|'right'|null }
+        let teams = [
+            { id: null, localKey: 'local_1', name: 'Команда 1' },
+            { id: null, localKey: 'local_2', name: 'Команда 2' }
+        ];
+        let allPlayers = []; // { id, name, teamKey: string | null }
+        let draggedPlayerIdx = null;
+
+        function getTeamKey(team) {
+            return team.id != null ? String(team.id) : team.localKey;
+        }
+
+        function formatErrorMessage(err) {
+            if (!err) return 'Неизвестная ошибка';
+            if (typeof err === 'string') return err;
+            if (typeof err.message === 'string' && err.message && err.message !== '[object Object]') {
+                return err.message;
+            }
+            const detail = err.detail || err.error || err.data;
+            if (typeof detail === 'string') return detail;
+            if (Array.isArray(detail)) {
+                return detail.map((item) => item?.msg || JSON.stringify(item)).join('; ');
+            }
+            if (detail && typeof detail === 'object') {
+                return detail.message || detail.msg || JSON.stringify(detail);
+            }
+            try {
+                const json = JSON.stringify(err);
+                return json && json !== '{}' ? json : 'Ошибка запроса';
+            } catch (_) {
+                return 'Ошибка запроса';
+            }
+        }
 
         function detectFromGroup() {
             const params = new URLSearchParams(window.location.search);
@@ -124,6 +258,28 @@
                 params.has('startapp') ||
                 params.has('tgWebAppStartParam')
             );
+        }
+
+        function setupBackButton() {
+            const backBtn = document.getElementById('lineupsBackBtn');
+            if (!backBtn) return;
+
+            if (hasStartapp) {
+                backBtn.style.display = 'none';
+                return;
+            }
+
+            backBtn.style.display = 'inline-flex';
+            backBtn.addEventListener('click', () => {
+                const fallbackUrl = currentGameId
+                    ? `match.html?game_id=${encodeURIComponent(currentGameId)}`
+                    : 'menu.html';
+                if (window.history.length > 1 && document.referrer) {
+                    window.history.back();
+                } else {
+                    window.location.href = fallbackUrl;
+                }
+            });
         }
 
         async function init() {
@@ -139,46 +295,54 @@
                 const params = new URLSearchParams(window.location.search);
                 currentGameId = params.get('game_id') || params.get('gameId');
 
-                updateNavLinks(currentGameId);
+                setupBackButton();
+                renderTeamsAndPlayers();
+
+                document.getElementById('btnAddTeam')?.addEventListener('click', handleAddTeam);
+                document.getElementById('btnAutoSplitIcon')?.addEventListener('click', () => {
+                    showStatus('⚡ Авторазделение: заглушка (скоро будет)', false);
+                });
+                document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
+                document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
+                    currentGameId = e.target.value;
+                    if (currentGameId) {
+                        await loadMatchData(currentGameId);
+                    }
+                });
 
                 if (currentGameId) {
                     await loadMatchData(currentGameId);
                 } else {
                     await loadGamesList();
                 }
-
-                document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
-                document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
-                    currentGameId = e.target.value;
-                    updateNavLinks(currentGameId);
-                    if (currentGameId) {
-                        await loadMatchData(currentGameId);
-                    }
-                });
             } catch (err) {
                 console.error(err);
-                showStatus('Ошибка инициализации: ' + err.message, true);
+                showStatus('Ошибка инициализации: ' + formatErrorMessage(err), true);
             }
         }
 
-        function updateNavLinks(gameId) {
-            const menuLink = document.getElementById('menuLink');
-            const signupLink = document.getElementById('signupLink');
-            const matchLink = document.getElementById('matchLink');
-            const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
+        function handleAddTeam() {
+            const nextIndex = teams.length + 1;
+            teams.push({
+                id: null,
+                localKey: `local_${nextIndex}_${Date.now().toString().slice(-4)}`,
+                name: `Команда ${nextIndex}`
+            });
+            renderTeamsAndPlayers();
+        }
 
-            if (menuLink) {
-                menuLink.style.display = hasStartapp ? 'none' : 'inline-block';
-                menuLink.href = 'menu.html' + qs;
+        function handleRemoveTeam(teamKey) {
+            if (teams.length <= 2) {
+                showStatus('Должно оставаться минимум 2 команды', true);
+                return;
             }
-            if (signupLink && gameId) {
-                signupLink.href = 'signup.html' + qs;
-                signupLink.style.display = 'inline-block';
-            }
-            if (matchLink && gameId) {
-                matchLink.href = 'match.html' + qs;
-                matchLink.style.display = 'inline-block';
-            }
+            teams = teams.filter((t) => getTeamKey(t) !== teamKey);
+            allPlayers.forEach((p) => {
+                if (p.teamKey === teamKey) {
+                    p.teamKey = null;
+                }
+            });
+            renderTeamsAndPlayers();
         }
 
         async function loadGamesList() {
@@ -198,10 +362,10 @@
                     const g = item.game || item;
                     const id = g.game_id || g.id;
                     const title = g.game_title || g.title || g.loc_name || `Игра #${id}`;
-                    return `<option value="${escapeHtml(id)}">${escapeHtml(title)}</option>`;
+                    return `<option value="${String(id)}">${String(title)}</option>`;
                 }).join('');
             } catch (e) {
-                showStatus('Не удалось загрузить список игр: ' + e.message, true);
+                showStatus('Не удалось загрузить список игр: ' + formatErrorMessage(e), true);
             }
         }
 
@@ -213,11 +377,22 @@
                     apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null)
                 ]);
 
-                if (stateRes?.team_name_left) {
-                    document.getElementById('teamNameLeft').value = stateRes.team_name_left;
-                }
-                if (stateRes?.team_name_right) {
-                    document.getElementById('teamNameRight').value = stateRes.team_name_right;
+                const dbTeams = Array.isArray(stateRes?.teams) ? stateRes.teams : [];
+                if (dbTeams.length > 0) {
+                    teams = dbTeams.map((t, idx) => ({
+                        id: t.id != null ? String(t.id) : null,
+                        localKey: `local_${idx + 1}`,
+                        name: t.name || `Команда ${idx + 1}`
+                    }));
+                    while (teams.length < 2) {
+                        const n = teams.length + 1;
+                        teams.push({ id: null, localKey: `local_${n}`, name: `Команда ${n}` });
+                    }
+                } else {
+                    teams = [
+                        { id: null, localKey: 'local_1', name: 'Команда 1' },
+                        { id: null, localKey: 'local_2', name: 'Команда 2' }
+                    ];
                 }
 
                 const roster =
@@ -227,77 +402,210 @@
                     stateRes?.players ||
                     [];
 
-                const leftIds = new Set((stateRes?.players_left || stateRes?.team_left_ids || []).map(String));
-                const rightIds = new Set((stateRes?.players_right || stateRes?.team_right_ids || []).map(String));
-
-                allPlayers = roster.map((p) => {
-                    const pid = p.user_id || p.player_id || p.id;
-                    const pname = p.user_name || p.name || `Игрок #${pid}`;
-                    let side = null;
-                    if (pid != null && leftIds.has(String(pid))) side = 'left';
-                    else if (pid != null && rightIds.has(String(pid))) side = 'right';
-                    else if (p.team_side === 'left' || p.team_side === 'right') side = p.team_side;
-
-                    return { id: pid, name: pname, side };
+                const dbLineups = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
+                const playerToTeamMap = new Map();
+                dbLineups.forEach((l) => {
+                    if (l.player_id != null && l.team_id != null) {
+                        playerToTeamMap.set(String(l.player_id), String(l.team_id));
+                    }
                 });
 
-                renderPlayers();
+                allPlayers = roster.map((p) => {
+                    const pid = p.user_id ?? p.player_id ?? p.id;
+                    const pname = p.user_name || p.name || `Игрок #${pid}`;
+                    const mappedTeamId = pid != null ? playerToTeamMap.get(String(pid)) || null : null;
+                    return { id: pid, name: pname, teamKey: mappedTeamId };
+                });
+
+                renderTeamsAndPlayers();
                 showStatus('', false);
             } catch (e) {
-                showStatus('Ошибка загрузки матча: ' + e.message, true);
+                showStatus('Ошибка загрузки матча: ' + formatErrorMessage(e), true);
             }
         }
 
-        function renderPlayers() {
-            const leftContainer = document.getElementById('playersLeft');
-            const rightContainer = document.getElementById('playersRight');
-            const unassignedContainer = document.getElementById('playersUnassigned');
+        function attachDropZoneEvents(zoneEl, targetTeamKey) {
+            zoneEl.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                zoneEl.closest('.team-column, .unassigned-box')?.classList.add('is-drop-target');
+            });
 
-            leftContainer.innerHTML = '';
-            rightContainer.innerHTML = '';
-            unassignedContainer.innerHTML = '';
+            zoneEl.addEventListener('dragleave', () => {
+                zoneEl.closest('.team-column, .unassigned-box')?.classList.remove('is-drop-target');
+            });
 
-            let hasLeft = false;
-            let hasRight = false;
-            let hasUnassigned = false;
+            zoneEl.addEventListener('drop', (e) => {
+                e.preventDefault();
+                zoneEl.closest('.team-column, .unassigned-box')?.classList.remove('is-drop-target');
+                if (draggedPlayerIdx !== null && allPlayers[draggedPlayerIdx]) {
+                    allPlayers[draggedPlayerIdx].teamKey = targetTeamKey || null;
+                    draggedPlayerIdx = null;
+                    renderTeamsAndPlayers();
+                }
+            });
+        }
 
-            allPlayers.forEach((p, idx) => {
-                const item = document.createElement('div');
-                item.className = 'player-item';
+        function createPlayerCard(player, playerIdx) {
+            const card = document.createElement('div');
+            card.className = 'player-item';
+            card.draggable = true;
 
-                const span = document.createElement('span');
-                span.textContent = p.name;
+            card.addEventListener('dragstart', () => {
+                draggedPlayerIdx = playerIdx;
+                card.classList.add('is-dragging');
+            });
 
-                const select = document.createElement('select');
-                select.style.cssText = 'padding: 4px; border-radius: 4px; border: 1px solid #ccc;';
-                select.innerHTML = `
-                    <option value="" ${!p.side ? 'selected' : ''}>-- Без команды --</option>
-                    <option value="left" ${p.side === 'left' ? 'selected' : ''}>Команда 1</option>
-                    <option value="right" ${p.side === 'right' ? 'selected' : ''}>Команда 2</option>
-                `;
-                select.addEventListener('change', (e) => {
-                    allPlayers[idx].side = e.target.value || null;
-                    renderPlayers();
+            card.addEventListener('dragend', () => {
+                draggedPlayerIdx = null;
+                card.classList.remove('is-dragging');
+                document.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+            });
+
+            card.addEventListener('touchstart', () => {
+                draggedPlayerIdx = playerIdx;
+                card.classList.add('is-dragging');
+            }, { passive: true });
+
+            card.addEventListener('touchmove', (e) => {
+                if (draggedPlayerIdx === null) return;
+                const touch = e.touches[0];
+                if (!touch) return;
+                const target = document.elementFromPoint(touch.clientX, touch.clientY);
+                const dropContainer = target?.closest('.team-column, .unassigned-box');
+                document.querySelectorAll('.is-drop-target').forEach((el) => {
+                    if (el !== dropContainer) el.classList.remove('is-drop-target');
                 });
+                if (dropContainer) {
+                    dropContainer.classList.add('is-drop-target');
+                }
+            }, { passive: true });
 
-                item.appendChild(span);
-                item.appendChild(select);
+            card.addEventListener('touchend', (e) => {
+                if (draggedPlayerIdx === null) return;
+                const touch = e.changedTouches[0];
+                const target = touch ? document.elementFromPoint(touch.clientX, touch.clientY) : null;
+                const dropContainer = target?.closest('.team-column, .unassigned-box');
+                if (dropContainer) {
+                    const zone = dropContainer.querySelector('.drop-zone');
+                    const newKey = zone ? (zone.dataset.teamKey || null) : null;
+                    allPlayers[draggedPlayerIdx].teamKey = newKey;
+                }
+                draggedPlayerIdx = null;
+                card.classList.remove('is-dragging');
+                document.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+                renderTeamsAndPlayers();
+            });
 
-                if (p.side === 'left') {
-                    leftContainer.appendChild(item);
-                    hasLeft = true;
-                } else if (p.side === 'right') {
-                    rightContainer.appendChild(item);
-                    hasRight = true;
-                } else {
-                    unassignedContainer.appendChild(item);
-                    hasUnassigned = true;
+            const handle = document.createElement('span');
+            handle.className = 'player-drag-handle';
+            handle.textContent = '⋮⋮';
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'player-name-label';
+            nameEl.textContent = player.name;
+
+            const select = document.createElement('select');
+            select.className = 'player-team-select';
+            const optionsHtml = [
+                `<option value="" ${!player.teamKey ? 'selected' : ''}>Без команды</option>`,
+                ...teams.map((t) => {
+                    const k = getTeamKey(t);
+                    return `<option value="${k}" ${player.teamKey === k ? 'selected' : ''}>${t.name}</option>`;
+                })
+            ].join('');
+            select.innerHTML = optionsHtml;
+            select.addEventListener('change', (e) => {
+                allPlayers[playerIdx].teamKey = e.target.value || null;
+                renderTeamsAndPlayers();
+            });
+
+            card.appendChild(handle);
+            card.appendChild(nameEl);
+            card.appendChild(select);
+            return card;
+        }
+
+        function renderTeamsAndPlayers() {
+            const grid = document.getElementById('teamsGrid');
+            const unassignedZone = document.getElementById('playersUnassigned');
+            if (!grid || !unassignedZone) return;
+
+            grid.innerHTML = '';
+            unassignedZone.innerHTML = '';
+
+            const validTeamKeys = new Set(teams.map(getTeamKey));
+            allPlayers.forEach((p) => {
+                if (p.teamKey && !validTeamKeys.has(p.teamKey)) {
+                    p.teamKey = null;
                 }
             });
 
-            if (!hasLeft) leftContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Пусто</p>';
-            if (!hasRight) rightContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Пусто</p>';
-            if (!hasUnassigned) unassignedContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Все игроки распределены</p>';
+            teams.forEach((team, tIdx) => {
+                const tKey = getTeamKey(team);
+                const col = document.createElement('div');
+                col.className = 'team-column';
+
+                const headerRow = document.createElement('div');
+                headerRow.className = 'team-col-header';
+
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'team-header-input';
+                input.value = team.name;
+                input.addEventListener('input', (e) => {
+                    teams[tIdx].name = e.target.value;
+                });
+
+                headerRow.appendChild(input);
+
+                if (teams.length > 2) {
+                    const delBtn = document.createElement('button');
+                    delBtn.type = 'button';
+                    delBtn.className = 'btn-remove-team';
+                    delBtn.textContent = '✕';
+                    delBtn.title = 'Удалить команду';
+                    delBtn.addEventListener('click', () => handleRemoveTeam(tKey));
+                    headerRow.appendChild(delBtn);
+                }
+
+                const zone = document.createElement('div');
+                zone.className = 'drop-zone';
+                zone.dataset.teamKey = tKey;
+                attachDropZoneEvents(zone, tKey);
+
+                const teamPlayers = allPlayers
+                    .map((p, idx) => ({ p, idx }))
+                    .filter(({ p }) => p.teamKey === tKey);
+
+                if (!teamPlayers.length) {
+                    const emptyEl = document.createElement('div');
+                    emptyEl.style.cssText = 'color: gray; font-size: 13px; padding: 10px 4px; text-align: center;';
+                    emptyEl.textContent = 'Перетащите игроков сюда';
+                    zone.appendChild(emptyEl);
+                } else {
+                    teamPlayers.forEach(({ p, idx }) => {
+                        zone.appendChild(createPlayerCard(p, idx));
+                    });
+                }
+
+                col.appendChild(headerRow);
+                col.appendChild(zone);
+                grid.appendChild(col);
+            });
+
+            attachDropZoneEvents(unassignedZone, null);
+
+            const unassignedPlayers = allPlayers
+                .map((p, idx) => ({ p, idx }))
+                .filter(({ p }) => !p.teamKey);
+
+            if (!unassignedPlayers.length) {
+                unassignedZone.innerHTML = '<div style="color: gray; font-size: 13px; padding: 6px 2px;">Все игроки распределены</div>';
+            } else {
+                unassignedPlayers.forEach(({ p, idx }) => {
+                    unassignedZone.appendChild(createPlayerCard(p, idx));
+                });
+            }
         }
 
         async function saveTeamsAndLineups() {
@@ -311,37 +619,56 @@
             showStatus('Сохранение...', false);
 
             try {
-                const teamNameLeft = document.getElementById('teamNameLeft').value.trim();
-                const teamNameRight = document.getElementById('teamNameRight').value.trim();
+                const gameIdStr = String(currentGameId);
+                const keyToSavedTeamId = new Map();
 
-                const leftIds = allPlayers.filter((p) => p.side === 'left').map((p) => p.id);
-                const rightIds = allPlayers.filter((p) => p.side === 'right').map((p) => p.id);
+                for (let i = 0; i < teams.length; i++) {
+                    const team = teams[i];
+                    const oldKey = getTeamKey(team);
+                    const cleanName = (team.name || '').trim() || `Команда ${i + 1}`;
+                    const query = team.id ? `?team_id=${encodeURIComponent(String(team.id))}` : '';
 
-                const parsedGameId = /^\d+$/.test(String(currentGameId)) ? Number(currentGameId) : currentGameId;
+                    const res = await apiFetch(`/api/match/teams${query}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            game_id: gameIdStr,
+                            name: cleanName
+                        })
+                    });
 
-                await apiFetch('/api/match/teams', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        game_id: parsedGameId,
-                        team_name_left: teamNameLeft,
-                        team_name_right: teamNameRight
-                    })
+                    const savedId = res?.team?.id != null ? String(res.team.id) : (team.id ? String(team.id) : null);
+                    teams[i].id = savedId;
+                    teams[i].name = cleanName;
+                    if (savedId) {
+                        keyToSavedTeamId.set(oldKey, savedId);
+                    }
+                }
+
+                // Обновляем привязку игроков к сохранённым ID команд
+                allPlayers.forEach((p) => {
+                    if (p.teamKey && keyToSavedTeamId.has(p.teamKey)) {
+                        p.teamKey = keyToSavedTeamId.get(p.teamKey);
+                    }
                 });
 
-                await apiFetch('/api/match/lineups', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        game_id: parsedGameId,
-                        players_left: leftIds,
-                        players_right: rightIds
-                    })
-                });
+                const assignedPlayers = allPlayers.filter((p) => p.teamKey && p.id != null);
+                for (const p of assignedPlayers) {
+                    await apiFetch('/api/match/lineups', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            game_id: gameIdStr,
+                            team_id: String(p.teamKey),
+                            player_id: String(p.id)
+                        })
+                    });
+                }
 
-                showStatus('✅ Успешно сохранено!', false);
+                renderTeamsAndPlayers();
+                showStatus('✅ Составы и команды сохранены', false);
             } catch (e) {
-                showStatus('Ошибка сохранения: ' + e.message, true);
+                showStatus('Ошибка сохранения: ' + formatErrorMessage(e), true);
             } finally {
                 btn.disabled = false;
             }
@@ -349,7 +676,8 @@
 
         function showStatus(msg, isError) {
             const el = document.getElementById('statusMessage');
-            el.style.color = isError ? 'red' : 'green';
+            if (!el) return;
+            el.style.color = isError ? '#ff6b6b' : '#4ade80';
             el.textContent = msg;
         }
 

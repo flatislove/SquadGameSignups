@@ -8,6 +8,8 @@ let matchState = {
     lineups: [],
     actions: [],
     signups: [],
+    leftTeamIndex: 0,
+    rightTeamIndex: 1,
     scoreLeft: 0,
     scoreRight: 0,
     status: 'live',
@@ -51,6 +53,9 @@ export async function initMatchView(gameId) {
         matchState.signups = Array.isArray(statusRes?.signups) ? statusRes.signups : [];
         matchState.chatId = gameObj.group_id ?? gameObj.chatId ?? gameObj.chat_id ?? null;
 
+        matchState.leftTeamIndex = 0;
+        matchState.rightTeamIndex = matchState.teams.length > 1 ? 1 : 0;
+
         const matches = Array.isArray(stateRes?.matches) ? stateRes.matches : [];
         const liveMatch = matches.find(m => m.status === 'live');
         if (liveMatch) {
@@ -82,7 +87,7 @@ export async function initMatchView(gameId) {
         }
 
         if (titleEl) {
-            titleEl.textContent = gameObj.title || gameObj.name || 'Игра';
+            titleEl.textContent = gameObj.title || gameObj.name || gameObj.loc_name || 'Игра';
         }
         renderMatchUI();
     } catch (err) {
@@ -110,14 +115,51 @@ export function getLineupForTeam(teamId) {
         });
 }
 
-export function renderMatchUI() {
-    const leftTeam = matchState.teams[0] || { id: '', name: 'Команда слева' };
-    const rightTeam = matchState.teams[1] || { id: '', name: 'Команда справа' };
+function syncTeamSelectors() {
+    const leftSel = document.getElementById('selectTeamLeft');
+    const rightSel = document.getElementById('selectTeamRight');
+    if (!leftSel || !rightSel || matchState.teams.length === 0) return;
 
-    setElementText('btnTeamNameLeft', leftTeam.name || 'Команда слева');
-    setElementText('btnTeamNameRight', rightTeam.name || 'Команда справа');
-    setElementText('teamLeftLabel', leftTeam.name || 'Команда слева');
-    setElementText('teamRightLabel', rightTeam.name || 'Команда справа');
+    const optionsHtml = matchState.teams
+        .map((t, idx) => `<option value="${idx}">${t.name || `Команда ${idx + 1}`}</option>`)
+        .join('');
+
+    leftSel.innerHTML = optionsHtml;
+    rightSel.innerHTML = optionsHtml;
+
+    if (matchState.leftTeamIndex >= matchState.teams.length) matchState.leftTeamIndex = 0;
+    if (matchState.rightTeamIndex >= matchState.teams.length) {
+        matchState.rightTeamIndex = matchState.teams.length > 1 ? 1 : 0;
+    }
+
+    leftSel.value = String(matchState.leftTeamIndex);
+    rightSel.value = String(matchState.rightTeamIndex);
+
+    leftSel.onchange = () => {
+        matchState.leftTeamIndex = Number(leftSel.value) || 0;
+        renderMatchUI();
+    };
+    rightSel.onchange = () => {
+        matchState.rightTeamIndex = Number(rightSel.value) || 0;
+        renderMatchUI();
+    };
+}
+
+export function renderMatchUI() {
+    syncTeamSelectors();
+
+    const leftTeam = matchState.teams[matchState.leftTeamIndex] || matchState.teams[0] || { id: '', name: 'Команда слева' };
+    const rightTeam = matchState.teams[matchState.rightTeamIndex] || matchState.teams[1] || { id: '', name: 'Команда справа' };
+
+    const leftName = leftTeam.name || 'Команда слева';
+    const rightName = rightTeam.name || 'Команда справа';
+
+    setElementText('btnTeamNameLeft', leftName);
+    setElementText('btnTeamNameRight', rightName);
+    setElementText('teamLeftLabel', leftName);
+    setElementText('teamRightLabel', rightName);
+    setElementText('teamLeftTitle', leftName);
+    setElementText('teamRightTitle', rightName);
     setElementText('scoreLeft', matchState.scoreLeft);
     setElementText('scoreRight', matchState.scoreRight);
 
@@ -156,5 +198,16 @@ function renderPlayersColumn(containerId, teamId) {
 function renderLog() {
     const container = document.getElementById('matchLogList');
     if (!container) return;
-    container.innerHTML = '<div class="match-empty">Лог действий пуст</div>';
+    if (!Array.isArray(matchState.actions) || matchState.actions.length === 0) {
+        container.innerHTML = '<div class="match-empty">Лог действий пуст</div>';
+        return;
+    }
+    container.innerHTML = matchState.actions
+        .slice()
+        .reverse()
+        .map(act => {
+            const label = act.description || act.action_type || act.type || 'Действие';
+            return `<div style="padding: 2px 0; border-bottom: 1px solid rgba(128,128,128,0.12);">${String(label)}</div>`;
+        })
+        .join('');
 }

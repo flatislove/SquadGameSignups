@@ -25,17 +25,36 @@ function getPlayerLabel(signup) {
     );
 }
 
+function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('is-open');
+    el.style.display = 'flex';
+}
+
+function closeModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('is-open');
+    el.style.display = 'none';
+}
+
 export function initMatchControls(setActiveView) {
-    document.getElementById('matchBackBtn')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        if (typeof setActiveView === 'function') {
-            setActiveView('signup');
-        }
-    });
+    const backBtn = document.getElementById('matchBackBtn');
+    if (backBtn && !backBtn.dataset.boundByControls) {
+        backBtn.dataset.boundByControls = 'true';
+        backBtn.addEventListener('click', () => {
+            if (typeof setActiveView === 'function') {
+                setActiveView('signup');
+            }
+        });
+    }
 
     ['Left', 'Right'].forEach((side) => {
         const btn = document.getElementById(`btnTeamName${side}`);
-        btn?.addEventListener('click', () => {
+        if (!btn || btn.dataset.bound) return;
+        btn.dataset.bound = 'true';
+        btn.addEventListener('click', () => {
             const matchState = getMatchState();
             matchState.activeSide = side;
             const select = document.getElementById('teamChangeSelect');
@@ -56,98 +75,123 @@ export function initMatchControls(setActiveView) {
         });
     });
 
-    document.getElementById('teamChangeConfirm')?.addEventListener('click', async () => {
-        const select = document.getElementById('teamChangeSelect');
-        const newTeamId = select?.value;
-        const matchState = getMatchState();
-        if (!newTeamId || !matchState.activeSide) return;
+    const teamChangeConfirmBtn = document.getElementById('teamChangeConfirm');
+    if (teamChangeConfirmBtn && !teamChangeConfirmBtn.dataset.bound) {
+        teamChangeConfirmBtn.dataset.bound = 'true';
+        teamChangeConfirmBtn.addEventListener('click', async () => {
+            const select = document.getElementById('teamChangeSelect');
+            const newTeamId = select?.value;
+            const matchState = getMatchState();
+            if (!newTeamId || !matchState.activeSide) return;
 
-        const team = (matchState.teams || []).find((t) => String(t.id) === String(newTeamId));
-        if (!team) return;
+            const team = (matchState.teams || []).find((t) => String(t.id) === String(newTeamId));
+            if (!team) return;
 
-        if (!Array.isArray(matchState.teams)) {
-            matchState.teams = [];
-        }
-
-        if (matchState.activeSide === 'Left') {
-            matchState.teams[0] = team;
-        } else {
-            matchState.teams[1] = team;
-        }
-
-        renderMatchUI();
-        closeModal('teamChangeModal');
-
-        if (matchState.matchId) {
-            try {
-                await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({
-                        left_score: matchState.scoreLeft ?? 0,
-                        right_score: matchState.scoreRight ?? 0,
-                    }),
-                });
-            } catch (err) {
-                console.error('Team side sync failed:', err);
+            if (!Array.isArray(matchState.teams)) {
+                matchState.teams = [];
             }
-        }
-    });
 
-    document.getElementById('btnSwapTeamLeft')?.addEventListener('click', () => openReplaceModal('Left'));
-    document.getElementById('btnSwapTeamRight')?.addEventListener('click', () => openReplaceModal('Right'));
-
-    document.getElementById('btnUndoAction')?.addEventListener('click', async () => {
-        const matchState = getMatchState();
-        if (!matchState.gameId) return;
-        try {
-            await apiFetch(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}`, {
-                method: 'POST',
-            });
-            if (typeof initMatchView === 'function') {
-                await initMatchView(matchState.gameId);
+            if (matchState.activeSide === 'Left') {
+                matchState.teams[0] = team;
             } else {
-                renderMatchUI();
+                matchState.teams[1] = team;
             }
-        } catch (err) {
-            console.error('Undo failed:', err);
-        }
-    });
 
-    document.getElementById('btnFinishMatch')?.addEventListener('click', () => {
-        const matchState = getMatchState();
-        const leftInput = document.getElementById('finishScoreLeft');
-        const rightInput = document.getElementById('finishScoreRight');
-        if (leftInput) leftInput.value = matchState.scoreLeft ?? 0;
-        if (rightInput) rightInput.value = matchState.scoreRight ?? 0;
-        openModal('finishMatchModal');
-    });
-
-    document.getElementById('finishConfirm')?.addEventListener('click', async () => {
-        const leftScore = parseInt(document.getElementById('finishScoreLeft')?.value, 10) || 0;
-        const rightScore = parseInt(document.getElementById('finishScoreRight')?.value, 10) || 0;
-        const status = document.getElementById('finishStatus')?.value || 'finished';
-        const matchState = getMatchState();
-
-        try {
-            if (matchState.matchId) {
-                await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({
-                        left_score: leftScore,
-                        right_score: rightScore,
-                        status,
-                    }),
-                });
-            }
-            matchState.scoreLeft = leftScore;
-            matchState.scoreRight = rightScore;
-            matchState.status = status;
             renderMatchUI();
-            closeModal('finishMatchModal');
-        } catch (err) {
-            console.error('Finish failed:', err);
-        }
-    });
+            closeModal('teamChangeModal');
+
+            if (matchState.matchId) {
+                try {
+                    await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({
+                            left_score: matchState.scoreLeft ?? 0,
+                            right_score: matchState.scoreRight ?? 0,
+                        }),
+                    });
+                } catch (err) {
+                    console.error('Team side sync failed:', err);
+                }
+            }
+        });
+    }
+
+    const swapLeftBtn = document.getElementById('btnSwapTeamLeft') || document.getElementById('btnSubTeamLeft');
+    const swapRightBtn = document.getElementById('btnSwapTeamRight') || document.getElementById('btnSubTeamRight');
+
+    if (swapLeftBtn && !swapLeftBtn.dataset.bound) {
+        swapLeftBtn.dataset.bound = 'true';
+        swapLeftBtn.addEventListener('click', () => openReplaceModal('Left'));
+    }
+    if (swapRightBtn && !swapRightBtn.dataset.bound) {
+        swapRightBtn.dataset.bound = 'true';
+        swapRightBtn.addEventListener('click', () => openReplaceModal('Right'));
+    }
+
+    const undoBtn = document.getElementById('btnUndoAction');
+    if (undoBtn && !undoBtn.dataset.bound) {
+        undoBtn.dataset.bound = 'true';
+        undoBtn.addEventListener('click', async () => {
+            const matchState = getMatchState();
+            if (!matchState.gameId) return;
+            try {
+                await apiFetch(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}`, {
+                    method: 'POST',
+                });
+                if (typeof initMatchView === 'function') {
+                    await initMatchView(matchState.gameId);
+                } else {
+                    renderMatchUI();
+                }
+            } catch (err) {
+                console.error('Undo failed:', err);
+            }
+        });
+    }
+
+    const finishBtn = document.getElementById('btnFinishMatch');
+    if (finishBtn && !finishBtn.dataset.bound) {
+        finishBtn.dataset.bound = 'true';
+        finishBtn.addEventListener('click', () => {
+            const matchState = getMatchState();
+            const leftInput = document.getElementById('finishScoreLeft');
+            const rightInput = document.getElementById('finishScoreRight');
+            if (leftInput) leftInput.value = matchState.scoreLeft ?? 0;
+            if (rightInput) rightInput.value = matchState.scoreRight ?? 0;
+            openModal('finishMatchModal');
+        });
+    }
+
+    const finishConfirmBtn = document.getElementById('finishConfirm');
+    if (finishConfirmBtn && !finishConfirmBtn.dataset.bound) {
+        finishConfirmBtn.dataset.bound = 'true';
+        finishConfirmBtn.addEventListener('click', async () => {
+            const leftScore = parseInt(document.getElementById('finishScoreLeft')?.value, 10) || 0;
+            const rightScore = parseInt(document.getElementById('finishScoreRight')?.value, 10) || 0;
+            const status = document.getElementById('finishStatus')?.value || 'finished';
+            const matchState = getMatchState();
+
+            try {
+                if (matchState.matchId) {
+                    await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({
+                            left_score: leftScore,
+                            right_score: rightScore,
+                            status,
+                        }),
+                    });
+                }
+                matchState.scoreLeft = leftScore;
+                matchState.scoreRight = rightScore;
+                matchState.status = status;
+                renderMatchUI();
+                closeModal('finishMatchModal');
+            } catch (err) {
+                console.error('Finish failed:', err);
+            }
+        });
+    }
 
     initMatchSwipeAndModals();
 }
@@ -214,13 +258,19 @@ export function initMatchSwipeAndModals() {
     document.querySelectorAll('.modal .btn-secondary').forEach((btn) => {
         btn.addEventListener('click', () => {
             const modal = btn.closest('.modal');
-            if (modal) modal.style.display = 'none';
+            if (modal) {
+                modal.classList.remove('is-open');
+                modal.style.display = 'none';
+            }
         });
     });
 
     document.querySelectorAll('.modal').forEach((modal) => {
         modal.addEventListener('click', (e) => {
-            if (e.target === modal) modal.style.display = 'none';
+            if (e.target === modal) {
+                modal.classList.remove('is-open');
+                modal.style.display = 'none';
+            }
         });
     });
 }
@@ -329,16 +379,6 @@ export function openReplaceModal(side) {
 
     matchState.activeSide = side;
     openModal('replacePlayerModal');
-}
-
-function openModal(id) {
-    const el = document.getElementById(id);
-    if (el) el.style.display = 'flex';
-}
-
-function closeModal(id) {
-    const el = document.getElementById(id);
-    if (el) el.style.display = 'none';
 }
 
 async function updateScore(isLeft, delta) {

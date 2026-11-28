@@ -28,21 +28,41 @@ function formatUsername(rawUsername) {
     return cleaned ? `@${cleaned}` : 'Не указан';
 }
 
+function parseGameIdFromValue(rawVal) {
+    if (!rawVal || typeof rawVal !== 'string') return '';
+    const trimmed = rawVal.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('game_')) {
+        return trimmed.slice('game_'.length).trim();
+    }
+    const match = trimmed.match(/game[_=-]?([a-zA-Z0-9_-]+)/i);
+    return match ? match[1].trim() : trimmed;
+}
+
 function resolveAnnouncementGameId() {
     if (window.CURRENT_GAME_ID) {
         return String(window.CURRENT_GAME_ID).trim();
     }
 
     const searchParams = new URLSearchParams(window.location.search);
-    const queryGameId = searchParams.get('game_id')?.trim();
+    const queryGameId = searchParams.get('game_id')?.trim() || searchParams.get('gameId')?.trim();
     if (queryGameId) {
         window.CURRENT_GAME_ID = queryGameId;
         return queryGameId;
     }
 
-    const startParam = tg?.initDataUnsafe?.start_param;
-    if (typeof startParam === 'string' && startParam.startsWith('game_')) {
-        const parsedId = startParam.slice('game_'.length).trim();
+    const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
+    const candidates = [
+        searchParams.get('startapp'),
+        searchParams.get('tgWebAppStartParam'),
+        hashParams.get('tgWebAppStartParam'),
+        hashParams.get('startapp'),
+        tg?.initDataUnsafe?.start_param,
+        window.Telegram?.WebApp?.initDataUnsafe?.start_param
+    ];
+
+    for (const candidate of candidates) {
+        const parsedId = parseGameIdFromValue(candidate);
         if (parsedId) {
             window.CURRENT_GAME_ID = parsedId;
             return parsedId;
@@ -50,6 +70,49 @@ function resolveAnnouncementGameId() {
     }
 
     return null;
+}
+
+function ensureSpinnerOverlay() {
+    let overlay = document.getElementById('signupsActionSpinner');
+    if (overlay) return overlay;
+
+    overlay = document.createElement('div');
+    overlay.id = 'signupsActionSpinner';
+    overlay.style.cssText = [
+        'display: none',
+        'position: fixed',
+        'inset: 0',
+        'background: rgba(0, 0, 0, 0.45)',
+        'align-items: center',
+        'justify-content: center',
+        'z-index: 2600'
+    ].join(';');
+
+    overlay.innerHTML = `
+        <div style="
+            width: 38px;
+            height: 38px;
+            border: 4px solid rgba(255, 255, 255, 0.25);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            animation: signupsSpinAnim 0.8s linear infinite;
+        "></div>
+    `;
+
+    if (!document.getElementById('signupsSpinStyle')) {
+        const style = document.createElement('style');
+        style.id = 'signupsSpinStyle';
+        style.textContent = '@keyframes signupsSpinAnim { to { transform: rotate(360deg); } }';
+        document.head.appendChild(style);
+    }
+
+    document.body.appendChild(overlay);
+    return overlay;
+}
+
+function setBusySpinner(isBusy) {
+    const overlay = ensureSpinnerOverlay();
+    overlay.style.display = isBusy ? 'flex' : 'none';
 }
 
 function ensurePlayerInfoModal() {
@@ -225,8 +288,10 @@ export async function initSignups() {
         const rawStatus = data?.status || 'not_registered';
         const isRegistered = rawStatus !== 'not_registered';
 
-        const currentUserId = tg?.initDataUnsafe?.user?.id;
-        const currentUsername = String(tg?.initDataUnsafe?.user?.username || '').replace(/^@+/, '').toLowerCase();
+        const currentUserId = tg?.initDataUnsafe?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+        const currentUsername = String(
+            tg?.initDataUnsafe?.user?.username || window.Telegram?.WebApp?.initDataUnsafe?.user?.username || ''
+        ).replace(/^@+/, '').toLowerCase();
 
         const matchedPlayer = [...roster.main, ...roster.reserve].find((p) => {
             if (currentUserId && p.telegram_id && String(p.telegram_id) === String(currentUserId)) {
@@ -243,14 +308,16 @@ export async function initSignups() {
         const resolvedIsPaid = Boolean(matchedPlayer?.is_paid ?? data?.is_paid ?? false);
 
         currentUserState = {
-            status: isRegistered ? resolvedStatus : 'not_registered',
-            isPaid: isRegistered ? resolvedIsPaid : false,
+            status: isRegistered || Boolean(matchedPlayer) ? resolvedStatus : 'not_registered',
+            isPaid: (isRegistered || Boolean(matchedPlayer)) ? resolvedIsPaid : false,
             signupId: matchedPlayer?.id || data?.signup_id || null
         };
 
+        const effectivelyRegistered = currentUserState.status !== 'not_registered';
+
         if (refs.status) refs.status.style.display = 'block';
 
-        if (!isRegistered) {
+        if (!effectivelyRegistered) {
             if (refs.statusText) {
                 refs.statusText.textContent = `Количество свободных слотов: ${freeSlots}`;
             }
@@ -273,11 +340,11 @@ export async function initSignups() {
         }
 
         if (refs.action) {
-            refs.action.style.display = isRegistered ? 'none' : 'block';
+            refs.action.style.display = effectivelyRegistered ? 'none' : 'block';
             refs.action.textContent = 'Записаться';
         }
         if (refs.cancel) {
-            refs.cancel.style.display = isRegistered ? 'block' : 'none';
+            refs.cancel.style.display = effectivelyRegistered ? 'block' : 'none';
             refs.cancel.textContent = 'Отменить запись';
         }
 
@@ -294,6 +361,7 @@ export async function initSignups() {
                 return;
             }
             paymentIconBtn.disabled = true;
+            setBusySpinner(true);
             try {
                 if (currentUserState.signupId) {
                     await apiFetch(`/api/signups/${encodeURIComponent(currentUserState.signupId)}/pay`, {
@@ -309,29 +377,30 @@ export async function initSignups() {
                 await loadData();
             } catch (err) {
                 console.error('Ошибка подтверждения оплаты:', err);
-                if (tg?.showAlert) tg.showAlert(`❌ Не удалось подтвердить оплату: ${err.message}`);
                 syncPaymentIcon();
+            } finally {
+                setBusySpinner(false);
             }
         };
     }
 
     if (refs.action) {
         refs.action.onclick = async () => {
-            if (!currentGameId || refs.action.disabled) return;
+            const activeId = resolveAnnouncementGameId() || currentGameId;
+            if (!activeId || refs.action.disabled) return;
+            currentGameId = activeId;
             refs.action.disabled = true;
+            setBusySpinner(true);
             try {
-                const res = await apiFetch('/api/signups', {
+                await apiFetch('/api/signups', {
                     method: 'POST',
-                    body: JSON.stringify({ game_id: currentGameId })
+                    body: JSON.stringify({ game_id: activeId })
                 });
-                if (res?.success && tg?.showAlert) {
-                    tg.showAlert(`✅ Вы записаны (${res.status === 'reserve' ? 'Резерв' : 'Основной список'})!`);
-                }
                 await loadData();
             } catch (err) {
                 console.error('Ошибка записи:', err);
-                if (tg?.showAlert) tg.showAlert(`❌ Ошибка записи: ${err.message}`);
             } finally {
+                setBusySpinner(false);
                 refs.action.disabled = false;
             }
         };
@@ -339,15 +408,18 @@ export async function initSignups() {
 
     if (refs.cancel) {
         refs.cancel.onclick = async () => {
-            if (!currentGameId || refs.cancel.disabled) return;
+            const activeId = resolveAnnouncementGameId() || currentGameId;
+            if (!activeId || refs.cancel.disabled) return;
+            currentGameId = activeId;
             refs.cancel.disabled = true;
+            setBusySpinner(true);
             try {
-                await apiFetch(`/api/signups?game_id=${encodeURIComponent(currentGameId)}`, { method: 'DELETE' });
+                await apiFetch(`/api/signups?game_id=${encodeURIComponent(activeId)}`, { method: 'DELETE' });
                 await loadData();
             } catch (err) {
                 console.error('Ошибка отмены записи:', err);
-                if (tg?.showAlert) tg.showAlert(`❌ Ошибка отмены: ${err.message}`);
             } finally {
+                setBusySpinner(false);
                 refs.cancel.disabled = false;
             }
         };
@@ -428,6 +500,7 @@ export async function initSignups() {
                 if (btn.disabled) return;
                 const targetIsPaid = btn.dataset.paid === 'true';
                 btn.disabled = true;
+                setBusySpinner(true);
                 try {
                     await apiFetch(`/api/signups/${encodeURIComponent(btn.dataset.id)}/pay`, {
                         method: 'PATCH',
@@ -436,8 +509,8 @@ export async function initSignups() {
                     await loadData();
                 } catch (err) {
                     console.error('Ошибка смены статуса оплаты:', err);
-                    if (tg?.showAlert) tg.showAlert(`❌ Не удалось обновить оплату: ${err.message}`);
                 } finally {
+                    setBusySpinner(false);
                     btn.disabled = false;
                 }
             };
@@ -447,6 +520,7 @@ export async function initSignups() {
             btn.onclick = async () => {
                 if (btn.disabled) return;
                 btn.disabled = true;
+                setBusySpinner(true);
                 try {
                     await apiFetch(`/api/signups/${encodeURIComponent(btn.dataset.id)}/admin-remove`, {
                         method: 'DELETE'
@@ -454,8 +528,8 @@ export async function initSignups() {
                     await loadData();
                 } catch (err) {
                     console.error('Ошибка удаления игрока:', err);
-                    if (tg?.showAlert) tg.showAlert(`❌ Не удалось удалить игрока: ${err.message}`);
                 } finally {
+                    setBusySpinner(false);
                     btn.disabled = false;
                 }
             };
@@ -527,18 +601,14 @@ export async function initSignups() {
 
     if (refs.submitReceiptBtn && refs.receiptModal) {
         refs.submitReceiptBtn.onclick = () => {
-            const fileName = refs.receiptFileInput?.files?.[0]?.name;
             refs.receiptModal.style.display = 'none';
-            const msg = fileName
-                ? `Чек «${fileName}» выбран.`
-                : 'Окно загрузки чека закрыто.';
-            if (tg?.showAlert) {
-                tg.showAlert(msg);
-            } else {
-                alert(msg);
-            }
         };
     }
 
-    await loadData();
+    setBusySpinner(true);
+    try {
+        await loadData();
+    } finally {
+        setBusySpinner(false);
+    }
 }

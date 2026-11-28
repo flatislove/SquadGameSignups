@@ -34,11 +34,13 @@
             margin-bottom: 10px;
             background: var(--tg-theme-bg-color, #fff);
             color: var(--tg-theme-text-color, #000);
+            box-sizing: border-box;
         }
         .player-item {
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
             background: var(--tg-theme-bg-color, #fff);
             padding: 8px 10px;
             border-radius: 6px;
@@ -56,8 +58,8 @@
 </head>
 <body>
     <div class="container">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <h2>👥 Составы команд</h2>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 15px;">
+            <h2 style="margin: 0; font-size: 18px;">👥 Составы команд</h2>
             <div style="display: flex; gap: 8px;">
                 <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
                 <a href="signup.html" id="signupLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Запись</a>
@@ -95,6 +97,7 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
+        import { getStartParam } from './js/core/tg.js';
 
         function escapeHtml(str) {
             if (!str) return '';
@@ -107,7 +110,21 @@
         }
 
         let currentGameId = null;
-        let allPlayers = []; // { id, name, team_side ('left'|'right'|null) }
+        let hasStartapp = false;
+        let allPlayers = []; // { id, name, side: 'left'|'right'|null }
+
+        function detectFromGroup() {
+            const params = new URLSearchParams(window.location.search);
+            const startParam = typeof getStartParam === 'function'
+                ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
+                : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+            return Boolean(
+                params.get('from') === 'group' ||
+                (startParam && startParam.startsWith('game_')) ||
+                params.has('startapp') ||
+                params.has('tgWebAppStartParam')
+            );
+        }
 
         async function init() {
             try {
@@ -118,25 +135,26 @@
                     }
                 }
 
+                hasStartapp = detectFromGroup();
                 const params = new URLSearchParams(window.location.search);
                 currentGameId = params.get('game_id') || params.get('gameId');
 
+                updateNavLinks(currentGameId);
+
                 if (currentGameId) {
-                    updateNavLinks(currentGameId);
                     await loadMatchData(currentGameId);
                 } else {
                     await loadGamesList();
                 }
 
-                document.getElementById('btnSaveTeams').addEventListener('click', saveTeamsAndLineups);
+                document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
                 document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
                     currentGameId = e.target.value;
+                    updateNavLinks(currentGameId);
                     if (currentGameId) {
-                        updateNavLinks(currentGameId);
                         await loadMatchData(currentGameId);
                     }
                 });
-
             } catch (err) {
                 console.error(err);
                 showStatus('Ошибка инициализации: ' + err.message, true);
@@ -147,14 +165,17 @@
             const menuLink = document.getElementById('menuLink');
             const signupLink = document.getElementById('signupLink');
             const matchLink = document.getElementById('matchLink');
-            const qs = `?game_id=${encodeURIComponent(gameId)}`;
+            const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
 
-            if (menuLink) menuLink.href = 'menu.html' + qs;
-            if (signupLink) {
+            if (menuLink) {
+                menuLink.style.display = hasStartapp ? 'none' : 'inline-block';
+                menuLink.href = 'menu.html' + qs;
+            }
+            if (signupLink && gameId) {
                 signupLink.href = 'signup.html' + qs;
                 signupLink.style.display = 'inline-block';
             }
-            if (matchLink) {
+            if (matchLink && gameId) {
                 matchLink.href = 'match.html' + qs;
                 matchLink.style.display = 'inline-block';
             }
@@ -163,19 +184,21 @@
         async function loadGamesList() {
             const selContainer = document.getElementById('gameSelectorContainer');
             const sel = document.getElementById('gameSelect');
-            selContainer.style.display = 'block';
+            if (selContainer) selContainer.style.display = 'block';
 
             try {
-                const games = await apiFetch('/api/signups/my-games');
-                if (!Array.isArray(games) || games.length === 0) {
+                const res = await apiFetch('/api/signups/my-games');
+                const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+                if (!games.length) {
                     showStatus('Нет доступных игр', true);
                     return;
                 }
 
-                sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map(g => {
+                sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
+                    const g = item.game || item;
                     const id = g.game_id || g.id;
-                    const title = g.game_title || g.title || `Игра #${id}`;
-                    return `<option value="${id}">${escapeHtml(title)}</option>`;
+                    const title = g.game_title || g.title || g.loc_name || `Игра #${id}`;
+                    return `<option value="${escapeHtml(id)}">${escapeHtml(title)}</option>`;
                 }).join('');
             } catch (e) {
                 showStatus('Не удалось загрузить список игр: ' + e.message, true);
@@ -186,32 +209,36 @@
             showStatus('Загрузка состава...', false);
             try {
                 const [stateRes, signupRes] = await Promise.all([
-                    apiFetch(`/api/match/${gameId}/state`).catch(() => null),
-                    apiFetch(`/api/signups/status?game_id=${gameId}`).catch(() => null)
+                    apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(() => null),
+                    apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null)
                 ]);
 
-                if (stateRes && stateRes.team_name_left) {
+                if (stateRes?.team_name_left) {
                     document.getElementById('teamNameLeft').value = stateRes.team_name_left;
                 }
-                if (stateRes && stateRes.team_name_right) {
+                if (stateRes?.team_name_right) {
                     document.getElementById('teamNameRight').value = stateRes.team_name_right;
                 }
 
-                const roster = signupRes?.players || signupRes?.confirmed_players || stateRes?.players || [];
-                
-                // Map roster and current side assignments from stateRes if present
-                const leftIds = new Set(stateRes?.players_left || stateRes?.team_left_ids || []);
-                const rightIds = new Set(stateRes?.players_right || stateRes?.team_right_ids || []);
+                const roster =
+                    signupRes?.signups ||
+                    signupRes?.players ||
+                    signupRes?.confirmed_players ||
+                    stateRes?.players ||
+                    [];
 
-                allPlayers = roster.map(p => {
-                    const pid = p.user_id || p.id;
+                const leftIds = new Set((stateRes?.players_left || stateRes?.team_left_ids || []).map(String));
+                const rightIds = new Set((stateRes?.players_right || stateRes?.team_right_ids || []).map(String));
+
+                allPlayers = roster.map((p) => {
+                    const pid = p.user_id || p.player_id || p.id;
                     const pname = p.user_name || p.name || `Игрок #${pid}`;
                     let side = null;
-                    if (leftIds.has(pid)) side = 'left';
-                    else if (rightIds.has(pid)) side = 'right';
-                    else if (p.team_side) side = p.team_side;
+                    if (pid != null && leftIds.has(String(pid))) side = 'left';
+                    else if (pid != null && rightIds.has(String(pid))) side = 'right';
+                    else if (p.team_side === 'left' || p.team_side === 'right') side = p.team_side;
 
-                    return { id: pid, name: pname, side: side };
+                    return { id: pid, name: pname, side };
                 });
 
                 renderPlayers();
@@ -226,39 +253,52 @@
             const rightContainer = document.getElementById('playersRight');
             const unassignedContainer = document.getElementById('playersUnassigned');
 
-            let leftHtml = '';
-            let rightHtml = '';
-            let unassignedHtml = '';
+            leftContainer.innerHTML = '';
+            rightContainer.innerHTML = '';
+            unassignedContainer.innerHTML = '';
 
-            for (const p of allPlayers) {
-                const item = `
-                    <div class="player-item">
-                        <span>${escapeHtml(p.name)}</span>
-                        <select onchange="window.changePlayerSide(${p.id}, this.value)" style="padding: 4px; border-radius: 4px; border: 1px solid #ccc;">
-                            <option value="" ${!p.side ? 'selected' : ''}>-- Без команды --</option>
-                            <option value="left" ${p.side === 'left' ? 'selected' : ''}>Команда 1</option>
-                            <option value="right" ${p.side === 'right' ? 'selected' : ''}>Команда 2</option>
-                        </select>
-                    </div>
+            let hasLeft = false;
+            let hasRight = false;
+            let hasUnassigned = false;
+
+            allPlayers.forEach((p, idx) => {
+                const item = document.createElement('div');
+                item.className = 'player-item';
+
+                const span = document.createElement('span');
+                span.textContent = p.name;
+
+                const select = document.createElement('select');
+                select.style.cssText = 'padding: 4px; border-radius: 4px; border: 1px solid #ccc;';
+                select.innerHTML = `
+                    <option value="" ${!p.side ? 'selected' : ''}>-- Без команды --</option>
+                    <option value="left" ${p.side === 'left' ? 'selected' : ''}>Команда 1</option>
+                    <option value="right" ${p.side === 'right' ? 'selected' : ''}>Команда 2</option>
                 `;
+                select.addEventListener('change', (e) => {
+                    allPlayers[idx].side = e.target.value || null;
+                    renderPlayers();
+                });
 
-                if (p.side === 'left') leftHtml += item;
-                else if (p.side === 'right') rightHtml += item;
-                else unassignedHtml += item;
-            }
+                item.appendChild(span);
+                item.appendChild(select);
 
-            leftContainer.innerHTML = leftHtml || '<p style="color: gray; font-size: 13px;">Пусто</p>';
-            rightContainer.innerHTML = rightHtml || '<p style="color: gray; font-size: 13px;">Пусто</p>';
-            unassignedContainer.innerHTML = unassignedHtml || '<p style="color: gray; font-size: 13px;">Все игроки распределены</p>';
+                if (p.side === 'left') {
+                    leftContainer.appendChild(item);
+                    hasLeft = true;
+                } else if (p.side === 'right') {
+                    rightContainer.appendChild(item);
+                    hasRight = true;
+                } else {
+                    unassignedContainer.appendChild(item);
+                    hasUnassigned = true;
+                }
+            });
+
+            if (!hasLeft) leftContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Пусто</p>';
+            if (!hasRight) rightContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Пусто</p>';
+            if (!hasUnassigned) unassignedContainer.innerHTML = '<p style="color: gray; font-size: 13px;">Все игроки распределены</p>';
         }
-
-        window.changePlayerSide = function(playerId, newSide) {
-            const p = allPlayers.find(x => x.id === playerId);
-            if (p) {
-                p.side = newSide || null;
-                renderPlayers();
-            }
-        };
 
         async function saveTeamsAndLineups() {
             if (!currentGameId) {
@@ -274,26 +314,26 @@
                 const teamNameLeft = document.getElementById('teamNameLeft').value.trim();
                 const teamNameRight = document.getElementById('teamNameRight').value.trim();
 
-                const leftIds = allPlayers.filter(p => p.side === 'left').map(p => p.id);
-                const rightIds = allPlayers.filter(p => p.side === 'right').map(p => p.id);
+                const leftIds = allPlayers.filter((p) => p.side === 'left').map((p) => p.id);
+                const rightIds = allPlayers.filter((p) => p.side === 'right').map((p) => p.id);
 
-                // Save teams names
+                const parsedGameId = /^\d+$/.test(String(currentGameId)) ? Number(currentGameId) : currentGameId;
+
                 await apiFetch('/api/match/teams', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        game_id: Number(currentGameId),
+                        game_id: parsedGameId,
                         team_name_left: teamNameLeft,
                         team_name_right: teamNameRight
                     })
                 });
 
-                // Save lineups
                 await apiFetch('/api/match/lineups', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        game_id: Number(currentGameId),
+                        game_id: parsedGameId,
                         players_left: leftIds,
                         players_right: rightIds
                     })

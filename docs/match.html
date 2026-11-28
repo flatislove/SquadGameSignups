@@ -2,16 +2,198 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Игра - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        .container.match-viewport {
+            height: 100dvh;
+            max-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            overflow: hidden;
+        }
+        .match-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+            flex-shrink: 0;
+        }
+        .match-header-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .btn-lineups-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: none;
+            background: var(--tg-theme-button-color, #3390ec);
+            color: var(--tg-theme-button-text-color, #ffffff);
+            white-space: nowrap;
+        }
+        #matchMainWrapper {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .match-score-card {
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 12px;
+            padding: 8px 10px;
+            flex-shrink: 0;
+        }
+        .match-team-selectors {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 4px;
+        }
+        .match-team-select-wrap {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .match-team-select {
+            width: 100%;
+            padding: 5px 6px;
+            border-radius: 8px;
+            border: 1px solid rgba(128, 128, 128, 0.3);
+            background: var(--tg-theme-bg-color, #ffffff);
+            color: var(--tg-theme-text-color, #000000);
+            font-size: 13px;
+            font-weight: 600;
+            text-align: center;
+        }
+        .match-score-center {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            line-height: 1;
+            padding: 2px 0;
+        }
+        .match-score-digit {
+            font-size: 56px;
+            font-weight: 800;
+            min-width: 64px;
+            text-align: center;
+            letter-spacing: -1px;
+        }
+        .match-score-colon {
+            font-size: 36px;
+            font-weight: 700;
+            opacity: 0.55;
+            padding-bottom: 4px;
+        }
+        .match-players-row {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: row;
+            gap: 8px;
+            align-items: stretch;
+        }
+        .match-players-col {
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 10px;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .match-players-col h4 {
+            margin: 0 0 6px 0;
+            font-size: 13px;
+            text-align: center;
+            flex-shrink: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .match-players-list {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .match-log {
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            border-radius: 10px;
+            padding: 6px 10px;
+            height: 76px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            font-size: 12px;
+        }
+        .match-log h4 {
+            margin: 0 0 4px 0;
+            font-size: 11px;
+            text-align: center;
+            opacity: 0.75;
+            flex-shrink: 0;
+        }
+        #matchLogList {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+        }
+        .match-bottom-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .btn-undo-compact {
+            padding: 6px 12px;
+            font-size: 12px;
+            border-radius: 8px;
+            width: auto;
+            margin: 0;
+            flex: 0 0 auto;
+        }
+        .btn-finish-compact {
+            padding: 6px 14px;
+            font-size: 12px;
+            border-radius: 8px;
+            width: auto;
+            margin: 0;
+            flex: 0 0 auto;
+        }
         .modal {
             display: none;
             position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.5);
+            inset: 0;
+            background: rgba(0,0,0,0.55);
             align-items: center;
             justify-content: center;
             z-index: 1000;
@@ -22,193 +204,73 @@
         .modal-content {
             background: var(--tg-theme-bg-color, #fff);
             color: var(--tg-theme-text-color, #000);
-            padding: 20px;
+            padding: 18px;
             border-radius: 12px;
             width: 90%;
-            max-width: 400px;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
-        }
-        .match-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 15px;
-        }
-        .match-score-row {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 20px;
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            padding: 15px 25px;
-            border-radius: 10px;
-            margin-bottom: 15px;
-        }
-        .match-score-digit {
-            font-size: 48px;
-            font-weight: bold;
-            min-width: 80px;
-            text-align: center;
-        }
-        .match-control-col {
-            text-align: center;
-        }
-        .match-players-row {
-            display: flex;
-            gap: 20px;
-            margin-bottom: 15px;
-            align-items: stretch;
-        }
-        .match-players-col {
-            flex: 1;
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 12px;
-            min-height: 200px;
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-start;
-        }
-        .match-players-col h4 {
-            margin: 0 0 8px 0;
-            font-size: 13px;
-            text-align: center;
-        }
-        .match-log {
-            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-            border-radius: 10px;
-            padding: 10px 12px;
-            margin-bottom: 10px;
-            max-height: 120px;
-            overflow-y: auto;
-            font-size: 12px;
-        }
-        .match-log h4 {
-            margin: 0 0 5px 0;
-            font-size: 11px;
-            text-align: center;
-        }
-        .match-actions {
-            display: flex;
-            gap: 8px;
-            margin-top: 8px;
-            flex-wrap: wrap;
-        }
-        .match-actions .btn-secondary {
-            padding: 6px 10px;
-            font-size: 12px;
+            max-width: 380px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.25);
         }
     </style>
 </head>
 <body>
-    <div class="container">
+    <div class="container match-viewport">
         <div class="match-header">
             <a href="menu.html" id="matchBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <span id="matchGameTitle" style="font-weight: bold; font-size: 18px; flex: 1; text-align: center;">Матч</span>
+            <span id="matchGameTitle" style="font-weight: bold; font-size: 17px; flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Игра</span>
+            <div class="match-header-actions">
+                <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link">👥 Составы</a>
+            </div>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
+        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 12px;">
             <label for="gameSelect">Выберите игру для ведения матча:</label>
             <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
         </div>
 
         <div id="matchMainWrapper" style="display: none;">
-            <div class="nav-tabs">
-                <button type="button" class="nav-tab-btn active" data-tab="tabMatch">🏐 Матч</button>
-                <button type="button" class="nav-tab-btn" data-tab="tabLineups">👥 Составы</button>
-            </div>
-
-            <!-- Вкладка Составы (по умолчанию) -->
-            <div id="tabLineups" class="tab-pane active">
-                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px; margin-bottom: 15px;">
-                    <h3 style="margin-top: 0; margin-bottom: 10px;">Настройка составов и команд</h3>
-                    <div style="margin-bottom: 12px;">
-                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 1:</label>
-                        <input type="text" id="editTeamNameLeft" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+            <div class="match-score-card">
+                <div class="match-team-selectors">
+                    <div class="match-team-select-wrap">
+                        <select id="selectTeamLeft" class="match-team-select" aria-label="Команда слева">
+                            <option value="0">Команда 1</option>
+                            <option value="1">Команда 2</option>
+                        </select>
                     </div>
-                    <div style="margin-bottom: 12px;">
-                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 2:</label>
-                        <input type="text" id="editTeamNameRight" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    <div class="match-team-select-wrap">
+                        <select id="selectTeamRight" class="match-team-select" aria-label="Команда справа">
+                            <option value="1">Команда 2</option>
+                            <option value="0">Команда 1</option>
+                        </select>
                     </div>
-                    <button type="button" id="saveTeamNamesBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить названия команд</button>
                 </div>
-
-                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px;">
-                    <h3 style="margin-top: 0; margin-bottom: 10px;">Распределение игроков</h3>
-                    <div style="display: flex; gap: 20px; margin-bottom: 15px;">
-                        <div class="match-control-col">
-                            <label style="font-size: 13px; font-weight: bold; margin-right: 10px;">Команда слева:</label>
-                            <select id="selectTeamLeft" style="padding: 6px; border-radius: 6px; border: 1px solid #ccc;">
-                                <option value="">-- Выберите --</option>
-                            </select>
-                        </div>
-                        <div class="match-control-col">
-                            <label style="font-size: 13px; font-weight: bold; margin-right: 10px;">Команда справа:</label>
-                            <select id="selectTeamRight" style="padding: 6px; border-radius: 6px; border: 1px solid #ccc;">
-                                <option value="">-- Выберите --</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div id="lineupsEditorPlayersList" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 15px;">
-                    </div>
-                    <button type="button" id="saveLineupsBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить распределение</button>
+                <div class="match-score-center">
+                    <span id="teamLeftLabel" style="display: none;">Команда 1</span>
+                    <div id="scoreLeft" class="match-score-digit">0</div>
+                    <div class="match-score-colon">:</div>
+                    <div id="scoreRight" class="match-score-digit">0</div>
+                    <span id="teamRightLabel" style="display: none;">Команда 2</span>
                 </div>
             </div>
 
-            <!-- Вкладка Матч (убрана, оставляем только содержимое для активного просмотра) -->
-            <div id="tabMatch" class="tab-pane" style="display: none;">
-                <div class="match-score-row">
-                    <div class="match-control-col">
-                        <h4 id="teamLeftLabel" style="margin: 0 0 5px 0;">Команда 1</h4>
-                        <div id="scoreLeft" class="match-score-digit">0</div>
-                    </div>
-                    <div style="font-size: 24px; color: gray;">:</div>
-                    <div class="match-control-col">
-                        <h4 id="teamRightLabel" style="margin: 0 0 5px 0;">Команда 2</h4>
-                        <div id="scoreRight" class="match-score-digit">0</div>
-                    </div>
+            <div class="match-players-row">
+                <div class="match-players-col">
+                    <h4 id="teamLeftTitle">Команда 1</h4>
+                    <div id="playersLeft" class="match-players-list"></div>
                 </div>
-
-                <div class="match-players-row">
-                    <div class="match-players-col">
-                        <h4 id="teamLeftTitle" style="margin-top: 0;">Команда 1</h4>
-                        <div id="playersLeft"></div>
-                    </div>
-                    <div class="match-players-col">
-                        <h4 id="teamRightTitle" style="margin-top: 0;">Команда 2</h4>
-                        <div id="playersRight"></div>
-                    </div>
-                </div>
-
-                <div class="match-log">
-                    <h4 style="margin-top: 0; margin-bottom: 5px;">Лог действий</h4>
-                    <div id="matchLogList">Нет действий</div>
-                </div>
-
-                <div class="match-actions">
-                    <button type="button" id="btnUndoAction" class="btn-secondary">↩ Отменить</button>
-                    <button type="button" id="btnFinishMatch" class="btn-danger">🏁 Завершить</button>
+                <div class="match-players-col">
+                    <h4 id="teamRightTitle">Команда 2</h4>
+                    <div id="playersRight" class="match-players-list"></div>
                 </div>
             </div>
-                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px; margin-bottom: 15px;">
-                    <h3 style="margin-top: 0; margin-bottom: 10px;">Настройка составов и команд</h3>
-                    <div style="margin-bottom: 12px;">
-                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 1:</label>
-                        <input type="text" id="editTeamNameLeft" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
-                    </div>
-                    <div style="margin-bottom: 12px;">
-                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 2:</label>
-                        <input type="text" id="editTeamNameRight" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
-                    </div>
-                    <button type="button" id="saveTeamNamesBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить названия команд</button>
-                </div>
 
-                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px;">
-                    <h3 style="margin-top: 0; margin-bottom: 10px;">Распределение игроков</h3>
-                    <div id="lineupsEditorPlayersList" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 15px;">
-                    </div>
-                    <button type="button" id="saveLineupsBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить распределение</button>
-                </div>
+            <div class="match-log">
+                <h4>Лог действий</h4>
+                <div id="matchLogList">Нет действий</div>
+            </div>
+
+            <div class="match-bottom-bar">
+                <button type="button" id="btnUndoAction" class="btn-secondary btn-undo-compact">↩ Отменить</button>
+                <button type="button" id="btnFinishMatch" class="btn-danger btn-finish-compact">🏁 Завершить</button>
             </div>
         </div>
     </div>
@@ -283,6 +345,53 @@
         import { openModal, closeModal } from './js/core/ui.js';
         import { getStartParam } from './js/core/tg.js';
 
+        function syncLinks(gameId, hasStartapp) {
+            const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
+            const backBtn = document.getElementById('matchBackBtn');
+            if (backBtn) {
+                if (!hasStartapp) {
+                    backBtn.style.display = 'inline-block';
+                    backBtn.href = 'menu.html' + qs;
+                } else {
+                    backBtn.style.display = 'none';
+                }
+            }
+            const lineupsBtn = document.getElementById('openLineupsBtn');
+            if (lineupsBtn) {
+                lineupsBtn.href = 'lineups.html' + qs + (hasStartapp ? (qs ? '&from=group' : '?from=group') : '');
+            }
+        }
+
+        function syncTeamTitlesFromSelectors() {
+            const leftSel = document.getElementById('selectTeamLeft');
+            const rightSel = document.getElementById('selectTeamRight');
+            const leftTitle = document.getElementById('teamLeftTitle');
+            const rightTitle = document.getElementById('teamRightTitle');
+            const leftLabel = document.getElementById('teamLeftLabel');
+            const rightLabel = document.getElementById('teamRightLabel');
+
+            if (leftSel && leftSel.selectedOptions[0]) {
+                const name = leftSel.selectedOptions[0].textContent;
+                if (leftTitle) leftTitle.textContent = name;
+                if (leftLabel) leftLabel.textContent = name;
+            }
+            if (rightSel && rightSel.selectedOptions[0]) {
+                const name = rightSel.selectedOptions[0].textContent;
+                if (rightTitle) rightTitle.textContent = name;
+                if (rightLabel) rightLabel.textContent = name;
+            }
+        }
+
+        async function activateGameMatch(gameId, hasStartapp) {
+            window.CURRENT_GAME_ID = gameId;
+            syncLinks(gameId, hasStartapp);
+            document.getElementById('gameSelectorContainer').style.display = 'none';
+            document.getElementById('matchMainWrapper').style.display = 'flex';
+            initMatchControls(() => {});
+            await initMatchView(gameId);
+            syncTeamTitlesFromSelectors();
+        }
+
         async function init() {
             try {
                 if (window.Telegram && window.Telegram.WebApp) {
@@ -293,28 +402,34 @@
                 }
 
                 const params = new URLSearchParams(window.location.search);
-                const startParam = getStartParam();
-                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
-                
-                const backBtn = document.getElementById('matchBackBtn');
-                if (backBtn) {
-                    if (!hasStartapp) {
-                        backBtn.style.display = 'inline-block';
-                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
-                        if (gameIdForMenu) {
-                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
-                        } else {
-                            backBtn.href = 'menu.html';
-                        }
-                    } else {
-                        backBtn.style.display = 'none';
-                    }
-                }
+                const startParam = typeof getStartParam === 'function'
+                    ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
+                    : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+                const hasStartapp = Boolean(
+                    (startParam && startParam.startsWith('game_')) ||
+                    params.has('startapp') ||
+                    params.has('tgWebAppStartParam')
+                );
 
                 let gameId = params.get('game_id') || params.get('gameId');
-                if (!gameId && startParam.startsWith('game_')) {
+                if (!gameId && startParam && startParam.startsWith('game_')) {
                     gameId = startParam.slice('game_'.length).trim();
                 }
+
+                syncLinks(gameId, hasStartapp);
+
+                document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
+                document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
+
+                document.getElementById('btnFinishMatch')?.addEventListener('click', () => {
+                    if (typeof openModal === 'function') openModal('finishMatchModal');
+                    document.getElementById('finishMatchModal')?.classList.add('is-open');
+                });
+
+                document.getElementById('finishCancel')?.addEventListener('click', () => {
+                    if (typeof closeModal === 'function') closeModal('finishMatchModal');
+                    document.getElementById('finishMatchModal')?.classList.remove('is-open');
+                });
 
                 if (!gameId) {
                     document.getElementById('gameSelectorContainer').style.display = 'block';
@@ -337,64 +452,15 @@
                     sel.addEventListener('change', async (e) => {
                         const selectedId = e.target.value;
                         if (selectedId) {
-                            window.CURRENT_GAME_ID = selectedId;
-                            document.getElementById('gameSelectorContainer').style.display = 'none';
-                            document.getElementById('matchMainWrapper').style.display = 'block';
-                            initMatchControls(() => {});
-                            await initMatchView(selectedId);
-                            setupTabs();
-                            setupLineupsEditor();
-                            if (backBtn && !hasStartapp) {
-                                backBtn.href = 'menu.html?game_id=' + encodeURIComponent(selectedId);
-                            }
+                            await activateGameMatch(selectedId, hasStartapp);
                         }
                     });
                     return;
                 }
 
-                window.CURRENT_GAME_ID = gameId;
-                document.getElementById('matchMainWrapper').style.display = 'block';
-                initMatchControls(() => {});
-                await initMatchView(gameId);
-                setupTabs();
-                setupLineupsEditor();
-
-                // Wire finish match modal trigger
-                document.getElementById('btnFinishMatch')?.addEventListener('click', () => {
-                    if (typeof openModal === 'function') {
-                        openModal('finishMatchModal');
-                    } else {
-                        document.getElementById('finishMatchModal')?.classList.add('is-open');
-                    }
-                });
-
-                document.getElementById('finishCancel')?.addEventListener('click', () => {
-                    if (typeof closeModal === 'function') {
-                        closeModal('finishMatchModal');
-                    } else {
-                        document.getElementById('finishMatchModal')?.classList.remove('is-open');
-                    }
-                });
-
+                await activateGameMatch(gameId, hasStartapp);
             } catch (err) {
                 console.error(err);
-            }
-        }
-
-        function updateNavLinks(gameId) {
-            const qs = `?game_id=${encodeURIComponent(gameId)}`;
-            const menuLink = document.getElementById('menuLink');
-            const signupLink = document.getElementById('signupLink');
-            const lineupsLink = document.getElementById('lineupsLink');
-
-            if (menuLink) menuLink.href = 'menu.html' + qs;
-            if (signupLink) {
-                signupLink.href = 'signup.html' + qs;
-                signupLink.style.display = 'inline-block';
-            }
-            if (lineupsLink) {
-                lineupsLink.href = 'lineups.html' + qs;
-                lineupsLink.style.display = 'inline-block';
             }
         }
 

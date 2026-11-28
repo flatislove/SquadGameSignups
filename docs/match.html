@@ -79,12 +79,7 @@
 <body>
     <div class="container">
         <div class="match-header">
-            <div style="display: flex; gap: 8px;">
-                <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
-                <a href="signup.html" id="signupLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Запись</a>
-                <a href="lineups.html" id="lineupsLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Составы</a>
-            </div>
-            <span id="matchGameTitle" style="font-weight: bold;">Матч</span>
+            <span id="matchGameTitle" style="font-weight: bold; font-size: 18px;">Матч</span>
         </div>
 
         <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
@@ -92,38 +87,69 @@
             <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
         </div>
 
-        <div id="matchContent" style="display: none;">
-            <div class="match-score-row">
-                <div>
-                    <h4 id="teamLeftLabel" style="margin: 0 0 5px 0;">Команда 1</h4>
-                    <div id="scoreLeft" class="match-score-digit">0</div>
+        <div id="matchMainWrapper" style="display: none;">
+            <div class="nav-tabs">
+                <button type="button" class="nav-tab-btn active" data-tab="tabMatch">🏐 Матч</button>
+                <button type="button" class="nav-tab-btn" data-tab="tabLineups">👥 Составы</button>
+            </div>
+
+            <!-- Вкладка Матч -->
+            <div id="tabMatch" class="tab-pane">
+                <div class="match-score-row">
+                    <div>
+                        <h4 id="teamLeftLabel" style="margin: 0 0 5px 0;">Команда 1</h4>
+                        <div id="scoreLeft" class="match-score-digit">0</div>
+                    </div>
+                    <div style="font-size: 24px; color: gray;">:</div>
+                    <div style="text-align: right;">
+                        <h4 id="teamRightLabel" style="margin: 0 0 5px 0;">Команда 2</h4>
+                        <div id="scoreRight" class="match-score-digit">0</div>
+                    </div>
                 </div>
-                <div style="font-size: 24px; color: gray;">:</div>
-                <div style="text-align: right;">
-                    <h4 id="teamRightLabel" style="margin: 0 0 5px 0;">Команда 2</h4>
-                    <div id="scoreRight" class="match-score-digit">0</div>
+
+                <div class="match-players-row">
+                    <div class="match-players-col">
+                        <h4 id="teamLeftTitle" style="margin-top: 0;">Команда 1</h4>
+                        <div id="playersLeft"></div>
+                    </div>
+                    <div class="match-players-col">
+                        <h4 id="teamRightTitle" style="margin-top: 0;">Команда 2</h4>
+                        <div id="playersRight"></div>
+                    </div>
+                </div>
+
+                <div class="match-log">
+                    <h4 style="margin-top: 0; margin-bottom: 5px;">Лог действий</h4>
+                    <div id="matchLogList">Нет действий</div>
+                </div>
+
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                    <button type="button" id="btnUndoAction" class="btn-secondary" style="flex: 1; padding: 10px;">↩ Отменить действие</button>
+                    <button type="button" id="btnFinishMatch" class="btn-danger" style="flex: 1; padding: 10px;">🏁 Завершить матч</button>
                 </div>
             </div>
 
-            <div class="match-players-row">
-                <div class="match-players-col">
-                    <h4 id="teamLeftTitle" style="margin-top: 0;">Команда 1</h4>
-                    <div id="playersLeft"></div>
+            <!-- Вкладка Составы -->
+            <div id="tabLineups" class="tab-pane" style="display: none;">
+                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px; margin-bottom: 15px;">
+                    <h3 style="margin-top: 0; margin-bottom: 10px;">Настройка составов и команд</h3>
+                    <div style="margin-bottom: 12px;">
+                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 1:</label>
+                        <input type="text" id="editTeamNameLeft" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    </div>
+                    <div style="margin-bottom: 12px;">
+                        <label style="font-size: 13px; font-weight: bold; display: block; margin-bottom: 4px;">Команда 2:</label>
+                        <input type="text" id="editTeamNameRight" class="form-control" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    </div>
+                    <button type="button" id="saveTeamNamesBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить названия команд</button>
                 </div>
-                <div class="match-players-col">
-                    <h4 id="teamRightTitle" style="margin-top: 0;">Команда 2</h4>
-                    <div id="playersRight"></div>
+
+                <div style="background: var(--tg-theme-secondary-bg-color, #f4f4f5); padding: 15px; border-radius: 10px;">
+                    <h3 style="margin-top: 0; margin-bottom: 10px;">Распределение игроков</h3>
+                    <div id="lineupsEditorPlayersList" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 15px;">
+                    </div>
+                    <button type="button" id="saveLineupsBtn" class="btn-primary" style="width: 100%; padding: 10px;">Сохранить распределение</button>
                 </div>
-            </div>
-
-            <div class="match-log">
-                <h4 style="margin-top: 0; margin-bottom: 5px;">Лог действий</h4>
-                <div id="matchLogList">Нет действий</div>
-            </div>
-
-            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <button type="button" id="btnUndoAction" class="btn-secondary" style="flex: 1; padding: 10px;">↩ Отменить действие</button>
-                <button type="button" id="btnFinishMatch" class="btn-danger" style="flex: 1; padding: 10px;">🏁 Завершить матч</button>
             </div>
         </div>
     </div>
@@ -228,20 +254,22 @@
                         if (selectedId) {
                             window.CURRENT_GAME_ID = selectedId;
                             document.getElementById('gameSelectorContainer').style.display = 'none';
-                            document.getElementById('matchContent').style.display = 'block';
-                            updateNavLinks(selectedId);
+                            document.getElementById('matchMainWrapper').style.display = 'block';
                             initMatchControls(() => {});
                             await initMatchView(selectedId);
+                            setupTabs();
+                            setupLineupsEditor();
                         }
                     });
                     return;
                 }
 
                 window.CURRENT_GAME_ID = gameId;
-                document.getElementById('matchContent').style.display = 'block';
-                updateNavLinks(gameId);
+                document.getElementById('matchMainWrapper').style.display = 'block';
                 initMatchControls(() => {});
                 await initMatchView(gameId);
+                setupTabs();
+                setupLineupsEditor();
 
                 // Wire finish match modal trigger
                 document.getElementById('btnFinishMatch')?.addEventListener('click', () => {

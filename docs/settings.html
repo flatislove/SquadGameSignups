@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
@@ -13,50 +13,24 @@
             padding: 15px;
             margin-bottom: 15px;
         }
-        .action-type-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            background: var(--tg-theme-bg-color, #fff);
-            padding: 8px 12px;
-            border-radius: 6px;
-            margin-bottom: 8px;
-            font-size: 14px;
-        }
     </style>
 </head>
 <body>
     <div class="container">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <h2>⚙️ Настройки</h2>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
-                <a href="signup.html" id="signupLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Запись</a>
-                <a href="lineups.html" id="lineupsLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Составы</a>
-                <a href="match.html" id="matchLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Игра</a>
+        </div>
+
+        <div class="settings-card">
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="groupSelect" style="display: block; font-weight: bold; margin-bottom: 8px;">Выберите группу:</label>
+                <select id="groupSelect" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px;">
+                    <option value="">Загрузка групп...</option>
+                </select>
             </div>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
-            <label for="gameSelect">Выберите игру:</label>
-            <select id="gameSelect" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
-        </div>
-
-        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
-
-        <div id="settingsContent" style="display: none;">
-            <div class="settings-card">
-                <h3 style="margin-top: 0; margin-bottom: 10px;">Действия в матче (Вес/Очки)</h3>
-                <div id="actionTypesList" style="margin-bottom: 12px;">Загрузка действий...</div>
-                
-                <h4 style="margin: 15px 0 8px 0;">Добавить тип действия</h4>
-                <div style="display: flex; gap: 8px; margin-bottom: 8px;">
-                    <input type="text" id="newActionName" placeholder="Название (например: Эйс)" style="flex: 2; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
-                    <input type="number" id="newActionWeight" placeholder="Вес (+/-)" value="1" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
-                </div>
-                <button type="button" id="btnAddActionType" class="btn-primary" style="width: 100%; padding: 10px; border-radius: 6px;">➕ Добавить действие</button>
-            </div>
-        </div>
+        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px; text-align: center;"></div>
     </div>
 
     <script type="module">
@@ -72,9 +46,6 @@
                 .replace(/'/g, '&#039;');
         }
 
-        let currentGameId = null;
-        let actionTypes = [];
-
         async function init() {
             try {
                 if (window.Telegram && window.Telegram.WebApp) {
@@ -84,141 +55,48 @@
                     }
                 }
 
-                const params = new URLSearchParams(window.location.search);
-                currentGameId = params.get('game_id') || params.get('gameId');
-
-                if (!currentGameId) {
-                    document.getElementById('gameSelectorContainer').style.display = 'block';
-                    const games = await apiFetch('/api/signups/my-games');
-                    const sel = document.getElementById('gameSelect');
-                    if (Array.isArray(games) && games.length > 0) {
-                        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map(g => {
-                            const id = g.game_id || g.id;
-                            const title = g.game_title || g.title || `Игра #${id}`;
-                            return `<option value="${id}">${escapeHtml(title)}</option>`;
-                        }).join('');
-                    } else {
-                        sel.innerHTML = '<option value="">Нет доступных игр</option>';
+                const sel = document.getElementById('groupSelect');
+                let groups = [];
+                try {
+                    const ctx = await apiFetch('/api/me/context');
+                    groups = ctx?.admin_groups || ctx?.groups || [];
+                } catch (e) {
+                    try {
+                        groups = await apiFetch('/api/groups');
+                    } catch (err) {
+                        groups = [];
                     }
+                }
 
-                    sel.addEventListener('change', async (e) => {
-                        currentGameId = e.target.value;
-                        if (currentGameId) {
-                            document.getElementById('gameSelectorContainer').style.display = 'none';
-                            document.getElementById('settingsContent').style.display = 'block';
-                            updateNavLinks(currentGameId);
-                            await loadSettings(currentGameId);
-                        }
-                    });
+                const savedGroupId = localStorage.getItem('squad_selected_group_id') || sessionStorage.getItem('squad_selected_group_id') || '';
+
+                if (!Array.isArray(groups) || groups.length === 0) {
+                    sel.innerHTML = '<option value="">Нет доступных групп</option>';
                     return;
                 }
 
-                document.getElementById('settingsContent').style.display = 'block';
-                updateNavLinks(currentGameId);
-                await loadSettings(currentGameId);
+                sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map(g => {
+                    const id = g.group_id || g.chat_id || g.id;
+                    const title = g.group_title || g.title || g.name || `Группа #${id}`;
+                    const selected = String(id) === String(savedGroupId) ? 'selected' : '';
+                    return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;
+                }).join('');
 
-                document.getElementById('btnAddActionType').addEventListener('click', addActionType);
+                sel.addEventListener('change', (e) => {
+                    const val = e.target.value;
+                    if (val) {
+                        localStorage.setItem('squad_selected_group_id', val);
+                        sessionStorage.setItem('squad_selected_group_id', val);
+                        showStatus('✅ Группа сохранена', false);
+                    } else {
+                        localStorage.removeItem('squad_selected_group_id');
+                        sessionStorage.removeItem('squad_selected_group_id');
+                    }
+                });
 
             } catch (err) {
                 console.error(err);
-                showStatus('Ошибка инициализации: ' + err.message, true);
-            }
-        }
-
-        function updateNavLinks(gameId) {
-            const qs = `?game_id=${encodeURIComponent(gameId)}`;
-            const menuLink = document.getElementById('menuLink');
-            const signupLink = document.getElementById('signupLink');
-            const lineupsLink = document.getElementById('lineupsLink');
-            const matchLink = document.getElementById('matchLink');
-
-            if (menuLink) menuLink.href = 'menu.html' + qs;
-            if (signupLink) {
-                signupLink.href = 'signup.html' + qs;
-                signupLink.style.display = 'inline-block';
-            }
-            if (lineupsLink) {
-                lineupsLink.href = 'lineups.html' + qs;
-                lineupsLink.style.display = 'inline-block';
-            }
-            if (matchLink) {
-                matchLink.href = 'match.html' + qs;
-                matchLink.style.display = 'inline-block';
-            }
-        }
-
-        async function loadSettings(gameId) {
-            showStatus('Загрузка настроек...', false);
-            try {
-                const state = await apiFetch(`/api/match/${gameId}/state`);
-                actionTypes = state?.action_types || state?.actions || [
-                    { id: 1, name: 'Очко', weight: 1 },
-                    { id: 2, name: 'Ошибка', weight: -1 }
-                ];
-                renderActionTypes();
-                showStatus('', false);
-            } catch (e) {
-                // Fallback default action types if endpoint structure differs
-                actionTypes = [
-                    { id: 1, name: 'Очко', weight: 1 },
-                    { id: 2, name: 'Ошибка', weight: -1 }
-                ];
-                renderActionTypes();
-                showStatus('', false);
-            }
-        }
-
-        function renderActionTypes() {
-            const container = document.getElementById('actionTypesList');
-            if (!actionTypes.length) {
-                container.innerHTML = '<p style="color: gray; font-size: 13px;">Нет настроенных действий</p>';
-                return;
-            }
-
-            container.innerHTML = actionTypes.map((a, idx) => `
-                <div class="action-type-item">
-                    <span><b>${escapeHtml(a.name || a.title)}</b> (Вес: ${a.weight || 0})</span>
-                    <button type="button" class="btn-danger btn-sm" onclick="window.removeActionType(${idx})" style="padding: 4px 8px; font-size: 12px;">Удалить</button>
-                </div>
-            `).join('');
-        }
-
-        window.removeActionType = async function(idx) {
-            actionTypes.splice(idx, 1);
-            renderActionTypes();
-            await saveActionTypes();
-        };
-
-        async function addActionType() {
-            const nameInput = document.getElementById('newActionName');
-            const weightInput = document.getElementById('newActionWeight');
-            const name = nameInput.value.trim();
-            const weight = Number(weightInput.value) || 1;
-
-            if (!name) {
-                showStatus('Введите название действия', true);
-                return;
-            }
-
-            actionTypes.push({ id: Date.now(), name, weight });
-            nameInput.value = '';
-            weightInput.value = '1';
-            renderActionTypes();
-            await saveActionTypes();
-        }
-
-        async function saveActionTypes() {
-            if (!currentGameId) return;
-            try {
-                await apiFetch(`/api/match/${currentGameId}/action-types`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action_types: actionTypes })
-                });
-                showStatus('✅ Сохранено', false);
-            } catch (e) {
-                // Ignore if specific backend endpoint is not active, local state updated
-                showStatus('✅ Сохранено локально', false);
+                showStatus('Ошибка загрузки групп: ' + err.message, true);
             }
         }
 
@@ -227,6 +105,9 @@
             if (el) {
                 el.style.color = isError ? 'red' : 'green';
                 el.textContent = msg;
+                setTimeout(() => {
+                    if (el.textContent === msg) el.textContent = '';
+                }, 3000);
             }
         }
 

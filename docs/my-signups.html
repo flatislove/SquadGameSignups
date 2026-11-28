@@ -13,6 +13,12 @@
             padding: 14px;
             margin-bottom: 12px;
             box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            cursor: pointer;
+            transition: transform 0.1s ease, opacity 0.1s ease;
+        }
+        .game-card:active {
+            opacity: 0.85;
+            transform: scale(0.99);
         }
         .game-title {
             font-weight: bold;
@@ -24,18 +30,12 @@
             color: var(--tg-theme-hint-color, #707579);
             margin-bottom: 4px;
         }
-        .game-actions {
-            margin-top: 10px;
-            display: flex;
-            gap: 10px;
-        }
     </style>
 </head>
 <body>
     <div class="container">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <h2>📋 Мои записи</h2>
-            <a href="menu.html" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
         </div>
         <div id="myGamesContainer">Загрузка ваших записей...</div>
     </div>
@@ -82,7 +82,7 @@
                     return;
                 }
 
-                let html = '';
+                container.innerHTML = '';
                 for (const g of games) {
                     const title = escapeHtml(g.game_title || g.title || `Игра #${g.game_id || g.id}`);
                     const date = escapeHtml(g.game_date || g.date || '');
@@ -92,19 +92,19 @@
                     const status = escapeHtml(g.status || 'Записан');
                     const gameId = g.game_id || g.id;
 
-                    html += `
-                        <div class="game-card">
-                            <div class="game-title">${title}</div>
-                            ${date ? `<div class="game-info">📅 ${date} ${time}</div>` : ''}
-                            ${venue ? `<div class="game-info">📍 ${venue}</div>` : ''}
-                            <div class="game-info">Статус: <b>${status}</b> | Оплата: <b>${isPaid}</b></div>
-                            <div class="game-actions">
-                                <a href="signup.html?game_id=${gameId}" class="btn-primary" style="text-decoration: none; padding: 6px 12px; font-size: 13px; border-radius: 6px; display: inline-block;">Открыть запись</a>
-                            </div>
-                        </div>
+                    const card = document.createElement('div');
+                    card.className = 'game-card';
+                    card.innerHTML = `
+                        <div class="game-title">${title}</div>
+                        ${date ? `<div class="game-info">📅 ${date} ${time}</div>` : ''}
+                        ${venue ? `<div class="game-info">📍 ${venue}</div>` : ''}
+                        <div class="game-info">Статус: <b>${status}</b> | Оплата: <b>${isPaid}</b></div>
                     `;
+                    card.onclick = () => {
+                        window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
+                    };
+                    container.appendChild(card);
                 }
-                container.innerHTML = html;
             } catch (err) {
                 console.error(err);
                 container.innerHTML = `<p style="color: red; text-align: center;">Ошибка загрузки записей: ${escapeHtml(err.message)}</p>`;

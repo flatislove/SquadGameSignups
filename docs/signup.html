@@ -61,11 +61,6 @@
     <div class="container">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <h2>📝 Запись на игру</h2>
-            <div style="display: flex; gap: 8px;">
-                <a href="menu.html" id="menuLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px;">← Меню</a>
-                <a href="lineups.html" id="lineupsLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Составы</a>
-                <a href="match.html" id="matchLink" class="btn-secondary" style="text-decoration: none; padding: 6px 12px; font-size: 14px; border-radius: 6px; display: none;">Игра</a>
-            </div>
         </div>
 
         <div id="noGameNotice" style="display: none; text-align: center; margin-top: 40px;">
@@ -179,19 +174,6 @@
                 window.CURRENT_GAME_ID = gameId;
 
                 const qs = `?game_id=${encodeURIComponent(gameId)}`;
-                const menuLink = document.getElementById('menuLink');
-                const lineupsLink = document.getElementById('lineupsLink');
-                const matchLink = document.getElementById('matchLink');
-
-                if (menuLink) menuLink.href = 'menu.html' + qs;
-                if (lineupsLink) {
-                    lineupsLink.href = 'lineups.html' + qs;
-                    lineupsLink.style.display = 'inline-block';
-                }
-                if (matchLink) {
-                    matchLink.href = 'match.html' + qs;
-                    matchLink.style.display = 'inline-block';
-                }
 
                 // Initialize signups module logic
                 await initSignups();

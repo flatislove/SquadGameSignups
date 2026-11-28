@@ -281,6 +281,10 @@ export async function initSignups() {
             refs.cancel.textContent = 'Отменить запись';
         }
 
+        if (refs.adminPanel) {
+            refs.adminPanel.style.display = data.is_admin ? 'block' : 'none';
+        }
+
         syncPaymentIcon();
     }
 

@@ -79,7 +79,8 @@
 <body>
     <div class="container">
         <div class="match-header">
-            <span id="matchGameTitle" style="font-weight: bold; font-size: 18px;">Матч</span>
+            <a href="menu.html" id="matchBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
+            <span id="matchGameTitle" style="font-weight: bold; font-size: 18px; flex: 1; text-align: center;">Матч</span>
         </div>
 
         <div id="gameSelectorContainer" class="form-group" style="display: none; margin-bottom: 15px;">
@@ -222,6 +223,7 @@
         import { initMatchView } from './js/match/match-view.js';
         import { initMatchControls } from './js/match/match-controls.js';
         import { openModal, closeModal } from './js/core/ui.js';
+        import { getStartParam } from './js/core/tg.js';
 
         async function init() {
             try {
@@ -233,17 +235,42 @@
                 }
 
                 const params = new URLSearchParams(window.location.search);
+                const startParam = getStartParam();
+                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+                
+                const backBtn = document.getElementById('matchBackBtn');
+                if (backBtn) {
+                    if (!hasStartapp) {
+                        backBtn.style.display = 'inline-block';
+                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
+                        if (gameIdForMenu) {
+                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
+                        } else {
+                            backBtn.href = 'menu.html';
+                        }
+                    } else {
+                        backBtn.style.display = 'none';
+                    }
+                }
+
                 let gameId = params.get('game_id') || params.get('gameId');
+                if (!gameId && startParam.startsWith('game_')) {
+                    gameId = startParam.slice('game_'.length).trim();
+                }
 
                 if (!gameId) {
                     document.getElementById('gameSelectorContainer').style.display = 'block';
-                    const games = await apiFetch('/api/signups/my-games');
+                    const res = await apiFetch('/api/signups/my-games');
+                    const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
                     const sel = document.getElementById('gameSelect');
-                    if (Array.isArray(games) && games.length > 0) {
-                        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map(g => {
-                            const id = g.game_id || g.id;
-                            const title = g.game_title || g.title || `Игра #${id}`;
-                            return `<option value="${id}">${title}</option>`;
+                    if (games.length > 0) {
+                        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map(item => {
+                            const g = item.game || item;
+                            const id = g.id || g.game_id;
+                            const dateStr = g.date || 'Уточняется';
+                            const timeStr = g.time_start ? ` ${g.time_start}` : '';
+                            const locStr = g.loc_name || g.venue_name || g.title || `Игра #${id}`;
+                            return `<option value="${id}">${dateStr}${timeStr} — ${locStr}</option>`;
                         }).join('');
                     } else {
                         sel.innerHTML = '<option value="">Нет доступных игр</option>';
@@ -259,6 +286,9 @@
                             await initMatchView(selectedId);
                             setupTabs();
                             setupLineupsEditor();
+                            if (backBtn && !hasStartapp) {
+                                backBtn.href = 'menu.html?game_id=' + encodeURIComponent(selectedId);
+                            }
                         }
                     });
                     return;

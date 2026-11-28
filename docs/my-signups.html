@@ -34,6 +34,13 @@
 </head>
 <body>
     <div class="container">
+        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <a href="menu.html" id="mySignupsBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
+            <h2 id="mySignupsTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">📋 Мои записи</h2>
+        </div>
+        <div id="myGamesContainer">Загрузка ваших записей...</div>
+    </div>
+    <div class="container">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <h2>📋 Мои записи</h2>
         </div>
@@ -42,6 +49,7 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
+        import { getStartParam } from './js/core/tg.js';
 
         function escapeHtml(str) {
             if (!str) return '';
@@ -63,34 +71,57 @@
                     }
                 }
 
-                let games = [];
+                const params = new URLSearchParams(window.location.search);
+                const startParam = getStartParam();
+                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+
+                const backBtn = document.getElementById('mySignupsBackBtn');
+                if (backBtn) {
+                    if (!hasStartapp) {
+                        backBtn.style.display = 'inline-block';
+                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
+                        if (gameIdForMenu) {
+                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
+                        } else {
+                            backBtn.href = 'menu.html';
+                        }
+                    } else {
+                        backBtn.style.display = 'none';
+                    }
+                }
+
+                let res = null;
                 try {
-                    games = await apiFetch('/api/signups/my-games');
+                    res = await apiFetch('/api/signups/my-games');
                 } catch (e) {
                     const initData = window.Telegram?.WebApp?.initData || '';
-                    const res = await fetch('/api/signups/my-games', {
+                    const response = await fetch('/api/signups/my-games', {
                         headers: {
                             'X-Telegram-Init-Data': initData
                         }
                     });
-                    if (!res.ok) throw new Error('Не удалось загрузить записи');
-                    games = await res.json();
+                    if (!response.ok) throw new Error('Не удалось загрузить записи');
+                    res = await response.json();
                 }
 
-                if (!Array.isArray(games) || games.length === 0) {
+                const gamesList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+
+                if (gamesList.length === 0) {
                     container.innerHTML = '<p style="text-align: center; color: gray; margin-top: 30px;">У вас пока нет записей на игры.</p>';
                     return;
                 }
 
                 container.innerHTML = '';
-                for (const g of games) {
-                    const title = escapeHtml(g.game_title || g.title || `Игра #${g.game_id || g.id}`);
-                    const date = escapeHtml(g.game_date || g.date || '');
-                    const time = escapeHtml(g.start_time ? `${g.start_time}${g.end_time ? ' - ' + g.end_time : ''}` : '');
-                    const venue = escapeHtml(g.venue_name || g.venue || '');
-                    const isPaid = g.is_paid ? '✅ Оплачено' : '❌ Не оплачено';
-                    const status = escapeHtml(g.status || 'Записан');
-                    const gameId = g.game_id || g.id;
+                for (const item of gamesList) {
+                    const g = item.game || item;
+                    const title = escapeHtml(g.title || g.game_title || `Игра #${g.id || g.game_id}`);
+                    const date = escapeHtml(g.date || g.game_date || '');
+                    const time = escapeHtml(g.time_start ? `${g.time_start}${g.time_end ? ' - ' + g.time_end : ''}` : '');
+                    const venue = escapeHtml(g.loc_name || g.venue_name || g.venue || '');
+                    const isPaid = (item.is_paid || g.is_paid) ? '✅ Оплачено' : '❌ Не оплачено';
+                    const signupStatus = item.signup_status || item.status || 'main';
+                    const statusText = signupStatus === 'main' ? 'Основной состав' : (signupStatus === 'reserve' ? 'Резерв' : signupStatus);
+                    const gameId = g.id || g.game_id || item.game_id;
 
                     const card = document.createElement('div');
                     card.className = 'game-card';
@@ -98,7 +129,7 @@
                         <div class="game-title">${title}</div>
                         ${date ? `<div class="game-info">📅 ${date} ${time}</div>` : ''}
                         ${venue ? `<div class="game-info">📍 ${venue}</div>` : ''}
-                        <div class="game-info">Статус: <b>${status}</b> | Оплата: <b>${isPaid}</b></div>
+                        <div class="game-info">Статус: <b>${escapeHtml(statusText)}</b> | Оплата: <b>${isPaid}</b></div>
                     `;
                     card.onclick = () => {
                         window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;

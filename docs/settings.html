@@ -17,6 +17,11 @@
 </head>
 <body>
     <div class="container">
+        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <a href="menu.html" id="settingsBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
+            <h2 id="settingsTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">⚙️ Настройки</h2>
+        </div>
+    <div class="container">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
             <h2>⚙️ Настройки</h2>
         </div>
@@ -35,6 +40,7 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
+        import { getStartParam } from './js/core/tg.js';
 
         function escapeHtml(str) {
             if (!str) return '';
@@ -55,16 +61,41 @@
                     }
                 }
 
+                const params = new URLSearchParams(window.location.search);
+                const startParam = getStartParam();
+                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+
+                const backBtn = document.getElementById('settingsBackBtn');
+                if (backBtn) {
+                    if (!hasStartapp) {
+                        backBtn.style.display = 'inline-block';
+                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
+                        if (gameIdForMenu) {
+                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
+                        } else {
+                            backBtn.href = 'menu.html';
+                        }
+                    } else {
+                        backBtn.style.display = 'none';
+                    }
+                }
+
                 const sel = document.getElementById('groupSelect');
                 let groups = [];
                 try {
-                    const ctx = await apiFetch('/api/me/context');
-                    groups = ctx?.admin_groups || ctx?.groups || [];
+                    const adminChats = await apiFetch('/api/groups/admin-chats');
+                    groups = Array.isArray(adminChats) ? adminChats : [];
                 } catch (e) {
                     try {
-                        groups = await apiFetch('/api/groups');
+                        const ctx = await apiFetch('/api/me/context');
+                        groups = ctx?.admin_groups || ctx?.groups || [];
                     } catch (err) {
-                        groups = [];
+                        try {
+                            const res = await apiFetch('/api/groups');
+                            groups = Array.isArray(res) ? res : (res?.groups || []);
+                        } catch (ex) {
+                            groups = [];
+                        }
                     }
                 }
 
@@ -76,8 +107,8 @@
                 }
 
                 sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map(g => {
-                    const id = g.group_id || g.chat_id || g.id;
-                    const title = g.group_title || g.title || g.name || `Группа #${id}`;
+                    const id = g.id || g.group_id || g.chat_id;
+                    const title = g.title || g.group_title || g.name || `Группа #${id}`;
                     const selected = String(id) === String(savedGroupId) ? 'selected' : '';
                     return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;
                 }).join('');

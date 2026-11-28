@@ -59,8 +59,9 @@
 </head>
 <body>
     <div class="container">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <h2>📝 Запись на игру</h2>
+        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+            <a href="menu.html" id="signupBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
+            <h2 id="signupTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">📝 Запись на игру</h2>
         </div>
 
         <div id="noGameNotice" style="display: none; text-align: center; margin-top: 40px;">
@@ -151,6 +152,8 @@
 
     <script type="module">
         import { initSignups } from './js/modules/signups.js';
+        import { getStartParam } from './js/core/tg.js';
+        import { apiFetch } from './js/core/api.js';
         import { openModal, closeModal } from './js/core/ui.js';
 
         async function init() {
@@ -163,7 +166,24 @@
                 }
 
                 const params = new URLSearchParams(window.location.search);
-                const gameId = params.get('game_id') || params.get('gameId');
+                const startParam = getStartParam();
+                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+
+                const backBtn = document.getElementById('signupBackBtn');
+                if (backBtn) {
+                    if (!hasStartapp) {
+                        backBtn.style.display = 'inline-block';
+                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
+                        backBtn.href = gameIdForMenu ? 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu) : 'menu.html';
+                    } else {
+                        backBtn.style.display = 'none';
+                    }
+                }
+
+                let gameId = params.get('game_id') || params.get('gameId');
+                if (!gameId && startParam.startsWith('game_')) {
+                    gameId = startParam.slice('game_'.length).trim();
+                }
 
                 if (!gameId) {
                     document.getElementById('signupSection').style.display = 'none';
@@ -190,6 +210,44 @@
                         }
                     });
                 }
+                document.getElementById('open-add-player-modal')?.addEventListener('click', async () => {
+                    if (typeof openModal === 'function') openModal('playerModal');
+                    else document.getElementById('playerModal')?.classList.add('is-open');
+                    
+                    // Logic to load DB players:
+                    const listEl = document.getElementById('dbPlayersList');
+                    if (listEl) {
+                        listEl.innerHTML = 'Загрузка...';
+                        try {
+                            const res = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
+                            const chatId = res?.game?.group_id || res?.game?.chat_id;
+                            const pRes = await apiFetch(`/api/signups/players` + (chatId ? `?chat_id=${chatId}` : ''));
+                            const players = Array.isArray(pRes) ? pRes : (pRes?.players || []);
+                            
+                            if (players.length === 0) {
+                                listEl.innerHTML = 'Нет игроков в базе';
+                            } else {
+                                listEl.innerHTML = '';
+                                players.forEach(p => {
+                                    const item = document.createElement('div');
+                                    item.style.padding = '5px';
+                                    item.innerHTML = `${p.name} <button class="btn-sm">Добавить</button>`;
+                                    item.querySelector('button').onclick = async () => {
+                                        await apiFetch('/api/signups/admin-add', {
+                                            method: 'POST',
+                                            body: JSON.stringify({ game_id: gameId, player_id: p.id, is_paid: false })
+                                        });
+                                        if (typeof closeModal === 'function') closeModal('playerModal');
+                                        else document.getElementById('playerModal')?.classList.remove('is-open');
+                                        await initSignups();
+                                    };
+                                    listEl.appendChild(item);
+                                });
+                            }
+                        } catch (e) { listEl.innerHTML = 'Ошибка'; }
+                    }
+                });
+
 
                 document.getElementById('close-receipt-modal')?.addEventListener('click', () => {
                     if (typeof closeModal === 'function') {
@@ -208,24 +266,92 @@
                 });
 
                 document.getElementById('close-player-modal')?.addEventListener('click', () => {
-                    if (typeof closeModal === 'function') {
-                        closeModal('playerModal');
-                    } else {
-                        document.getElementById('playerModal')?.classList.remove('is-open');
-                    }
+                    if (typeof closeModal === 'function') closeModal('playerModal');
+                    else document.getElementById('playerModal')?.classList.remove('is-open');
                 });
 
                 document.getElementById('close-player-modal-db')?.addEventListener('click', () => {
-                    if (typeof closeModal === 'function') {
-                        closeModal('playerModal');
-                    } else {
-                        document.getElementById('playerModal')?.classList.remove('is-open');
-                    }
+                    if (typeof closeModal === 'function') closeModal('playerModal');
+                    else document.getElementById('playerModal')?.classList.remove('is-open');
                 });
 
             } catch (err) {
                 console.error(err);
             }
+        }
+
+        async function loadDbPlayersForModal(gameId) {
+            const listEl = document.getElementById('dbPlayersList');
+            if (!listEl) return;
+            listEl.innerHTML = 'Загрузка игроков...';
+            try {
+                const res = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
+                const chatId = res?.game?.group_id || res?.game?.chat_id;
+                let players = [];
+                try {
+                    const pRes = await apiFetch(`/api/signups/players` + (chatId ? `?chat_id=${chatId}` : ''));
+                    players = Array.isArray(pRes) ? pRes : (pRes?.players || []);
+                } catch (e) {
+                    players = [];
+                }
+
+                if (players.length === 0) {
+                    listEl.innerHTML = 'Нет игроков в базе';
+                    return;
+                }
+
+                listEl.innerHTML = '';
+                players.forEach(p => {
+                    const item = document.createElement('div');
+                    item.style.padding = '5px';
+                    item.style.marginBottom = '4px';
+                    item.style.borderBottom = '1px solid rgba(128,128,128,0.15)';
+                    item.innerHTML = `
+                        <b>${escapeHtml(p.name)}</b>
+                        <button class="btn-sm btn-primary" style="margin-left:8px;">Добавить</button>
+                    `;
+                    item.querySelector('button').onclick = async () => {
+                        this.disabled = true;
+                        try {
+                            await apiFetch('/api/signups/admin-add', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                    game_id: gameId,
+                                    player_id: p.id,
+                                    is_paid: false
+                                })
+                            });
+                            if (typeof closeModal === 'function') closeModal('playerModal');
+                            else document.getElementById('playerModal')?.classList.remove('is-open');
+                            await initSignups();
+                        } catch (err) {
+                            console.error('Failed to add player from DB:', err);
+                            alert('Ошибка: ' + err.message);
+                            this.disabled = false;
+                        }
+                    };
+                    listEl.appendChild(item);
+                });
+            } catch (err) {
+                console.error(err);
+                listEl.innerHTML = 'Ошибка загрузки';
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
         }
 
         if (document.readyState === 'loading') {

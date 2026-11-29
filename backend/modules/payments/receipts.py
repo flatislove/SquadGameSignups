@@ -11,9 +11,18 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
-from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
-import pytesseract
+
+try:
+    from PIL import Image, ImageOps
+    import pytesseract
+
+    HAS_OCR = True
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    ImageOps = None  # type: ignore[assignment]
+    pytesseract = None  # type: ignore[assignment]
+    HAS_OCR = False
 
 router = APIRouter(prefix="/api/receipts", tags=["receipts"])
 
@@ -128,9 +137,10 @@ def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
 
 def extract_text_from_image_bytes(image_bytes: bytes) -> str:
     """
-    Распознаёт текст со скриншота или фото чека через Tesseract OCR.
+    Распознаёт текст со скриншота или фото чека через Tesseract OCR,
+    если установлены Pillow и pytesseract.
     """
-    if not image_bytes:
+    if not image_bytes or not HAS_OCR:
         return ""
     try:
         img = Image.open(io.BytesIO(image_bytes))

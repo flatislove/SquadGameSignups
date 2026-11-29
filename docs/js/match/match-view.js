@@ -7,6 +7,7 @@ let matchState = {
     matchId: null,
     chatId: null,
     teams: [],
+    matches: [],
     lineups: [],
     matchLineupOverrides: {},
     actions: [],
@@ -168,6 +169,70 @@ function formatTimeOnly(rawDate) {
     return timeMatch ? timeMatch[1] : '';
 }
 
+function applyMatchRecord(matchObj) {
+    if (!matchObj) {
+        matchState.matchId = null;
+        matchState.scoreLeft = 0;
+        matchState.scoreRight = 0;
+        matchState.status = 'idle';
+        return;
+    }
+    matchState.matchId = matchObj.id ?? null;
+    matchState.scoreLeft = matchObj.team_a_score ?? matchObj.left_score ?? 0;
+    matchState.scoreRight = matchObj.team_b_score ?? matchObj.right_score ?? 0;
+    matchState.status = matchObj.match_status || matchObj.status || 'live';
+
+    if (matchObj.team_a_id) {
+        const idxA = matchState.teams.findIndex(t => String(t.id) === String(matchObj.team_a_id));
+        if (idxA >= 0) matchState.leftTeamIndex = idxA;
+    }
+    if (matchObj.team_b_id) {
+        const idxB = matchState.teams.findIndex(t => String(t.id) === String(matchObj.team_b_id));
+        if (idxB >= 0) matchState.rightTeamIndex = idxB;
+    }
+}
+
+export async function createNewMatchForCurrentTeams(state = matchState) {
+    if (!state?.gameId) return null;
+    const leftTeam = state.teams?.[state.leftTeamIndex] || state.teams?.[0];
+    const rightTeam = state.teams?.[state.rightTeamIndex] || state.teams?.[1];
+    if (!leftTeam?.id || !rightTeam?.id || String(leftTeam.id) === String(rightTeam.id)) {
+        return null;
+    }
+
+    const existingMatches = Array.isArray(state.matches) ? state.matches : [];
+    const nextOrder = existingMatches.length + 1;
+
+    const created = await apiFetch('/api/match/matches', {
+        method: 'POST',
+        body: JSON.stringify({
+            game_id: String(state.gameId),
+            team_a_id: String(leftTeam.id),
+            team_b_id: String(rightTeam.id),
+            match_order: nextOrder,
+            set_number: 1,
+        }),
+    });
+
+    const createdMatch = created?.match || null;
+    if (!createdMatch?.id) return null;
+
+    state.matches = [...existingMatches, createdMatch];
+    applyMatchRecord(createdMatch);
+    persistOverrides(state);
+    return state.matchId;
+}
+
+export function setActiveMatchId(matchId) {
+    const found = (matchState.matches || []).find(m => String(m.id) === String(matchId));
+    if (found) {
+        applyMatchRecord(found);
+    } else {
+        matchState.matchId = matchId || null;
+    }
+    renderMatchUI();
+}
+
 export function getMatchState() {
     return matchState;
 }
@@ -216,17 +281,26 @@ export async function initMatchView(gameId) {
         }
 
         const matches = Array.isArray(stateRes?.matches) ? stateRes.matches : [];
-        const liveMatch = matches.find(m => m.status === 'live');
-        if (liveMatch) {
-            matchState.matchId = liveMatch.id;
-            matchState.scoreLeft = liveMatch.left_score || 0;
-            matchState.scoreRight = liveMatch.right_score || 0;
-            matchState.status = liveMatch.status || 'live';
+        matchState.matches = matches;
+
+        const currentSelected = matchState.matchId
+            ? matches.find(m => String(m.id) === String(matchState.matchId))
+            : null;
+        const liveMatch = matches.find(m => (m.match_status || m.status) === 'live');
+        const chosenMatch = currentSelected || liveMatch || null;
+
+        if (chosenMatch) {
+            applyMatchRecord(chosenMatch);
         } else {
             matchState.matchId = null;
             matchState.scoreLeft = 0;
             matchState.scoreRight = 0;
             matchState.status = 'idle';
+            try {
+                await createNewMatchForCurrentTeams(matchState);
+            } catch (createErr) {
+                console.warn('Auto-create match on view init skipped/failed:', createErr);
+            }
         }
 
         const saved = loadSavedOverrides(matchState.gameId, matchState.matchId);

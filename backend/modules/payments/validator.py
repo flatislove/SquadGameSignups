@@ -160,10 +160,10 @@ def evaluate_receipt_against_games(
             seen_msgs.add(err.message)
             unique_errors.append(err)
 
-    is_valid = len(unique_errors) == 0 and len(eligible_cards) > 0
+    is_valid = len(eligible_cards) > 0
     return ReceiptEvaluationResponse(
         receipt=receipt,
         is_valid=is_valid,
         errors=unique_errors,
-        eligible_games=eligible_cards if is_valid else [],
+        eligible_games=eligible_cards,
     )

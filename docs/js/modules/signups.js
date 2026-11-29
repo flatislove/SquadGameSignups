@@ -115,6 +115,54 @@ function setBusySpinner(isBusy) {
     overlay.style.display = isBusy ? 'flex' : 'none';
 }
 
+function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const result = String(reader.result || '');
+            const commaIdx = result.indexOf(',');
+            resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Не удалось прочитать файл чека'));
+        reader.readAsDataURL(file);
+    });
+}
+
+function encodeCompactReceiptPayload(uploadResponse) {
+    const evalData = uploadResponse?.evaluation;
+    const receipt = evalData?.receipt;
+    if (!receipt) return '';
+
+    const compactObj = {
+        a: receipt.amount ?? null,
+        n: receipt.receipt_number || null,
+        r: receipt.recipient || null,
+        d: receipt.paid_at || null,
+        v: Boolean(evalData?.is_valid),
+        e: Array.isArray(evalData?.errors)
+            ? evalData.errors.map((err) => err?.message).filter(Boolean)
+            : []
+    };
+
+    const jsonStr = JSON.stringify(compactObj);
+    const bytes = new TextEncoder().encode(jsonStr);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function buildReceiptTargetUrl(uploadResponse) {
+    const receiptId = String(uploadResponse?.receipt_id || '').trim();
+    const compact = encodeCompactReceiptPayload(uploadResponse);
+    const params = new URLSearchParams();
+    if (receiptId) params.set('receipt_id', receiptId);
+    if (compact) params.set('d', compact);
+    const query = params.toString();
+    return query ? `receipt.html?${query}` : 'receipt.html';
+}
+
 function ensurePlayerInfoModal() {
     let modal = document.getElementById('playerInfoPopup');
     if (modal) return modal;
@@ -243,6 +291,18 @@ export async function initSignups() {
         refs.cancel.parentElement.appendChild(paymentIconBtn);
     }
 
+    function openReceiptModal() {
+        if (!refs.receiptModal) return;
+        refs.receiptModal.classList.add('is-open');
+        refs.receiptModal.style.display = 'flex';
+    }
+
+    function closeReceiptModal() {
+        if (!refs.receiptModal) return;
+        refs.receiptModal.classList.remove('is-open');
+        refs.receiptModal.style.display = 'none';
+    }
+
     function syncPaymentIcon() {
         if (!paymentIconBtn) return;
 
@@ -275,7 +335,7 @@ export async function initSignups() {
             paymentIconBtn.style.color = '#ffffff';
             paymentIconBtn.style.opacity = '1';
             paymentIconBtn.style.cursor = 'pointer';
-            paymentIconBtn.title = 'Подтвердить оплату';
+            paymentIconBtn.title = 'Загрузить чек для подтверждения оплаты';
         }
     }
 
@@ -356,31 +416,11 @@ export async function initSignups() {
     }
 
     if (paymentIconBtn) {
-        paymentIconBtn.onclick = async () => {
+        paymentIconBtn.onclick = () => {
             if (paymentIconBtn.disabled || currentUserState.status === 'not_registered' || currentUserState.isPaid) {
                 return;
             }
-            paymentIconBtn.disabled = true;
-            setBusySpinner(true);
-            try {
-                if (currentUserState.signupId) {
-                    await apiFetch(`/api/signups/${encodeURIComponent(currentUserState.signupId)}/pay`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ is_paid: true })
-                    });
-                } else if (currentGameId) {
-                    await apiFetch('/api/signups/pay', {
-                        method: 'POST',
-                        body: JSON.stringify({ game_id: currentGameId, is_paid: true })
-                    });
-                }
-                await loadData();
-            } catch (err) {
-                console.error('Ошибка подтверждения оплаты:', err);
-                syncPaymentIcon();
-            } finally {
-                setBusySpinner(false);
-            }
+            openReceiptModal();
         };
     }
 
@@ -595,13 +635,38 @@ export async function initSignups() {
 
     if (refs.closeReceiptModalBtn && refs.receiptModal) {
         refs.closeReceiptModalBtn.onclick = () => {
-            refs.receiptModal.style.display = 'none';
+            closeReceiptModal();
         };
     }
 
-    if (refs.submitReceiptBtn && refs.receiptModal) {
-        refs.submitReceiptBtn.onclick = () => {
-            refs.receiptModal.style.display = 'none';
+    if (refs.submitReceiptBtn) {
+        refs.submitReceiptBtn.onclick = async () => {
+            const file = refs.receiptFileInput?.files?.[0];
+            if (!file || refs.submitReceiptBtn.disabled) return;
+
+            refs.submitReceiptBtn.disabled = true;
+            setBusySpinner(true);
+            try {
+                const base64Data = await fileToBase64(file);
+                const isImage = (file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(file.name || '');
+                const payload = isImage
+                    ? { image_base64: base64Data }
+                    : { pdf_base64: base64Data };
+
+                const res = await apiFetch('/api/receipts/upload', {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+
+                closeReceiptModal();
+                if (refs.receiptFileInput) refs.receiptFileInput.value = '';
+                window.location.href = buildReceiptTargetUrl(res);
+            } catch (err) {
+                console.error('Ошибка загрузки чека:', err);
+            } finally {
+                setBusySpinner(false);
+                refs.submitReceiptBtn.disabled = false;
+            }
         };
     }
 

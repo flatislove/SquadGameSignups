@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 import logging
+import re
+from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from backend.core.config import settings
 from backend.modules.payments.ocr import (
@@ -23,6 +27,7 @@ from backend.modules.payments.repository import (
 from backend.modules.payments.schemas import (
     MarkPaidRequest,
     MarkPaidResponse,
+    ParsedReceipt,
     ReceiptEvaluationResponse,
     ReceiptUploadRequest,
     ReceiptUploadResponse,
@@ -32,6 +37,96 @@ from backend.modules.payments.validator import evaluate_receipt_against_games
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/receipts", tags=["receipts"])
+
+
+class ReceiptInputPayload(BaseModel):
+    receipt_id: str | None = None
+    amount: int | float | str | None = None
+    currency: str = "KZT"
+    recipient: str | None = None
+    sender: str | None = None
+    receipt_number: str | None = None
+    paid_at: str | datetime | None = None
+    raw_text: str = ""
+
+
+class EligibleGamesRequest(BaseModel):
+    receipt_id: str | None = None
+    receipt: ReceiptInputPayload | None = None
+
+
+class MarkPaidPayload(MarkPaidRequest):
+    receipt: ReceiptInputPayload | None = None
+
+
+def _parse_int_amount(raw: Any) -> int | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(round(raw))
+    match = re.search(r"-?\d+(?:[.,]\d+)?", str(raw).replace("\u00a0", " "))
+    if not match:
+        return None
+    token = match.group(0).replace(",", ".")
+    try:
+        return int(round(float(token)))
+    except ValueError:
+        return None
+
+
+def _parse_paid_at(raw: Any) -> datetime | None:
+    if not raw:
+        return None
+    if isinstance(raw, datetime):
+        return raw
+    text = str(raw).strip()
+    for fmt in (
+        "%Y-%m-%dT%H:%M:%S%z",
+        "%Y-%m-%dT%H:%M:%S.%f%z",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+        "%d.%m.%Y %H:%M",
+        "%d.%m.%Y",
+    ):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _build_receipt_from_payload(
+    receipt_id: str | None,
+    payload: ReceiptInputPayload | None,
+) -> ParsedReceipt | None:
+    if not payload:
+        return None
+    amount = _parse_int_amount(payload.amount)
+    receipt_number = (payload.receipt_number or "").strip() or None
+    recipient = (payload.recipient or "").strip() or None
+    sender = (payload.sender or "").strip() or None
+    paid_at = _parse_paid_at(payload.paid_at)
+
+    if amount is None and not receipt_number and not recipient and paid_at is None:
+        return None
+
+    return ParsedReceipt(
+        receipt_id=(receipt_id or payload.receipt_id or uuid4().hex),
+        amount=amount,
+        currency=(payload.currency or "KZT").strip() or "KZT",
+        recipient=recipient,
+        sender=sender,
+        receipt_number=receipt_number,
+        paid_at=paid_at,
+        raw_text=payload.raw_text or "",
+    )
 
 
 def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
@@ -104,6 +199,22 @@ def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
     )
 
 
+@router.post("/eligible-games", response_model=ReceiptEvaluationResponse)
+def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEvaluationResponse:
+    receipt = get_parsed_receipt(payload.receipt_id) if payload.receipt_id else None
+    if not receipt:
+        receipt = _build_receipt_from_payload(payload.receipt_id, payload.receipt)
+    if not receipt:
+        raise HTTPException(status_code=400, detail="Не переданы данные чека")
+
+    games, used_by_game = load_active_games_with_signups()
+    return evaluate_receipt_against_games(
+        receipt=receipt,
+        games=games,
+        used_numbers_by_game=used_by_game,
+    )
+
+
 @router.get("/{receipt_id}", response_model=ReceiptEvaluationResponse)
 def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
     receipt = get_parsed_receipt(receipt_id)
@@ -119,8 +230,10 @@ def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
 
 
 @router.post("/mark-paid", response_model=MarkPaidResponse)
-def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
-    receipt = get_parsed_receipt(payload.receipt_id)
+def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
+    receipt = get_parsed_receipt(payload.receipt_id) if payload.receipt_id else None
+    if not receipt:
+        receipt = _build_receipt_from_payload(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
@@ -151,7 +264,11 @@ def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
     assert receipt.amount is not None
 
     persist_player_paid(signup_id=str(payload.signup_id), receipt_number=receipt.receipt_number)
-    mark_receipt_number_used(game_id=str(payload.game_id), receipt_number=receipt.receipt_number)
+    mark_receipt_number_used(
+        game_id=str(payload.game_id),
+        receipt_number=receipt.receipt_number,
+        signup_id=str(payload.signup_id),
+    )
 
     return MarkPaidResponse(
         ok=True,

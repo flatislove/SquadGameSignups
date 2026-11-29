@@ -10,8 +10,11 @@
         .modal {
             display: none;
             position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.55);
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.55);
             align-items: center;
             justify-content: center;
             z-index: 1000;
@@ -26,10 +29,10 @@
             border-radius: 12px;
             width: 90%;
             max-width: 400px;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
         }
         .game-header {
-            background: var(--tg-theme-secondary-bg-color, rgba(255,255,255,0.06));
+            background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06));
             padding: 15px;
             border-radius: 10px;
             margin-bottom: 15px;
@@ -38,7 +41,7 @@
             padding: 12px;
             border-radius: 8px;
             margin-bottom: 15px;
-            background: var(--tg-theme-secondary-bg-color, rgba(255,255,255,0.06));
+            background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06));
         }
         .actions-row {
             display: flex;
@@ -54,7 +57,7 @@
             align-items: center;
             gap: 8px;
             padding: 8px 10px;
-            border-bottom: 1px solid rgba(128,128,128,0.15);
+            border-bottom: 1px solid rgba(128, 128, 128, 0.15);
             font-size: 14px;
         }
         #globalSpinnerOverlay {
@@ -78,7 +81,9 @@
             animation: signupSpin 0.85s linear infinite;
         }
         @keyframes signupSpin {
-            to { transform: rotate(360deg); }
+            to {
+                transform: rotate(360deg);
+            }
         }
         #signupToast {
             position: fixed;
@@ -96,7 +101,7 @@
             transition: opacity 0.2s ease, transform 0.2s ease;
             max-width: 90%;
             text-align: center;
-            box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
         }
         #signupToast.is-visible {
             opacity: 1;
@@ -137,7 +142,7 @@
                 <button type="button" id="confirm-payment-btn" class="btn-gold" style="display: none; flex: 1;">💳 Подтвердить оплату</button>
             </div>
 
-            <div id="admin-panel-container" style="display: none; margin-top: 15px; border-top: 1px solid rgba(128,128,128,0.2); padding-top: 12px;">
+            <div id="admin-panel-container" style="display: none; margin-top: 15px; border-top: 1px solid rgba(128, 128, 128, 0.2); padding-top: 12px;">
                 <h4 style="margin: 0 0 8px 0;">⚙️ Управление</h4>
                 <button type="button" id="open-add-player-modal" class="btn-secondary" style="width: 100%; padding: 8px;">➕ Добавить игрока</button>
             </div>
@@ -245,6 +250,54 @@
             document.getElementById(id)?.classList.remove('is-open');
         }
 
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const result = String(reader.result || '');
+                    const commaIdx = result.indexOf(',');
+                    resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+                };
+                reader.onerror = () => reject(new Error('Не удалось прочитать файл чека'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function encodeCompactReceiptPayload(uploadResponse) {
+            const evalData = uploadResponse?.evaluation;
+            const receipt = evalData?.receipt;
+            if (!receipt) return '';
+
+            const compactObj = {
+                a: receipt.amount ?? null,
+                n: receipt.receipt_number || null,
+                r: receipt.recipient || null,
+                d: receipt.paid_at || null,
+                v: Boolean(evalData?.is_valid),
+                e: Array.isArray(evalData?.errors)
+                    ? evalData.errors.map((err) => err?.message).filter(Boolean)
+                    : []
+            };
+
+            const jsonStr = JSON.stringify(compactObj);
+            const bytes = new TextEncoder().encode(jsonStr);
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+        }
+
+        function buildReceiptTargetUrl(uploadResponse) {
+            const receiptId = String(uploadResponse?.receipt_id || '').trim();
+            const compact = encodeCompactReceiptPayload(uploadResponse);
+            const params = new URLSearchParams();
+            if (receiptId) params.set('receipt_id', receiptId);
+            if (compact) params.set('d', compact);
+            const query = params.toString();
+            return query ? `receipt.html?${query}` : 'receipt.html';
+        }
+
         function resolveGameId() {
             const params = new URLSearchParams(window.location.search);
             const tgStart = window.Telegram?.WebApp?.initDataUnsafe?.start_param || '';
@@ -256,6 +309,16 @@
                 gameId = rawStart.startsWith('game_') ? rawStart.slice('game_'.length).trim() : rawStart.trim();
             }
             return gameId || null;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
         }
 
         function renderFallbackGameStatus(data) {
@@ -311,7 +374,7 @@
                 try {
                     const statusData = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
                     renderFallbackGameStatus(statusData);
-                } catch (err) {
+                } catch (_) {
                     if (detailsEl) {
                         detailsEl.textContent = 'Не удалось загрузить информацию об игре';
                     }
@@ -395,19 +458,9 @@
                 const pRes = await apiFetch('/api/signups/players' + (chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''));
                 dbPlayersCache = Array.isArray(pRes) ? pRes : (pRes?.players || []);
                 renderDbPlayersList(document.getElementById('playerSearchInput')?.value || '');
-            } catch (err) {
+            } catch (_) {
                 listEl.innerHTML = '<div style="padding: 6px 0; color: #e55353;">Ошибка загрузки списка игроков</div>';
             }
-        }
-
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
         }
 
         async function init() {
@@ -462,6 +515,41 @@
                 });
                 document.getElementById('close-receipt-modal')?.addEventListener('click', () => {
                     closeModalSafe('receiptModal');
+                });
+
+                const submitReceiptBtn = document.getElementById('submit-receipt-btn');
+                submitReceiptBtn?.addEventListener('click', async () => {
+                    const fileInput = document.getElementById('receiptFileInput');
+                    const file = fileInput?.files?.[0];
+                    if (!file) {
+                        showToast('Выберите файл чека');
+                        return;
+                    }
+
+                    submitReceiptBtn.disabled = true;
+                    showSpinner();
+                    try {
+                        const base64Data = await fileToBase64(file);
+                        const isImage = (file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(file.name || '');
+                        const payload = isImage
+                            ? { image_base64: base64Data }
+                            : { pdf_base64: base64Data };
+
+                        const res = await apiFetch('/api/receipts/upload', {
+                            method: 'POST',
+                            body: JSON.stringify(payload)
+                        });
+
+                        closeModalSafe('receiptModal');
+                        if (fileInput) fileInput.value = '';
+
+                        window.location.href = buildReceiptTargetUrl(res);
+                    } catch (err) {
+                        showToast('Ошибка: ' + (err?.message || 'не удалось загрузить чек'));
+                    } finally {
+                        hideSpinner();
+                        submitReceiptBtn.disabled = false;
+                    }
                 });
 
                 // Модалка добавления игрока

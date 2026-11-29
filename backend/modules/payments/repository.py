@@ -23,8 +23,27 @@ def get_parsed_receipt(receipt_id: str) -> ParsedReceipt | None:
     return RECEIPTS_STORE.get(receipt_id)
 
 
-def mark_receipt_number_used(game_id: str, receipt_number: str) -> None:
-    USED_RECEIPT_NUMBERS_BY_GAME.setdefault(str(game_id), set()).add(receipt_number)
+def mark_receipt_number_used(
+    game_id: str,
+    receipt_number: str,
+    signup_id: str | None = None,
+) -> None:
+    clean_num = str(receipt_number or "").strip()
+    if not clean_num:
+        return
+
+    USED_RECEIPT_NUMBERS_BY_GAME.setdefault(str(game_id), set()).add(clean_num)
+
+    db = get_db()
+    try:
+        if signup_id:
+            db.table("signups").update({"paid_receipt_number": clean_num}).eq("id", signup_id).execute()
+        else:
+            db.table("signups").update({"paid_receipt_number": clean_num}).eq(
+                "game_id", str(game_id)
+            ).eq("is_paid", True).is_("paid_receipt_number", "null").execute()
+    except Exception as exc:
+        logger.warning("Failed to persist receipt_number=%s to signups for game=%s: %s", clean_num, game_id, exc)
 
 
 def _parse_cost_to_int(raw_cost: Any) -> int | None:
@@ -125,11 +144,12 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
 
 def persist_player_paid(signup_id: str, receipt_number: str) -> None:
     db = get_db()
+    clean_num = str(receipt_number or "").strip()
     try:
         db.table("signups").update(
             {
                 "is_paid": True,
-                "paid_receipt_number": receipt_number,
+                "paid_receipt_number": clean_num,
             }
         ).eq("id", signup_id).execute()
     except Exception:

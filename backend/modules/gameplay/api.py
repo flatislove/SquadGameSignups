@@ -28,7 +28,7 @@ async def _db(fn, retries: int = 2):
 
 
 def _game_chat_id(game: dict) -> int | None:
-    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    raw = game.get("chat_id")
     return int(raw) if raw is not None else None
 
 
@@ -49,7 +49,7 @@ def _to_legacy_status(signup_status: str | None) -> str:
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
-    game_res = await _db(lambda: db.table("games").select("chat_id, group_id").eq("id", game_id).execute())
+    game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", game_id).execute())
     if not game_res.data:
         return False
     chat_id = _game_chat_id(game_res.data[0])
@@ -331,7 +331,7 @@ async def log_game_action(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
 
     try:
-        game_res = await _db(lambda: db.table("games").select("chat_id, group_id").eq("id", payload.game_id).execute())
+        game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", payload.game_id).execute())
         chat_id = _game_chat_id(game_res.data[0]) if game_res.data else None
 
         row = {

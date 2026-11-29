@@ -1,17 +1,11 @@
--- ============================================================================
--- СОЗДАНИЕ ОПТИМИЗИРОВАННОЙ СХЕМЫ БД (Supabase / PostgreSQL)
--- ============================================================================
-
 BEGIN;
 
--- 1. ENUM-типы для фиксированных статусов и значений
 CREATE TYPE public.player_gender AS ENUM ('male', 'female', 'unknown');
 CREATE TYPE public.game_status AS ENUM ('draft', 'active', 'finished', 'cancelled');
 CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'cancelled');
 CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected');
 CREATE TYPE public.match_status AS ENUM ('pending', 'live', 'finished');
 
--- 2. Функция автообновления updated_at
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -22,7 +16,6 @@ BEGIN
 END;
 $$;
 
--- 3. Группы Telegram
 CREATE TABLE public.groups (
   chat_id bigint PRIMARY KEY,
   title text NOT NULL,
@@ -36,7 +29,6 @@ BEFORE UPDATE ON public.groups
 FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();
 
--- 4. Площадки / залы (единый источник названия и ссылки на карту)
 CREATE TABLE public.venues (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint REFERENCES public.groups(chat_id) ON DELETE SET NULL,
@@ -45,7 +37,6 @@ CREATE TABLE public.venues (
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 5. Игроки
 CREATE TABLE public.players (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint REFERENCES public.groups(chat_id) ON DELETE SET NULL,
@@ -53,11 +44,13 @@ CREATE TABLE public.players (
   telegram_username text,
   name text NOT NULL,
   gender public.player_gender NOT NULL DEFAULT 'unknown',
-  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-  CONSTRAINT uq_players_chat_telegram UNIQUE NULLS NOT DISTINCT (chat_id, telegram_id)
+  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 6. Игровой день / анонс
+CREATE UNIQUE INDEX uq_players_chat_telegram
+  ON public.players (chat_id, telegram_id)
+  WHERE telegram_id IS NOT NULL;
+
 CREATE TABLE public.games (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -75,7 +68,6 @@ CREATE TABLE public.games (
   finished_at timestamptz
 );
 
--- 7. Записи игроков на игровой день и статус оплаты
 CREATE TABLE public.signups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -93,7 +85,6 @@ BEFORE UPDATE ON public.signups
 FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();
 
--- 8. Команды внутри игрового дня
 CREATE TABLE public.game_teams (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -103,7 +94,6 @@ CREATE TABLE public.game_teams (
   CONSTRAINT uq_game_teams_game_id UNIQUE (game_id, id)
 );
 
--- 9. Постоянные составы команд на игровой день
 CREATE TABLE public.game_lineups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -115,7 +105,6 @@ CREATE TABLE public.game_lineups (
     REFERENCES public.game_teams(game_id, id) ON DELETE CASCADE
 );
 
--- 10. Матчи между командами в рамках игрового дня
 CREATE TABLE public.game_matches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -135,7 +124,6 @@ CREATE TABLE public.game_matches (
     REFERENCES public.game_teams(game_id, id) ON DELETE RESTRICT
 );
 
--- 11. Замены в конкретном матче
 CREATE TABLE public.match_substitutions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   match_id uuid NOT NULL REFERENCES public.game_matches(id) ON DELETE CASCADE,
@@ -146,7 +134,6 @@ CREATE TABLE public.match_substitutions (
   CONSTRAINT chk_sub_different_players CHECK (outgoing_player_id <> incoming_player_id)
 );
 
--- 12. Справочник активностей сообщества
 CREATE TABLE public.community_actions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -155,7 +142,6 @@ CREATE TABLE public.community_actions (
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 13. Лог выполненных активностей
 CREATE TABLE public.game_action_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -167,7 +153,6 @@ CREATE TABLE public.game_action_logs (
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 14. Электронные табло ESP32
 CREATE TABLE public.scoreboards (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   device_key text NOT NULL UNIQUE,
@@ -182,10 +167,6 @@ CREATE TRIGGER trg_scoreboards_updated_at
 BEFORE UPDATE ON public.scoreboards
 FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();
-
--- ============================================================================
--- ИНДЕКСЫ ПОД ОСНОВНЫЕ ЗАПРОСЫ
--- ============================================================================
 
 CREATE INDEX idx_games_chat_status_date
   ON public.games (chat_id, status, date DESC, created_at DESC);

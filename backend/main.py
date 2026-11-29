@@ -1,8 +1,10 @@
 import asyncio
 import logging
+from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from telegram import Update
 from telegram.request import HTTPXRequest
 from telegram.ext import Application, ChatMemberHandler, CommandHandler, ContextTypes, MessageHandler, filters
@@ -22,6 +24,12 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 telegram_application = None
+
+RECEIPT_HTML_CANDIDATES = [
+    Path("receipt.html"),
+    Path("frontend/receipt.html"),
+    Path("web/receipt.html"),
+]
 
 
 async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -62,6 +70,10 @@ async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_T
     )
 
 
+async def bot_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    logger.exception("Unhandled Telegram bot error: %s", context.error)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global telegram_application
@@ -73,7 +85,6 @@ async def lifespan(app: FastAPI):
 
     # Initialize Telegram Bot Application with custom timeouts
     if settings.BOT_TOKEN:
-        # Create a custom Request object with configured timeouts
         telegram_request = HTTPXRequest(
             connect_timeout=15.0,
             read_timeout=25.0,
@@ -101,6 +112,7 @@ async def lifespan(app: FastAPI):
                 handle_private_receipt,
             )
         )
+        telegram_application.add_error_handler(bot_error_handler)
 
         # Start bot with retries
         max_retries = 3
@@ -157,6 +169,14 @@ app.add_middleware(
 
 # Register all API routers
 register_all_routers(app)
+
+
+@app.get("/receipt.html")
+async def serve_receipt_html():
+    for candidate in RECEIPT_HTML_CANDIDATES:
+        if candidate.is_file():
+            return FileResponse(candidate, media_type="text/html; charset=utf-8")
+    return FileResponse(RECEIPT_HTML_CANDIDATES[0], media_type="text/html; charset=utf-8")
 
 
 @app.get("/ping")

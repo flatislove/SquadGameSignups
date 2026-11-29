@@ -4,6 +4,8 @@ import base64
 from datetime import datetime, timezone
 from enum import Enum
 import io
+import logging
+import os
 import re
 from typing import Any
 from urllib.parse import quote
@@ -11,6 +13,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
+import httpx
 from pydantic import BaseModel, Field
 
 try:
@@ -24,9 +27,12 @@ except ImportError:
     pytesseract = None  # type: ignore[assignment]
     HAS_OCR = False
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/receipts", tags=["receipts"])
 
 ALMATY_TZ = ZoneInfo("Asia/Almaty")
+OCR_SPACE_URL = "https://api.ocr.space/Parse/Image"
 
 
 class ValidationCode(str, Enum):
@@ -118,44 +124,134 @@ USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}  # game_id -> {receipt_nu
 GAMES_STORE: dict[str, dict[str, Any]] = {}
 
 
+def ocr_pdf_via_ocr_space(pdf_bytes: bytes, language: str = "rus") -> str:
+    """
+    Распознаёт PDF-квитанцию (в т.ч. картинку внутри PDF) через бесплатный OCR.space API.
+    Требует переменную окружения OCR_SPACE_API_KEY.
+    """
+    api_key = os.getenv("OCR_SPACE_API_KEY", "").strip()
+    if not pdf_bytes or not api_key:
+        if not api_key:
+            logger.warning("OCR_SPACE_API_KEY is not set; skipping OCR.space PDF fallback")
+        return ""
+
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(
+                OCR_SPACE_URL,
+                data={
+                    "apikey": api_key,
+                    "language": language,
+                    "isOverlayRequired": "false",
+                    "filetype": "PDF",
+                },
+                files={"file": ("receipt.pdf", pdf_bytes, "application/pdf")},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+
+        if payload.get("IsErroredOnProcessing"):
+            logger.warning("OCR.space returned processing error: %s", payload.get("ErrorMessage"))
+            return ""
+
+        parsed_results = payload.get("ParsedResults") or []
+        text = "\n".join(
+            (item.get("ParsedText") or "").strip()
+            for item in parsed_results
+            if (item.get("ParsedText") or "").strip()
+        ).strip()
+        return text
+    except Exception as exc:
+        logger.warning("OCR.space PDF request failed: %s", exc)
+        return ""
+
+
+def ocr_image_via_ocr_space(image_bytes: bytes, language: str = "rus") -> str:
+    """
+    Распознаёт изображение чека через OCR.space API.
+    """
+    api_key = os.getenv("OCR_SPACE_API_KEY", "").strip()
+    if not image_bytes or not api_key:
+        return ""
+
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(
+                OCR_SPACE_URL,
+                data={
+                    "apikey": api_key,
+                    "language": language,
+                    "isOverlayRequired": "false",
+                },
+                files={"file": ("receipt.png", image_bytes, "image/png")},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+
+        if payload.get("IsErroredOnProcessing"):
+            logger.warning("OCR.space image processing error: %s", payload.get("ErrorMessage"))
+            return ""
+
+        parsed_results = payload.get("ParsedResults") or []
+        return "\n".join(
+            (item.get("ParsedText") or "").strip()
+            for item in parsed_results
+            if (item.get("ParsedText") or "").strip()
+        ).strip()
+    except Exception as exc:
+        logger.warning("OCR.space image request failed: %s", exc)
+        return ""
+
+
 def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
     """
-    Извлекает текст из PDF-квитанции (например, Kaspi).
-    Использует pypdf, если установлен.
+    Извлекает текст из PDF-квитанции.
+    1. Пробует текстовый слой через pypdf.
+    2. Если текста нет (картинка внутри PDF) — вызывает OCR.space.
     """
     if not pdf_bytes:
         return ""
+
     try:
         from pypdf import PdfReader  # type: ignore
 
         reader = PdfReader(io.BytesIO(pdf_bytes))
         pages_text = [page.extract_text() or "" for page in reader.pages]
-        return "\n".join(pages_text).strip()
-    except Exception:
-        return ""
+        joined = "\n".join(pages_text).strip()
+        if joined:
+            return joined
+    except Exception as exc:
+        logger.debug("pypdf extraction failed or unavailable: %s", exc)
+
+    return ocr_pdf_via_ocr_space(pdf_bytes)
 
 
 def extract_text_from_image_bytes(image_bytes: bytes) -> str:
     """
-    Распознаёт текст со скриншота или фото чека через Tesseract OCR,
-    если установлены Pillow и pytesseract.
+    Распознаёт текст со скриншота или фото чека:
+    сначала через локальный Tesseract (если установлен), затем через OCR.space.
     """
-    if not image_bytes or not HAS_OCR:
+    if not image_bytes:
         return ""
-    try:
-        img = Image.open(io.BytesIO(image_bytes))
-        img = ImageOps.exif_transpose(img).convert("L")
 
-        w, h = img.size
-        if max(w, h) < 1600:
-            scale = 1600 / max(w, h)
-            img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+    if HAS_OCR and Image is not None and ImageOps is not None and pytesseract is not None:
+        try:
+            img = Image.open(io.BytesIO(image_bytes))
+            img = ImageOps.exif_transpose(img).convert("L")
 
-        img = ImageOps.autocontrast(img, cutoff=1)
-        text = pytesseract.image_to_string(img, lang="rus+eng", config="--oem 3 --psm 6")
-        return (text or "").strip()
-    except Exception:
-        return ""
+            w, h = img.size
+            if max(w, h) < 1600:
+                scale = 1600 / max(w, h)
+                img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+
+            img = ImageOps.autocontrast(img, cutoff=1)
+            text = pytesseract.image_to_string(img, lang="rus+eng", config="--oem 3 --psm 6")
+            if (text or "").strip():
+                return text.strip()
+        except Exception as exc:
+            logger.debug("Local Tesseract OCR failed: %s", exc)
+
+    return ocr_image_via_ocr_space(image_bytes)
 
 
 def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
@@ -481,7 +577,7 @@ def process_receipt_payload(
     webapp_base_url: str = "",
 ) -> ReceiptUploadResponse:
     """
-    Распознаёт чек (текст, PDF или изображение через OCR), сохраняет его на сервере
+    Распознаёт чек (текст, PDF или изображение), сохраняет его на сервере
     и возвращает оценку + данные кнопки.
     """
     text = (raw_text or "").strip()
@@ -491,6 +587,8 @@ def process_receipt_payload(
         text = extract_text_from_image_bytes(image_bytes)
 
     receipt_id = uuid4().hex
+    logger.info("Receipt %s extracted text length=%d:\n%s", receipt_id, len(text), text)
+
     parsed = parse_receipt_text(receipt_id=receipt_id, raw_text=text)
     RECEIPTS_STORE[receipt_id] = parsed
 
@@ -571,7 +669,6 @@ def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
     assert receipt.amount is not None
 
     target_signup["is_paid"] = True
-    
     target_signup["paid_receipt_id"] = receipt.receipt_id
     target_signup["paid_receipt_number"] = receipt.receipt_number
     target_signup["paid_at"] = datetime.now(timezone.utc)

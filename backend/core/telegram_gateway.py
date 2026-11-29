@@ -9,7 +9,7 @@ from backend.modules.payments.receipts import process_receipt_payload
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_WEBAPP_BASE_URL = "https://flatislove.github.io/SquadGameSignups"
+DEFAULT_WEBAPP_BASE_URL = "https://volleyballrender.onrender.com"
 
 _RU_WEEKDAYS = {
     0: "Понедельник",
@@ -118,9 +118,11 @@ def build_signup_deep_link(game_id: str, bot_username: str) -> str:
 def build_receipt_page_url(
     receipt_id: str,
     base_url: str = DEFAULT_WEBAPP_BASE_URL,
-) -> str:
+) -> str | None:
     clean_base = str(base_url or DEFAULT_WEBAPP_BASE_URL).strip().rstrip("/")
     clean_receipt_id = quote(str(receipt_id or "").strip(), safe="")
+    if not clean_base or not clean_receipt_id:
+        return None
     return f"{clean_base}/receipt.html?receipt_id={clean_receipt_id}"
 
 
@@ -162,7 +164,7 @@ def build_receipt_message_text(tag: str, evaluation) -> str:
 class TelegramGateway:
     def __init__(self, webapp_base_url: str = DEFAULT_WEBAPP_BASE_URL):
         self._bot = None
-        self._webapp_base_url = webapp_base_url
+        self._webapp_base_url = webapp_base_url or DEFAULT_WEBAPP_BASE_URL
 
     def set_bot(self, bot):
         self._bot = bot
@@ -174,11 +176,13 @@ class TelegramGateway:
         )
         return InlineKeyboardMarkup([[_build_signup_button(signup_url)]])
 
-    def build_receipt_markup(self, receipt_id: str, button_text: str) -> InlineKeyboardMarkup:
+    def build_receipt_markup(self, receipt_id: str, button_text: str) -> InlineKeyboardMarkup | None:
         receipt_url = build_receipt_page_url(
             receipt_id=receipt_id,
             base_url=self._webapp_base_url,
         )
+        if not receipt_url:
+            return None
         return InlineKeyboardMarkup([
             [InlineKeyboardButton(text=button_text, url=receipt_url)]
         ])

@@ -18,9 +18,9 @@ async def get_admin_chats(user: dict = Depends(get_current_user)):
     logger.info(f"Fetching admin chats for user_id={user_id}")
     
     try:
-        res = db.table("groups").select("*").eq("is_active", True).execute()
+        res = db.table("groups").select("*").execute()
         groups = res.data or []
-        logger.info(f"Found {len(groups)} total active groups in DB")
+        logger.info(f"Found {len(groups)} total groups in DB")
         
         admin_chats = []
         from backend.core.telegram_gateway import telegram_gateway

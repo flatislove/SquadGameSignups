@@ -16,13 +16,13 @@ async def _db(fn):
 
 
 def _game_chat_id(game: dict) -> int | None:
-    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    raw = game.get("chat_id")
     return int(raw) if raw is not None else None
 
 
 async def _get_game_chat_id(db, game_id: str) -> int | None:
     game_res = await _db(
-        lambda: db.table("games").select("chat_id, group_id").eq("id", game_id).execute()
+        lambda: db.table("games").select("chat_id").eq("id", game_id).execute()
     )
     if not game_res.data:
         return None
@@ -106,7 +106,7 @@ class CommunityActionSchema(BaseModel):
 async def get_match_state(game_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
     try:
-        game_check = await _db(lambda: db.table("games").select("id, chat_id, group_id").eq("id", game_id).execute())
+        game_check = await _db(lambda: db.table("games").select("id, chat_id").eq("id", game_id).execute())
         if not game_check.data:
             raise HTTPException(status_code=404, detail="Game not found")
         chat_id = _game_chat_id(game_check.data[0])
@@ -404,7 +404,7 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
     user_id = user.get("id")
 
     game_check = await _db(
-        lambda: db.table("games").select("id, chat_id, group_id").eq("id", payload.game_id).execute()
+        lambda: db.table("games").select("id, chat_id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
         raise HTTPException(status_code=404, detail="Game not found")

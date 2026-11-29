@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from datetime import datetime
+import logging
+import re
+from typing import Any
+
+from backend.core.db import get_db
+from backend.modules.payments.parser import ALMATY_TZ, to_almaty
+from backend.modules.payments.schemas import ParsedReceipt
+
+logger = logging.getLogger(__name__)
+
+RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
+USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
+
+
+def save_parsed_receipt(receipt: ParsedReceipt) -> None:
+    RECEIPTS_STORE[receipt.receipt_id] = receipt
+
+
+def get_parsed_receipt(receipt_id: str) -> ParsedReceipt | None:
+    return RECEIPTS_STORE.get(receipt_id)
+
+
+def mark_receipt_number_used(game_id: str, receipt_number: str) -> None:
+    USED_RECEIPT_NUMBERS_BY_GAME.setdefault(str(game_id), set()).add(receipt_number)
+
+
+def _parse_cost_to_int(raw_cost: Any) -> int | None:
+    if raw_cost is None or isinstance(raw_cost, bool):
+        return None
+    if isinstance(raw_cost, (int, float)):
+        return int(raw_cost)
+    digits = re.sub(r"[^\d]", "", str(raw_cost))
+    return int(digits) if digits else None
+
+
+def _parse_dt(raw_dt: Any) -> datetime:
+    if isinstance(raw_dt, datetime):
+        return to_almaty(raw_dt)
+    if isinstance(raw_dt, str) and raw_dt.strip():
+        s = raw_dt.strip().replace("Z", "+00:00")
+        try:
+            return to_almaty(datetime.fromisoformat(s))
+        except ValueError:
+            pass
+    return datetime.now(ALMATY_TZ)
+
+
+def _build_game_title(row: dict[str, Any]) -> str:
+    loc = str(row.get("loc_name") or "").strip()
+    date_str = str(row.get("date") or "").strip()
+    time_start = str(row.get("time_start") or "").strip()[:5]
+    parts = [p for p in (loc, date_str, time_start) if p]
+    return " · ".join(parts) if parts else f"Игра {row.get('id')}"
+
+
+def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
+    db = get_db()
+    used_by_game: dict[str, set[str]] = {
+        gid: set(nums) for gid, nums in USED_RECEIPT_NUMBERS_BY_GAME.items()
+    }
+
+    games_res = (
+        db.table("games")
+        .select("*")
+        .eq("status", "active")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    game_rows = games_res.data or []
+    if not game_rows:
+        return [], used_by_game
+
+    game_ids = [str(g["id"]) for g in game_rows if g.get("id") is not None]
+    signups_by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
+
+    try:
+        signups_res = db.table("signups").select("*").in_("game_id", game_ids).execute()
+        for s in signups_res.data or []:
+            gid = str(s.get("game_id"))
+            if gid not in signups_by_game:
+                continue
+            receipt_num = s.get("paid_receipt_number") or s.get("receipt_number")
+            if receipt_num:
+                used_by_game.setdefault(gid, set()).add(str(receipt_num).strip())
+
+            display_name = (
+                s.get("player_name")
+                or s.get("display_name")
+                or s.get("name")
+                or s.get("username")
+                or f"Участник {s.get('id')}"
+            )
+            signups_by_game[gid].append(
+                {
+                    "signup_id": str(s.get("id")),
+                    "user_id": str(s["user_id"]) if s.get("user_id") is not None else None,
+                    "name": str(display_name),
+                    "is_paid": bool(s.get("is_paid", False)),
+                }
+            )
+    except Exception as exc:
+        logger.warning("Failed to load signups for active games: %s", exc)
+
+    normalized_games: list[dict[str, Any]] = []
+    for row in game_rows:
+        gid = str(row["id"])
+        status = str(row.get("status") or "").lower()
+        normalized_games.append(
+            {
+                "id": gid,
+                "title": _build_game_title(row),
+                "organizer_name": str(row.get("org_name") or "").strip(),
+                "created_at": _parse_dt(row.get("created_at")),
+                "price": _parse_cost_to_int(row.get("cost")),
+                "is_finished": status in {"finished", "completed", "closed", "cancelled"},
+                "signups": signups_by_game.get(gid, []),
+            }
+        )
+
+    return normalized_games, used_by_game
+
+
+def persist_player_paid(signup_id: str, receipt_number: str) -> None:
+    db = get_db()
+    try:
+        db.table("signups").update(
+            {
+                "is_paid": True,
+                "paid_receipt_number": receipt_number,
+            }
+        ).eq("id", signup_id).execute()
+    except Exception:
+        db.table("signups").update({"is_paid": True}).eq("id", signup_id).execute()

@@ -39,6 +39,8 @@ class EnsureLiveMatchSchema(BaseModel):
 class MatchScoreUpdateSchema(BaseModel):
     team_a_score: int
     team_b_score: int
+    team_a_id: str | None = None
+    team_b_id: str | None = None
     match_status: str | None = None
     show_score_on_screen: bool | None = None
     spawn_next_match: bool = True
@@ -316,6 +318,25 @@ async def update_match_score(
             "team_a_score": max(0, payload.team_a_score),
             "team_b_score": max(0, payload.team_b_score),
         }
+
+        if payload.team_a_id is not None or payload.team_b_id is not None:
+            next_a = str(payload.team_a_id if payload.team_a_id is not None else match_obj.get("team_a_id") or "")
+            next_b = str(payload.team_b_id if payload.team_b_id is not None else match_obj.get("team_b_id") or "")
+            if not next_a or not next_b or next_a == next_b:
+                raise HTTPException(status_code=400, detail="Команды матча должны существовать и различаться")
+            teams_check = await _db(
+                lambda: db.table("game_teams")
+                .select("id")
+                .eq("game_id", game_id)
+                .in_("id", [next_a, next_b])
+                .execute()
+            )
+            found_ids = {str(t["id"]) for t in (teams_check.data or [])}
+            if next_a not in found_ids or next_b not in found_ids:
+                raise HTTPException(status_code=400, detail="Одна или обе команды не найдены в этой игре")
+            update_data["team_a_id"] = next_a
+            update_data["team_b_id"] = next_b
+
         if payload.show_score_on_screen is not None:
             update_data["show_score_on_screen"] = bool(payload.show_score_on_screen)
 

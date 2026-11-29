@@ -138,20 +138,33 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                 matchState.rightTeamIndex = teamIdx;
             }
 
+            const leftTeam = matchState.teams?.[matchState.leftTeamIndex];
+            const rightTeam = matchState.teams?.[matchState.rightTeamIndex];
+
             renderMatchUI();
             closeModal('teamChangeModal');
 
-            if (matchState.matchId) {
+            if (matchState.matchId && leftTeam?.id && rightTeam?.id) {
                 try {
-                    await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({
-                            team_a_score: matchState.scoreLeft ?? 0,
-                            team_b_score: matchState.scoreRight ?? 0,
-                            match_status: matchState.status || 'live',
-                            spawn_next_match: false,
-                        }),
-                    });
+                    const updated = await apiFetch(
+                        `/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`,
+                        {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                                team_a_id: String(leftTeam.id),
+                                team_b_id: String(rightTeam.id),
+                                team_a_score: matchState.scoreLeft ?? 0,
+                                team_b_score: matchState.scoreRight ?? 0,
+                                match_status: matchState.status || 'live',
+                                spawn_next_match: false,
+                            }),
+                        }
+                    );
+                    if (updated?.match) {
+                        matchState.matches = (matchState.matches || []).map((m) =>
+                            String(m.id) === String(matchState.matchId) ? updated.match : m
+                        );
+                    }
                 } catch (err) {
                     console.error('Team side sync failed:', err);
                 }

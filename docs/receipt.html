@@ -328,6 +328,7 @@
         import { getStartParam } from './js/core/tg.js';
 
         let currentReceiptId = null;
+        let currentReceiptData = null;
 
         function escapeHtml(value) {
             return String(value ?? '')
@@ -459,8 +460,28 @@
             }
         }
 
+        async function fetchEligibleGamesByReceipt(receipt) {
+            if (!receipt || receipt.amount == null) return [];
+            try {
+                const res = await apiFetch('/api/receipts/eligible-games', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        receipt_id: currentReceiptId || undefined,
+                        receipt
+                    })
+                });
+                if (Array.isArray(res)) return res;
+                if (Array.isArray(res?.eligible_games)) return res.eligible_games;
+                if (Array.isArray(res?.games)) return res.games;
+                return [];
+            } catch (err) {
+                console.warn('Eligible games lookup by receipt failed:', err);
+                return [];
+            }
+        }
+
         async function handleMarkPaid(gameId, signupId, playerName, buttonEl) {
-            if (!currentReceiptId || !gameId || !signupId) return;
+            if (!gameId || !signupId) return;
             hideToast();
             if (buttonEl) buttonEl.disabled = true;
 
@@ -468,9 +489,10 @@
                 const res = await apiFetch('/api/receipts/mark-paid', {
                     method: 'POST',
                     body: JSON.stringify({
-                        receipt_id: currentReceiptId,
+                        receipt_id: currentReceiptId || undefined,
                         game_id: String(gameId),
-                        signup_id: String(signupId)
+                        signup_id: String(signupId),
+                        receipt: currentReceiptData || undefined
                     })
                 });
 
@@ -478,7 +500,12 @@
                 const paidAmount = res?.paid_amount != null ? `${res.paid_amount} ₸` : '';
                 showToast('ok', `Оплата проставлена: ${markedName}${paidAmount ? ` (${paidAmount})` : ''}`);
 
-                await loadReceiptPage(currentReceiptId, { preserveToast: true });
+                await loadReceiptPage(currentReceiptId, {
+                    preserveToast: true,
+                    fallbackData: currentReceiptData
+                        ? { receipt: currentReceiptData, is_valid: true, errors: [] }
+                        : null
+                });
             } catch (err) {
                 console.error('Mark paid error:', err);
                 showToast('err', err?.message || 'Не удалось проставить оплату');
@@ -581,53 +608,60 @@
                 .join('');
         }
 
-        function applyEvaluationData(data) {
-            renderReceiptSummary(data?.receipt || null, Boolean(data?.is_valid));
-
-            if (data?.is_valid) {
-                renderErrors([]);
-                renderEligibleGames(data.eligible_games || []);
-            } else {
-                renderEligibleGames([]);
-                renderErrors(data?.errors || [{ message: 'Чек не прошёл валидацию' }]);
-            }
-        }
-
         async function loadReceiptPage(receiptId, { preserveToast = false, fallbackData = null } = {}) {
             if (!preserveToast) hideToast();
 
-            if (fallbackData) {
-                applyEvaluationData(fallbackData);
+            const activeReceipt = fallbackData?.receipt || currentReceiptData || null;
+            const isValid = fallbackData != null ? Boolean(fallbackData.is_valid) : true;
+
+            if (activeReceipt) {
+                currentReceiptData = activeReceipt;
+                renderReceiptSummary(activeReceipt, isValid);
+            } else if (!fallbackData) {
+                renderReceiptSummary(null, false);
             }
 
-            if (!receiptId) {
-                if (!fallbackData) {
-                    renderReceiptSummary(null, false);
-                    renderErrors([{ message: 'Не передан идентификатор чека (receipt_id)' }]);
-                    renderEligibleGames([]);
+            if (activeReceipt && isValid) {
+                renderErrors([]);
+                const games = await fetchEligibleGamesByReceipt(activeReceipt);
+                renderEligibleGames(games);
+                if (!games.length && !preserveToast) {
+                    showToast('err', 'Подходящие игры не найдены');
                 }
                 return;
             }
 
-            try {
-                const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
-                applyEvaluationData(data);
-            } catch (err) {
-                console.error('Failed to load receipt:', err);
-                if (fallbackData) {
-                    const extraErrors = [
-                        ...(fallbackData.errors || []),
-                        { message: 'Сессия чека на сервере сбросилась — отправьте чек повторно для отметки оплаты' }
-                    ];
-                    renderReceiptSummary(fallbackData.receipt, Boolean(fallbackData.is_valid));
-                    renderEligibleGames([]);
-                    renderErrors(extraErrors);
+            if (receiptId) {
+                try {
+                    const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
+                    if (data?.receipt) {
+                        currentReceiptData = data.receipt;
+                    }
+                    renderReceiptSummary(data?.receipt || activeReceipt, Boolean(data?.is_valid));
+                    if (data?.is_valid) {
+                        renderErrors([]);
+                        const games = data.receipt
+                            ? await fetchEligibleGamesByReceipt(data.receipt)
+                            : (data.eligible_games || []);
+                        renderEligibleGames(games);
+                    } else {
+                        renderEligibleGames([]);
+                        renderErrors(data?.errors || [{ message: 'Чек не прошёл валидацию' }]);
+                    }
                     return;
+                } catch (err) {
+                    console.warn('GET /api/receipts failed:', err);
                 }
-                renderReceiptSummary(null, false);
-                renderEligibleGames([]);
-                renderErrors([{ message: err?.message || 'Не удалось загрузить данные чека' }]);
             }
+
+            if (fallbackData && !fallbackData.is_valid) {
+                renderEligibleGames([]);
+                renderErrors(fallbackData.errors || [{ message: 'Чек не прошёл валидацию' }]);
+                return;
+            }
+
+            renderEligibleGames([]);
+            renderErrors([{ message: 'Не удалось загрузить данные чека' }]);
         }
 
         async function init() {

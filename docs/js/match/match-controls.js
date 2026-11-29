@@ -1,4 +1,4 @@
-import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView, persistOverrides, clearPersistedOverrides } from './match-view.js';
+import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView, persistOverrides, clearPersistedOverrides, createNewMatchForCurrentTeams } from './match-view.js';
 import { apiFetch } from '../core/api.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -150,15 +150,13 @@ export function initMatchControls(setActiveView) {
             closeModal('teamChangeModal');
 
             if (matchState.matchId) {
-                const leftTeam = matchState.teams?.[matchState.leftTeamIndex] || matchState.teams?.[0];
-                const rightTeam = matchState.teams?.[matchState.rightTeamIndex] || matchState.teams?.[1];
                 try {
                     await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
                         method: 'PATCH',
                         body: JSON.stringify({
-                            left_team_id: leftTeam?.id ? String(leftTeam.id) : null,
-                            right_team_id: rightTeam?.id ? String(rightTeam.id) : null,
-                            status: matchState.status || 'live',
+                            team_a_score: matchState.scoreLeft ?? 0,
+                            team_b_score: matchState.scoreRight ?? 0,
+                            match_status: matchState.status || 'live',
                         }),
                     });
                 } catch (err) {
@@ -236,31 +234,22 @@ export function initMatchControls(setActiveView) {
             setFinishStatusIndicator(null, '');
 
             try {
-                const leftTeam = matchState.teams?.[matchState.leftTeamIndex] || matchState.teams?.[0];
-                const rightTeam = matchState.teams?.[matchState.rightTeamIndex] || matchState.teams?.[1];
-
-                let activeMatchId = matchState.matchId;
-                if (!activeMatchId && matchState.gameId && leftTeam?.id && rightTeam?.id) {
-                    const created = await apiFetch('/api/match/matches', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            game_id: String(matchState.gameId),
-                            left_team_id: String(leftTeam.id),
-                            right_team_id: String(rightTeam.id),
-                        }),
-                    });
-                    activeMatchId = created?.match?.id || null;
-                }
+                const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
 
                 if (activeMatchId) {
                     await apiFetch(`/api/match/matches/${encodeURIComponent(activeMatchId)}/score`, {
                         method: 'PATCH',
                         body: JSON.stringify({
-                            left_score: leftScore,
-                            right_score: rightScore,
-                            status: 'finished',
+                            team_a_score: leftScore,
+                            team_b_score: rightScore,
+                            match_status: 'finished',
                         }),
                     });
+                    matchState.matches = (matchState.matches || []).map((m) =>
+                        String(m.id) === String(activeMatchId)
+                            ? { ...m, team_a_score: leftScore, team_b_score: rightScore, match_status: 'finished' }
+                            : m
+                    );
                 }
 
                 setFinishStatusIndicator('success', 'Матч завершён');
@@ -273,6 +262,8 @@ export function initMatchControls(setActiveView) {
                 matchState.matchLineupOverrides = {};
                 matchState.logs = [];
                 matchState.lastAction = null;
+
+                await createNewMatchForCurrentTeams(matchState);
                 renderMatchUI();
 
                 setTimeout(() => {
@@ -304,7 +295,6 @@ export function initMatchSwipeAndModals() {
         const matchState = getMatchState();
         if (!outId || !inId) return;
 
-        // Замена действует только на текущий матч и не меняет постоянные составы игры
         if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
             matchState.matchLineupOverrides = {};
         }
@@ -474,6 +464,12 @@ async function logAction(playerId, playerName, actionType, weight) {
     const matchState = getMatchState();
     if (!matchState.gameId) return;
 
+    const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
+    if (!activeMatchId) {
+        console.warn('No active match_id available for logging action');
+        return;
+    }
+
     const numericId = Number(playerId);
     const safeActorId =
         playerId != null && String(playerId).trim() !== '' && Number.isSafeInteger(numericId)
@@ -485,6 +481,7 @@ async function logAction(playerId, playerName, actionType, weight) {
         weight,
         player_id: playerId != null ? String(playerId) : null,
         player_name: playerName || null,
+        match_id: String(activeMatchId),
         created_at: nowIso,
     };
 
@@ -493,7 +490,7 @@ async function logAction(playerId, playerName, actionType, weight) {
             method: 'POST',
             body: JSON.stringify({
                 game_id: String(matchState.gameId),
-                match_id: matchState.matchId || null,
+                match_id: String(activeMatchId),
                 action_type: actionType,
                 actor_id: safeActorId,
                 payload: payloadObj,
@@ -502,6 +499,7 @@ async function logAction(playerId, playerName, actionType, weight) {
 
         const savedLog = res?.action_log || {
             id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            match_id: String(activeMatchId),
             action_type: actionType,
             actor_id: safeActorId,
             payload: payloadObj,
@@ -591,22 +589,7 @@ export function openReplaceModal(side) {
 
 async function ensureActiveMatchId(matchState) {
     if (matchState.matchId) return matchState.matchId;
-    const leftTeam = matchState.teams?.[matchState.leftTeamIndex] || matchState.teams?.[0];
-    const rightTeam = matchState.teams?.[matchState.rightTeamIndex] || matchState.teams?.[1];
-    if (!matchState.gameId || !leftTeam?.id || !rightTeam?.id) return null;
-
-    const created = await apiFetch('/api/match/matches', {
-        method: 'POST',
-        body: JSON.stringify({
-            game_id: String(matchState.gameId),
-            left_team_id: String(leftTeam.id),
-            right_team_id: String(rightTeam.id),
-        }),
-    });
-    matchState.matchId = created?.match?.id || null;
-    matchState.status = 'live';
-    persistOverrides(matchState);
-    return matchState.matchId;
+    return createNewMatchForCurrentTeams(matchState);
 }
 
 async function updateScore(isLeft, delta) {
@@ -621,9 +604,9 @@ async function updateScore(isLeft, delta) {
         await apiFetch(`/api/match/matches/${encodeURIComponent(matchId)}/score`, {
             method: 'PATCH',
             body: JSON.stringify({
-                left_score: matchState.scoreLeft,
-                right_score: matchState.scoreRight,
-                status: 'live',
+                team_a_score: matchState.scoreLeft,
+                team_b_score: matchState.scoreRight,
+                match_status: 'live',
             }),
         });
     } catch (err) {

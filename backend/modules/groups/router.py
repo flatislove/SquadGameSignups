@@ -26,8 +26,7 @@ async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 db.table("groups").upsert({
                     "chat_id": chat.id,
-                    "title": chat.title or "Волейбольная группа",
-                    "is_active": is_active
+                    "title": chat.title or "Волейбольная группа"
                 }, on_conflict="chat_id").execute()
             except Exception as e:
                 logger.error(f"Failed to upsert group {chat.id} in DB: {e}")

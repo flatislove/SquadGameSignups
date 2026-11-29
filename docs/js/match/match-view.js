@@ -110,7 +110,7 @@ function getEffectiveLineups() {
 }
 
 function findPlayerNameById(playerId) {
-    if (playerId == null) return '';
+    if (playerId == null || String(playerId).trim() === '') return '';
     const pidStr = String(playerId);
     const effective = getEffectiveLineups();
     const lineupMatch = effective.find(
@@ -128,20 +128,41 @@ function findPlayerNameById(playerId) {
     return lineupMatch?.player_name || '';
 }
 
+function findActionTitleById(actionId) {
+    if (actionId == null || String(actionId).trim() === '') return '';
+    const aidStr = String(actionId);
+    const found = (matchState.actions || []).find(a => a.id != null && String(a.id) === aidStr);
+    return found?.title || found?.action_type || found?.name || '';
+}
+
+function getLogMeta(entry) {
+    const details = entry?.details && typeof entry.details === 'object' ? entry.details : {};
+    const payload = entry?.payload && typeof entry.payload === 'object' ? entry.payload : {};
+    return { details, payload };
+}
+
 function getLogEntryKey(entry) {
     if (!entry || typeof entry !== 'object') return '';
     if (entry.id != null) return `id:${String(entry.id)}`;
-    const p = entry.payload && typeof entry.payload === 'object' ? entry.payload : {};
-    return [
-        entry.created_at || '',
-        entry.action_type || '',
-        p.player_id || entry.actor_id || '',
-        p.weight ?? ''
-    ].join('|');
+    const { details, payload } = getLogMeta(entry);
+    const playerId = entry.player_id || details.player_id || payload.player_id || entry.actor_id || '';
+    const actionLabel = entry.action_type || details.action_type || payload.action_type || entry.action_id || '';
+    const createdAt = entry.created_at || details.created_at || payload.created_at || '';
+    return [createdAt, actionLabel, playerId].join('|');
 }
 
-function mergeRecentLogs(serverLogs, prevLogs) {
-    const combined = [...(Array.isArray(serverLogs) ? serverLogs : []), ...(Array.isArray(prevLogs) ? prevLogs : [])];
+function filterLogsForActiveMatch(logs, activeMatchId) {
+    const list = Array.isArray(logs) ? logs : [];
+    if (!activeMatchId) return list;
+    const targetId = String(activeMatchId);
+    const matched = list.filter(item => item && item.match_id != null && String(item.match_id) === targetId);
+    return matched.length > 0 ? matched : list;
+}
+
+function mergeRecentLogs(serverLogs, prevLogs, activeMatchId) {
+    const filteredServer = filterLogsForActiveMatch(serverLogs, activeMatchId);
+    const filteredPrev = filterLogsForActiveMatch(prevLogs, activeMatchId);
+    const combined = [...filteredServer, ...filteredPrev];
     const seen = new Set();
     const result = [];
     for (const item of combined) {
@@ -255,16 +276,6 @@ export async function initMatchView(gameId) {
         matchState.lineups = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
         matchState.actions = Array.isArray(stateRes?.actions) ? stateRes.actions : [];
 
-        const rawLogs = Array.isArray(stateRes?.logs)
-            ? stateRes.logs
-            : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []);
-        const serverLatest = rawLogs.length > 0
-            ? rawLogs
-            : (stateRes?.last_action ? [stateRes.last_action] : []);
-
-        matchState.lastAction = serverLatest[0] || (isSameGame ? matchState.lastAction : null);
-        matchState.logs = mergeRecentLogs(serverLatest, isSameGame ? matchState.logs : []);
-
         const roster =
             statusRes?.signups ||
             statusRes?.players ||
@@ -302,6 +313,20 @@ export async function initMatchView(gameId) {
                 console.warn('Auto-create match on view init skipped/failed:', createErr);
             }
         }
+
+        const rawLogs = Array.isArray(stateRes?.logs)
+            ? stateRes.logs
+            : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []);
+        const serverLatest = rawLogs.length > 0
+            ? rawLogs
+            : (stateRes?.last_action ? [stateRes.last_action] : []);
+
+        matchState.logs = mergeRecentLogs(
+            serverLatest,
+            isSameGame ? matchState.logs : [],
+            matchState.matchId
+        );
+        matchState.lastAction = matchState.logs[0] || null;
 
         const saved = loadSavedOverrides(matchState.gameId, matchState.matchId);
         matchState.matchLineupOverrides = Object.keys(saved).length > 0
@@ -440,18 +465,38 @@ function renderPlayersColumn(containerId, teamId) {
 
 function formatLogEntry(act) {
     if (!act || typeof act !== 'object') return '';
-    const payload = act.payload && typeof act.payload === 'object' ? act.payload : {};
+    const { details, payload } = getLogMeta(act);
+
+    const playerId =
+        act.player_id ||
+        details.player_id ||
+        payload.player_id ||
+        act.actor_id ||
+        details.actor_id ||
+        payload.actor_id ||
+        '';
+
     const playerName =
+        details.player_name ||
         payload.player_name ||
         act.player_name ||
-        findPlayerNameById(payload.player_id || act.actor_id) ||
+        findPlayerNameById(playerId) ||
         '';
-    const actionLabel = act.description || act.action_type || act.title || '';
-    const timeStr = formatTimeOnly(act.created_at || payload.created_at);
+
+    const actionLabel =
+        act.description ||
+        act.action_type ||
+        details.action_type ||
+        payload.action_type ||
+        act.title ||
+        findActionTitleById(act.action_id || details.action_id || payload.action_id) ||
+        '';
+
+    const timeStr = formatTimeOnly(act.created_at || details.created_at || payload.created_at);
 
     const core = playerName && actionLabel
         ? `${playerName}: ${actionLabel}`
-        : (actionLabel || playerName || '');
+        : (actionLabel || playerName || (act.id ? `Действие #${String(act.id).slice(0, 6)}` : ''));
 
     if (!core) return '';
     return timeStr ? `${timeStr} — ${core}` : core;

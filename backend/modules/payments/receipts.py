@@ -336,22 +336,22 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
     # 2. Номер квитанции: сначала рядом с меткой, затем после "Перевод клиенту Kaspi" или длинное число
     receipt_number: str | None = None
     num_labeled_match = re.search(
-        r"(?:№|n[°oº]?)\s*(?:квитанции|чека)|(?:квитанция|номер\s*чека|чек)\s*(?:№|n[°oº]?)?[:|\s]+([A-Za-z0-9_-]{4,40})",
+        r"(?:(?:№|n[°oº]?)\s*(?:квитанции|чека)|(?:квитанция|номер\s*чека|чек)\s*(?:№|n[°oº]?)?)[:|\s]+([A-Za-z0-9_-]{4,40})",
         text,
         flags=re.IGNORECASE,
     )
-    if num_labeled_match:
+    if num_labeled_match and num_labeled_match.group(1):
         candidate = num_labeled_match.group(1).strip()
         if re.fullmatch(r"\d{8,30}", candidate):
             receipt_number = candidate
 
     if not receipt_number:
         kaspi_num_match = re.search(
-            r"перевод\s+клиенту\s+kaspi[\s\S]{0,100}?\b(\d{10,25})\b",
+            r"перевод\s+клиенту\s+kaspi[\s\S]{0,120}?\b(\d{10,25})\b",
             text,
             flags=re.IGNORECASE,
         )
-        if kaspi_num_match:
+        if kaspi_num_match and kaspi_num_match.group(1):
             receipt_number = kaspi_num_match.group(1).strip()
 
     if not receipt_number:

@@ -115,6 +115,25 @@ function setBusySpinner(isBusy) {
     overlay.style.display = isBusy ? 'flex' : 'none';
 }
 
+function showSignupsNotice(message, isError = false) {
+    const text = String(message || '').trim();
+    if (!text) return;
+    const tgApp = window.Telegram?.WebApp || tg;
+    if (tgApp && typeof tgApp.showPopup === 'function') {
+        try {
+            tgApp.showPopup({
+                title: isError ? 'Ошибка' : 'Уведомление',
+                message: text,
+                buttons: [{ type: 'ok' }]
+            });
+            return;
+        } catch (_) {}
+    }
+    if (isError) {
+        console.error(text);
+    }
+}
+
 function fileToBase64(file) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -439,6 +458,7 @@ export async function initSignups() {
                 await loadData();
             } catch (err) {
                 console.error('Ошибка записи:', err);
+                showSignupsNotice(err?.message || 'Не удалось записаться на матч', true);
             } finally {
                 setBusySpinner(false);
                 refs.action.disabled = false;
@@ -458,6 +478,7 @@ export async function initSignups() {
                 await loadData();
             } catch (err) {
                 console.error('Ошибка отмены записи:', err);
+                showSignupsNotice(err?.message || 'Не удалось отменить запись', true);
             } finally {
                 setBusySpinner(false);
                 refs.cancel.disabled = false;
@@ -538,17 +559,20 @@ export async function initSignups() {
         refs.players.querySelectorAll('.toggle-pay').forEach((btn) => {
             btn.onclick = async () => {
                 if (btn.disabled) return;
+                const signupId = String(btn.dataset.id || '').trim();
+                if (!signupId) return;
                 const targetIsPaid = btn.dataset.paid === 'true';
                 btn.disabled = true;
                 setBusySpinner(true);
                 try {
-                    await apiFetch(`/api/signups/${encodeURIComponent(btn.dataset.id)}/pay`, {
+                    await apiFetch(`/api/signups/${encodeURIComponent(signupId)}/pay`, {
                         method: 'PATCH',
                         body: JSON.stringify({ is_paid: targetIsPaid })
                     });
                     await loadData();
                 } catch (err) {
                     console.error('Ошибка смены статуса оплаты:', err);
+                    showSignupsNotice(err?.message || 'Не удалось обновить статус оплаты', true);
                 } finally {
                     setBusySpinner(false);
                     btn.disabled = false;
@@ -559,15 +583,18 @@ export async function initSignups() {
         refs.players.querySelectorAll('.remove-signup').forEach((btn) => {
             btn.onclick = async () => {
                 if (btn.disabled) return;
+                const signupId = String(btn.dataset.id || '').trim();
+                if (!signupId) return;
                 btn.disabled = true;
                 setBusySpinner(true);
                 try {
-                    await apiFetch(`/api/signups/${encodeURIComponent(btn.dataset.id)}/admin-remove`, {
+                    await apiFetch(`/api/signups/${encodeURIComponent(signupId)}/admin-remove`, {
                         method: 'DELETE'
                     });
                     await loadData();
                 } catch (err) {
                     console.error('Ошибка удаления игрока:', err);
+                    showSignupsNotice(err?.message || 'Не удалось удалить участника', true);
                 } finally {
                     setBusySpinner(false);
                     btn.disabled = false;
@@ -644,14 +671,15 @@ export async function initSignups() {
             const file = refs.receiptFileInput?.files?.[0];
             if (!file || refs.submitReceiptBtn.disabled) return;
 
+            const activeId = resolveAnnouncementGameId() || currentGameId;
             refs.submitReceiptBtn.disabled = true;
             setBusySpinner(true);
             try {
                 const base64Data = await fileToBase64(file);
                 const isImage = (file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(file.name || '');
                 const payload = isImage
-                    ? { image_base64: base64Data }
-                    : { pdf_base64: base64Data };
+                    ? { image_base64: base64Data, ...(activeId ? { game_id: activeId } : {}) }
+                    : { pdf_base64: base64Data, ...(activeId ? { game_id: activeId } : {}) };
 
                 const res = await apiFetch('/api/receipts/upload', {
                     method: 'POST',
@@ -663,6 +691,7 @@ export async function initSignups() {
                 window.location.href = buildReceiptTargetUrl(res);
             } catch (err) {
                 console.error('Ошибка загрузки чека:', err);
+                showSignupsNotice(err?.message || 'Не удалось загрузить чек', true);
             } finally {
                 setBusySpinner(false);
                 refs.submitReceiptBtn.disabled = false;

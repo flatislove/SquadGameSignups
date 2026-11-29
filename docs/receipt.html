@@ -433,6 +433,16 @@
             box.textContent = '';
         }
 
+        function closeMiniAppAfterDelay(delayMs = 900) {
+            const tg = window.Telegram?.WebApp;
+            if (!tg || typeof tg.close !== 'function') return;
+            setTimeout(() => {
+                try {
+                    tg.close();
+                } catch (_) {}
+            }, delayMs);
+        }
+
         function renderReceiptSummary(receipt, isValid) {
             const pill = document.getElementById('receiptStatusPill');
             if (pill) {
@@ -505,14 +515,13 @@
 
                 const markedName = res?.player_name || playerName || 'Участник';
                 const paidAmount = res?.paid_amount != null ? `${res.paid_amount} ₸` : '';
-                showToast('ok', `Оплата проставлена: ${markedName}${paidAmount ? ` (${paidAmount})` : ''}`);
+                showToast('ok', `Оплата отмечена: ${markedName}${paidAmount ? ` (${paidAmount})` : ''}`);
 
-                await loadReceiptPage(currentReceiptId, {
-                    preserveToast: true,
-                    fallbackData: currentReceiptData
-                        ? { receipt: currentReceiptData, is_valid: true, errors: [] }
-                        : null
+                document.querySelectorAll('.player-pay-btn').forEach((btn) => {
+                    btn.disabled = true;
                 });
+
+                closeMiniAppAfterDelay(900);
             } catch (err) {
                 console.error('Mark paid error:', err);
                 showToast('err', err?.message || 'Не удалось проставить оплату');
@@ -558,11 +567,6 @@
                 const panel = document.createElement('div');
                 panel.className = 'game-players-panel';
 
-                const caption = document.createElement('div');
-                caption.className = 'players-caption';
-                caption.textContent = 'Выберите участника без оплаты:';
-                panel.appendChild(caption);
-
                 const playersWrap = document.createElement('div');
                 playersWrap.className = 'players-list';
 
@@ -576,6 +580,11 @@
                     emptyEl.textContent = 'Все участники этой игры уже оплатили';
                     playersWrap.appendChild(emptyEl);
                 } else {
+                    const caption = document.createElement('div');
+                    caption.className = 'players-caption';
+                    caption.textContent = 'Выберите участника без оплаты:';
+                    panel.appendChild(caption);
+
                     unpaid.forEach((player) => {
                         const pBtn = document.createElement('button');
                         pBtn.type = 'button';

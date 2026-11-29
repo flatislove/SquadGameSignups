@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime
+import json
 import logging
 import re
 from typing import Any
@@ -12,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.core.config import settings
+from backend.core.telegram_gateway import telegram_gateway
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,
@@ -48,6 +50,8 @@ class ReceiptInputPayload(BaseModel):
     receipt_number: str | None = None
     paid_at: str | datetime | None = None
     raw_text: str = ""
+    chat_id: int | str | None = None
+    message_id: int | str | None = None
 
 
 class EligibleGamesRequest(BaseModel):
@@ -57,6 +61,8 @@ class EligibleGamesRequest(BaseModel):
 
 class MarkPaidPayload(MarkPaidRequest):
     receipt: ReceiptInputPayload | None = None
+    chat_id: int | str | None = None
+    message_id: int | str | None = None
 
 
 def _parse_int_amount(raw: Any) -> int | None:
@@ -102,6 +108,26 @@ def _parse_paid_at(raw: Any) -> datetime | None:
         return None
 
 
+def _extract_msg_meta(receipt_id: str | None) -> tuple[int | str | None, int | None]:
+    if not receipt_id or "__" not in str(receipt_id):
+        return None, None
+    encoded = str(receipt_id).split("__", 1)[1].strip()
+    if not encoded:
+        return None, None
+    try:
+        b64 = encoded.replace("-", "+").replace("_", "/")
+        b64 += "=" * ((4 - len(b64) % 4) % 4)
+        obj = json.loads(base64.urlsafe_b64decode(b64).decode("utf-8"))
+        if not isinstance(obj, dict):
+            return None, None
+        chat_id = obj.get("c") or None
+        raw_mid = obj.get("m")
+        message_id = int(raw_mid) if raw_mid is not None and str(raw_mid).isdigit() else None
+        return chat_id, message_id
+    except Exception:
+        return None, None
+
+
 def _build_receipt_from_payload(
     receipt_id: str | None,
     payload: ReceiptInputPayload | None,
@@ -127,6 +153,20 @@ def _build_receipt_from_payload(
         paid_at=paid_at,
         raw_text=payload.raw_text or "",
     )
+
+
+def _resolve_receipt(
+    receipt_id: str | None,
+    payload_receipt: ReceiptInputPayload | None,
+) -> ParsedReceipt | None:
+    fresh = _build_receipt_from_payload(receipt_id, payload_receipt)
+    if fresh:
+        save_parsed_receipt(fresh)
+        return fresh
+    if receipt_id:
+        base_id = str(receipt_id).split("__", 1)[0]
+        return get_parsed_receipt(receipt_id) or get_parsed_receipt(base_id)
+    return None
 
 
 def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
@@ -201,9 +241,7 @@ def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
 
 @router.post("/eligible-games", response_model=ReceiptEvaluationResponse)
 def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEvaluationResponse:
-    receipt = get_parsed_receipt(payload.receipt_id) if payload.receipt_id else None
-    if not receipt:
-        receipt = _build_receipt_from_payload(payload.receipt_id, payload.receipt)
+    receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=400, detail="Не переданы данные чека")
 
@@ -217,7 +255,8 @@ def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEval
 
 @router.get("/{receipt_id}", response_model=ReceiptEvaluationResponse)
 def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
-    receipt = get_parsed_receipt(receipt_id)
+    base_id = str(receipt_id).split("__", 1)[0]
+    receipt = get_parsed_receipt(receipt_id) or get_parsed_receipt(base_id)
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
@@ -230,10 +269,8 @@ def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
 
 
 @router.post("/mark-paid", response_model=MarkPaidResponse)
-def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
-    receipt = get_parsed_receipt(payload.receipt_id) if payload.receipt_id else None
-    if not receipt:
-        receipt = _build_receipt_from_payload(payload.receipt_id, payload.receipt)
+async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
+    receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
@@ -263,6 +300,8 @@ def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     assert receipt.receipt_number is not None
     assert receipt.amount is not None
 
+    player_name = str(target_signup.get("name") or f"Участник {payload.signup_id}")
+
     persist_player_paid(signup_id=str(payload.signup_id), receipt_number=receipt.receipt_number)
     mark_receipt_number_used(
         game_id=str(payload.game_id),
@@ -270,12 +309,30 @@ def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
         signup_id=str(payload.signup_id),
     )
 
+    meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
+    chat_id = payload.chat_id or (payload.receipt.chat_id if payload.receipt else None) or meta_chat_id
+    raw_mid = payload.message_id or (payload.receipt.message_id if payload.receipt else None) or meta_msg_id
+    try:
+        message_id = int(raw_mid) if raw_mid is not None else None
+    except (TypeError, ValueError):
+        message_id = None
+
+    if chat_id and message_id:
+        await telegram_gateway.mark_receipt_message_paid(
+            chat_id=chat_id,
+            message_id=message_id,
+            tag="#чек_валиден",
+            evaluation=evaluation,
+            player_name=player_name,
+            paid_amount=receipt.amount,
+        )
+
     return MarkPaidResponse(
         ok=True,
         receipt_id=receipt.receipt_id,
         receipt_number=receipt.receipt_number,
         game_id=str(payload.game_id),
         signup_id=str(payload.signup_id),
-        player_name=str(target_signup.get("name") or f"Участник {payload.signup_id}"),
+        player_name=player_name,
         paid_amount=receipt.amount,
     )

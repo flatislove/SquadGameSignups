@@ -36,12 +36,16 @@ def _resolve_bot_username(bot_username: str | None = None) -> str:
     return str(candidate).strip().lstrip("@") or DEFAULT_BOT_USERNAME
 
 
-def _encode_receipt_start_payload(evaluation) -> str:
-    if not evaluation:
+def _encode_receipt_start_payload(
+    evaluation,
+    chat_id: int | str | None = None,
+    message_id: int | str | None = None,
+) -> str:
+    if not evaluation and chat_id is None and message_id is None:
         return ""
 
-    rec = getattr(evaluation, "receipt", None)
-    errors = getattr(evaluation, "errors", None) or []
+    rec = getattr(evaluation, "receipt", None) if evaluation else None
+    errors = (getattr(evaluation, "errors", None) or []) if evaluation else []
 
     paid_at_str = ""
     paid_at = getattr(rec, "paid_at", None) if rec else None
@@ -53,12 +57,14 @@ def _encode_receipt_start_payload(evaluation) -> str:
         )
 
     compact = {
-        "v": 1 if getattr(evaluation, "is_valid", False) else 0,
+        "v": 1 if (evaluation and getattr(evaluation, "is_valid", False)) else 0,
         "a": getattr(rec, "amount", None) if rec else None,
         "n": str(getattr(rec, "receipt_number", "") or "")[:32],
         "r": str(getattr(rec, "recipient", "") or "")[:40],
         "d": paid_at_str[:20],
         "e": [str(getattr(err, "message", err))[:80] for err in errors[:3]],
+        "c": str(chat_id) if chat_id is not None else "",
+        "m": int(message_id) if message_id is not None else None,
     }
     compact = {k: val for k, val in compact.items() if val not in (None, "", [])}
 
@@ -165,6 +171,8 @@ def build_receipt_page_url(
     base_url: str = DEFAULT_WEBAPP_BASE_URL,
     bot_username: str | None = None,
     evaluation=None,
+    chat_id: int | str | None = None,
+    message_id: int | str | None = None,
 ) -> str | None:
     clean_receipt_id = str(receipt_id or "").strip()
     if not clean_receipt_id:
@@ -172,7 +180,11 @@ def build_receipt_page_url(
     clean_username = _resolve_bot_username(bot_username)
 
     base_param = f"receipt_{clean_receipt_id}"
-    encoded_payload = _encode_receipt_start_payload(evaluation)
+    encoded_payload = _encode_receipt_start_payload(
+        evaluation=evaluation,
+        chat_id=chat_id,
+        message_id=message_id,
+    )
     if encoded_payload:
         candidate_param = f"{base_param}__{encoded_payload}"
         if len(candidate_param) <= MAX_STARTAPP_LEN:
@@ -195,7 +207,12 @@ def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
         )
 
 
-def build_receipt_message_text(tag: str, evaluation) -> str:
+def build_receipt_message_text(
+    tag: str,
+    evaluation,
+    paid_player_name: str | None = None,
+    paid_amount: int | None = None,
+) -> str:
     rec = evaluation.receipt
     lines = [
         escape(tag),
@@ -212,6 +229,11 @@ def build_receipt_message_text(tag: str, evaluation) -> str:
         lines.append("<b>Причины:</b>")
         for err in evaluation.errors:
             lines.append(f"• {escape(err.message)}")
+
+    if paid_player_name:
+        amount_suffix = f" ({escape(str(paid_amount))} ₸)" if paid_amount is not None else ""
+        lines.append("")
+        lines.append(f"✅ Оплата успешно произведена: <b>{escape(paid_player_name)}</b>{amount_suffix}")
 
     return "\n".join(lines)
 
@@ -237,12 +259,16 @@ class TelegramGateway:
         button_text: str,
         bot_username: str | None = None,
         evaluation=None,
+        chat_id: int | str | None = None,
+        message_id: int | str | None = None,
     ) -> InlineKeyboardMarkup | None:
         receipt_url = build_receipt_page_url(
             receipt_id=receipt_id,
             base_url=self._webapp_base_url,
             bot_username=bot_username,
             evaluation=evaluation,
+            chat_id=chat_id,
+            message_id=message_id,
         )
         if not receipt_url:
             return None
@@ -358,6 +384,7 @@ class TelegramGateway:
             result.button_text,
             bot_username=bot_username,
             evaluation=result.evaluation,
+            chat_id=chat_id,
         )
 
         try:
@@ -368,6 +395,23 @@ class TelegramGateway:
                 parse_mode="HTML",
                 disable_web_page_preview=True,
             )
+            updated_markup = self.build_receipt_markup(
+                result.receipt_id,
+                result.button_text,
+                bot_username=bot_username,
+                evaluation=result.evaluation,
+                chat_id=chat_id,
+                message_id=msg.message_id,
+            )
+            if updated_markup and updated_markup != reply_markup:
+                try:
+                    await self._bot.edit_message_reply_markup(
+                        chat_id=chat_id,
+                        message_id=msg.message_id,
+                        reply_markup=updated_markup,
+                    )
+                except TelegramError:
+                    pass
             return msg.message_id
         except TelegramError as te:
             logger.error(f"Telegram error sending receipt result to chat {chat_id}: {te}")
@@ -375,6 +419,48 @@ class TelegramGateway:
         except Exception as e:
             logger.error(f"Unexpected error sending receipt result to chat {chat_id}: {e}")
             return None
+
+    async def mark_receipt_message_paid(
+        self,
+        chat_id: int | str,
+        message_id: int,
+        tag: str,
+        evaluation,
+        player_name: str,
+        paid_amount: int | None = None,
+    ) -> bool:
+        if not self._bot or not chat_id or not message_id:
+            return False
+
+        updated_text = build_receipt_message_text(
+            tag=tag,
+            evaluation=evaluation,
+            paid_player_name=player_name,
+            paid_amount=paid_amount,
+        )
+
+        try:
+            await self._bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=updated_text,
+                reply_markup=None,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return True
+        except TelegramError as te:
+            if "message is not modified" in str(te).lower():
+                return True
+            logger.warning(
+                f"Failed to update receipt message {message_id} in chat {chat_id}: {te}"
+            )
+            return False
+        except Exception as e:
+            logger.warning(
+                f"Unexpected error updating receipt message {message_id} in chat {chat_id}: {e}"
+            )
+            return False
 
 
 telegram_gateway = TelegramGateway()

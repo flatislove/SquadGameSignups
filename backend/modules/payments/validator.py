@@ -116,9 +116,9 @@ def evaluate_receipt_against_games(
         #     game_failed = True
         #     game_specific_errors.append(
         #         ValidationIssue(
-        #             code=ValidationCode.PAID_BEFORE_ANNOUNCEMENT,
-        #             message=f"«{title}»: дата оплаты в чеке раньше создания анонса",
-        #         )
+        #            code=ValidationCode.PAID_BEFORE_ANNOUNCEMENT,
+        #            message=f"«{title}»: дата оплаты в чеке раньше создания анонса",
+        #        )
         #     )
 
         used_nums = used_numbers_by_game.get(game_id, set())

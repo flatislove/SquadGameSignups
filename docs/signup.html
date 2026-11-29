@@ -311,80 +311,6 @@
             return gameId || null;
         }
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
-
-        function renderFallbackGameStatus(data) {
-            const game = data?.game || data || {};
-            const detailsEl = document.getElementById('game-details');
-            if (detailsEl) {
-                const title = game.title || game.venue || game.location || 'Игра';
-                const dateStr = [game.date, game.time_range || game.time].filter(Boolean).join(' ');
-                const priceStr = game.price ? `${game.price}` : '';
-                detailsEl.innerHTML = `
-                    <div style="font-weight: 600; margin-bottom: 4px;">${escapeHtml(title)}</div>
-                    ${dateStr ? `<div style="font-size: 13px; opacity: 0.85;">${escapeHtml(dateStr)}</div>` : ''}
-                    ${priceStr ? `<div style="font-size: 13px; opacity: 0.75; margin-top: 2px;">${escapeHtml(priceStr)}</div>` : ''}
-                `;
-            }
-
-            const players = Array.isArray(data?.players)
-                ? data.players
-                : (Array.isArray(data?.signups) ? data.signups : []);
-            const maxCount = game.max_players || game.capacity || data?.max_players || 0;
-            const totalEl = document.getElementById('total-count');
-            const maxEl = document.getElementById('max-count');
-            const containerEl = document.getElementById('players-container');
-
-            if (totalEl) totalEl.textContent = String(players.length);
-            if (maxEl) maxEl.textContent = String(maxCount);
-
-            if (containerEl) {
-                if (!players.length) {
-                    containerEl.innerHTML = '<div style="opacity: 0.7; padding: 8px 0;">Пока никто не записан</div>';
-                } else {
-                    containerEl.innerHTML = players.map((p, idx) => `
-                        <div class="player-row">
-                            <span>#${idx + 1} ${escapeHtml(p.name || p.username || 'Игрок')}</span>
-                            <span style="font-size: 12px; opacity: 0.75;">${p.is_paid || p.paid ? 'Оплачено' : ''}</span>
-                        </div>
-                    `).join('');
-                }
-            }
-        }
-
-        async function refreshSignupsState(gameId) {
-            if (typeof initSignups === 'function') {
-                await initSignups();
-            }
-            const detailsEl = document.getElementById('game-details');
-            const playersEl = document.getElementById('players-container');
-            const stillLoading =
-                (detailsEl && detailsEl.textContent.includes('Загрузка информации')) ||
-                (playersEl && playersEl.textContent.includes('Загрузка состава'));
-
-            if (stillLoading && gameId) {
-                try {
-                    const statusData = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
-                    renderFallbackGameStatus(statusData);
-                } catch (_) {
-                    if (detailsEl) {
-                        detailsEl.textContent = 'Не удалось загрузить информацию об игре';
-                    }
-                    if (playersEl) {
-                        playersEl.textContent = 'Не удалось загрузить состав';
-                    }
-                }
-            }
-        }
-
         function renderDbPlayersList(query = '') {
             const listEl = document.getElementById('dbPlayersList');
             if (!listEl) return;
@@ -429,7 +355,7 @@
                             })
                         });
                         closeModalSafe('playerModal');
-                        await refreshSignupsState(gameId);
+                        await initSignups();
                         showToast('Игрок добавлен в состав');
                     } catch (err) {
                         showToast('Ошибка: ' + (err.message || 'не удалось добавить игрока'));
@@ -455,7 +381,7 @@
                     const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
                     chatId = statusRes?.game?.group_id || statusRes?.game?.chat_id || null;
                 }
-                const pRes = await apiFetch('/api/signups/players' + (chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''));
+                const pRes = await apiFetch('/api/signups/players-list' + (chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''));
                 dbPlayersCache = Array.isArray(pRes) ? pRes : (pRes?.players || []);
                 renderDbPlayersList(document.getElementById('playerSearchInput')?.value || '');
             } catch (_) {
@@ -507,9 +433,8 @@
                     return;
                 }
 
-                await refreshSignupsState(gameId);
+                await initSignups();
 
-                // Модалка чека
                 document.getElementById('confirm-payment-btn')?.addEventListener('click', () => {
                     openModalSafe('receiptModal');
                 });
@@ -526,14 +451,15 @@
                         return;
                     }
 
+                    const activeGameId = resolveGameId();
                     submitReceiptBtn.disabled = true;
                     showSpinner();
                     try {
                         const base64Data = await fileToBase64(file);
                         const isImage = (file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(file.name || '');
                         const payload = isImage
-                            ? { image_base64: base64Data }
-                            : { pdf_base64: base64Data };
+                            ? { image_base64: base64Data, ...(activeGameId ? { game_id: activeGameId } : {}) }
+                            : { pdf_base64: base64Data, ...(activeGameId ? { game_id: activeGameId } : {}) };
 
                         const res = await apiFetch('/api/receipts/upload', {
                             method: 'POST',
@@ -552,7 +478,6 @@
                     }
                 });
 
-                // Модалка добавления игрока
                 document.getElementById('open-add-player-modal')?.addEventListener('click', async () => {
                     document.getElementById('dbPlayersPane').style.display = 'block';
                     document.getElementById('newPlayerPane').style.display = 'none';
@@ -620,7 +545,7 @@
 
                         if (nameInput) nameInput.value = '';
                         closeModalSafe('playerModal');
-                        await refreshSignupsState(activeGameId);
+                        await initSignups();
                         showToast('Игрок создан и добавлен в игру');
                     } catch (err) {
                         showToast('Ошибка: ' + (err.message || 'не удалось создать игрока'));

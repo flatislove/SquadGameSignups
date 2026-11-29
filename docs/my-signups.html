@@ -12,7 +12,7 @@
             border-radius: 10px;
             padding: 14px;
             margin-bottom: 12px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
             cursor: pointer;
             transition: transform 0.1s ease, opacity 0.1s ease;
         }
@@ -40,12 +40,6 @@
         </div>
         <div id="myGamesContainer">Загрузка ваших записей...</div>
     </div>
-    <div class="container">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <h2>📋 Мои записи</h2>
-        </div>
-        <div id="myGamesContainer">Загрузка ваших записей...</div>
-    </div>
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
@@ -63,6 +57,8 @@
 
         async function loadMyGames() {
             const container = document.getElementById('myGamesContainer');
+            if (!container) return;
+
             try {
                 if (window.Telegram && window.Telegram.WebApp) {
                     Telegram.WebApp.ready();
@@ -72,7 +68,9 @@
                 }
 
                 const params = new URLSearchParams(window.location.search);
-                const startParam = getStartParam();
+                const startParam = typeof getStartParam === 'function'
+                    ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
+                    : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
                 const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
 
                 const backBtn = document.getElementById('mySignupsBackBtn');
@@ -93,7 +91,7 @@
                 let res = null;
                 try {
                     res = await apiFetch('/api/signups/my-games');
-                } catch (e) {
+                } catch (_) {
                     const initData = window.Telegram?.WebApp?.initData || '';
                     const response = await fetch('/api/signups/my-games', {
                         headers: {
@@ -114,14 +112,14 @@
                 container.innerHTML = '';
                 for (const item of gamesList) {
                     const g = item.game || item;
-                    const title = escapeHtml(g.title || g.game_title || `Игра #${g.id || g.game_id}`);
+                    const gameId = g.id || g.game_id || item.game_id;
+                    const title = escapeHtml(g.title || g.game_title || `Игра #${gameId || ''}`);
                     const date = escapeHtml(g.date || g.game_date || '');
                     const time = escapeHtml(g.time_start ? `${g.time_start}${g.time_end ? ' - ' + g.time_end : ''}` : '');
                     const venue = escapeHtml(g.loc_name || g.venue_name || g.venue || '');
                     const isPaid = (item.is_paid || g.is_paid) ? '✅ Оплачено' : '❌ Не оплачено';
                     const signupStatus = item.signup_status || item.status || 'main';
                     const statusText = signupStatus === 'main' ? 'Основной состав' : (signupStatus === 'reserve' ? 'Резерв' : signupStatus);
-                    const gameId = g.id || g.game_id || item.game_id;
 
                     const card = document.createElement('div');
                     card.className = 'game-card';
@@ -132,7 +130,9 @@
                         <div class="game-info">Статус: <b>${escapeHtml(statusText)}</b> | Оплата: <b>${isPaid}</b></div>
                     `;
                     card.onclick = () => {
-                        window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
+                        if (gameId) {
+                            window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
+                        }
                     };
                     container.appendChild(card);
                 }

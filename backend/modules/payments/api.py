@@ -38,6 +38,8 @@ class BotReceiptIngestRequest(BaseModel):
     pdf_base64: str | None = None
     image_base64: str | None = None
     user_id: str | None = None
+    chat_id: int | str | None = None
+    message_id: int | str | None = None
 
 
 class BotReceiptIngestResponse(BaseModel):

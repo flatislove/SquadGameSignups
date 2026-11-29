@@ -2,11 +2,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from backend.core.auth import get_current_user
+from backend.core.auth import get_current_user, verify_chat_admin
 from backend.core.db import get_db
-
 from backend.core.telegram_gateway import telegram_gateway
-from backend.core.auth import verify_chat_admin
 
 router = APIRouter(prefix="/api/venues", tags=["venues"])
 logger = logging.getLogger(__name__)
@@ -15,12 +13,14 @@ logger = logging.getLogger(__name__)
 class VenueCreateSchema(BaseModel):
     chat_id: int
     name: str = Field(..., min_length=1)
-    map_url: str = Field(..., min_length=1)
+    map_url: str | None = None
+    address: str | None = None
 
 
 class VenueUpdateSchema(BaseModel):
     name: str | None = None
     map_url: str | None = None
+    address: str | None = None
     is_active: bool | None = None
     chat_id: int | None = None
 
@@ -36,8 +36,6 @@ async def _ensure_chat_admin(chat_id: int, user_id: int | None) -> None:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Telegram bot not initialized",
         )
-    # Если у verify_chat_admin сигнатура (bot, user_id, chat_id), замени на:
-    # is_admin = await verify_chat_admin(telegram_gateway._bot, user_id, chat_id)
     is_admin = await verify_chat_admin(telegram_gateway._bot, chat_id, user_id)
     if not is_admin:
         raise HTTPException(
@@ -67,12 +65,16 @@ async def create_venue(payload: VenueCreateSchema, user: dict = Depends(get_curr
     user_id = user.get("id")
     await _ensure_chat_admin(payload.chat_id, user_id)
 
+    resolved_url = (payload.map_url or payload.address or "").strip()
+    if not resolved_url:
+        raise HTTPException(status_code=422, detail="map_url or address is required")
+
     db = get_db()
     try:
         insert_data = {
             "chat_id": payload.chat_id,
             "name": payload.name.strip(),
-            "map_url": payload.map_url.strip(),
+            "map_url": resolved_url,
             "is_active": True,
         }
         res = db.table("venues").insert(insert_data).execute()
@@ -106,7 +108,12 @@ async def update_venue(
         if target_chat_id is not None:
             await _ensure_chat_admin(target_chat_id, user_id)
 
-        update_data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
+        raw_update = payload.model_dump(exclude_unset=True)
+        if "address" in raw_update and "map_url" not in raw_update and raw_update["address"]:
+            raw_update["map_url"] = raw_update["address"]
+        raw_update.pop("address", None)
+
+        update_data = {k: v for k, v in raw_update.items() if v is not None}
         if not update_data:
             raise HTTPException(status_code=400, detail="No update data provided")
 

@@ -7,6 +7,7 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/lineups.css">
+    <link rel="stylesheet" href="css/lineup_balance.css">
     <style>
         .lineups-game-selector.is-hidden {
             display: none;
@@ -34,7 +35,7 @@
 
         <div class="lineups-toolbar">
             <button type="button" id="btnAddTeam" class="btn-add-team">+ Добавить команду</button>
-            <button type="button" id="btnAutoSplitIcon" class="btn-auto-split-icon" title="Авторазделение (заглушка)" aria-label="Авторазделение">⚡</button>
+            <button type="button" id="btnAutoSplitIcon" class="btn-auto-split-icon" title="Деление по TrueSkill" aria-label="Деление по TrueSkill">⚡</button>
         </div>
 
         <div id="statusMessage" class="lineups-status"></div>
@@ -54,12 +55,14 @@
     <script type="module">
         import { apiFetch } from './js/core/api.js';
         import { tg, getStartParam } from './js/core/tg.js';
+        import { mountBalanceModal } from './js/roster/balance_modal.js';
 
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const GAME_PREFIX = 'game_';
         const LINEUPS_SAVE_BATCH_SIZE = 3;
 
         let currentGameId = null;
+        let currentGroupId = null;
         let hasStartapp = false;
         let teams = [
             { id: null, localKey: 'local_1', name: 'Команда 1' },
@@ -67,6 +70,7 @@
         ];
         let allPlayers = [];
         let draggedPlayerIdx = null;
+        let balanceModal = null;
 
         function readStartParam() {
             return typeof getStartParam === 'function'
@@ -91,6 +95,10 @@
                 }
             }
             return null;
+        }
+
+        function getBalancerPlayerId(p, idx) {
+            return p.id || p.rawId || `player_${idx}`;
         }
 
         function formatErrorMessage(err) {
@@ -171,6 +179,37 @@
             }
         }
 
+        function applyBalancedVariant(variant) {
+            const variantTeams = Array.isArray(variant?.teams) ? variant.teams : [];
+            if (!variantTeams.length) return;
+
+            const existingBySlot = new Map(teams.map((t, idx) => [idx, t]));
+            teams = variantTeams.map((vt, idx) => {
+                const prev = existingBySlot.get(idx);
+                return {
+                    id: prev?.id ?? null,
+                    localKey: prev?.localKey || `local_${idx + 1}`,
+                    name: vt.name || prev?.name || `Команда ${idx + 1}`
+                };
+            });
+
+            const playerToTeamKey = new Map();
+            variantTeams.forEach((vt, idx) => {
+                const tKey = getTeamKey(teams[idx]);
+                (vt.player_ids || []).forEach((pid) => {
+                    playerToTeamKey.set(String(pid), tKey);
+                });
+            });
+
+            allPlayers.forEach((p, idx) => {
+                const keyId = String(getBalancerPlayerId(p, idx));
+                p.teamKey = playerToTeamKey.get(keyId) || null;
+            });
+
+            renderTeamsAndPlayers();
+            showStatus(`⚡ Применён вариант #${variant.variant_id}. Составы можно поправить вручную перед сохранением.`, false);
+        }
+
         async function init() {
             try {
                 tg?.ready?.();
@@ -182,10 +221,21 @@
                 setupBackButton();
                 renderTeamsAndPlayers();
 
-                document.getElementById('btnAddTeam')?.addEventListener('click', handleAddTeam);
-                document.getElementById('btnAutoSplitIcon')?.addEventListener('click', () => {
-                    showStatus('⚡ Авторазделение: заглушка', false);
+                balanceModal = mountBalanceModal({
+                    triggerBtnId: 'btnAutoSplitIcon',
+                    getGameId: () => currentGameId,
+                    getGroupId: () => currentGroupId,
+                    getPlayers: () => allPlayers.map((p, idx) => ({
+                        player_id: String(getBalancerPlayerId(p, idx)),
+                        name: p.name,
+                        gender: p.gender || 'unknown',
+                        mu: Number.isFinite(p.mu) ? p.mu : 25.0,
+                        sigma: Number.isFinite(p.sigma) ? p.sigma : 8.333,
+                    })),
+                    onSelectVariant: applyBalancedVariant,
                 });
+
+                document.getElementById('btnAddTeam')?.addEventListener('click', handleAddTeam);
                 document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
                 document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
                     currentGameId = e.target.value || null;
@@ -193,6 +243,7 @@
                     if (currentGameId) {
                         await loadMatchData(currentGameId);
                     } else {
+                        currentGroupId = null;
                         allPlayers = [];
                         renderTeamsAndPlayers();
                     }
@@ -278,6 +329,13 @@
                     return;
                 }
 
+                currentGroupId =
+                    matchStateRes?.group_id ||
+                    matchStateRes?.chat_id ||
+                    signupRes?.group_id ||
+                    signupRes?.chat_id ||
+                    null;
+
                 const dbTeams = Array.isArray(matchStateRes?.teams) ? matchStateRes.teams : [];
                 if (dbTeams.length > 0) {
                     teams = dbTeams.map((t, idx) => ({
@@ -313,13 +371,21 @@
 
                 allPlayers = (Array.isArray(roster) ? roster : []).map((p, i) => {
                     const uuid = extractPlayerUuid(p);
-                    const fallbackId = p.user_id ?? p.id ?? i;
+                    const fallbackId = String(p.user_id ?? p.id ?? i);
                     const pname = p.user_name || p.name || `Игрок #${fallbackId}`;
                     const mappedTeamId = uuid ? playerToTeamMap.get(uuid) || null : null;
+                    const gRaw = String(p.gender || p.player?.gender || 'unknown').toLowerCase();
+                    const gender = gRaw === 'male' || gRaw === 'female' ? gRaw : 'unknown';
+                    const muVal = Number(p.mu ?? p.trueskill_mu ?? p.player?.mu ?? 25.0);
+                    const sigmaVal = Number(p.sigma ?? p.trueskill_sigma ?? p.player?.sigma ?? 8.333);
                     return {
                         id: uuid,
+                        rawId: fallbackId,
                         isUuid: Boolean(uuid),
                         name: pname,
+                        gender,
+                        mu: Number.isFinite(muVal) ? muVal : 25.0,
+                        sigma: Number.isFinite(sigmaVal) ? sigmaVal : 8.333,
                         teamKey: mappedTeamId
                     };
                 });

@@ -1,12 +1,12 @@
 import { apiFetch } from '../core/api.js';
 import { getStartParam, tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
+import { initGroupActivityCatalog } from '../roster/day_activities.js';
 
 const STATUS_TIMEOUT_MS = 3000;
 const GROUP_STORAGE_KEY = 'squad_selected_group_id';
 
 let currentChatId = null;
-let actionsCache = [];
 let venuesCache = [];
 let playersCache = [];
 let editContext = null;
@@ -46,19 +46,7 @@ function openEditModal(ctx) {
 
     titleEl.textContent = ctx.title;
 
-    if (ctx.type === 'action') {
-        const currentPoints = ctx.item.points ?? ctx.item.weight ?? 1;
-        fieldsEl.innerHTML = `
-            <div class="modal-field">
-                <label for="editActionTitle">Название</label>
-                <input id="editActionTitle" class="field-input" type="text" value="${escapeHtml(ctx.item.title || ctx.item.name || '')}" required>
-            </div>
-            <div class="modal-field">
-                <label for="editActionWeight">Вес</label>
-                <input id="editActionWeight" class="field-input" type="number" step="0.5" value="${escapeHtml(currentPoints)}">
-            </div>
-        `;
-    } else if (ctx.type === 'venue') {
+    if (ctx.type === 'venue') {
         fieldsEl.innerHTML = `
             <div class="modal-field">
                 <label for="editVenueName">Название площадки</label>
@@ -98,26 +86,6 @@ function closeEditModal() {
     document.getElementById('editModal')?.classList.remove('is-open');
 }
 
-async function requestActionEndpoint(id, options) {
-    const encodedId = encodeURIComponent(id);
-    try {
-        return await apiFetch(`/api/match/community-actions/${encodedId}`, options);
-    } catch (_) {
-        return await apiFetch(`/api/match/actions/${encodedId}`, options);
-    }
-}
-
-async function patchAction(id, payload) {
-    return requestActionEndpoint(id, {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-    });
-}
-
-async function deleteAction(id) {
-    return requestActionEndpoint(id, { method: 'DELETE' });
-}
-
 async function fetchAdminGroups() {
     try {
         const adminChats = await apiFetch('/api/groups/admin-chats');
@@ -137,108 +105,19 @@ async function fetchAdminGroups() {
     }
 }
 
-async function loadGroupActions(chatId) {
-    const listEl = document.getElementById('communityActionsList');
-    if (!listEl) return;
+async function loadGroupActivityCatalogSection(chatId) {
+    const container = document.getElementById('groupActivityCatalogContainer');
+    if (!container) return;
 
     if (!chatId) {
-        actionsCache = [];
-        listEl.innerHTML = '<div class="empty-placeholder">Выберите группу, чтобы просмотреть или добавить активности</div>';
+        container.innerHTML = '<div class="settings-placeholder">Выберите группу, чтобы просмотреть или настроить справочник активностей</div>';
         return;
     }
-
-    listEl.innerHTML = '<div class="empty-placeholder">Загрузка активностей...</div>';
 
     try {
-        const res = await apiFetch(`/api/match/actions?chat_id=${encodeURIComponent(chatId)}`);
-        const actions = Array.isArray(res?.actions) ? res.actions : (Array.isArray(res) ? res : []);
-        actionsCache = actions;
-
-        if (actions.length === 0) {
-            listEl.innerHTML = '<div class="empty-placeholder">Активностей пока нет</div>';
-            return;
-        }
-
-        listEl.innerHTML = '';
-        actions.forEach((act) => {
-            const id = act.id;
-            const title = act.title || act.name || act.action_type || 'Действие';
-            const weight = act.points ?? act.weight ?? 1;
-
-            const row = document.createElement('div');
-            row.className = 'entity-row';
-            row.innerHTML = `
-                <div class="entity-main">
-                    <span class="entity-title">${escapeHtml(title)}</span>
-                    <span class="entity-sub">Вес: ${escapeHtml(weight)}</span>
-                </div>
-                <div class="entity-actions">
-                    <button type="button" class="btn-mini" data-action="edit">Изменить</button>
-                    <button type="button" class="btn-mini btn-mini-danger" data-action="delete">Удалить</button>
-                </div>
-            `;
-
-            row.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
-                openEditModal({ type: 'action', title: 'Редактировать активность', item: act });
-            });
-
-            row.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
-                if (!confirm(`Удалить активность «${title}»?`)) return;
-                try {
-                    await deleteAction(id);
-                    showStatus('✅ Активность удалена', false);
-                    await loadGroupActions(currentChatId);
-                } catch (err) {
-                    showStatus('Ошибка удаления активности: ' + formatError(err), true);
-                }
-            });
-
-            listEl.appendChild(row);
-        });
+        await initGroupActivityCatalog(container, String(chatId));
     } catch (err) {
-        listEl.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить активности: ${escapeHtml(formatError(err))}</div>`;
-    }
-}
-
-async function handleAddAction() {
-    const titleEl = document.getElementById('actionTitleInput');
-    const weightEl = document.getElementById('actionWeightInput');
-    const btnEl = document.getElementById('btnAddAction');
-
-    if (!currentChatId) {
-        showStatus('Сначала выберите группу', true);
-        return;
-    }
-
-    const title = (titleEl?.value || '').trim();
-    if (!title) {
-        showStatus('Введите название активности', true);
-        titleEl?.focus();
-        return;
-    }
-
-    const parsedWeight = parseFloat(weightEl?.value ?? '1');
-    const points = Number.isNaN(parsedWeight) ? 1 : parsedWeight;
-
-    if (btnEl) btnEl.disabled = true;
-    try {
-        await apiFetch('/api/match/community-actions', {
-            method: 'POST',
-            body: JSON.stringify({
-                chat_id: Number(currentChatId),
-                title,
-                points,
-            }),
-        });
-
-        if (titleEl) titleEl.value = '';
-        if (weightEl) weightEl.value = '1';
-        showStatus('✅ Активность добавлена', false);
-        await loadGroupActions(currentChatId);
-    } catch (err) {
-        showStatus('Ошибка добавления активности: ' + formatError(err), true);
-    } finally {
-        if (btnEl) btnEl.disabled = false;
+        container.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить справочник активностей: ${escapeHtml(formatError(err))}</div>`;
     }
 }
 
@@ -442,19 +321,7 @@ async function handleEditModalSubmit(e) {
     if (saveBtn) saveBtn.disabled = true;
 
     try {
-        if (editContext.type === 'action') {
-            const title = (document.getElementById('editActionTitle')?.value || '').trim();
-            const parsedW = parseFloat(document.getElementById('editActionWeight')?.value ?? '1');
-            const points = Number.isNaN(parsedW) ? 1 : parsedW;
-            if (!title) {
-                showStatus('Название не может быть пустым', true);
-                return;
-            }
-            await patchAction(editContext.item.id, { title, points });
-            closeEditModal();
-            showStatus('✅ Активность обновлена', false);
-            await loadGroupActions(currentChatId);
-        } else if (editContext.type === 'venue') {
+        if (editContext.type === 'venue') {
             const name = (document.getElementById('editVenueName')?.value || '').trim();
             const address = (document.getElementById('editVenueAddress')?.value || '').trim() || null;
             if (!name) {
@@ -500,7 +367,7 @@ async function handleEditModalSubmit(e) {
 
 async function refreshGroupDependentLists() {
     await Promise.all([
-        loadGroupActions(currentChatId),
+        loadGroupActivityCatalogSection(currentChatId),
         loadPlayers(currentChatId),
         loadVenues(),
     ]);
@@ -535,7 +402,6 @@ export async function initSettings() {
             }
         }
 
-        document.getElementById('btnAddAction')?.addEventListener('click', handleAddAction);
         document.getElementById('btnAddVenue')?.addEventListener('click', handleAddVenue);
         document.getElementById('btnAddPlayer')?.addEventListener('click', handleAddPlayer);
         document.getElementById('editModalCancelBtn')?.addEventListener('click', closeEditModal);

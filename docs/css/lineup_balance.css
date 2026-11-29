@@ -1,0 +1,117 @@
+.lb-modal-dialog {
+    max-width: 520px;
+    max-height: 88dvh;
+    overflow-y: auto;
+}
+
+.lb-two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.lb-gender-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.lb-textarea {
+    width: 100%;
+    padding: 8px;
+    border-radius: 6px;
+    border: 1px solid var(--match-border-input, rgba(128, 128, 128, 0.3));
+    background: var(--match-surface, #1f2228);
+    color: var(--match-text, #ffffff);
+    font-size: 13px;
+    resize: vertical;
+}
+
+.lb-actions-gap {
+    margin-bottom: 12px;
+}
+
+.lb-loading {
+    display: none;
+    padding: 10px;
+    border-radius: 8px;
+    background: rgba(51, 144, 236, 0.14);
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 10px;
+    text-align: center;
+}
+
+.lb-loading.is-visible {
+    display: block;
+}
+
+.lb-variants {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.lb-variant-card {
+    border: 1px solid var(--match-border, rgba(128, 128, 128, 0.25));
+    border-radius: 10px;
+    padding: 10px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.lb-variant-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.lb-variant-title {
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.lb-variant-metrics {
+    font-size: 12px;
+    opacity: 0.85;
+    margin-bottom: 6px;
+}
+
+.lb-variant-teams {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+}
+
+.lb-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.lb-weight-input {
+    max-width: 90px;
+    text-align: center;
+}
+
+.lb-catalog-title {
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.lb-muted {
+    opacity: 0.7;
+    font-size: 13px;
+}
+
+.lb-error {
+    color: #f87171;
+    font-size: 13px;
+}

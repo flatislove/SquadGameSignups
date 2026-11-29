@@ -5,6 +5,7 @@ from backend.core.auth import get_current_user
 from backend.modules.announcements.api import router as announcements_router
 from backend.modules.gameplay.api import router as gameplay_router
 from backend.modules.groups.api import router as groups_router
+from backend.modules.lineup_balance.router import router as lineup_balance_router
 from backend.modules.payments.api import router as payments_router
 from backend.modules.signups.api import router as signups_router
 from backend.modules.venues.api import router as venues_router
@@ -30,4 +31,5 @@ def register_all_routers(app: FastAPI) -> None:
     app.include_router(payments_router)
     app.include_router(venues_router)
     app.include_router(gameplay_router)
+    app.include_router(lineup_balance_router)
     app.include_router(match_live_router)

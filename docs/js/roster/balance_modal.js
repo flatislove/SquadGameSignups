@@ -1,0 +1,181 @@
+import { apiFetch } from '../core/api.js';
+import { escapeHtml } from '../core/ui.js';
+
+export function mountBalanceModal({
+    triggerBtnId = null,
+    getGameId,
+    getGroupId,
+    getPlayers,
+    onSelectVariant,
+}) {
+    let modal = document.getElementById('lineupBalanceModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'lineupBalanceModal';
+        modal.className = 'modal';
+        modal.innerHTML = `
+            <div class="modal-content lb-modal-dialog">
+                <h3 class="modal-title">⚡ Деление по TrueSkill</h3>
+
+                <div class="lb-two-col">
+                    <div class="form-group">
+                        <label for="lbTeamsCount">Количество команд</label>
+                        <input type="number" id="lbTeamsCount" class="modal-select" min="2" max="8" value="3">
+                    </div>
+                    <div class="form-group">
+                        <label for="lbTeamSize">Игроков в команде</label>
+                        <input type="number" id="lbTeamSize" class="modal-select" min="1" max="12" value="6">
+                    </div>
+                </div>
+
+                <label class="lb-gender-check">
+                    <input type="checkbox" id="lbBalancedGender">
+                    <span>Одинаковое число девушек и парней</span>
+                </label>
+
+                <div class="form-group">
+                    <label for="lbTogether">Вместе (одна строка — одна связка, ID или имена через запятую)</label>
+                    <textarea id="lbTogether" class="lb-textarea" rows="2" placeholder="Игрок 1, Игрок 2"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label for="lbApart">Порозь (одна строка — пара, ID или имена через запятую)</label>
+                    <textarea id="lbApart" class="lb-textarea" rows="2" placeholder="Игрок 3, Игрок 4"></textarea>
+                </div>
+
+                <div class="modal-actions-row lb-actions-gap">
+                    <button type="button" id="lbCalculateBtn" class="btn-primary modal-btn-half">Подобрать 5 вариантов</button>
+                    <button type="button" id="lbCloseBtn" class="btn-secondary modal-btn-half">Закрыть</button>
+                </div>
+
+                <div id="lbLoading" class="lb-loading">Расчёт по TrueSkill (μ, σ)...</div>
+                <div id="lbVariants" class="lb-variants"></div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const close = () => modal.classList.remove('is-open');
+    const open = () => {
+        const variantsEl = document.getElementById('lbVariants');
+        const loadingEl = document.getElementById('lbLoading');
+        if (variantsEl) variantsEl.innerHTML = '';
+        if (loadingEl) loadingEl.classList.remove('is-visible');
+        modal.classList.add('is-open');
+    };
+
+    if (triggerBtnId) {
+        const triggerBtn = document.getElementById(triggerBtnId);
+        if (triggerBtn) triggerBtn.addEventListener('click', open);
+    }
+
+    document.getElementById('lbCloseBtn')?.addEventListener('click', close);
+
+    const parseGroups = (raw, playersList) => {
+        const lookup = new Map();
+        (playersList || []).forEach((p) => {
+            if (p.player_id != null) lookup.set(String(p.player_id).toLowerCase(), String(p.player_id));
+            if (p.name) lookup.set(String(p.name).trim().toLowerCase(), String(p.player_id));
+        });
+
+        return String(raw || '')
+            .split('\n')
+            .map((line) =>
+                line
+                    .split(',')
+                    .map((item) => item.trim())
+                    .filter(Boolean)
+                    .map((item) => lookup.get(item.toLowerCase()) || item)
+            )
+            .filter((group) => group.length >= 2);
+    };
+
+    document.getElementById('lbCalculateBtn')?.addEventListener('click', async () => {
+        const calcBtn = document.getElementById('lbCalculateBtn');
+        const loadingEl = document.getElementById('lbLoading');
+        const variantsEl = document.getElementById('lbVariants');
+
+        const players = typeof getPlayers === 'function' ? getPlayers() : [];
+        const teamsCount = Math.max(2, Number(document.getElementById('lbTeamsCount')?.value) || 3);
+        const teamSize = Math.max(1, Number(document.getElementById('lbTeamSize')?.value) || 6);
+        const balancedGender = Boolean(document.getElementById('lbBalancedGender')?.checked);
+        const togetherGroups = parseGroups(document.getElementById('lbTogether')?.value, players);
+        const apartPairs = parseGroups(document.getElementById('lbApart')?.value, players);
+
+        if (calcBtn) calcBtn.disabled = true;
+        loadingEl?.classList.add('is-visible');
+        if (variantsEl) variantsEl.innerHTML = '';
+
+        try {
+            const response = await apiFetch('/api/lineup-balance/split', {
+                method: 'POST',
+                body: JSON.stringify({
+                    game_id: String(getGameId ? getGameId() || '' : ''),
+                    group_id: getGroupId ? (getGroupId() ? String(getGroupId()) : null) : null,
+                    teams_count: teamsCount,
+                    team_size: teamSize,
+                    balanced_gender: balancedGender,
+                    together_groups: togetherGroups,
+                    apart_pairs: apartPairs,
+                    players,
+                    variants_count: 5,
+                }),
+            });
+
+            const variants = Array.isArray(response?.variants) ? response.variants : [];
+            const namesById = new Map((players || []).map((p) => [String(p.player_id), p.name || p.player_id]));
+
+            if (variantsEl) {
+                variantsEl.innerHTML = variants
+                    .map((variant) => {
+                        const m = variant.metrics || {};
+                        const teamLines = (variant.teams || [])
+                            .map((team) => {
+                                const memberNames = (team.player_ids || [])
+                                    .map((id) => escapeHtml(namesById.get(String(id)) || id))
+                                    .join(', ');
+                                return `<div class="lb-team-row"><strong>${escapeHtml(team.name)}</strong> (μ≈${team.avg_mu}, σ≈${team.avg_sigma}): ${memberNames || '—'}</div>`;
+                            })
+                            .join('');
+
+                        return `
+                            <div class="lb-variant-card">
+                                <div class="lb-variant-top">
+                                    <span class="lb-variant-title">#${variant.variant_id} ${escapeHtml(variant.label)}</span>
+                                    <button type="button" class="btn-primary lb-pick-btn" data-variant-id="${variant.variant_id}">Применить</button>
+                                </div>
+                                <div class="lb-variant-metrics">
+                                    Δμ: <strong>${m.mu_spread}</strong> · σ: <strong>${m.avg_sigma}</strong> ·
+                                    Вместе: <strong>${m.together_satisfied}/${m.together_total}</strong> ·
+                                    Порозь: <strong>${m.apart_satisfied}/${m.apart_total}</strong> ·
+                                    Пол: <strong>${m.gender_balanced ? 'баланс' : 'частично'}</strong>
+                                </div>
+                                <div class="lb-variant-teams">${teamLines}</div>
+                            </div>
+                        `;
+                    })
+                    .join('');
+
+                variantsEl.querySelectorAll('.lb-pick-btn').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const vid = Number(btn.getAttribute('data-variant-id'));
+                        const picked = variants.find((item) => Number(item.variant_id) === vid);
+                        if (picked && typeof onSelectVariant === 'function') {
+                            onSelectVariant(picked);
+                        }
+                        close();
+                    });
+                });
+            }
+        } catch (err) {
+            if (variantsEl) {
+                variantsEl.innerHTML = `<div class="lb-error">Ошибка расчёта: ${escapeHtml(err?.message || 'неизвестная ошибка')}</div>`;
+            }
+        } finally {
+            if (calcBtn) calcBtn.disabled = false;
+            loadingEl?.classList.remove('is-visible');
+        }
+    });
+
+    return { open, close };
+}

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -30,6 +31,16 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 VALID_PAYMENT_STATUSES = ("unpaid", "pending", "approved", "rejected")
+LOCKED_GAME_STATUSES = ("closed", "cancelled")
+
+
+def _ensure_game_open_for_signup(game: dict) -> None:
+    game_status = str(game.get("status") or "").strip().lower()
+    if game_status in LOCKED_GAME_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Запись и изменения недоступны для закрытой или отменённой игры",
+        )
 
 
 @router.get("/my-games")
@@ -189,11 +200,13 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
 
     try:
         game_res = await run_db(
-            lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()
+            lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()
         )
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
+
         chat_id = game_chat_id(game)
         player_limit = game_player_limit(game)
 
@@ -246,7 +259,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
     try:
         game_res, signups_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
                 .select("id, player_id, signup_status")
@@ -259,10 +272,13 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
             raise HTTPException(status_code=404, detail="Game not found")
 
         game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
+
         player_limit = game_player_limit(game)
         chat_id = game_chat_id(game)
 
-        tg_name = format_tg_user_name(type("TgUser", (), user)()) or "Участник"
+        tg_obj = SimpleNamespace(**user)
+        tg_name = format_tg_user_name(tg_obj) or "Участник"
         tg_username = (user.get("username") or "").strip().lstrip("@") or None
 
         player_id = None
@@ -353,6 +369,8 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
+
         chat_id = game_chat_id(game)
 
         if not await check_game_admin(game, user_id):
@@ -470,8 +488,10 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
         game_res = await run_db(lambda: db.table("games").select("*").eq("id", signup["game_id"]).execute())
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
+        game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
 
-        if not await check_game_admin(game_res.data[0], user_id):
+        if not await check_game_admin(game, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
         if payload.payment_status is not None:
@@ -513,7 +533,7 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         game_id = s_res.data[0]["game_id"]
 
         game_res, all_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
                 .select("id, signup_status")
@@ -526,6 +546,7 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
 
         if not await check_game_admin(game, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
@@ -534,7 +555,7 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
 
         player_limit = game_player_limit(game)
         remaining = [
-            s for s in (all_res.data or [])
+            dict(s) for s in (all_res.data or [])
             if str(s.get("id")) != str(signup_id)
             and normalize_signup_status(s.get("signup_status")) != "cancelled"
         ]
@@ -542,12 +563,14 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         reserve_list = [s for s in remaining if normalize_signup_status(s.get("signup_status")) == "reserve"]
 
         if len(main_list) < player_limit and reserve_list:
+            promoted = reserve_list[0]
             await run_db(
                 lambda: db.table("signups")
                 .update({"signup_status": "confirmed"})
-                .eq("id", reserve_list[0]["id"])
+                .eq("id", promoted["id"])
                 .execute()
             )
+            promoted["signup_status"] = "confirmed"
 
         schedule_background(sync_announcement_message(game_id))
         return {"success": True}

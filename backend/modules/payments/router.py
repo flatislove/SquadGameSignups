@@ -33,7 +33,11 @@ from backend.modules.payments.schemas import (
     ReceiptUploadRequest,
     ReceiptUploadResponse,
 )
-from backend.modules.payments.validator import evaluate_receipt_against_games
+from backend.modules.payments.validator import (
+    INVALID_RECEIPT_MESSAGE,
+    VALID_RECEIPT_MESSAGE,
+    evaluate_receipt_against_games,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +181,10 @@ def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
     try:
         return base64.b64decode(clean, validate=True)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Некорректный base64 для поля {field_name}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=f"Некорректный base64 для поля {field_name}",
+        ) from exc
 
 
 def build_receipt_page_url(receipt_id: str, base_webapp_url: str = "") -> str | None:
@@ -200,7 +207,7 @@ def process_receipt_payload(
         text = extract_text_from_image_bytes(image_bytes)
 
     receipt_id = uuid4().hex
-    logger.info("Receipt %s extracted text length=%d:\n%s", receipt_id, len(text), text)
+    logger.info("Receipt %s extracted text length=%d", receipt_id, len(text))
 
     parsed = parse_receipt_text(receipt_id=receipt_id, raw_text=text)
     save_parsed_receipt(parsed)
@@ -213,11 +220,11 @@ def process_receipt_payload(
     )
 
     if evaluation.is_valid:
-        tag = "Чек проверен — его можно использовать для оплаты."
+        tag = VALID_RECEIPT_MESSAGE
         button_text = "Отметить оплату"
     else:
-        tag = "Чек не прошёл проверку."
-        button_text = "Посмотреть причины"
+        tag = INVALID_RECEIPT_MESSAGE
+        button_text = "Открыть"
 
     button_url = build_receipt_page_url(receipt_id=receipt_id, base_webapp_url=webapp_base_url)
 
@@ -235,8 +242,15 @@ def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
     pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
     image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
 
+    clean_text = (payload.raw_text or "").strip()
+    if not clean_text and pdf_bytes is None and image_bytes is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не переданы данные чека (текст, PDF или изображение)",
+        )
+
     return process_receipt_payload(
-        raw_text=payload.raw_text,
+        raw_text=clean_text,
         pdf_bytes=pdf_bytes,
         image_bytes=image_bytes,
         webapp_base_url=payload.webapp_base_url,
@@ -289,8 +303,7 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
         used_numbers_by_game=used_by_game,
     )
     if not evaluation.is_valid or not evaluation.eligible_games:
-        reasons = "; ".join(e.message for e in evaluation.errors) or "Чек не прошёл валидацию"
-        raise HTTPException(status_code=400, detail=reasons)
+        raise HTTPException(status_code=400, detail=INVALID_RECEIPT_MESSAGE)
 
     target_signup = next(
         (s for s in game.get("signups", []) if str(s.get("signup_id")) == str(payload.signup_id)),
@@ -314,8 +327,16 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     )
 
     meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
-    chat_id = payload.chat_id or (payload.receipt.chat_id if payload.receipt else None) or meta_chat_id
-    raw_mid = payload.message_id or (payload.receipt.message_id if payload.receipt else None) or meta_msg_id
+    chat_id = (
+        payload.chat_id
+        or (payload.receipt.chat_id if payload.receipt else None)
+        or meta_chat_id
+    )
+    raw_mid = (
+        payload.message_id
+        or (payload.receipt.message_id if payload.receipt else None)
+        or meta_msg_id
+    )
     try:
         message_id = int(raw_mid) if raw_mid is not None else None
     except (TypeError, ValueError):
@@ -324,11 +345,7 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     if chat_id and message_id:
         from backend.core.telegram_gateway import telegram_gateway
 
-        status_caption = (
-            "Чек проверен — его можно использовать для оплаты."
-            if evaluation.is_valid
-            else "Чек не прошёл проверку."
-        )
+        status_caption = VALID_RECEIPT_MESSAGE if evaluation.is_valid else INVALID_RECEIPT_MESSAGE
         await telegram_gateway.mark_receipt_message_paid(
             chat_id=chat_id,
             message_id=message_id,

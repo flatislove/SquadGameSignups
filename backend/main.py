@@ -35,7 +35,25 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 telegram_application: Application | None = None
-RECEIPT_HTML_PATH = Path("receipt.html")
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+for candidate in (
+    PROJECT_ROOT / "docs" / "receipt.html",
+    Path("docs/receipt.html"),
+    Path("receipt.html"),
+):
+    if candidate.exists():
+        RECEIPT_HTML_PATH = candidate
+        break
+else:
+    RECEIPT_HTML_PATH = PROJECT_ROOT / "docs" / "receipt.html"
+
+
+def _is_within_upload_limit(size_bytes: int | None) -> bool:
+    if size_bytes is None:
+        return True
+    max_bytes = max(1, int(settings.MAX_UPLOAD_MB)) * 1024 * 1024
+    return size_bytes <= max_bytes
 
 
 async def _run_with_receipt_dynamics(
@@ -106,18 +124,30 @@ async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_T
 
     if message.document:
         doc = message.document
+        if not _is_within_upload_limit(doc.file_size):
+            await message.reply_text("Файл слишком большой для проверки.")
+            return
         file_name = (doc.file_name or "").lower()
         mime_type = (doc.mime_type or "").lower()
         tg_file = await doc.get_file()
         data = bytes(await tg_file.download_as_bytearray())
+        if not _is_within_upload_limit(len(data)):
+            await message.reply_text("Файл слишком большой для проверки.")
+            return
         if file_name.endswith(".pdf") or "pdf" in mime_type or data.startswith(b"%PDF"):
             pdf_bytes = data
         elif "image/" in mime_type or file_name.endswith((".png", ".jpg", ".jpeg", ".webp")):
             image_bytes = data
     elif message.photo:
         photo = message.photo[-1]
+        if not _is_within_upload_limit(photo.file_size):
+            await message.reply_text("Фото слишком большое для проверки.")
+            return
         tg_file = await photo.get_file()
         image_bytes = bytes(await tg_file.download_as_bytearray())
+        if not _is_within_upload_limit(len(image_bytes)):
+            await message.reply_text("Фото слишком большое для проверки.")
+            return
     elif message.text:
         raw_text = message.text
         chat_action = ChatAction.TYPING

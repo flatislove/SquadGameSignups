@@ -39,7 +39,7 @@ async def _ensure_chat_admin(chat_id: int, user_id: int | None) -> None:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Telegram bot not initialized",
         )
-    is_admin = await verify_chat_admin(bot, chat_id, user_id)
+    is_admin = await verify_chat_admin(bot, int(chat_id), int(user_id))
     if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -76,6 +76,10 @@ async def create_venue(payload: VenueCreateSchema, user: dict = Depends(get_curr
     user_id = user.get("id")
     await _ensure_chat_admin(payload.chat_id, user_id)
 
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="name is required")
+
     resolved_link = _resolve_map_link(payload.map_link, payload.map_url, payload.address)
     if not resolved_link:
         raise HTTPException(status_code=422, detail="map_link is required")
@@ -84,7 +88,7 @@ async def create_venue(payload: VenueCreateSchema, user: dict = Depends(get_curr
     try:
         insert_data = {
             "chat_id": payload.chat_id,
-            "name": payload.name.strip(),
+            "name": clean_name,
             "map_link": resolved_link,
         }
         res = db.table("venues").insert(insert_data).execute()
@@ -113,10 +117,11 @@ async def update_venue(
             raise HTTPException(status_code=404, detail="Venue not found")
 
         venue_chat_id = v_res.data[0].get("chat_id")
-        target_chat_id = payload.chat_id if payload.chat_id is not None else venue_chat_id
+        if venue_chat_id is not None:
+            await _ensure_chat_admin(int(venue_chat_id), user_id)
 
-        if target_chat_id is not None:
-            await _ensure_chat_admin(target_chat_id, user_id)
+        if payload.chat_id is not None and int(payload.chat_id) != int(venue_chat_id or 0):
+            await _ensure_chat_admin(int(payload.chat_id), user_id)
 
         raw_update = payload.model_dump(exclude_unset=True)
         resolved_link = _resolve_map_link(
@@ -137,7 +142,9 @@ async def update_venue(
             else:
                 raw_update.pop("map_link", None)
 
-        if "name" in raw_update and isinstance(raw_update["name"], str):
+        if "name" in raw_update:
+            if not isinstance(raw_update["name"], str) or not raw_update["name"].strip():
+                raise HTTPException(status_code=422, detail="name cannot be empty")
             raw_update["name"] = raw_update["name"].strip()
 
         update_data = {k: v for k, v in raw_update.items() if v is not None}
@@ -167,7 +174,7 @@ async def delete_venue(venue_id: str, user: dict = Depends(get_current_user)):
 
         venue_chat_id = v_res.data[0].get("chat_id")
         if venue_chat_id is not None:
-            await _ensure_chat_admin(venue_chat_id, user_id)
+            await _ensure_chat_admin(int(venue_chat_id), user_id)
 
         res = db.table("venues").delete().eq("id", venue_id).execute()
         if not res.data:

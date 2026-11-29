@@ -12,12 +12,21 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-async def _ensure_player_admin(db, user_id: int | None, game_id: str | None, chat_id) -> None:
+async def _ensure_player_admin(
+    db,
+    user_id: int | None,
+    game_id: str | None,
+    chat_id,
+    require_game_exists: bool = False,
+) -> None:
     if game_id:
         game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
-        if game_res.data and not await check_game_admin(game_res.data[0], user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
-        return
+        if game_res.data:
+            if not await check_game_admin(game_res.data[0], user_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+            return
+        if require_game_exists:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found")
 
     if is_superuser(user_id) or chat_id is None:
         return
@@ -57,8 +66,11 @@ async def list_players(
 
 @router.post("/players")
 async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depends(get_current_user)):
+    user_id = user.get("id")
     db = get_db()
     try:
+        await _ensure_player_admin(db, user_id, None, payload.chat_id)
+
         if payload.telegram_id is not None and payload.chat_id is not None:
             existing = await run_db(
                 lambda: db.table("players")
@@ -101,20 +113,25 @@ async def update_player(
     user_id = user.get("id")
     db = get_db()
     try:
-        target_chat_id = payload.chat_id
-        if target_chat_id is None:
-            existing_res = await run_db(lambda: db.table("players").select("chat_id").eq("id", player_id).execute())
-            if existing_res.data:
-                target_chat_id = existing_res.data[0].get("chat_id")
+        existing_res = await run_db(
+            lambda: db.table("players").select("id, chat_id").eq("id", player_id).execute()
+        )
+        if not existing_res.data:
+            raise HTTPException(status_code=404, detail="Игрок не найден")
 
-        await _ensure_player_admin(db, user_id, game_id, target_chat_id)
+        current_chat_id = existing_res.data[0].get("chat_id")
+        target_chat_id = payload.chat_id if payload.chat_id is not None else current_chat_id
 
-        if payload.telegram_id is not None and payload.chat_id is not None:
+        await _ensure_player_admin(db, user_id, game_id, current_chat_id)
+        if payload.chat_id is not None and int(payload.chat_id) != int(current_chat_id or 0):
+            await _ensure_player_admin(db, user_id, None, target_chat_id)
+
+        if payload.telegram_id is not None and target_chat_id is not None:
             dup = await run_db(
                 lambda: db.table("players")
                 .select("id")
                 .eq("telegram_id", payload.telegram_id)
-                .eq("chat_id", payload.chat_id)
+                .eq("chat_id", target_chat_id)
                 .neq("id", player_id)
                 .execute()
             )

@@ -1,4 +1,6 @@
+import asyncio
 import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -9,6 +11,10 @@ from backend.core.telegram_gateway import telegram_gateway
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 logger = logging.getLogger(__name__)
+
+
+async def _run_db(fn):
+    return await asyncio.to_thread(fn)
 
 
 class GameCreateSchema(BaseModel):
@@ -59,11 +65,15 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         raise HTTPException(status_code=422, detail="start_time is required")
 
     resolved_price = _parse_price(payload.price if payload.price is not None else payload.cost)
-    resolved_limit = (
+    raw_limit = (
         payload.player_limit
         if payload.player_limit is not None
         else (payload.max_players or settings.DEFAULT_PLAYER_LIMIT)
     )
+    resolved_limit = int(raw_limit)
+    if resolved_limit <= 0:
+        raise HTTPException(status_code=422, detail="player_limit must be positive")
+
     resolved_organizer = (
         payload.organizer_name if payload.organizer_name is not None else (payload.name or "")
     ).strip()
@@ -79,21 +89,22 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         venue_map_link = ""
 
         if venue_id:
-            venue_res = (
-                db.table("venues")
+            venue_res = await _run_db(
+                lambda: db.table("venues")
                 .select("id, chat_id, name, map_link")
                 .eq("id", venue_id)
                 .execute()
             )
-            if venue_res.data:
-                venue = venue_res.data[0]
-                if venue.get("chat_id") and int(venue["chat_id"]) != int(payload.chat_id):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Выбранная площадка принадлежит другому чату",
-                    )
-                venue_name = venue.get("name") or ""
-                venue_map_link = venue.get("map_link") or ""
+            if not venue_res.data:
+                raise HTTPException(status_code=404, detail="Выбранная площадка не найдена")
+            venue = venue_res.data[0]
+            if venue.get("chat_id") and int(venue["chat_id"]) != int(payload.chat_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Выбранная площадка принадлежит другому чату",
+                )
+            venue_name = venue.get("name") or ""
+            venue_map_link = venue.get("map_link") or ""
 
         game_insert = {
             "chat_id": payload.chat_id,
@@ -105,10 +116,10 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
             "player_limit": resolved_limit,
             "organizer_name": resolved_organizer,
             "payment_details": resolved_payment,
-            "status": "active",
+            "status": "open",
         }
 
-        res = db.table("games").insert(game_insert).execute()
+        res = await _run_db(lambda: db.table("games").insert(game_insert).execute())
         if not res.data:
             raise HTTPException(status_code=500, detail="Failed to save game in database")
 
@@ -125,10 +136,17 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
                 chat_id=payload.chat_id,
                 game_id=game_id,
                 game_data=announcement_payload,
-                bot_username=settings.BOT_USERNAME,
+                bot_username=settings.clean_bot_username,
             )
             if msg_id:
-                db.table("games").update({"announcement_message_id": msg_id}).eq("id", game_id).execute()
+                await _run_db(
+                    lambda: db.table("games")
+                    .update({"announcement_message_id": msg_id})
+                    .eq("id", game_id)
+                    .execute()
+                )
+            else:
+                logger.warning("Announcement message was not sent for game %s", game_id)
 
         return {"success": True, "game_id": game_id}
 
@@ -136,17 +154,17 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         raise
     except Exception as e:
         logger.error("Error creating game: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/latest")
 async def get_latest_game():
     db = get_db()
     try:
-        res = (
-            db.table("games")
+        res = await _run_db(
+            lambda: db.table("games")
             .select("*")
-            .eq("status", "active")
+            .in_("status", ["open", "live", "active"])
             .order("created_at", desc=True)
             .limit(1)
             .execute()
@@ -165,7 +183,7 @@ async def get_latest_game():
 async def get_game(game_id: str):
     db = get_db()
     try:
-        res = db.table("games").select("*").eq("id", game_id).execute()
+        res = await _run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
         if not res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         return res.data[0]

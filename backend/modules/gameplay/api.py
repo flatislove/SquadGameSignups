@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import asyncio
+from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 import httpx
 from pydantic import BaseModel, Field
 
@@ -52,6 +55,13 @@ def _to_legacy_status(signup_status: str | None) -> str:
     return "main" if normalized == "confirmed" else normalized
 
 
+async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
+    res = await _db(
+        lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
+    )
+    return res.data[0] if res.data else None
+
+
 async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
@@ -65,13 +75,31 @@ async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
         return False
 
 
-async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
-    if is_superuser(user_id):
-        return True
-    game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", game_id).execute())
-    if not game_res.data:
-        return False
-    return await _check_chat_admin(_game_chat_id(game_res.data[0]), user_id)
+async def _ensure_game_writable(
+    db,
+    game_id: str,
+    user_id: int | None,
+    allow_closed_edit: bool = False,
+) -> dict[str, Any]:
+    game = await _get_game_record(db, game_id)
+    if not game:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
+
+    if not await _check_chat_admin(_game_chat_id(game), user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+    game_status = str(game.get("status") or "").strip().lower()
+    if game_status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Отменённая игра недоступна для изменения",
+        )
+    if game_status == "closed" and not allow_closed_edit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Игровой день закрыт; изменение данных доступно только через режим правки закрытых дней",
+        )
+    return game
 
 
 class TeamCreateOrUpdateSchema(BaseModel):
@@ -91,12 +119,14 @@ class MatchCreateSchema(BaseModel):
     team_b_id: str
     match_order: int = 1
     set_number: int = 1
+    show_score_on_screen: bool = True
 
 
 class MatchScoreUpdateSchema(BaseModel):
     team_a_score: int
     team_b_score: int
     match_status: str | None = None
+    show_score_on_screen: bool | None = None
 
 
 class ActionLogSchema(BaseModel):
@@ -165,6 +195,8 @@ async def get_gameplay_state(
             "lineups": lineups,
             "players": players,
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error loading gameplay state for game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -174,16 +206,20 @@ async def get_gameplay_state(
 async def create_or_update_team(
     payload: TeamCreateOrUpdateSchema,
     team_id: str | None = None,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+    await _ensure_game_writable(db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
+
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Название команды не может быть пустым")
 
     try:
         data: dict[str, Any] = {
             "game_id": payload.game_id,
-            "name": payload.name.strip(),
+            "name": clean_name,
         }
 
         if team_id:
@@ -194,12 +230,18 @@ async def create_or_update_team(
                 .eq("game_id", payload.game_id)
                 .execute()
             )
-            team = res.data[0] if res.data else {"id": team_id, **data}
+            if not res.data:
+                raise HTTPException(status_code=404, detail="Команда не найдена")
+            team = res.data[0]
         else:
             res = await _db(lambda: db.table("game_teams").insert(data).execute())
-            team = res.data[0] if res.data else data
+            if not res.data:
+                raise HTTPException(status_code=500, detail="Не удалось создать команду")
+            team = res.data[0]
 
         return {"success": True, "team": team}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error saving team for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -208,11 +250,11 @@ async def create_or_update_team(
 @router.post("/lineups")
 async def assign_lineup(
     payload: LineupAssignSchema,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+    await _ensure_game_writable(db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
     try:
         await _db(
@@ -234,6 +276,8 @@ async def assign_lineup(
             return {"success": True, "lineup": lineup}
 
         return {"success": True, "lineup": None}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error saving lineup for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -242,16 +286,27 @@ async def assign_lineup(
 @router.post("/matches")
 async def create_match(
     payload: MatchCreateSchema,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+    await _ensure_game_writable(db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
     if payload.team_a_id == payload.team_b_id:
         raise HTTPException(status_code=400, detail="Команды матча должны различаться")
 
     try:
+        teams_res = await _db(
+            lambda: db.table("game_teams")
+            .select("id")
+            .eq("game_id", payload.game_id)
+            .in_("id", [payload.team_a_id, payload.team_b_id])
+            .execute()
+        )
+        found_ids = {str(t.get("id")) for t in (teams_res.data or [])}
+        if {str(payload.team_a_id), str(payload.team_b_id)} - found_ids:
+            raise HTTPException(status_code=400, detail="Одна или обе команды не относятся к этой игре")
+
         row = {
             "game_id": payload.game_id,
             "team_a_id": payload.team_a_id,
@@ -260,11 +315,13 @@ async def create_match(
             "set_number": payload.set_number,
             "team_a_score": 0,
             "team_b_score": 0,
+            "show_score_on_screen": payload.show_score_on_screen,
             "match_status": "pending",
         }
         res = await _db(lambda: db.table("game_matches").insert(row).execute())
-        match = res.data[0] if res.data else row
-        return {"success": True, "match": match}
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Не удалось создать матч")
+        return {"success": True, "match": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
@@ -276,27 +333,37 @@ async def create_match(
 async def update_match_score(
     match_id: str,
     payload: MatchScoreUpdateSchema,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
     try:
-        m_res = await _db(lambda: db.table("game_matches").select("id, game_id").eq("id", match_id).execute())
+        m_res = await _db(
+            lambda: db.table("game_matches").select("id, game_id, finished_at").eq("id", match_id).execute()
+        )
         if not m_res.data:
             raise HTTPException(status_code=404, detail="Match not found")
-        game_id = m_res.data[0]["game_id"]
+        match_row = m_res.data[0]
+        game_id = match_row["game_id"]
 
-        if not await _check_game_admin_by_id(db, game_id, user.get("id")):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+        await _ensure_game_writable(db, game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
         update_data: dict[str, Any] = {
             "team_a_score": max(0, payload.team_a_score),
             "team_b_score": max(0, payload.team_b_score),
         }
+        if payload.show_score_on_screen is not None:
+            update_data["show_score_on_screen"] = bool(payload.show_score_on_screen)
+
         if payload.match_status is not None:
             status_val = payload.match_status.strip().lower()
             if status_val not in VALID_MATCH_STATUSES:
                 raise HTTPException(status_code=422, detail="Некорректный match_status")
             update_data["match_status"] = status_val
+            if status_val == "finished" and not match_row.get("finished_at"):
+                update_data["finished_at"] = datetime.now(timezone.utc).isoformat()
+            elif status_val != "finished":
+                update_data["finished_at"] = None
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         return {"success": True, "match": res.data[0] if res.data else {"id": match_id, **update_data}}
@@ -315,15 +382,23 @@ async def create_community_action(
     if not await _check_chat_admin(int(payload.chat_id), user.get("id")):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
 
+    clean_title = payload.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=422, detail="Название действия не может быть пустым")
+
     db = get_db()
     try:
         row = {
             "chat_id": payload.chat_id,
-            "title": payload.title.strip(),
+            "title": clean_title,
             "points": float(payload.points),
         }
         res = await _db(lambda: db.table("community_actions").insert(row).execute())
-        return {"success": True, "action": res.data[0] if res.data else row}
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Не удалось сохранить действие")
+        return {"success": True, "action": res.data[0]}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error creating community action: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -332,16 +407,16 @@ async def create_community_action(
 @router.post("/action-logs")
 async def log_game_action(
     payload: ActionLogSchema,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+    game = await _ensure_game_writable(
+        db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit
+    )
 
     try:
-        game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", payload.game_id).execute())
-        chat_id = _game_chat_id(game_res.data[0]) if game_res.data else None
-
+        chat_id = _game_chat_id(game)
         row = {
             "chat_id": chat_id,
             "game_id": payload.game_id,
@@ -351,7 +426,11 @@ async def log_game_action(
             "details": payload.details or {},
         }
         res = await _db(lambda: db.table("game_action_logs").insert(row).execute())
-        return {"success": True, "log": res.data[0] if res.data else row}
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Не удалось записать лог действия")
+        return {"success": True, "log": res.data[0]}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error logging action for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

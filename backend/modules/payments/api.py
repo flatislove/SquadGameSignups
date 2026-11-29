@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -19,6 +17,7 @@ from backend.modules.payments.router import (
     upload_receipt,
 )
 from backend.modules.payments.schemas import ReceiptEvaluationResponse
+from backend.modules.payments.validator import INVALID_RECEIPT_MESSAGE, VALID_RECEIPT_MESSAGE
 
 __all__ = [
     "router",
@@ -54,23 +53,54 @@ class BotReceiptIngestResponse(BaseModel):
 
 @router.post("/ingest", response_model=BotReceiptIngestResponse)
 def ingest_receipt_from_bot(payload: BotReceiptIngestRequest) -> BotReceiptIngestResponse:
-    try:
-        pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
-        image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
-    except HTTPException as exc:
-        if payload.pdf_base64 and not pdf_bytes:
-            raise HTTPException(status_code=400, detail="Некорректный base64 PDF-файла") from exc
-        raise HTTPException(status_code=400, detail="Некорректный base64 изображения") from exc
+    pdf_bytes: bytes | None = None
+    image_bytes: bytes | None = None
+
+    if payload.pdf_base64:
+        try:
+            pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Некорректный base64 PDF-файла",
+            ) from exc
+
+    if payload.image_base64:
+        try:
+            image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Некорректный base64 изображения",
+            ) from exc
+
+    raw_text = payload.raw_text.strip() if isinstance(payload.raw_text, str) else None
+    if not raw_text and pdf_bytes is None and image_bytes is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Не переданы данные чека (текст, PDF или изображение)",
+        )
 
     res = process_receipt_payload(
-        raw_text=payload.raw_text,
+        raw_text=raw_text,
         pdf_bytes=pdf_bytes,
         image_bytes=image_bytes,
     )
+
+    evaluation = res.evaluation
+    if not isinstance(evaluation, ReceiptEvaluationResponse):
+        is_valid = bool(getattr(evaluation, "is_valid", False))
+        evaluation = ReceiptEvaluationResponse(
+            is_valid=is_valid,
+            summary_message=VALID_RECEIPT_MESSAGE if is_valid else INVALID_RECEIPT_MESSAGE,
+            errors=[],
+            eligible_games=list(getattr(evaluation, "eligible_games", []) or []),
+        )
+
     return BotReceiptIngestResponse(
         receipt_id=res.receipt_id,
         tag=res.tag,
         button_text=res.button_text,
         button_url=res.button_url,
-        evaluation=res.evaluation,
+        evaluation=evaluation,
     )

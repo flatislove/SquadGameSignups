@@ -9,31 +9,23 @@ DEFAULT_CURRENCY = "KZT"
 
 
 class ValidationCode(str, Enum):
-    MISSING_AMOUNT = "missing_amount"
-    MISSING_RECEIPT_NUMBER = "missing_receipt_number"
-    MISSING_PAID_AT = "missing_paid_at"
-    MISSING_RECIPIENT = "missing_recipient"
-    RECIPIENT_MISMATCH = "recipient_mismatch"
-    PAID_BEFORE_ANNOUNCEMENT = "paid_before_announcement"
-    DUPLICATE_RECEIPT_NUMBER = "duplicate_receipt_number"
-    AMOUNT_MISMATCH = "amount_mismatch"
-    GAME_PRICE_NOT_SET = "game_price_not_set"
+    VALIDATION_FAILED = "validation_failed"
 
 
 class ValidationIssue(BaseModel):
-    code: ValidationCode
-    message: str
+    code: ValidationCode = ValidationCode.VALIDATION_FAILED
+    message: str = "Чек не прошёл проверку"
 
 
 class ParsedReceipt(BaseModel):
     receipt_id: str
-    amount: int | None = None
+    amount: int | float | None = None
     currency: str = DEFAULT_CURRENCY
     recipient: str | None = None
     sender: str | None = None
     receipt_number: str | None = None
     paid_at: datetime | None = None
-    raw_text: str
+    raw_text: str = ""
 
 
 class UnpaidPlayerItem(BaseModel):
@@ -47,14 +39,14 @@ class EligibleGameCard(BaseModel):
     game_id: str
     title: str
     announcement_created_at: datetime
-    price: int
+    price: int | float
     organizer_name: str
     unpaid_players: list[UnpaidPlayerItem]
 
 
 class ReceiptEvaluationResponse(BaseModel):
-    receipt: ParsedReceipt
     is_valid: bool
+    summary_message: str
     errors: list[ValidationIssue] = Field(default_factory=list)
     eligible_games: list[EligibleGameCard] = Field(default_factory=list)
 
@@ -87,4 +79,4 @@ class MarkPaidResponse(BaseModel):
     game_id: str
     signup_id: str
     player_name: str
-    paid_amount: int
+    paid_amount: int | float

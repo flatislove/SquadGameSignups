@@ -95,67 +95,19 @@
         }
 
         .card-title {
-            margin: 0 0 10px 0;
+            margin: 0 0 8px 0;
             font-size: 15px;
             font-weight: 700;
         }
 
+        .summary-text {
+            margin: 0;
+            font-size: 14px;
+            color: var(--hint);
+        }
+
         .games-section-title {
             margin-bottom: 8px;
-        }
-
-        .receipt-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-        }
-
-        .receipt-field {
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid var(--border);
-            border-radius: 10px;
-            padding: 10px 12px;
-        }
-
-        .receipt-label {
-            font-size: 11px;
-            color: var(--hint);
-            margin-bottom: 3px;
-        }
-
-        .receipt-value {
-            font-size: 14px;
-            font-weight: 700;
-            word-break: break-word;
-        }
-
-        .errors-card {
-            display: none;
-            background: var(--err-bg);
-            border: 1px solid var(--err-border);
-            border-radius: 14px;
-            padding: 14px;
-        }
-
-        .errors-card.is-visible {
-            display: block;
-        }
-
-        .errors-title {
-            margin: 0 0 8px 0;
-            font-size: 14px;
-            font-weight: 700;
-            color: var(--err-text);
-        }
-
-        .errors-list {
-            margin: 0;
-            padding-left: 18px;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            font-size: 13px;
-            color: var(--text);
         }
 
         .games-section {
@@ -311,35 +263,13 @@
 
         <div id="toastBox" class="toast-box"></div>
 
-        <section class="card" id="receiptInfoCard">
-            <h2 class="card-title">Данные чека</h2>
-            <div class="receipt-grid">
-                <div class="receipt-field">
-                    <div class="receipt-label">Сумма</div>
-                    <div class="receipt-value" id="recAmount">—</div>
-                </div>
-                <div class="receipt-field">
-                    <div class="receipt-label">№ чека</div>
-                    <div class="receipt-value" id="recNumber">—</div>
-                </div>
-                <div class="receipt-field">
-                    <div class="receipt-label">Получатель</div>
-                    <div class="receipt-value" id="recRecipient">—</div>
-                </div>
-                <div class="receipt-field">
-                    <div class="receipt-label">Дата и время</div>
-                    <div class="receipt-value" id="recPaidAt">—</div>
-                </div>
-            </div>
-        </section>
-
-        <section class="errors-card" id="errorsSection">
-            <h2 class="errors-title">Чек не прошёл проверку</h2>
-            <ul class="errors-list" id="errorsList"></ul>
+        <section class="card" id="receiptSummaryCard">
+            <h2 class="card-title">Результат проверки</h2>
+            <p class="summary-text" id="receiptSummaryText">Выполняется проверка…</p>
         </section>
 
         <section class="games-section" id="gamesSection">
-            <h2 class="card-title games-section-title">Подходящие игры</h2>
+            <h2 class="card-title games-section-title">Доступные игры для отметки оплаты</h2>
             <div class="games-list" id="gamesList"></div>
         </section>
     </div>
@@ -353,7 +283,6 @@
         const RECEIPT_CLOSE_DELAY_MS = 900;
 
         let currentReceiptId = null;
-        let currentReceiptData = null;
 
         function readStartParam() {
             return typeof getStartParam === 'function'
@@ -361,40 +290,7 @@
                 : (tg?.initDataUnsafe?.start_param || '');
         }
 
-        function decodeCompactPayload(encoded) {
-            if (!encoded || typeof encoded !== 'string') return null;
-            try {
-                let b64 = encoded.trim().replace(/-/g, '+').replace(/_/g, '/');
-                while (b64.length % 4) b64 += '=';
-                const binary = atob(b64);
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                    bytes[i] = binary.charCodeAt(i);
-                }
-                const jsonStr = new TextDecoder('utf-8').decode(bytes);
-                const obj = JSON.parse(jsonStr);
-                if (!obj || typeof obj !== 'object') return null;
-
-                const errors = Array.isArray(obj.e)
-                    ? obj.e.filter(Boolean).map((msg) => ({ message: String(msg) }))
-                    : [];
-
-                return {
-                    receipt: {
-                        amount: obj.a ?? null,
-                        receipt_number: obj.n || null,
-                        recipient: obj.r || null,
-                        paid_at: obj.d || null
-                    },
-                    is_valid: Boolean(obj.v),
-                    errors
-                };
-            } catch (_) {
-                return null;
-            }
-        }
-
-        function resolveReceiptContext() {
+        function resolveReceiptId() {
             const params = new URLSearchParams(window.location.search);
             const rawQueryId = (params.get('receipt_id') || params.get('receiptId') || '').trim();
             const startParam = readStartParam();
@@ -408,35 +304,10 @@
                 rawToken = startParam.slice(RECEIPT_PREFIX.length).trim();
             }
 
-            let receiptId = rawToken;
-            let encodedPayload = (params.get('d') || params.get('payload') || '').trim();
-
             if (rawToken.includes('__')) {
-                const parts = rawToken.split('__');
-                receiptId = (parts[0] || '').trim();
-                if (!encodedPayload) {
-                    encodedPayload = parts.slice(1).join('__').trim();
-                }
+                return (rawToken.split('__')[0] || '').trim();
             }
-
-            return {
-                receiptId,
-                fallbackData: decodeCompactPayload(encodedPayload)
-            };
-        }
-
-        function formatPaidAt(raw) {
-            if (!raw) return 'Не распознана';
-            const dt = new Date(raw);
-            if (Number.isNaN(dt.getTime())) return String(raw);
-            return dt.toLocaleString('ru-RU', {
-                timeZone: 'Asia/Almaty',
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-            });
+            return rawToken;
         }
 
         function showToast(type, message) {
@@ -462,61 +333,24 @@
             }, delayMs);
         }
 
-        function renderReceiptSummary(receipt, isValid) {
+        function renderResultSummary(isValid, message) {
             const pill = document.getElementById('receiptStatusPill');
+            const summaryEl = document.getElementById('receiptSummaryText');
+
             if (pill) {
                 pill.className = `status-pill is-visible ${isValid ? 'is-valid' : 'is-invalid'}`;
-                pill.textContent = isValid ? '✓ Валиден' : '✕ Ошибка';
+                pill.textContent = isValid ? 'Проверен' : 'Не прошёл';
             }
 
-            const amountEl = document.getElementById('recAmount');
-            const numberEl = document.getElementById('recNumber');
-            const recipientEl = document.getElementById('recRecipient');
-            const paidAtEl = document.getElementById('recPaidAt');
-
-            if (amountEl) {
-                amountEl.textContent = receipt?.amount != null && receipt?.amount !== ''
-                    ? `${receipt.amount} ₸`
-                    : 'Не распознана';
-            }
-            if (numberEl) {
-                numberEl.textContent = receipt?.receipt_number || 'Не распознан';
-            }
-            if (recipientEl) {
-                recipientEl.textContent = receipt?.recipient || 'Не распознан';
-            }
-            if (paidAtEl) {
-                paidAtEl.textContent = formatPaidAt(receipt?.paid_at);
-            }
-        }
-
-        async function evaluateReceiptGames(receipt) {
-            if (!currentReceiptId && !receipt) {
-                return { eligibleGames: [], errors: [] };
-            }
-            try {
-                const res = await apiFetch('/api/receipts/eligible-games', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        receipt_id: currentReceiptId || undefined,
-                        receipt: receipt || undefined
-                    })
-                });
-                const eligibleGames = Array.isArray(res)
-                    ? res
-                    : (Array.isArray(res?.eligible_games)
-                        ? res.eligible_games
-                        : (Array.isArray(res?.games) ? res.games : []));
-                const errors = Array.isArray(res?.errors) ? res.errors : [];
-                return { eligibleGames, errors };
-            } catch (err) {
-                console.warn('Eligible games lookup failed:', err);
-                return { eligibleGames: [], errors: [] };
+            if (summaryEl) {
+                summaryEl.textContent = message || (
+                    isValid ? 'Чек прошёл проверку.' : 'Чек не прошёл проверку.'
+                );
             }
         }
 
         async function handleMarkPaid(gameId, signupId, playerName, buttonEl) {
-            if (!gameId || !signupId) return;
+            if (!gameId || !signupId || !currentReceiptId) return;
             hideToast();
             if (buttonEl) buttonEl.disabled = true;
 
@@ -524,16 +358,14 @@
                 const res = await apiFetch('/api/receipts/mark-paid', {
                     method: 'POST',
                     body: JSON.stringify({
-                        receipt_id: currentReceiptId || undefined,
+                        receipt_id: currentReceiptId,
                         game_id: String(gameId),
-                        signup_id: String(signupId),
-                        receipt: currentReceiptData || undefined
+                        signup_id: String(signupId)
                     })
                 });
 
                 const markedName = res?.player_name || playerName || 'Участник';
-                const paidAmount = res?.paid_amount != null ? `${res.paid_amount} ₸` : '';
-                showToast('ok', `Оплата отмечена: ${markedName}${paidAmount ? ` (${paidAmount})` : ''}`);
+                showToast('ok', `Оплата отмечена: ${markedName}`);
 
                 document.querySelectorAll('.player-pay-btn').forEach((btn) => {
                     btn.disabled = true;
@@ -542,7 +374,7 @@
                 closeMiniAppAfterDelay();
             } catch (err) {
                 console.error('Mark paid error:', err);
-                showToast('err', err?.message || 'Не удалось проставить оплату');
+                showToast('err', 'Не удалось отметить оплату');
                 if (buttonEl) buttonEl.disabled = false;
             }
         }
@@ -564,7 +396,7 @@
             headerBtn.innerHTML = `
                 <div>
                     <div class="game-name">${escapeHtml(game.title)}</div>
-                    <div class="game-meta">Организатор: ${escapeHtml(game.organizer_name)} • Неоплаченных: ${unpaid.length}</div>
+                    <div class="game-meta">Неоплаченных участников: ${unpaid.length}</div>
                 </div>
                 <span class="game-price-badge">${escapeHtml(game.price)} ₸</span>
             `;
@@ -581,12 +413,12 @@
             if (unpaid.length === 0) {
                 const emptyEl = document.createElement('div');
                 emptyEl.className = 'empty-note';
-                emptyEl.textContent = 'В этой игре нет неоплаченных участников';
+                emptyEl.textContent = 'Нет участников без отметки оплаты';
                 playersWrap.appendChild(emptyEl);
             } else {
                 const caption = document.createElement('div');
                 caption.className = 'players-caption';
-                caption.textContent = 'Выберите участника без оплаты:';
+                caption.textContent = 'Выберите участника:';
                 panel.appendChild(caption);
 
                 unpaid.forEach((player) => {
@@ -629,84 +461,43 @@
             });
         }
 
-        function renderErrors(errors) {
-            const section = document.getElementById('errorsSection');
-            const list = document.getElementById('errorsList');
-            if (!section || !list) return;
+        async function loadReceiptPage(receiptId) {
+            hideToast();
 
-            if (!Array.isArray(errors) || errors.length === 0) {
-                section.classList.remove('is-visible');
-                list.innerHTML = '';
+            if (!receiptId) {
+                renderResultSummary(false, 'Чек не прошёл проверку.');
+                renderEligibleGames([]);
                 return;
             }
 
-            section.classList.add('is-visible');
-            list.innerHTML = errors
-                .map(err => `<li>${escapeHtml(err.message)}</li>`)
-                .join('');
-        }
+            try {
+                const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
+                const isValid = Boolean(data?.is_valid);
+                const summaryMessage = data?.summary_message || (
+                    isValid ? 'Чек прошёл проверку.' : 'Чек не прошёл проверку.'
+                );
 
-        async function loadReceiptPage(receiptId, { preserveToast = false, fallbackData = null } = {}) {
-            if (!preserveToast) hideToast();
+                renderResultSummary(isValid, summaryMessage);
 
-            const activeReceipt = fallbackData?.receipt || currentReceiptData || null;
-
-            if (activeReceipt) {
-                currentReceiptData = activeReceipt;
-                const { eligibleGames, errors } = await evaluateReceiptGames(activeReceipt);
-                const hasGames = eligibleGames.length > 0;
-                const combinedErrors = errors.length > 0 ? errors : (fallbackData?.errors || []);
-                const isValid = fallbackData != null
-                    ? (Boolean(fallbackData.is_valid) || hasGames)
-                    : hasGames;
-
-                renderReceiptSummary(activeReceipt, isValid);
-                renderEligibleGames(eligibleGames);
-                renderErrors(isValid ? [] : (combinedErrors.length > 0 ? combinedErrors : [{ message: 'Чек не прошёл валидацию' }]));
-
-                if (!hasGames && !preserveToast) {
-                    showToast('err', 'Подходящие игры не найдены');
+                if (isValid) {
+                    const games = Array.isArray(data?.eligible_games) ? data.eligible_games : [];
+                    renderEligibleGames(games);
+                } else {
+                    renderEligibleGames([]);
                 }
-                return;
+            } catch (err) {
+                console.warn('GET /api/receipts failed:', err);
+                renderResultSummary(false, 'Чек не прошёл проверку.');
+                renderEligibleGames([]);
             }
-
-            if (receiptId) {
-                try {
-                    const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
-                    if (data?.receipt) {
-                        currentReceiptData = data.receipt;
-                    }
-                    const isValid = Boolean(data?.is_valid);
-                    renderReceiptSummary(data?.receipt || null, isValid);
-                    if (isValid) {
-                        renderErrors([]);
-                        const { eligibleGames } = await evaluateReceiptGames(data.receipt);
-                        renderEligibleGames(eligibleGames);
-                        if (!eligibleGames.length && !preserveToast) {
-                            showToast('err', 'Подходящие игры не найдены');
-                        }
-                    } else {
-                        renderEligibleGames([]);
-                        renderErrors(data?.errors || [{ message: 'Чек не прошёл валидацию' }]);
-                    }
-                    return;
-                } catch (err) {
-                    console.warn('GET /api/receipts failed:', err);
-                }
-            }
-
-            renderReceiptSummary(null, false);
-            renderEligibleGames([]);
-            renderErrors([{ message: 'Не удалось загрузить данные чека' }]);
         }
 
         async function init() {
             tg?.ready?.();
             tg?.expand?.();
 
-            const { receiptId, fallbackData } = resolveReceiptContext();
-            currentReceiptId = receiptId;
-            await loadReceiptPage(currentReceiptId, { fallbackData });
+            currentReceiptId = resolveReceiptId();
+            await loadReceiptPage(currentReceiptId);
         }
 
         if (document.readyState === 'loading') {

@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -8,6 +9,13 @@ from backend.core.telegram_gateway import telegram_gateway
 
 router = APIRouter(prefix="/api/groups", tags=["groups"])
 logger = logging.getLogger(__name__)
+
+
+def _is_group_bot_active(group: dict[str, Any]) -> bool:
+    raw_settings = group.get("settings")
+    if isinstance(raw_settings, dict) and "bot_active" in raw_settings:
+        return bool(raw_settings.get("bot_active"))
+    return True
 
 
 @router.get("/admin-chats")
@@ -33,7 +41,7 @@ async def get_admin_chats(user: dict = Depends(get_current_user)):
 
         admin_chats = []
         for group in groups:
-            if group.get("is_active") is False:
+            if not _is_group_bot_active(group):
                 continue
             chat_id = group.get("chat_id")
             if chat_id is None:

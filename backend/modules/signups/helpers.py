@@ -12,6 +12,8 @@ _tg_names_cache: dict[int, str] = {}
 _background_tasks: set[asyncio.Task] = set()
 
 MAX_BG_NAME_FETCH = 10
+_TG_NAMES_CACHE_MAX_SIZE = 4096
+_LOCKED_ANNOUNCEMENT_STATUSES = frozenset({"closed", "cancelled"})
 
 
 async def run_db(fn):
@@ -74,8 +76,13 @@ def format_tg_user_name(chat_or_user) -> str | None:
 
 
 def cache_tg_name(user_id: int | None, name: str | None) -> None:
-    if user_id is not None and name:
-        _tg_names_cache[int(user_id)] = name
+    if user_id is None or not name:
+        return
+    uid = int(user_id)
+    if uid not in _tg_names_cache and len(_tg_names_cache) >= _TG_NAMES_CACHE_MAX_SIZE:
+        oldest_key = next(iter(_tg_names_cache))
+        _tg_names_cache.pop(oldest_key, None)
+    _tg_names_cache[uid] = name
 
 
 async def _fetch_missing_tg_names_in_bg(user_ids: list[int]) -> None:
@@ -89,7 +96,7 @@ async def _fetch_missing_tg_names_in_bg(user_ids: list[int]) -> None:
             tg_chat = await bot.get_chat(uid)
             name = format_tg_user_name(tg_chat)
             if name:
-                _tg_names_cache[uid] = name
+                cache_tg_name(uid, name)
         except Exception as e:
             logger.debug("Could not fetch Telegram name for user_id=%s: %s", uid, e)
 
@@ -189,6 +196,10 @@ async def sync_announcement_message(game_id: str) -> None:
         if not game_res.data:
             return
         game = game_res.data[0]
+        game_status = str(game.get("status") or "").strip().lower()
+        if game_status in _LOCKED_ANNOUNCEMENT_STATUSES:
+            return
+
         chat_id = game_chat_id(game)
         message_id = game_announcement_message_id(game)
         if not chat_id or not message_id:

@@ -35,36 +35,23 @@ def _resolve_bot_username(bot_username: str | None = None) -> str:
 
 
 def _encode_receipt_start_payload(
-    evaluation,
     chat_id: int | str | None = None,
     message_id: int | str | None = None,
 ) -> str:
-    if not evaluation and chat_id is None and message_id is None:
+    if chat_id is None and message_id is None:
         return ""
 
-    rec = getattr(evaluation, "receipt", None) if evaluation else None
-    errors = (getattr(evaluation, "errors", None) or []) if evaluation else []
+    compact: dict[str, object] = {}
+    if chat_id is not None:
+        compact["c"] = str(chat_id)
+    if message_id is not None:
+        try:
+            compact["m"] = int(message_id)
+        except (TypeError, ValueError):
+            pass
 
-    paid_at_str = ""
-    paid_at = getattr(rec, "paid_at", None) if rec else None
-    if paid_at:
-        paid_at_str = (
-            paid_at.strftime("%d.%m.%Y %H:%M")
-            if hasattr(paid_at, "strftime")
-            else str(paid_at)[:16]
-        )
-
-    compact = {
-        "v": 1 if (evaluation and getattr(evaluation, "is_valid", False)) else 0,
-        "a": getattr(rec, "amount", None) if rec else None,
-        "n": str(getattr(rec, "receipt_number", "") or "")[:32],
-        "r": str(getattr(rec, "recipient", "") or "")[:40],
-        "d": paid_at_str[:20],
-        "e": [str(getattr(err, "message", err))[:80] for err in errors[:3]],
-        "c": str(chat_id) if chat_id is not None else "",
-        "m": int(message_id) if message_id is not None else None,
-    }
-    compact = {k: val for k, val in compact.items() if val not in (None, "", [])}
+    if not compact:
+        return ""
 
     raw_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
@@ -226,7 +213,6 @@ def build_receipt_page_url(
 
     base_param = f"receipt_{clean_receipt_id}"
     encoded_payload = _encode_receipt_start_payload(
-        evaluation=evaluation,
         chat_id=chat_id,
         message_id=message_id,
     )
@@ -254,31 +240,20 @@ def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
 
 def build_receipt_message_text(
     tag: str,
-    evaluation,
+    evaluation=None,
     paid_player_name: str | None = None,
     paid_amount: int | None = None,
 ) -> str:
-    rec = evaluation.receipt
-    lines = [
-        escape(tag),
-        "",
-        f"💰 Сумма: <b>{escape(str(rec.amount))} ₸</b>" if rec.amount is not None else "💰 Сумма: не распознана",
-        f"👤 Получатель: <b>{escape(rec.recipient)}</b>" if rec.recipient else "👤 Получатель: не распознан",
-        f"🧾 № чека: <b>{escape(rec.receipt_number)}</b>" if rec.receipt_number else "🧾 № чека: не распознан",
-    ]
-    if rec.paid_at:
-        lines.append(f"🕒 Дата и время: <b>{escape(rec.paid_at.strftime('%d.%m.%Y %H:%M'))}</b>")
+    summary_text = tag
+    if evaluation is not None:
+        summary_text = getattr(evaluation, "summary_message", None) or tag
 
-    if not evaluation.is_valid and evaluation.errors:
-        lines.append("")
-        lines.append("<b>Причины:</b>")
-        for err in evaluation.errors:
-            lines.append(f"• {escape(err.message)}")
+    lines = [escape(str(summary_text or ""))]
 
     if paid_player_name:
         amount_suffix = f" ({escape(str(paid_amount))} ₸)" if paid_amount is not None else ""
         lines.append("")
-        lines.append(f"✅ Оплата успешно произведена: <b>{escape(paid_player_name)}</b>{amount_suffix}")
+        lines.append(f"✅ Оплата отмечена: <b>{escape(paid_player_name)}</b>{amount_suffix}")
 
     return "\n".join(lines)
 

@@ -1,10 +1,12 @@
 BEGIN;
 
 CREATE TYPE public.player_gender AS ENUM ('male', 'female', 'unknown');
-CREATE TYPE public.game_status AS ENUM ('draft', 'active', 'finished', 'cancelled');
+CREATE TYPE public.game_status AS ENUM ('draft', 'open', 'live', 'closed', 'cancelled');
 CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'cancelled');
 CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected');
-CREATE TYPE public.match_status AS ENUM ('pending', 'live', 'finished');
+CREATE TYPE public.match_status AS ENUM ('scheduled', 'live', 'finished');
+CREATE TYPE public.announcement_status AS ENUM ('draft', 'scheduled', 'published', 'cancelled');
+CREATE TYPE public.announcement_publish_mode AS ENUM ('immediate', 'scheduled');
 
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
@@ -51,6 +53,26 @@ CREATE UNIQUE INDEX uq_players_chat_telegram
   ON public.players (chat_id, telegram_id)
   WHERE telegram_id IS NOT NULL;
 
+CREATE TABLE public.player_ratings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
+  player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
+  mu double precision NOT NULL DEFAULT 25.0,
+  sigma double precision NOT NULL DEFAULT 8.333333333333334,
+  games_played integer NOT NULL DEFAULT 0 CHECK (games_played >= 0),
+  wins integer NOT NULL DEFAULT 0 CHECK (wins >= 0),
+  draws integer NOT NULL DEFAULT 0 CHECK (draws >= 0),
+  losses integer NOT NULL DEFAULT 0 CHECK (losses >= 0),
+  last_played_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT uq_player_ratings_chat_player UNIQUE (chat_id, player_id)
+);
+
+CREATE TRIGGER trg_player_ratings_updated_at
+BEFORE UPDATE ON public.player_ratings
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
+
 CREATE TABLE public.games (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -62,11 +84,35 @@ CREATE TABLE public.games (
   player_limit integer NOT NULL DEFAULT 18 CHECK (player_limit > 0),
   organizer_name text NOT NULL DEFAULT '',
   payment_details text NOT NULL DEFAULT '',
-  status public.game_status NOT NULL DEFAULT 'active',
+  status public.game_status NOT NULL DEFAULT 'open',
   announcement_message_id bigint,
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-  finished_at timestamptz
+  finished_at timestamptz,
+  closed_at timestamptz,
+  closed_by bigint,
+  rating_recalculated boolean NOT NULL DEFAULT false,
+  rating_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb
 );
+
+CREATE TABLE public.announcements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
+  target_chat_ids bigint[] NOT NULL DEFAULT '{}'::bigint[],
+  status public.announcement_status NOT NULL DEFAULT 'draft',
+  publish_mode public.announcement_publish_mode NOT NULL DEFAULT 'immediate',
+  publish_at timestamptz,
+  published_messages jsonb NOT NULL DEFAULT '[]'::jsonb,
+  payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_by bigint,
+  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE TRIGGER trg_announcements_updated_at
+BEFORE UPDATE ON public.announcements
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE public.signups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -114,7 +160,8 @@ CREATE TABLE public.game_matches (
   set_number integer NOT NULL DEFAULT 1 CHECK (set_number > 0),
   team_a_score integer NOT NULL DEFAULT 0 CHECK (team_a_score >= 0),
   team_b_score integer NOT NULL DEFAULT 0 CHECK (team_b_score >= 0),
-  match_status public.match_status NOT NULL DEFAULT 'pending',
+  show_score_on_screen boolean NOT NULL DEFAULT true,
+  match_status public.match_status NOT NULL DEFAULT 'scheduled',
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
   finished_at timestamptz,
   CONSTRAINT chk_match_different_teams CHECK (team_a_id <> team_b_id),
@@ -128,6 +175,7 @@ CREATE TABLE public.match_substitutions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   match_id uuid NOT NULL REFERENCES public.game_matches(id) ON DELETE CASCADE,
   team_id uuid NOT NULL REFERENCES public.game_teams(id) ON DELETE CASCADE,
+  set_number integer NOT NULL DEFAULT 1 CHECK (set_number > 0),
   outgoing_player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE RESTRICT,
   incoming_player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE RESTRICT,
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -168,11 +216,20 @@ BEFORE UPDATE ON public.scoreboards
 FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();
 
+CREATE INDEX idx_player_ratings_chat_mu
+  ON public.player_ratings (chat_id, mu DESC);
+
 CREATE INDEX idx_games_chat_status_date
   ON public.games (chat_id, status, date DESC, created_at DESC);
 
 CREATE INDEX idx_games_venue_id
   ON public.games (venue_id);
+
+CREATE INDEX idx_announcements_game_id
+  ON public.announcements (game_id);
+
+CREATE INDEX idx_announcements_status_publish_at
+  ON public.announcements (status, publish_at);
 
 CREATE INDEX idx_signups_game_status
   ON public.signups (game_id, signup_status);

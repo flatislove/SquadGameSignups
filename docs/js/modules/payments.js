@@ -42,7 +42,7 @@ export function initPayments() {
         }
 
         uploadBtn.disabled = true;
-        setReceiptStatus(statusEl, 'Загрузка и проверка чека...');
+        setReceiptStatus(statusEl, 'Проверка чека...');
 
         try {
             const res = await apiFetch('/api/payments/upload', {
@@ -50,13 +50,30 @@ export function initPayments() {
                 body: formData,
             });
 
-            const successMsg = res?.message || '✅ Чек отправлен на проверку.';
-            setReceiptStatus(statusEl, successMsg);
-            fileInput.value = '';
-            tg?.showAlert?.(successMsg);
+            const evaluation = res?.evaluation;
+            const isValid =
+                typeof evaluation?.is_valid === 'boolean'
+                    ? evaluation.is_valid
+                    : typeof res?.is_valid === 'boolean'
+                      ? res.is_valid
+                      : null;
+
+            let summaryMsg;
+            if (isValid === true) {
+                summaryMsg = evaluation?.summary_message || res?.tag || 'Чек проверен.';
+                fileInput.value = '';
+            } else if (isValid === false) {
+                summaryMsg = evaluation?.summary_message || res?.tag || 'Чек не прошёл проверку.';
+            } else {
+                summaryMsg = res?.message || res?.tag || 'Проверка завершена.';
+                fileInput.value = '';
+            }
+
+            setReceiptStatus(statusEl, summaryMsg);
+            tg?.showAlert?.(summaryMsg);
         } catch (err) {
             console.error('[payments] Receipt upload failed:', err);
-            const errMsg = `❌ Ошибка загрузки чека: ${err?.message || 'Неизвестная ошибка'}`;
+            const errMsg = 'Не удалось проверить чек.';
             setReceiptStatus(statusEl, errMsg);
             tg?.showAlert?.(errMsg);
         } finally {

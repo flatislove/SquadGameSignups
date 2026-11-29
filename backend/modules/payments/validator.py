@@ -13,7 +13,8 @@ from backend.modules.payments.schemas import (
     ValidationIssue,
 )
 
-CURRENCY_SYMBOL = "₸"
+INVALID_RECEIPT_MESSAGE = "Чек не прошёл проверку."
+VALID_RECEIPT_MESSAGE = "Чек прошёл проверку."
 
 
 def _to_decimal(value: Any) -> Decimal | None:
@@ -31,8 +32,25 @@ def _normalize_price_value(price_dec: Decimal) -> int | float:
     return float(price_dec.normalize())
 
 
-def _format_price_label(price_dec: Decimal) -> str:
-    return str(_normalize_price_value(price_dec))
+def _is_game_closed_or_finished(game: dict[str, Any]) -> bool:
+    status = str(game.get("status") or "").strip().lower()
+    if status in {"closed", "finished", "cancelled"}:
+        return True
+    return bool(game.get("is_finished", False))
+
+
+def _invalid_response() -> ReceiptEvaluationResponse:
+    return ReceiptEvaluationResponse(
+        is_valid=False,
+        summary_message=INVALID_RECEIPT_MESSAGE,
+        errors=[
+            ValidationIssue(
+                code=ValidationCode.VALIDATION_FAILED,
+                message=INVALID_RECEIPT_MESSAGE,
+            )
+        ],
+        eligible_games=[],
+    )
 
 
 def evaluate_receipt_against_games(
@@ -40,74 +58,29 @@ def evaluate_receipt_against_games(
     games: list[dict[str, Any]],
     used_numbers_by_game: dict[str, set[str]],
 ) -> ReceiptEvaluationResponse:
-    base_errors: list[ValidationIssue] = []
+    """
+    Evaluates a receipt internally without leaking parsed receipt values
+    or specific verification rules/criteria in the response.
+    """
+    has_required_fields = (
+        receipt.amount is not None
+        and bool(receipt.receipt_number)
+        and receipt.paid_at is not None
+        and bool(receipt.recipient)
+    )
+    receipt_amount_dec = _to_decimal(receipt.amount) if has_required_fields else None
 
-    if receipt.amount is None:
-        base_errors.append(
-            ValidationIssue(
-                code=ValidationCode.MISSING_AMOUNT,
-                message="Не удалось распознать сумму в чеке",
-            )
-        )
-    if not receipt.receipt_number:
-        base_errors.append(
-            ValidationIssue(
-                code=ValidationCode.MISSING_RECEIPT_NUMBER,
-                message="Не удалось распознать номер чека",
-            )
-        )
-    if receipt.paid_at is None:
-        base_errors.append(
-            ValidationIssue(
-                code=ValidationCode.MISSING_PAID_AT,
-                message="Не удалось распознать дату и время оплаты в чеке",
-            )
-        )
-    if not receipt.recipient:
-        base_errors.append(
-            ValidationIssue(
-                code=ValidationCode.MISSING_RECIPIENT,
-                message="Не удалось распознать получателя в чеке",
-            )
-        )
+    if not has_required_fields or receipt_amount_dec is None:
+        return _invalid_response()
 
-    if base_errors:
-        return ReceiptEvaluationResponse(
-            receipt=receipt,
-            is_valid=False,
-            errors=base_errors,
-            eligible_games=[],
-        )
-
-    assert receipt.amount is not None
-    assert receipt.receipt_number is not None
-    assert receipt.paid_at is not None
-    assert receipt.recipient is not None
-
-    receipt_amount_dec = _to_decimal(receipt.amount)
-    active_games = [g for g in games if not g.get("is_finished", False)]
-
+    active_games = [g for g in games if not _is_game_closed_or_finished(g)]
     matched_by_organizer = [
         g for g in active_games if is_recipient_match(receipt.recipient, g.get("organizer_name"))
     ]
 
     if not matched_by_organizer:
-        return ReceiptEvaluationResponse(
-            receipt=receipt,
-            is_valid=False,
-            errors=[
-                ValidationIssue(
-                    code=ValidationCode.RECIPIENT_MISMATCH,
-                    message=(
-                        f"Получатель «{receipt.recipient}» не совпадает "
-                        "с организатором активных игр"
-                    ),
-                )
-            ],
-            eligible_games=[],
-        )
+        return _invalid_response()
 
-    game_specific_errors: list[ValidationIssue] = []
     eligible_cards: list[EligibleGameCard] = []
 
     for game in matched_by_organizer:
@@ -116,44 +89,15 @@ def evaluate_receipt_against_games(
         organizer_name = str(game.get("organizer_name") or "")
         created_at = to_almaty(game["created_at"])
         price_dec = _to_decimal(game.get("price"))
-
-        game_failed = False
-
-        if price_dec is None or receipt_amount_dec is None:
-            game_failed = True
-            game_specific_errors.append(
-                ValidationIssue(
-                    code=ValidationCode.GAME_PRICE_NOT_SET,
-                    message=f"«{title}»: не задана стоимость игры",
-                )
-            )
-        elif price_dec != receipt_amount_dec:
-            game_failed = True
-            game_specific_errors.append(
-                ValidationIssue(
-                    code=ValidationCode.AMOUNT_MISMATCH,
-                    message=(
-                        f"«{title}»: сумма чека ({receipt.amount} {CURRENCY_SYMBOL}) "
-                        f"не совпадает со стоимостью игры "
-                        f"({_format_price_label(price_dec)} {CURRENCY_SYMBOL})"
-                    ),
-                )
-            )
-
         used_nums = used_numbers_by_game.get(game_id, set())
-        if receipt.receipt_number in used_nums:
-            game_failed = True
-            game_specific_errors.append(
-                ValidationIssue(
-                    code=ValidationCode.DUPLICATE_RECEIPT_NUMBER,
-                    message=(
-                        f"«{title}»: чек № {receipt.receipt_number} "
-                        "уже использован для этой игры"
-                    ),
-                )
-            )
 
-        if not game_failed and price_dec is not None:
+        is_game_match = (
+            price_dec is not None
+            and price_dec == receipt_amount_dec
+            and receipt.receipt_number not in used_nums
+        )
+
+        if is_game_match and price_dec is not None:
             unpaid = [
                 UnpaidPlayerItem(
                     signup_id=str(s["signup_id"]),
@@ -175,17 +119,12 @@ def evaluate_receipt_against_games(
                 )
             )
 
-    unique_errors: list[ValidationIssue] = []
-    seen_msgs: set[str] = set()
-    for err in game_specific_errors:
-        if err.message not in seen_msgs:
-            seen_msgs.add(err.message)
-            unique_errors.append(err)
+    if not eligible_cards:
+        return _invalid_response()
 
-    is_valid = len(eligible_cards) > 0
     return ReceiptEvaluationResponse(
-        receipt=receipt,
-        is_valid=is_valid,
-        errors=unique_errors,
+        is_valid=True,
+        summary_message=VALID_RECEIPT_MESSAGE,
+        errors=[],
         eligible_games=eligible_cards,
     )

@@ -1,8 +1,9 @@
 import asyncio
+from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
@@ -13,6 +14,7 @@ router = APIRouter(prefix="/api/match", tags=["match"])
 logger = logging.getLogger(__name__)
 
 VALID_MATCH_STATUSES = ("pending", "live", "finished")
+LOCKED_GAME_STATUSES = ("closed", "cancelled")
 DEFAULT_ACTION_POINTS = 1.0
 
 
@@ -25,13 +27,20 @@ def _game_chat_id(game: dict) -> int | None:
     return int(raw) if raw is not None else None
 
 
-async def _get_game_chat_id(db, game_id: str) -> int | None:
+async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
     game_res = await _db(
-        lambda: db.table("games").select("chat_id").eq("id", game_id).execute()
+        lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
     )
     if not game_res.data:
         return None
-    return _game_chat_id(game_res.data[0])
+    return game_res.data[0]
+
+
+async def _get_game_chat_id(db, game_id: str) -> int | None:
+    game = await _get_game_record(db, game_id)
+    if not game:
+        return None
+    return _game_chat_id(game)
 
 
 async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
@@ -52,6 +61,33 @@ async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool
         return True
     chat_id = await _get_game_chat_id(db, game_id)
     return await _check_chat_admin(chat_id, user_id)
+
+
+async def _ensure_game_writable(
+    db,
+    game_id: str,
+    user_id: int | None,
+    allow_closed_edit: bool = False,
+) -> dict[str, Any]:
+    game = await _get_game_record(db, game_id)
+    if not game:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found")
+
+    if not await _check_chat_admin(_game_chat_id(game), user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+    game_status = str(game.get("status") or "").strip().lower()
+    if game_status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cancelled game cannot be modified",
+        )
+    if game_status == "closed" and not allow_closed_edit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Game is closed; use closed-day edit mode to modify records",
+        )
+    return game
 
 
 class TeamCreateOrUpdateSchema(BaseModel):
@@ -78,12 +114,14 @@ class MatchCreateSchema(BaseModel):
     team_b_id: str
     match_order: int = 1
     set_number: int = 1
+    show_score_on_screen: bool = True
 
 
 class MatchScoreUpdateSchema(BaseModel):
     team_a_score: int
     team_b_score: int
     match_status: str | None = None
+    show_score_on_screen: bool | None = None
 
 
 class ActionLogSchema(BaseModel):
@@ -213,24 +251,21 @@ async def get_match_actions(chat_id: int, user: dict = Depends(get_current_user)
 async def create_or_update_match_team(
     payload: TeamCreateOrUpdateSchema,
     team_id: str | None = None,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
     user_id = user.get("id")
+    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
-    game_check = await _db(
-        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
-    )
-    if not game_check.data:
-        raise HTTPException(status_code=404, detail="Game not found")
-
-    if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Team name must not be empty")
 
     try:
         data = {
             "game_id": payload.game_id,
-            "name": payload.name.strip(),
+            "name": clean_name,
         }
 
         if team_id:
@@ -241,32 +276,30 @@ async def create_or_update_match_team(
                 .eq("game_id", payload.game_id)
                 .execute()
             )
+            if not res.data:
+                raise HTTPException(status_code=404, detail="Team not found")
         else:
             res = await _db(lambda: db.table("game_teams").insert(data).execute())
+            if not res.data:
+                raise HTTPException(status_code=500, detail="Failed to save team")
 
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to save team")
         return {"success": True, "team": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error saving match team: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/lineups")
-async def assign_match_lineup(payload: LineupAssignSchema, user: dict = Depends(get_current_user)):
+async def assign_match_lineup(
+    payload: LineupAssignSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     user_id = user.get("id")
-
-    game_check = await _db(
-        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
-    )
-    if not game_check.data:
-        raise HTTPException(status_code=404, detail="Game not found")
-
-    if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
     try:
         data = {
@@ -300,16 +333,18 @@ async def assign_match_lineup(payload: LineupAssignSchema, user: dict = Depends(
         raise
     except Exception as e:
         logger.error("Error assigning lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/lineups/replace")
-async def replace_match_lineup(payload: LineupReplaceSchema, user: dict = Depends(get_current_user)):
+async def replace_match_lineup(
+    payload: LineupReplaceSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     user_id = user.get("id")
-
-    if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
     try:
         existing = await _db(
@@ -364,37 +399,23 @@ async def replace_match_lineup(payload: LineupReplaceSchema, user: dict = Depend
         raise
     except Exception as e:
         logger.error("Error replacing lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/matches")
-async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_current_user)):
+async def create_match(
+    payload: MatchCreateSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     user_id = user.get("id")
     logger.info("POST /api/match/matches payload=%s user_id=%s", payload.model_dump(), user_id)
 
     if not payload.team_a_id or not payload.team_b_id or payload.team_a_id == payload.team_b_id:
-        logger.warning(
-            "POST /api/match/matches: invalid teams team_a=%s, team_b=%s",
-            payload.team_a_id,
-            payload.team_b_id,
-        )
         raise HTTPException(status_code=400, detail="Команды матча должны существовать и различаться")
 
-    game_check = await _db(
-        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
-    )
-    if not game_check.data:
-        logger.warning("POST /api/match/matches: game %s not found", payload.game_id)
-        raise HTTPException(status_code=404, detail="Game not found")
-
-    if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        logger.warning(
-            "POST /api/match/matches: forbidden for user_id=%s, game_id=%s",
-            user_id,
-            payload.game_id,
-        )
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
     try:
         teams_check = await _db(
@@ -406,13 +427,6 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
         )
         found_ids = {str(t["id"]) for t in (teams_check.data or [])}
         if str(payload.team_a_id) not in found_ids or str(payload.team_b_id) not in found_ids:
-            logger.warning(
-                "POST /api/match/matches: teams not found in game %s: team_a=%s, team_b=%s, found=%s",
-                payload.game_id,
-                payload.team_a_id,
-                payload.team_b_id,
-                found_ids,
-            )
             raise HTTPException(status_code=400, detail="Одна или обе команды не найдены в этой игре")
 
         data = {
@@ -423,6 +437,7 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
             "set_number": payload.set_number,
             "team_a_score": 0,
             "team_b_score": 0,
+            "show_score_on_screen": payload.show_score_on_screen,
             "match_status": "live",
         }
 
@@ -430,19 +445,19 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
         if not res.data:
             logger.error("POST /api/match/matches: empty insert response for data=%s", data)
             raise HTTPException(status_code=500, detail="Failed to create match")
-        logger.info("POST /api/match/matches: created match id=%s", res.data[0].get("id"))
         return {"success": True, "match": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error creating match: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/matches/{match_id}/score")
 async def update_match_score(
     match_id: str,
     payload: MatchScoreUpdateSchema,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
@@ -456,18 +471,24 @@ async def update_match_score(
         match_obj = match_res.data[0]
         game_id = match_obj.get("game_id")
 
-        if not await _check_game_admin_by_id(db, game_id, user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
 
         update_data: dict[str, Any] = {
             "team_a_score": max(0, payload.team_a_score),
             "team_b_score": max(0, payload.team_b_score),
         }
+        if payload.show_score_on_screen is not None:
+            update_data["show_score_on_screen"] = bool(payload.show_score_on_screen)
+
         if payload.match_status is not None:
             status_val = payload.match_status.strip().lower()
             if status_val not in VALID_MATCH_STATUSES:
                 raise HTTPException(status_code=422, detail=f"Invalid match_status: {payload.match_status}")
             update_data["match_status"] = status_val
+            if status_val == "finished" and not match_obj.get("finished_at"):
+                update_data["finished_at"] = datetime.now(timezone.utc).isoformat()
+            elif status_val != "finished":
+                update_data["finished_at"] = None
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         if not res.data:
@@ -477,31 +498,21 @@ async def update_match_score(
         raise
     except Exception as e:
         logger.error("Error updating match score for %s: %s", match_id, e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/logs")
-async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_current_user)):
+async def create_action_log(
+    payload: ActionLogSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     user_id = user.get("id")
     logger.info("POST /api/match/logs payload=%s user_id=%s", payload.model_dump(), user_id)
 
-    game_check = await _db(
-        lambda: db.table("games").select("id, chat_id").eq("id", payload.game_id).execute()
-    )
-    if not game_check.data:
-        logger.warning("POST /api/match/logs: game %s not found", payload.game_id)
-        raise HTTPException(status_code=404, detail="Game not found")
-    chat_id = _game_chat_id(game_check.data[0])
-
-    if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        logger.warning(
-            "POST /api/match/logs: forbidden for user_id=%s, game_id=%s, chat_id=%s",
-            user_id,
-            payload.game_id,
-            chat_id,
-        )
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    game = await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
+    chat_id = _game_chat_id(game)
 
     try:
         extra = payload.payload or {}
@@ -536,22 +547,23 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
         if not res.data:
             logger.error("POST /api/match/logs: empty insert response for data=%s", data)
             raise HTTPException(status_code=500, detail="Failed to log action")
-        logger.info("POST /api/match/logs: inserted id=%s", res.data[0].get("id"))
         return {"success": True, "action_log": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error logging action: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/logs/undo")
-async def undo_last_action_log(game_id: str, user: dict = Depends(get_current_user)):
+async def undo_last_action_log(
+    game_id: str,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     user_id = user.get("id")
-
-    if not await _check_game_admin_by_id(db, game_id, user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
 
     try:
         logs_res = await _db(
@@ -584,18 +596,31 @@ async def create_or_update_community_action(
     db = get_db()
     user_id = user.get("id")
 
+    clean_title = payload.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=422, detail="Action title must not be empty")
+
     if not await _check_chat_admin(payload.chat_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     points_val = payload.points if payload.points is not None else DEFAULT_ACTION_POINTS
     data = {
         "chat_id": payload.chat_id,
-        "title": payload.title.strip(),
+        "title": clean_title,
         "points": points_val,
     }
 
     try:
         if action_id:
+            existing_res = await _db(
+                lambda: db.table("community_actions").select("id, chat_id").eq("id", action_id).execute()
+            )
+            if not existing_res.data:
+                raise HTTPException(status_code=404, detail="Community action not found")
+            existing_chat_id = existing_res.data[0].get("chat_id")
+            if existing_chat_id is not None and not await _check_chat_admin(int(existing_chat_id), user_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
             res = await _db(
                 lambda: db.table("community_actions").update(data).eq("id", action_id).execute()
             )
@@ -609,7 +634,7 @@ async def create_or_update_community_action(
         raise
     except Exception as e:
         logger.error("Error saving community action: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/community-actions/{action_id}")

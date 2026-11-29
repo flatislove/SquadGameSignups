@@ -93,8 +93,6 @@ class ActionLogSchema(BaseModel):
 class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
-    description: str | None = None
-    is_active: bool = True
     weight: float | None = 1.0
 
 
@@ -152,14 +150,13 @@ async def get_match_actions(chat_id: int, user: dict = Depends(get_current_user)
             lambda: db.table("community_actions")
             .select("*")
             .eq("chat_id", chat_id)
-            .eq("is_active", True)
             .execute()
         )
         return {"actions": actions_res.data or []}
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching active actions for chat {chat_id}: {e}", exc_info=True)
+        logger.error(f"Error fetching actions for chat {chat_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -473,15 +470,9 @@ async def create_or_update_community_action(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     weight_val = payload.weight if payload.weight is not None else 1.0
-    desc_val = payload.description
-    if not desc_val and weight_val != 1.0:
-        desc_val = f"weight:{weight_val}"
-
     data = {
         "chat_id": payload.chat_id,
-        "title": payload.title,
-        "description": desc_val,
-        "is_active": payload.is_active,
+        "title": payload.title.strip(),
         "weight": weight_val,
     }
 
@@ -544,15 +535,26 @@ async def delete_community_action(action_id: str, user: dict = Depends(get_curre
         if not await _check_chat_admin(db, chat_id, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
+        for fk_col in ("action_id", "community_action_id"):
+            try:
+                await _db(
+                    lambda col=fk_col: db.table("game_action_logs").delete().eq(col, action_id).execute()
+                )
+            except Exception as fk_err:
+                err_txt = str(fk_err)
+                if "does not exist" in err_txt or "42703" in err_txt or "PGRST204" in err_txt:
+                    continue
+                logger.warning(f"Failed deleting dependent logs by {fk_col}={action_id}: {fk_err}")
+
         res = await _db(
             lambda: db.table("community_actions")
-            .update({"is_active": False})
+            .delete()
             .eq("id", action_id)
             .execute()
         )
         if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to deactivate community action")
-        return {"success": True, "community_action": res.data[0]}
+            raise HTTPException(status_code=500, detail="Failed to delete community action")
+        return {"success": True, "deleted_id": action_id, "community_action": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:

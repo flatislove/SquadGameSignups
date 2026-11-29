@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+
 from pydantic import BaseModel, Field
+
+DEFAULT_CURRENCY = "KZT"
 
 
 class ValidationCode(str, Enum):
@@ -25,7 +28,7 @@ class ValidationIssue(BaseModel):
 class ParsedReceipt(BaseModel):
     receipt_id: str
     amount: int | None = None
-    currency: str = "KZT"
+    currency: str = DEFAULT_CURRENCY
     recipient: str | None = None
     sender: str | None = None
     receipt_number: str | None = None

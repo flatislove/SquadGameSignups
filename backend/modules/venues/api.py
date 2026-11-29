@@ -1,4 +1,5 @@
 import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
@@ -32,12 +33,13 @@ async def _ensure_chat_admin(chat_id: int, user_id: int | None) -> None:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User ID is missing",
         )
-    if not getattr(telegram_gateway, "_bot", None):
+    bot = getattr(telegram_gateway, "_bot", None)
+    if not bot:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Telegram bot not initialized",
         )
-    is_admin = await verify_chat_admin(telegram_gateway._bot, chat_id, user_id)
+    is_admin = await verify_chat_admin(bot, chat_id, user_id)
     if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -64,7 +66,7 @@ async def get_venues(chat_id: int | None = None, user: dict = Depends(get_curren
         res = query.order("name").execute()
         return res.data or []
     except Exception as e:
-        logger.error(f"Error fetching venues: {e}")
+        logger.error("Error fetching venues: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -92,8 +94,8 @@ async def create_venue(payload: VenueCreateSchema, user: dict = Depends(get_curr
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating venue: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error creating venue: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/{venue_id}")
@@ -125,7 +127,11 @@ async def update_venue(
         raw_update.pop("map_url", None)
         raw_update.pop("address", None)
 
-        if "map_link" in payload.model_fields_set or "map_url" in payload.model_fields_set or "address" in payload.model_fields_set:
+        if (
+            "map_link" in payload.model_fields_set
+            or "map_url" in payload.model_fields_set
+            or "address" in payload.model_fields_set
+        ):
             if resolved_link:
                 raw_update["map_link"] = resolved_link
             else:
@@ -145,8 +151,8 @@ async def update_venue(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error updating venue {venue_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error updating venue %s: %s", venue_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/{venue_id}")
@@ -170,5 +176,5 @@ async def delete_venue(venue_id: str, user: dict = Depends(get_current_user)):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting venue {venue_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error deleting venue %s: %s", venue_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")

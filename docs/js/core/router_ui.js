@@ -1,6 +1,10 @@
 import { tg, getStartParam } from './tg.js';
 import { apiFetch } from './api.js';
 
+const RECEIPT_PREFIX = 'receipt_';
+const GAME_PREFIX = 'game_';
+const ACTIVE_CHAT_STORAGE_KEY = 'activeChatId';
+
 function escapeHtml(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -9,15 +13,21 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;');
 }
 
+function getEffectiveStartParam(urlParams) {
+    return (getStartParam() || urlParams.get('startapp') || '').trim();
+}
+
 function resolveReceiptId(urlParams) {
     const fromQuery = (urlParams.get('receipt_id') || urlParams.get('receiptId') || '').trim();
     if (fromQuery) {
-        return fromQuery.startsWith('receipt_') ? fromQuery.slice('receipt_'.length).trim() : fromQuery;
+        return fromQuery.startsWith(RECEIPT_PREFIX)
+            ? fromQuery.slice(RECEIPT_PREFIX.length).trim()
+            : fromQuery;
     }
 
-    const startParam = getStartParam() || (urlParams.get('startapp') || '').trim();
-    if (startParam.startsWith('receipt_')) {
-        const receiptId = startParam.slice('receipt_'.length).trim();
+    const startParam = getEffectiveStartParam(urlParams);
+    if (startParam.startsWith(RECEIPT_PREFIX)) {
+        const receiptId = startParam.slice(RECEIPT_PREFIX.length).trim();
         if (receiptId) return receiptId;
     }
 
@@ -28,9 +38,9 @@ function resolveGameId(urlParams) {
     const fromQuery = (urlParams.get('game_id') || '').trim();
     if (fromQuery) return fromQuery;
 
-    const startParam = getStartParam() || (urlParams.get('startapp') || '').trim();
-    if (startParam.startsWith('game_')) {
-        const gameId = startParam.slice('game_'.length).trim();
+    const startParam = getEffectiveStartParam(urlParams);
+    if (startParam.startsWith(GAME_PREFIX)) {
+        const gameId = startParam.slice(GAME_PREFIX.length).trim();
         if (gameId) return gameId;
     }
 
@@ -41,7 +51,24 @@ function resolveGameId(urlParams) {
     return null;
 }
 
+function normalizeAdminChats(adminChats) {
+    if (!Array.isArray(adminChats)) return [];
+    return adminChats
+        .map((c) => {
+            const id = c?.chat_id ?? c?.group_id ?? c?.id;
+            return {
+                id,
+                title: c?.title ?? c?.name ?? `Группа ${id}`
+            };
+        })
+        .filter((c) => c.id !== undefined && c.id !== null);
+}
+
 export async function initRouter(options = {}) {
+    if (tg?.ready) {
+        tg.ready();
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     const receiptId = options.receiptId || resolveReceiptId(urlParams);
 
@@ -81,36 +108,30 @@ export async function initRouter(options = {}) {
         try {
             const adminChats = await apiFetch('/api/groups/admin-chats');
             if (select) {
-                if (Array.isArray(adminChats) && adminChats.length > 0) {
-                    const normalizedChats = adminChats
-                        .map((c) => ({
-                            id: c.chat_id ?? c.group_id ?? c.id,
-                            title: c.title ?? c.name ?? `Группа ${c.chat_id ?? c.group_id ?? c.id}`
-                        }))
-                        .filter((c) => c.id !== undefined && c.id !== null);
-
+                const normalizedChats = normalizeAdminChats(adminChats);
+                if (normalizedChats.length > 0) {
                     select.innerHTML = normalizedChats
-                        .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`)
+                        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`)
                         .join('');
 
-                    const savedChatId = localStorage.getItem('activeChatId');
-                    if (savedChatId && normalizedChats.some(c => String(c.id) === String(savedChatId))) {
+                    const savedChatId = localStorage.getItem(ACTIVE_CHAT_STORAGE_KEY);
+                    if (savedChatId && normalizedChats.some((c) => String(c.id) === String(savedChatId))) {
                         select.value = savedChatId;
                     } else if (select.value) {
-                        localStorage.setItem('activeChatId', select.value);
+                        localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
                     }
 
                     select.onchange = () => {
                         if (select.value) {
-                            localStorage.setItem('activeChatId', select.value);
+                            localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
                         } else {
-                            localStorage.removeItem('activeChatId');
+                            localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
                         }
                         window.dispatchEvent(new CustomEvent('activeChatChanged', { detail: { chatId: select.value } }));
                     };
                 } else {
                     select.innerHTML = '<option value="">Нет групп</option>';
-                    localStorage.removeItem('activeChatId');
+                    localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
                 }
             }
         } catch (e) {

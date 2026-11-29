@@ -1,6 +1,8 @@
 import { apiFetch } from '../core/api.js';
+import { escapeHtml } from '../core/ui.js';
 
 const STORAGE_PREFIX = 'match_lineup_overrides_v1';
+const MAX_VISIBLE_LOGS = 3;
 
 let matchState = {
     gameId: null,
@@ -19,7 +21,7 @@ let matchState = {
     scoreLeft: 0,
     scoreRight: 0,
     status: 'live',
-    activeSide: null
+    activeSide: null,
 };
 
 function getOverridesStorageKey(gameId, matchId) {
@@ -41,7 +43,9 @@ export function loadSavedOverrides(gameId, matchId) {
                 if (parsed && typeof parsed === 'object') return parsed;
             }
         }
-    } catch (_) {}
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
     return {};
 }
 
@@ -51,7 +55,9 @@ export function persistOverrides(state) {
     try {
         sessionStorage.setItem(getOverridesStorageKey(state.gameId, state.matchId), data);
         sessionStorage.setItem(getOverridesStorageKey(state.gameId, 'active'), data);
-    } catch (_) {}
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
 }
 
 export function clearPersistedOverrides(gameId, matchId) {
@@ -59,16 +65,20 @@ export function clearPersistedOverrides(gameId, matchId) {
     try {
         sessionStorage.removeItem(getOverridesStorageKey(gameId, matchId));
         sessionStorage.removeItem(getOverridesStorageKey(gameId, 'active'));
-    } catch (_) {}
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
 }
 
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+function matchesPlayerIdentifier(signup, pidStr) {
+    if (!signup || !pidStr) return false;
+    const candidates = [
+        signup.player_id,
+        signup.id,
+        signup.user_id,
+        signup.player?.id,
+    ];
+    return candidates.some((val) => val != null && String(val) === pidStr);
 }
 
 function resolvePlayerName(signup, fallbackPlayerId) {
@@ -113,15 +123,8 @@ function findPlayerNameById(playerId) {
     if (playerId == null || String(playerId).trim() === '') return '';
     const pidStr = String(playerId);
     const effective = getEffectiveLineups();
-    const lineupMatch = effective.find(
-        l => l.player_id != null && String(l.player_id) === pidStr
-    );
-    const signupMatch = (matchState.signups || []).find(
-        s => (s.player_id != null && String(s.player_id) === pidStr) ||
-             (s.id != null && String(s.id) === pidStr) ||
-             (s.user_id != null && String(s.user_id) === pidStr) ||
-             (s.player?.id != null && String(s.player.id) === pidStr)
-    );
+    const lineupMatch = effective.find((l) => l.player_id != null && String(l.player_id) === pidStr);
+    const signupMatch = (matchState.signups || []).find((s) => matchesPlayerIdentifier(s, pidStr));
     if (signupMatch) {
         return resolvePlayerName(signupMatch, pidStr);
     }
@@ -131,7 +134,7 @@ function findPlayerNameById(playerId) {
 function findActionTitleById(actionId) {
     if (actionId == null || String(actionId).trim() === '') return '';
     const aidStr = String(actionId);
-    const found = (matchState.actions || []).find(a => a.id != null && String(a.id) === aidStr);
+    const found = (matchState.actions || []).find((a) => a.id != null && String(a.id) === aidStr);
     return found?.title || found?.action_type || found?.name || '';
 }
 
@@ -155,7 +158,7 @@ function filterLogsForActiveMatch(logs, activeMatchId) {
     const list = Array.isArray(logs) ? logs : [];
     if (!activeMatchId) return list;
     const targetId = String(activeMatchId);
-    const matched = list.filter(item => item && item.match_id != null && String(item.match_id) === targetId);
+    const matched = list.filter((item) => item && item.match_id != null && String(item.match_id) === targetId);
     return matched.length > 0 ? matched : list;
 }
 
@@ -170,7 +173,7 @@ function mergeRecentLogs(serverLogs, prevLogs, activeMatchId) {
         if (!key || seen.has(key)) continue;
         seen.add(key);
         result.push(item);
-        if (result.length >= 3) break;
+        if (result.length >= MAX_VISIBLE_LOGS) break;
     }
     return result;
 }
@@ -204,11 +207,11 @@ function applyMatchRecord(matchObj) {
     matchState.status = matchObj.match_status || matchObj.status || 'live';
 
     if (matchObj.team_a_id) {
-        const idxA = matchState.teams.findIndex(t => String(t.id) === String(matchObj.team_a_id));
+        const idxA = matchState.teams.findIndex((t) => String(t.id) === String(matchObj.team_a_id));
         if (idxA >= 0) matchState.leftTeamIndex = idxA;
     }
     if (matchObj.team_b_id) {
-        const idxB = matchState.teams.findIndex(t => String(t.id) === String(matchObj.team_b_id));
+        const idxB = matchState.teams.findIndex((t) => String(t.id) === String(matchObj.team_b_id));
         if (idxB >= 0) matchState.rightTeamIndex = idxB;
     }
 }
@@ -245,7 +248,7 @@ export async function createNewMatchForCurrentTeams(state = matchState) {
 }
 
 export function setActiveMatchId(matchId) {
-    const found = (matchState.matches || []).find(m => String(m.id) === String(matchId));
+    const found = (matchState.matches || []).find((m) => String(m.id) === String(matchId));
     if (found) {
         applyMatchRecord(found);
     } else {
@@ -267,7 +270,7 @@ export async function initMatchView(gameId) {
     try {
         const [stateRes, statusRes] = await Promise.all([
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`),
-            apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => ({}))
+            apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => ({})),
         ]);
 
         const gameObj = statusRes?.game || stateRes?.game || {};
@@ -295,9 +298,9 @@ export async function initMatchView(gameId) {
         matchState.matches = matches;
 
         const currentSelected = matchState.matchId
-            ? matches.find(m => String(m.id) === String(matchState.matchId))
+            ? matches.find((m) => String(m.id) === String(matchState.matchId))
             : null;
-        const liveMatch = matches.find(m => (m.match_status || m.status) === 'live');
+        const liveMatch = matches.find((m) => (m.match_status || m.status) === 'live');
         const chosenMatch = currentSelected || liveMatch || null;
 
         if (chosenMatch) {
@@ -354,18 +357,13 @@ export function getLineupForTeam(teamId) {
     if (!targetTeamId) return [];
 
     return getEffectiveLineups()
-        .filter(l => l.team_id != null && String(l.team_id) === targetTeamId)
-        .map(l => {
+        .filter((l) => l.team_id != null && String(l.team_id) === targetTeamId)
+        .map((l) => {
             const pidStr = l.player_id != null ? String(l.player_id) : '';
-            const p = matchState.signups.find(
-                s => (s.player_id != null && String(s.player_id) === pidStr) ||
-                     (s.id != null && String(s.id) === pidStr) ||
-                     (s.user_id != null && String(s.user_id) === pidStr) ||
-                     (s.player?.id != null && String(s.player.id) === pidStr)
-            );
+            const p = matchState.signups.find((s) => matchesPlayerIdentifier(s, pidStr));
             return {
                 ...l,
-                name: l.player_name || resolvePlayerName(p, l.player_id)
+                name: l.player_name || resolvePlayerName(p, l.player_id),
             };
         });
 }
@@ -434,30 +432,17 @@ function renderPlayersColumn(containerId, teamId) {
     container.innerHTML = '';
     const players = getLineupForTeam(teamId);
     if (players.length === 0) {
-        container.innerHTML = '<div class="match-empty" style="font-size: 15px; text-align: center;">Нет игроков</div>';
+        container.innerHTML = '<div class="match-empty">Нет игроков</div>';
         return;
     }
-    players.forEach(pl => {
+    players.forEach((pl) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'match-player-btn';
-        btn.style.display = 'block';
-        btn.style.width = '100%';
-        btn.style.boxSizing = 'border-box';
-        btn.style.textAlign = 'center';
-        btn.style.fontSize = '17px';
-        btn.style.fontWeight = '700';
-        btn.style.padding = '12px 12px';
-        btn.style.borderRadius = '10px';
-        btn.style.border = '1px solid rgba(255, 255, 255, 0.12)';
-        btn.style.background = 'rgba(255, 255, 255, 0.06)';
-        btn.style.color = 'var(--tg-theme-text-color, #ffffff)';
-        btn.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.22)';
-        btn.style.cursor = 'pointer';
         btn.textContent = pl.name;
         btn.dataset.playerId = pl.player_id;
         btn.addEventListener('click', () => {
-            import('./match-controls.js').then(m => m.openActionModal(pl.player_id, pl.name));
+            import('./match-controls.js').then((m) => m.openActionModal(pl.player_id, pl.name));
         });
         container.appendChild(btn);
     });
@@ -511,27 +496,25 @@ function renderLog() {
         : (matchState.lastAction ? [matchState.lastAction] : []);
 
     if (sourceLogs.length === 0) {
-        container.innerHTML = `<div class="match-empty" style="text-align: left; padding: 4px 2px;">Лог пуст (match: ${escapeHtml(String(matchState.matchId || 'none'))})</div>`;
+        container.innerHTML = `<div class="match-empty">Лог пуст (match: ${escapeHtml(String(matchState.matchId || 'none'))})</div>`;
         return;
     }
 
     const entries = sourceLogs
         .map(formatLogEntry)
         .filter(Boolean)
-        .slice(0, 3);
+        .slice(0, MAX_VISIBLE_LOGS);
 
     if (entries.length === 0) {
         const preview = escapeHtml(JSON.stringify(sourceLogs[0]).slice(0, 140));
-        container.innerHTML = `<div class="match-empty" style="text-align: left; padding: 4px 2px; font-size: 12px;">Не распарсился лог: ${preview}</div>`;
+        container.innerHTML = `<div class="match-empty">Не распарсился лог: ${preview}</div>`;
         return;
     }
 
     container.innerHTML = entries
         .map((label, idx) => {
-            const borderStyle = idx < entries.length - 1
-                ? 'border-bottom: 1px solid rgba(255,255,255,0.08);'
-                : '';
-            return `<div style="padding: 4px 2px; ${borderStyle} font-size: 14px; font-weight: 500; line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(label)}</div>`;
+            const dividerClass = idx < entries.length - 1 ? ' has-divider' : '';
+            return `<div class="match-log-entry${dividerClass}">${escapeHtml(label)}</div>`;
         })
         .join('');
 }

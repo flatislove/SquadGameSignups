@@ -1,5 +1,6 @@
 import asyncio
 import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.core.auth import get_current_user
@@ -18,10 +19,17 @@ from backend.modules.signups.helpers import (
     sync_announcement_message,
     to_legacy_signup_status,
 )
-from backend.modules.signups.schemas import AdminAddSignupSchema, PlayerCreateOrUpdateSchema, SignupSchema, TogglePaySchema
+from backend.modules.signups.schemas import (
+    AdminAddSignupSchema,
+    PlayerCreateOrUpdateSchema,
+    SignupSchema,
+    TogglePaySchema,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+VALID_PAYMENT_STATUSES = ("unpaid", "pending", "approved", "rejected")
 
 
 @router.get("/my-games")
@@ -89,7 +97,7 @@ async def get_my_games(user: dict = Depends(get_current_user)):
 
         return {"games": result}
     except Exception as e:
-        logger.error(f"Error fetching my games for user {user_id}: {e}", exc_info=True)
+        logger.error("Error fetching my games for user %s: %s", user_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -101,7 +109,13 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
     try:
         game_res, signups_res = await asyncio.gather(
             run_db(lambda: db.table("games").select("*").eq("id", game_id).execute()),
-            run_db(lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at", desc=False).execute()),
+            run_db(
+                lambda: db.table("signups")
+                .select("*")
+                .eq("game_id", game_id)
+                .order("created_at", desc=False)
+                .execute()
+            ),
         )
 
         if not game_res.data:
@@ -140,10 +154,10 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
             signup_status_val = user_signup.get("signup_status")
             if signup_status_val == "confirmed":
                 status_val = "main"
-                message = "✅ Вы записаны в ОСНОВНОЙ состав!"
+                message = "Вы записаны в ОСНОВНОЙ состав!"
             else:
                 status_val = "reserve"
-                message = "⚠️ Мест нет, вы находитесь в РЕЗЕРВЕ."
+                message = "Мест нет, вы находитесь в РЕЗЕРВЕ."
 
         return {
             "status": status_val,
@@ -164,7 +178,7 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting signup status for game {game_id}, user {user_id}: {e}", exc_info=True)
+        logger.error("Error getting signup status for game %s, user %s: %s", game_id, user_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -174,7 +188,9 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
 
     try:
-        game_res = await run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute())
+        game_res = await run_db(
+            lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()
+        )
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         game = game_res.data[0]
@@ -192,9 +208,16 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
             )
 
         signups_res = await run_db(
-            lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at", desc=False).execute()
+            lambda: db.table("signups")
+            .select("*")
+            .eq("game_id", game_id)
+            .order("created_at", desc=False)
+            .execute()
         )
-        all_signups = [s for s in (signups_res.data or []) if normalize_signup_status(s.get("signup_status")) != "cancelled"]
+        all_signups = [
+            s for s in (signups_res.data or [])
+            if normalize_signup_status(s.get("signup_status")) != "cancelled"
+        ]
         main_list = [s for s in all_signups if normalize_signup_status(s.get("signup_status")) == "confirmed"]
         reserve_list = [s for s in all_signups if normalize_signup_status(s.get("signup_status")) == "reserve"]
 
@@ -211,7 +234,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error cancelling signup for user {user_id} in game {game_id}: {e}", exc_info=True)
+        logger.error("Error cancelling signup for user %s in game %s: %s", user_id, game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -224,7 +247,12 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
     try:
         game_res, signups_res = await asyncio.gather(
             run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()),
-            run_db(lambda: db.table("signups").select("id, player_id, signup_status").eq("game_id", game_id).execute()),
+            run_db(
+                lambda: db.table("signups")
+                .select("id, player_id, signup_status")
+                .eq("game_id", game_id)
+                .execute()
+            ),
         )
 
         if not game_res.data:
@@ -273,7 +301,10 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
                     "status": to_legacy_signup_status(existing_status),
                 }
 
-        active_signups = [s for s in (signups_res.data or []) if normalize_signup_status(s.get("signup_status")) != "cancelled"]
+        active_signups = [
+            s for s in (signups_res.data or [])
+            if normalize_signup_status(s.get("signup_status")) != "cancelled"
+        ]
         main_count = sum(1 for s in active_signups if normalize_signup_status(s.get("signup_status")) == "confirmed")
         signup_status = "confirmed" if main_count < player_limit else "reserve"
 
@@ -308,7 +339,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error signing up user {user_id} for game {game_id}: {e}", exc_info=True)
+        logger.error("Error signing up user %s for game %s: %s", user_id, game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -369,7 +400,10 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
             raise HTTPException(status_code=400, detail="Этот игрок уже есть в списке матча")
 
         player_limit = game_player_limit(game)
-        active_signups = [s for s in existing_signups if normalize_signup_status(s.get("signup_status")) != "cancelled"]
+        active_signups = [
+            s for s in existing_signups
+            if normalize_signup_status(s.get("signup_status")) != "cancelled"
+        ]
         main_count = sum(1 for s in active_signups if normalize_signup_status(s.get("signup_status")) == "confirmed")
         signup_status = "confirmed" if main_count < player_limit else "reserve"
 
@@ -378,7 +412,7 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
             if payload.payment_status
             else ("approved" if payload.is_paid else "unpaid")
         )
-        if payment_status not in ("unpaid", "pending", "approved", "rejected"):
+        if payment_status not in VALID_PAYMENT_STATUSES:
             raise HTTPException(status_code=422, detail="Некорректный payment_status")
 
         if matching:
@@ -416,7 +450,7 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=str(ve))
     except Exception as e:
-        logger.error(f"Error in admin_add_signup for game {payload.game_id}: {e}", exc_info=True)
+        logger.error("Error in admin_add_signup for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -426,7 +460,9 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
     db = get_db()
 
     try:
-        s_res = await run_db(lambda: db.table("signups").select("id, game_id, payment_status").eq("id", signup_id).execute())
+        s_res = await run_db(
+            lambda: db.table("signups").select("id, game_id, payment_status").eq("id", signup_id).execute()
+        )
         if not s_res.data:
             raise HTTPException(status_code=404, detail="Signup not found")
         signup = s_res.data[0]
@@ -440,7 +476,7 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
 
         if payload.payment_status is not None:
             payment_status = payload.payment_status.strip().lower()
-            if payment_status not in ("unpaid", "pending", "approved", "rejected"):
+            if payment_status not in VALID_PAYMENT_STATUSES:
                 raise HTTPException(status_code=422, detail="Некорректный payment_status")
         elif payload.is_paid is not None:
             payment_status = "approved" if payload.is_paid else "unpaid"
@@ -461,7 +497,7 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error toggling payment for signup {signup_id}: {e}", exc_info=True)
+        logger.error("Error toggling payment for signup %s: %s", signup_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -519,5 +555,5 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error removing signup {signup_id}: {e}", exc_info=True)
+        logger.error("Error removing signup %s: %s", signup_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

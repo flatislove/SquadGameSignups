@@ -7,6 +7,17 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/lineups.css">
+    <style>
+        .lineups-game-selector.is-hidden {
+            display: none;
+        }
+        .lineups-status.is-error {
+            color: #ff6b6b;
+        }
+        .lineups-status.is-success {
+            color: #4ade80;
+        }
+    </style>
 </head>
 <body>
     <div class="container">
@@ -16,7 +27,7 @@
             <span class="lineups-topbar-spacer"></span>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group lineups-game-selector" style="display: none;">
+        <div id="gameSelectorContainer" class="form-group lineups-game-selector is-hidden">
             <label for="gameSelect">Выберите игру:</label>
             <select id="gameSelect" class="lineups-game-select"></select>
         </div>
@@ -42,9 +53,11 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
-        import { getStartParam } from './js/core/tg.js';
+        import { tg, getStartParam } from './js/core/tg.js';
 
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const GAME_PREFIX = 'game_';
+        const LINEUPS_SAVE_BATCH_SIZE = 3;
 
         let currentGameId = null;
         let hasStartapp = false;
@@ -54,6 +67,12 @@
         ];
         let allPlayers = [];
         let draggedPlayerIdx = null;
+
+        function readStartParam() {
+            return typeof getStartParam === 'function'
+                ? (getStartParam() || tg?.initDataUnsafe?.start_param || '')
+                : (tg?.initDataUnsafe?.start_param || '');
+        }
 
         function getTeamKey(team) {
             return team.id != null ? String(team.id) : team.localKey;
@@ -101,23 +120,19 @@
             const fromQuery = params.get('game_id') || params.get('gameId');
             if (fromQuery) return String(fromQuery).trim();
 
-            const startParam = typeof getStartParam === 'function'
-                ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
-                : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
-            if (startParam && startParam.startsWith('game_')) {
-                return startParam.slice('game_'.length).trim();
+            const startParam = readStartParam();
+            if (startParam && startParam.startsWith(GAME_PREFIX)) {
+                return startParam.slice(GAME_PREFIX.length).trim();
             }
             return null;
         }
 
         function detectFromGroup() {
             const params = new URLSearchParams(window.location.search);
-            const startParam = typeof getStartParam === 'function'
-                ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
-                : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+            const startParam = readStartParam();
             return Boolean(
                 params.get('from') === 'group' ||
-                (startParam && startParam.startsWith('game_')) ||
+                (startParam && startParam.startsWith(GAME_PREFIX)) ||
                 params.has('startapp') ||
                 params.has('tgWebAppStartParam')
             );
@@ -146,12 +161,8 @@
 
         async function init() {
             try {
-                if (window.Telegram && window.Telegram.WebApp) {
-                    Telegram.WebApp.ready();
-                    if (typeof Telegram.WebApp.expand === 'function') {
-                        Telegram.WebApp.expand();
-                    }
-                }
+                tg?.ready?.();
+                tg?.expand?.();
 
                 hasStartapp = detectFromGroup();
                 currentGameId = resolveGameId();
@@ -213,7 +224,7 @@
         async function loadGamesList() {
             const selContainer = document.getElementById('gameSelectorContainer');
             const sel = document.getElementById('gameSelect');
-            if (selContainer) selContainer.style.display = 'block';
+            if (selContainer) selContainer.classList.remove('is-hidden');
 
             try {
                 const res = await apiFetch('/api/signups/my-games');
@@ -541,7 +552,7 @@
                 const uuidPlayers = allPlayers.filter((p) => p.id && p.isUuid);
                 const skippedWithoutUuid = allPlayers.filter((p) => p.teamKey && !p.isUuid);
 
-                await runInBatches(uuidPlayers, 3, (p) =>
+                await runInBatches(uuidPlayers, LINEUPS_SAVE_BATCH_SIZE, (p) =>
                     apiFetch('/api/gameplay/lineups', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -572,7 +583,10 @@
         function showStatus(msg, isError) {
             const el = document.getElementById('statusMessage');
             if (!el) return;
-            el.style.color = isError ? '#ff6b6b' : '#4ade80';
+            el.classList.remove('is-error', 'is-success');
+            if (msg) {
+                el.classList.add(isError ? 'is-error' : 'is-success');
+            }
             el.textContent = msg;
         }
 

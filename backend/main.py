@@ -1,38 +1,41 @@
 import asyncio
 import contextlib
 import logging
-from pathlib import Path
 from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from httpx import ConnectTimeout, PoolTimeout, ReadTimeout
 from telegram import Update
 from telegram.constants import ChatAction
+from telegram.ext import (
+    Application,
+    ChatMemberHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 from telegram.request import HTTPXRequest
-from telegram.ext import Application, ChatMemberHandler, CommandHandler, ContextTypes, MessageHandler, filters
-from httpx import ReadTimeout, ConnectTimeout, PoolTimeout
 
 from backend.core.config import settings
 from backend.core.db import init_db
 from backend.core.scheduler import init_scheduler, scheduler
 from backend.core.telegram_gateway import telegram_gateway
+from backend.modules.groups.router import start_command, track_chats
 from backend.registry import register_all_routers
-from backend.modules.groups.router import track_chats, start_command
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO
+    level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
 
-telegram_application = None
-
-RECEIPT_HTML_CANDIDATES = [
-    Path("receipt.html"),
-    Path("frontend/receipt.html"),
-    Path("web/receipt.html"),
-]
+telegram_application: Application | None = None
+RECEIPT_HTML_PATH = Path("receipt.html")
 
 
 async def _run_with_receipt_dynamics(
@@ -144,17 +147,15 @@ async def lifespan(app: FastAPI):
     global telegram_application
     logger.info("==> Starting FastAPI application & Telegram Bot lifespan...")
 
-    # Initialize DB & Scheduler
     init_db()
     init_scheduler()
 
-    # Initialize Telegram Bot Application with custom timeouts
     if settings.BOT_TOKEN:
         telegram_request = HTTPXRequest(
             connect_timeout=15.0,
             read_timeout=25.0,
             write_timeout=15.0,
-            pool_timeout=15.0
+            pool_timeout=15.0,
         )
 
         telegram_application = (
@@ -164,7 +165,6 @@ async def lifespan(app: FastAPI):
             .build()
         )
 
-        # Register bot handlers
         telegram_application.add_handler(
             CommandHandler("start", start_command, filters=filters.ChatType.PRIVATE)
         )
@@ -173,13 +173,14 @@ async def lifespan(app: FastAPI):
         )
         telegram_application.add_handler(
             MessageHandler(
-                filters.ChatType.PRIVATE & ~filters.COMMAND & (filters.TEXT | filters.Document.ALL | filters.PHOTO),
+                filters.ChatType.PRIVATE
+                & ~filters.COMMAND
+                & (filters.TEXT | filters.Document.ALL | filters.PHOTO),
                 handle_private_receipt,
             )
         )
         telegram_application.add_error_handler(bot_error_handler)
 
-        # Start bot with retries
         max_retries = 3
         for attempt in range(max_retries):
             try:
@@ -196,7 +197,9 @@ async def lifespan(app: FastAPI):
                 break
             except (ReadTimeout, ConnectTimeout, PoolTimeout, Exception) as e:
                 logger.warning(
-                    f"⚠️ Telegram bot startup attempt {attempt + 1} failed: {e}. Retrying in 5 seconds..."
+                    "⚠️ Telegram bot startup attempt %s failed: %s. Retrying in 5 seconds...",
+                    attempt + 1,
+                    e,
                 )
                 if attempt == max_retries - 1:
                     logger.error("❌ Failed to start Telegram bot after max retries.")
@@ -220,7 +223,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SquadGameSignups API",
     version="2.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 
@@ -228,13 +231,15 @@ app = FastAPI(
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     raw_body = await request.body()
     logger.warning(
-        f"422 Validation Error on {request.method} {request.url.path} | "
-        f"body={raw_body.decode('utf-8', errors='replace')} | errors={exc.errors()}"
+        "422 Validation Error on %s %s | body=%s | errors=%s",
+        request.method,
+        request.url.path,
+        raw_body.decode("utf-8", errors="replace"),
+        exc.errors(),
     )
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 
-# Configure CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -243,16 +248,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Register all API routers
 register_all_routers(app)
 
 
 @app.get("/receipt.html")
 async def serve_receipt_html():
-    for candidate in RECEIPT_HTML_CANDIDATES:
-        if candidate.is_file():
-            return FileResponse(candidate, media_type="text/html; charset=utf-8")
-    return FileResponse(RECEIPT_HTML_CANDIDATES[0], media_type="text/html; charset=utf-8")
+    return FileResponse(RECEIPT_HTML_PATH, media_type="text/html; charset=utf-8")
 
 
 @app.get("/ping")
@@ -262,4 +263,10 @@ async def ping():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("backend.main:app", host="0.0.0.0", port=10000, reload=False)
+
+    uvicorn.run(
+        "backend.main:app",
+        host=settings.SERVER_HOST,
+        port=settings.SERVER_PORT,
+        reload=False,
+    )

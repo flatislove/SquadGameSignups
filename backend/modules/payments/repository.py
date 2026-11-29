@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
 USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
+FINISHED_GAME_STATUSES = frozenset({"finished", "completed", "closed", "cancelled"})
 
 
 def save_parsed_receipt(receipt: ParsedReceipt) -> None:
@@ -244,7 +245,7 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
                 "organizer_name": str(raw_organizer or "").strip(),
                 "created_at": _parse_dt(row.get("created_at")),
                 "price": _parse_price_to_int(raw_price),
-                "is_finished": status in {"finished", "completed", "closed", "cancelled"},
+                "is_finished": status in FINISHED_GAME_STATUSES,
                 "signups": signups_by_game.get(gid, []),
             }
         )

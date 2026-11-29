@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import base64
-from fastapi import APIRouter, HTTPException
+
+from fastapi import HTTPException
 from pydantic import BaseModel
 
 from backend.modules.payments.router import (
     EligibleGamesRequest,
     MarkPaidPayload,
     ReceiptInputPayload,
+    _decode_base64_field,
     build_receipt_page_url,
     get_eligible_games_for_receipt,
     get_receipt_evaluation,
@@ -52,26 +54,13 @@ class BotReceiptIngestResponse(BaseModel):
 
 @router.post("/ingest", response_model=BotReceiptIngestResponse)
 def ingest_receipt_from_bot(payload: BotReceiptIngestRequest) -> BotReceiptIngestResponse:
-    pdf_bytes = None
-    image_bytes = None
-
-    if payload.pdf_base64:
-        try:
-            clean = payload.pdf_base64.strip()
-            if "," in clean and clean.startswith("data:"):
-                clean = clean.split(",", 1)[1]
-            pdf_bytes = base64.b64decode(clean, validate=True)
-        except Exception as exc:
+    try:
+        pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
+        image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
+    except HTTPException as exc:
+        if payload.pdf_base64 and not pdf_bytes:
             raise HTTPException(status_code=400, detail="Некорректный base64 PDF-файла") from exc
-
-    if payload.image_base64:
-        try:
-            clean = payload.image_base64.strip()
-            if "," in clean and clean.startswith("data:"):
-                clean = clean.split(",", 1)[1]
-            image_bytes = base64.b64decode(clean, validate=True)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Некорректный base64 изображения") from exc
+        raise HTTPException(status_code=400, detail="Некорректный base64 изображения") from exc
 
     res = process_receipt_payload(
         raw_text=payload.raw_text,

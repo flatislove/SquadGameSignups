@@ -1,6 +1,8 @@
 import { escapeHtml, openSection } from './navigation.js';
 import { apiFetch } from '../core/api.js';
 
+const RELOAD_DELAY_MS = 800;
+
 let selectedGameId = null;
 let currentSettingsGameId = null;
 let isSavingTeams = false;
@@ -16,6 +18,41 @@ function getPlayerDisplayName(player) {
         nested.username ||
         `Игрок ${player?.user_id ?? player?.player_id ?? ''}`
     );
+}
+
+function setSettingsBanner(errorEl, message, tone = 'error') {
+    if (!errorEl) return;
+    if (!message) {
+        errorEl.style.display = 'none';
+        errorEl.textContent = '';
+        return;
+    }
+    errorEl.textContent = message;
+    errorEl.style.color = tone === 'success' ? '#2e9e5b' : '#d9534f';
+    errorEl.style.display = 'block';
+}
+
+function syncPlayerCardTeam(card, newTid) {
+    const tidStr = newTid ? String(newTid) : '';
+    card.dataset.teamId = tidStr;
+
+    const dotEl = card.querySelector('span');
+    if (dotEl) {
+        dotEl.style.background = tidStr ? '#2e9e5b' : '#e68a1e';
+    }
+
+    const sel = card.querySelector('select');
+    if (sel && sel.value !== tidStr) {
+        sel.value = tidStr;
+    }
+
+    if (tidStr) {
+        const targetZone = document.querySelector(`[data-drop-zone="true"][data-team-id="${tidStr}"]`);
+        if (targetZone) targetZone.appendChild(card);
+    } else {
+        const playersList = document.getElementById('playersList');
+        if (playersList) playersList.appendChild(card);
+    }
 }
 
 export function initGameSection() {
@@ -127,7 +164,7 @@ async function checkAdminForGame(gameId) {
 export async function loadGameSettings(gameId) {
     currentSettingsGameId = gameId;
     const errorEl = document.getElementById('gameSettingsError');
-    if (errorEl) errorEl.style.display = 'none';
+    setSettingsBanner(errorEl, '');
 
     const playersList = document.getElementById('playersList');
     const teamsContainer = document.getElementById('teamsContainer');
@@ -175,11 +212,7 @@ export async function loadGameSettings(gameId) {
         commActions.wireAddActionButton(gameId);
     } catch (err) {
         console.error('Failed to load game settings:', err);
-        if (errorEl) {
-            errorEl.textContent = `Ошибка загрузки: ${err?.message || 'Неизвестная ошибка'}`;
-            errorEl.style.color = '#d9534f';
-            errorEl.style.display = 'block';
-        }
+        setSettingsBanner(errorEl, `Ошибка загрузки: ${err?.message || 'Неизвестная ошибка'}`, 'error');
     }
 }
 
@@ -345,16 +378,7 @@ function createPlayerCard(playerId, name, teamId) {
     });
 
     teamSelect.addEventListener('change', (e) => {
-        const newTid = String(e.target.value || '');
-        card.dataset.teamId = newTid;
-        dot.style.background = newTid ? '#2e9e5b' : '#e68a1e';
-        if (newTid) {
-            const targetZone = document.querySelector(`[data-drop-zone="true"][data-team-id="${newTid}"]`);
-            if (targetZone) targetZone.appendChild(card);
-        } else {
-            const playersList = document.getElementById('playersList');
-            if (playersList) playersList.appendChild(card);
-        }
+        syncPlayerCardTeam(card, e.target.value);
     });
     card.appendChild(teamSelect);
 
@@ -385,13 +409,7 @@ function setupDropZones() {
             const playerId = e.dataTransfer.getData('text/plain');
             const playerCard = document.querySelector(`.game-player-card[data-player-id="${playerId}"]`);
             if (playerCard) {
-                const newTid = String(zone.dataset.teamId || '');
-                playerCard.dataset.teamId = newTid;
-                const dotEl = playerCard.querySelector('span');
-                if (dotEl) dotEl.style.background = newTid ? '#2e9e5b' : '#e68a1e';
-                const sel = playerCard.querySelector('select');
-                if (sel) sel.value = newTid;
-                zone.appendChild(playerCard);
+                syncPlayerCardTeam(playerCard, zone.dataset.teamId || '');
             }
             zone.style.borderColor = 'rgba(128,128,128,0.3)';
         });
@@ -400,12 +418,11 @@ function setupDropZones() {
 
 function wireSaveButton(gameId, teamsToRender) {
     const saveBtn = document.getElementById('btnSaveTeams');
-    if (saveBtn) {
-        const newBtn = saveBtn.cloneNode(true);
-        saveBtn.parentNode.replaceChild(newBtn, saveBtn);
-        newBtn.disabled = isSavingTeams;
-        newBtn.addEventListener('click', () => saveTeamsAndLineups(gameId, teamsToRender, newBtn));
-    }
+    if (!saveBtn) return;
+    const newBtn = saveBtn.cloneNode(true);
+    saveBtn.parentNode.replaceChild(newBtn, saveBtn);
+    newBtn.disabled = isSavingTeams;
+    newBtn.addEventListener('click', () => saveTeamsAndLineups(gameId, teamsToRender, newBtn));
 }
 
 async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
@@ -414,15 +431,11 @@ async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
 
     const btn = saveBtnEl || document.getElementById('btnSaveTeams');
     const errorEl = document.getElementById('gameSettingsError');
-    if (errorEl) errorEl.style.display = 'none';
+    setSettingsBanner(errorEl, '');
     if (btn) btn.disabled = true;
 
     if (!gameId) {
-        if (errorEl) {
-            errorEl.textContent = 'Ошибка: не указан ID игры для сохранения';
-            errorEl.style.color = '#d9534f';
-            errorEl.style.display = 'block';
-        }
+        setSettingsBanner(errorEl, 'Ошибка: не указан ID игры для сохранения', 'error');
         isSavingTeams = false;
         if (btn) btn.disabled = false;
         return;
@@ -475,19 +488,11 @@ async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
             });
         }
 
-        if (errorEl) {
-            errorEl.textContent = '✅ Сохранено успешно';
-            errorEl.style.color = '#2e9e5b';
-            errorEl.style.display = 'block';
-        }
-        setTimeout(() => loadGameSettings(gameId), 800);
+        setSettingsBanner(errorEl, '✅ Сохранено успешно', 'success');
+        setTimeout(() => loadGameSettings(gameId), RELOAD_DELAY_MS);
     } catch (err) {
         console.error('Failed to save teams/lineups:', err);
-        if (errorEl) {
-            errorEl.textContent = `Ошибка сохранения: ${err?.message || 'Неизвестная ошибка'}`;
-            errorEl.style.color = '#d9534f';
-            errorEl.style.display = 'block';
-        }
+        setSettingsBanner(errorEl, `Ошибка сохранения: ${err?.message || 'Неизвестная ошибка'}`, 'error');
     } finally {
         isSavingTeams = false;
         if (btn) btn.disabled = false;

@@ -1,16 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
-from typing import Any
-from backend.core.auth import get_current_user, verify_chat_admin, is_superuser
-from backend.core.db import get_db
-from backend.core.telegram_gateway import telegram_gateway
 import asyncio
 import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+
+from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
+from backend.core.db import get_db
+from backend.core.telegram_gateway import telegram_gateway
 
 router = APIRouter(prefix="/api/match", tags=["match"])
 logger = logging.getLogger(__name__)
 
 VALID_MATCH_STATUSES = ("pending", "live", "finished")
+DEFAULT_ACTION_POINTS = 1.0
 
 
 async def _db(fn):
@@ -31,31 +34,24 @@ async def _get_game_chat_id(db, game_id: str) -> int | None:
     return _game_chat_id(game_res.data[0])
 
 
+async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
+    if is_superuser(user_id):
+        return True
+    bot = getattr(telegram_gateway, "_bot", None)
+    if not chat_id or user_id is None or not bot:
+        return False
+    try:
+        return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
+    except Exception as e:
+        logger.warning("Failed to check admin rights for user %s in chat %s: %s", user_id, chat_id, e)
+        return False
+
+
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
     chat_id = await _get_game_chat_id(db, game_id)
-    bot = getattr(telegram_gateway, "_bot", None)
-    if not chat_id or user_id is None or not bot:
-        return False
-    try:
-        return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
-    except Exception as e:
-        logger.warning(f"Failed to check admin rights for user {user_id} in chat {chat_id}: {e}")
-        return False
-
-
-async def _check_chat_admin(db, chat_id: int | None, user_id: int | None) -> bool:
-    if is_superuser(user_id):
-        return True
-    bot = getattr(telegram_gateway, "_bot", None)
-    if not chat_id or user_id is None or not bot:
-        return False
-    try:
-        return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
-    except Exception as e:
-        logger.warning(f"Failed to check admin rights for user {user_id} in chat {chat_id}: {e}")
-        return False
+    return await _check_chat_admin(chat_id, user_id)
 
 
 class TeamCreateOrUpdateSchema(BaseModel):
@@ -104,7 +100,7 @@ class ActionLogSchema(BaseModel):
 class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
-    points: float | None = 1.0
+    points: float | None = DEFAULT_ACTION_POINTS
 
 
 async def _resolve_action_id(
@@ -132,11 +128,11 @@ async def _resolve_action_id(
             if (row.get("title") or "").strip().lower() == title.lower():
                 return str(row["id"])
 
-        raw_weight = extra_payload.get("weight", 1.0)
+        raw_weight = extra_payload.get("weight", DEFAULT_ACTION_POINTS)
         try:
-            points_val = float(raw_weight) if raw_weight is not None else 1.0
+            points_val = float(raw_weight) if raw_weight is not None else DEFAULT_ACTION_POINTS
         except (TypeError, ValueError):
-            points_val = 1.0
+            points_val = DEFAULT_ACTION_POINTS
 
         created = await _db(
             lambda: db.table("community_actions")
@@ -191,7 +187,7 @@ async def get_match_state(game_id: str, user: dict = Depends(get_current_user)):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching match state for game {game_id}: {e}", exc_info=True)
+        logger.error("Error fetching match state for game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -209,7 +205,7 @@ async def get_match_actions(chat_id: int, user: dict = Depends(get_current_user)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching actions for chat {chat_id}: {e}", exc_info=True)
+        logger.error("Error fetching actions for chat %s: %s", chat_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -254,7 +250,7 @@ async def create_or_update_match_team(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error saving match team: {e}", exc_info=True)
+        logger.error("Error saving match team: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -303,7 +299,7 @@ async def assign_match_lineup(payload: LineupAssignSchema, user: dict = Depends(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error assigning lineup: {e}", exc_info=True)
+        logger.error("Error assigning lineup: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -367,7 +363,7 @@ async def replace_match_lineup(payload: LineupReplaceSchema, user: dict = Depend
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error replacing lineup: {e}", exc_info=True)
+        logger.error("Error replacing lineup: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -375,21 +371,29 @@ async def replace_match_lineup(payload: LineupReplaceSchema, user: dict = Depend
 async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_current_user)):
     db = get_db()
     user_id = user.get("id")
-    logger.info(f"POST /api/match/matches payload={payload.model_dump()} user_id={user_id}")
+    logger.info("POST /api/match/matches payload=%s user_id=%s", payload.model_dump(), user_id)
 
     if not payload.team_a_id or not payload.team_b_id or payload.team_a_id == payload.team_b_id:
-        logger.warning(f"POST /api/match/matches: invalid teams team_a={payload.team_a_id}, team_b={payload.team_b_id}")
+        logger.warning(
+            "POST /api/match/matches: invalid teams team_a=%s, team_b=%s",
+            payload.team_a_id,
+            payload.team_b_id,
+        )
         raise HTTPException(status_code=400, detail="Команды матча должны существовать и различаться")
 
     game_check = await _db(
         lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
-        logger.warning(f"POST /api/match/matches: game {payload.game_id} not found")
+        logger.warning("POST /api/match/matches: game %s not found", payload.game_id)
         raise HTTPException(status_code=404, detail="Game not found")
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
-        logger.warning(f"POST /api/match/matches: forbidden for user_id={user_id}, game_id={payload.game_id}")
+        logger.warning(
+            "POST /api/match/matches: forbidden for user_id=%s, game_id=%s",
+            user_id,
+            payload.game_id,
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
@@ -403,8 +407,11 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
         found_ids = {str(t["id"]) for t in (teams_check.data or [])}
         if str(payload.team_a_id) not in found_ids or str(payload.team_b_id) not in found_ids:
             logger.warning(
-                f"POST /api/match/matches: teams not found in game {payload.game_id}: "
-                f"team_a={payload.team_a_id}, team_b={payload.team_b_id}, found={found_ids}"
+                "POST /api/match/matches: teams not found in game %s: team_a=%s, team_b=%s, found=%s",
+                payload.game_id,
+                payload.team_a_id,
+                payload.team_b_id,
+                found_ids,
             )
             raise HTTPException(status_code=400, detail="Одна или обе команды не найдены в этой игре")
 
@@ -421,14 +428,14 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
 
         res = await _db(lambda: db.table("game_matches").insert(data).execute())
         if not res.data:
-            logger.error(f"POST /api/match/matches: empty insert response for data={data}")
+            logger.error("POST /api/match/matches: empty insert response for data=%s", data)
             raise HTTPException(status_code=500, detail="Failed to create match")
-        logger.info(f"POST /api/match/matches: created match id={res.data[0].get('id')}")
+        logger.info("POST /api/match/matches: created match id=%s", res.data[0].get("id"))
         return {"success": True, "match": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating match: {e}", exc_info=True)
+        logger.error("Error creating match: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -440,7 +447,7 @@ async def update_match_score(
 ):
     db = get_db()
     user_id = user.get("id")
-    logger.info(f"PATCH /api/match/matches/{match_id}/score payload={payload.model_dump()} user_id={user_id}")
+    logger.info("PATCH /api/match/matches/%s/score payload=%s user_id=%s", match_id, payload.model_dump(), user_id)
 
     try:
         match_res = await _db(lambda: db.table("game_matches").select("*").eq("id", match_id).execute())
@@ -469,7 +476,7 @@ async def update_match_score(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error updating match score for {match_id}: {e}", exc_info=True)
+        logger.error("Error updating match score for %s: %s", match_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -477,21 +484,22 @@ async def update_match_score(
 async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_current_user)):
     db = get_db()
     user_id = user.get("id")
-    logger.info(
-        f"POST /api/match/logs payload={payload.model_dump()} user_id={user_id}"
-    )
+    logger.info("POST /api/match/logs payload=%s user_id=%s", payload.model_dump(), user_id)
 
     game_check = await _db(
         lambda: db.table("games").select("id, chat_id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
-        logger.warning(f"POST /api/match/logs: game {payload.game_id} not found")
+        logger.warning("POST /api/match/logs: game %s not found", payload.game_id)
         raise HTTPException(status_code=404, detail="Game not found")
     chat_id = _game_chat_id(game_check.data[0])
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
         logger.warning(
-            f"POST /api/match/logs: forbidden for user_id={user_id}, game_id={payload.game_id}, chat_id={chat_id}"
+            "POST /api/match/logs: forbidden for user_id=%s, game_id=%s, chat_id=%s",
+            user_id,
+            payload.game_id,
+            chat_id,
         )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
@@ -526,14 +534,14 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
 
         res = await _db(lambda: db.table("game_action_logs").insert(data).execute())
         if not res.data:
-            logger.error(f"POST /api/match/logs: empty insert response for data={data}")
+            logger.error("POST /api/match/logs: empty insert response for data=%s", data)
             raise HTTPException(status_code=500, detail="Failed to log action")
-        logger.info(f"POST /api/match/logs: inserted id={res.data[0].get('id')}")
+        logger.info("POST /api/match/logs: inserted id=%s", res.data[0].get("id"))
         return {"success": True, "action_log": res.data[0]}
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error logging action: {e}", exc_info=True)
+        logger.error("Error logging action: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -563,7 +571,7 @@ async def undo_last_action_log(game_id: str, user: dict = Depends(get_current_us
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error undoing last action log for game {game_id}: {e}", exc_info=True)
+        logger.error("Error undoing last action log for game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -576,10 +584,10 @@ async def create_or_update_community_action(
     db = get_db()
     user_id = user.get("id")
 
-    if not await _check_chat_admin(db, payload.chat_id, user_id):
+    if not await _check_chat_admin(payload.chat_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-    points_val = payload.points if payload.points is not None else 1.0
+    points_val = payload.points if payload.points is not None else DEFAULT_ACTION_POINTS
     data = {
         "chat_id": payload.chat_id,
         "title": payload.title.strip(),
@@ -600,7 +608,7 @@ async def create_or_update_community_action(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error saving community action: {e}", exc_info=True)
+        logger.error("Error saving community action: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -619,7 +627,7 @@ async def delete_community_action(action_id: str, user: dict = Depends(get_curre
         action_obj = action_res.data[0]
         chat_id = action_obj.get("chat_id")
 
-        if not await _check_chat_admin(db, chat_id, user_id):
+        if not await _check_chat_admin(chat_id, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
         await _db(
@@ -638,5 +646,5 @@ async def delete_community_action(action_id: str, user: dict = Depends(get_curre
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting community action {action_id}: {e}", exc_info=True)
+        logger.error("Error deleting community action %s: %s", action_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

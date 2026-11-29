@@ -13,6 +13,8 @@ from backend.modules.payments.schemas import (
     ValidationIssue,
 )
 
+CURRENCY_SYMBOL = "₸"
+
 
 def _to_decimal(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
@@ -23,10 +25,14 @@ def _to_decimal(value: Any) -> Decimal | None:
         return None
 
 
-def _format_price_label(price_dec: Decimal) -> str:
+def _normalize_price_value(price_dec: Decimal) -> int | float:
     if price_dec == price_dec.to_integral_value():
-        return str(int(price_dec))
-    return str(price_dec.normalize())
+        return int(price_dec)
+    return float(price_dec.normalize())
+
+
+def _format_price_label(price_dec: Decimal) -> str:
+    return str(_normalize_price_value(price_dec))
 
 
 def evaluate_receipt_against_games(
@@ -92,7 +98,10 @@ def evaluate_receipt_against_games(
             errors=[
                 ValidationIssue(
                     code=ValidationCode.RECIPIENT_MISMATCH,
-                    message=f"Получатель «{receipt.recipient}» не совпадает с организатором активных игр",
+                    message=(
+                        f"Получатель «{receipt.recipient}» не совпадает "
+                        "с организатором активных игр"
+                    ),
                 )
             ],
             eligible_games=[],
@@ -124,8 +133,9 @@ def evaluate_receipt_against_games(
                 ValidationIssue(
                     code=ValidationCode.AMOUNT_MISMATCH,
                     message=(
-                        f"«{title}»: сумма чека ({receipt.amount} ₸) не совпадает "
-                        f"со стоимостью игры ({_format_price_label(price_dec)} ₸)"
+                        f"«{title}»: сумма чека ({receipt.amount} {CURRENCY_SYMBOL}) "
+                        f"не совпадает со стоимостью игры "
+                        f"({_format_price_label(price_dec)} {CURRENCY_SYMBOL})"
                     ),
                 )
             )
@@ -136,7 +146,10 @@ def evaluate_receipt_against_games(
             game_specific_errors.append(
                 ValidationIssue(
                     code=ValidationCode.DUPLICATE_RECEIPT_NUMBER,
-                    message=f"«{title}»: чек № {receipt.receipt_number} уже использован для этой игры",
+                    message=(
+                        f"«{title}»: чек № {receipt.receipt_number} "
+                        "уже использован для этой игры"
+                    ),
                 )
             )
 
@@ -156,7 +169,7 @@ def evaluate_receipt_against_games(
                     game_id=game_id,
                     title=title,
                     announcement_created_at=created_at,
-                    price=int(price_dec) if price_dec == price_dec.to_integral_value() else float(price_dec),
+                    price=_normalize_price_value(price_dec),
                     organizer_name=organizer_name,
                     unpaid_players=unpaid,
                 )

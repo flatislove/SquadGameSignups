@@ -1,14 +1,9 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
+import { escapeHtml, openModal, closeModal } from '../core/ui.js';
 
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
+const DEFAULT_PLAYER_LIMIT = 18;
+const GAME_PREFIX = 'game_';
 
 function safeUrl(url) {
     const raw = String(url ?? '').trim();
@@ -44,8 +39,8 @@ function parseGameIdFromValue(rawVal) {
     if (!rawVal || typeof rawVal !== 'string') return '';
     const trimmed = rawVal.trim();
     if (!trimmed) return '';
-    if (trimmed.startsWith('game_')) {
-        return trimmed.slice('game_'.length).trim();
+    if (trimmed.startsWith(GAME_PREFIX)) {
+        return trimmed.slice(GAME_PREFIX.length).trim();
     }
     const match = trimmed.match(/game[_=-]?([a-zA-Z0-9_-]+)/i);
     return match ? match[1].trim() : trimmed;
@@ -70,7 +65,7 @@ function resolveAnnouncementGameId() {
         hashParams.get('tgWebAppStartParam'),
         hashParams.get('startapp'),
         tg?.initDataUnsafe?.start_param,
-        window.Telegram?.WebApp?.initDataUnsafe?.start_param
+        window.Telegram?.WebApp?.initDataUnsafe?.start_param,
     ];
 
     for (const candidate of candidates) {
@@ -97,7 +92,7 @@ function ensureSpinnerOverlay() {
         'background: rgba(0, 0, 0, 0.45)',
         'align-items: center',
         'justify-content: center',
-        'z-index: 2600'
+        'z-index: 2600',
     ].join(';');
 
     overlay.innerHTML = `
@@ -136,10 +131,12 @@ function showSignupsNotice(message, isError = false) {
             tgApp.showPopup({
                 title: isError ? 'Ошибка' : 'Уведомление',
                 message: text,
-                buttons: [{ type: 'ok' }]
+                buttons: [{ type: 'ok' }],
             });
             return;
-        } catch (_) {}
+        } catch (_) {
+            // Fallback to console when popup API is unavailable
+        }
     }
     if (isError) {
         console.error(text);
@@ -172,7 +169,7 @@ function encodeCompactReceiptPayload(uploadResponse) {
         v: Boolean(evalData?.is_valid),
         e: Array.isArray(evalData?.errors)
             ? evalData.errors.map((err) => err?.message).filter(Boolean)
-            : []
+            : [],
     };
 
     const jsonStr = JSON.stringify(compactObj);
@@ -217,7 +214,7 @@ function ensurePlayerInfoModal() {
 
     modal.addEventListener('click', (e) => {
         if (e.target === modal || e.target.closest('#closePlayerInfoPopup')) {
-            modal.style.display = 'none';
+            closeModal(modal);
         }
     });
 
@@ -232,7 +229,7 @@ function openPlayerInfoPopup(player) {
     if (nameEl) nameEl.textContent = formatPlayerDisplayName(player.user_name || player.name);
     if (unameEl) unameEl.textContent = formatUsername(player.telegram_username || player.username);
 
-    modal.style.display = 'flex';
+    openModal(modal);
 }
 
 function getItemSlotStatus(item) {
@@ -246,6 +243,13 @@ function isItemPaid(item) {
     const paymentStatus = String(item?.payment_status || '').trim().toLowerCase();
     if (paymentStatus) return paymentStatus === 'approved';
     return Boolean(item?.is_paid);
+}
+
+function getEffectivePlayerLimit(data) {
+    const rawLimit = Number(
+        data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? DEFAULT_PLAYER_LIMIT
+    );
+    return Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : DEFAULT_PLAYER_LIMIT;
 }
 
 function normalizeRoster(signupsList, playerLimit) {
@@ -278,7 +282,7 @@ function normalizeRoster(signupsList, playerLimit) {
 
     return {
         main: mainList.map((p) => ({ ...p, status: 'main', signup_status: 'confirmed' })),
-        reserve: reserveList.map((p) => ({ ...p, status: 'reserve', signup_status: 'reserve' }))
+        reserve: reserveList.map((p) => ({ ...p, status: 'reserve', signup_status: 'reserve' })),
     };
 }
 
@@ -298,7 +302,7 @@ export async function initSignups() {
         receiptModal: document.getElementById('receiptModal'),
         receiptFileInput: document.getElementById('receiptFileInput'),
         submitReceiptBtn: document.getElementById('submit-receipt-btn'),
-        closeReceiptModalBtn: document.getElementById('close-receipt-modal')
+        closeReceiptModalBtn: document.getElementById('close-receipt-modal'),
     };
 
     if (refs.confirmPaymentBtn) {
@@ -313,7 +317,7 @@ export async function initSignups() {
     let currentUserState = {
         status: 'not_registered',
         isPaid: false,
-        signupId: null
+        signupId: null,
     };
 
     let paymentIconBtn = document.getElementById('header-payment-icon-btn');
@@ -332,21 +336,9 @@ export async function initSignups() {
             'align-items: center',
             'justify-content: center',
             'font-size: 18px',
-            'border-radius: 8px'
+            'border-radius: 8px',
         ].join(';');
         refs.cancel.parentElement.appendChild(paymentIconBtn);
-    }
-
-    function openReceiptModal() {
-        if (!refs.receiptModal) return;
-        refs.receiptModal.classList.add('is-open');
-        refs.receiptModal.style.display = 'flex';
-    }
-
-    function closeReceiptModal() {
-        if (!refs.receiptModal) return;
-        refs.receiptModal.classList.remove('is-open');
-        refs.receiptModal.style.display = 'none';
     }
 
     function syncPaymentIcon() {
@@ -386,9 +378,7 @@ export async function initSignups() {
     }
 
     function syncUserStatusAndActions(data) {
-        const playerLimit = Number(
-            data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? 18
-        );
+        const playerLimit = getEffectivePlayerLimit(data);
         const roster = normalizeRoster(data?.signups, playerLimit);
         const totalSigned = roster.main.length + roster.reserve.length;
         const freeSlots = Math.max(0, playerLimit - totalSigned);
@@ -420,7 +410,7 @@ export async function initSignups() {
         currentUserState = {
             status: isRegistered || Boolean(matchedPlayer) ? resolvedStatus : 'not_registered',
             isPaid: (isRegistered || Boolean(matchedPlayer)) ? resolvedIsPaid : false,
-            signupId: matchedPlayer?.id || data?.signup_id || null
+            signupId: matchedPlayer?.id || data?.signup_id || null,
         };
 
         const effectivelyRegistered = currentUserState.status !== 'not_registered';
@@ -465,12 +455,25 @@ export async function initSignups() {
         syncPaymentIcon();
     }
 
+    async function runSignupMutation(requestFn, errorFallback) {
+        setBusySpinner(true);
+        try {
+            await requestFn();
+            await loadData();
+        } catch (err) {
+            console.error(errorFallback, err);
+            showSignupsNotice(err?.message || errorFallback, true);
+        } finally {
+            setBusySpinner(false);
+        }
+    }
+
     if (paymentIconBtn) {
         paymentIconBtn.onclick = () => {
             if (paymentIconBtn.disabled || currentUserState.status === 'not_registered' || currentUserState.isPaid) {
                 return;
             }
-            openReceiptModal();
+            openModal(refs.receiptModal);
         };
     }
 
@@ -480,18 +483,15 @@ export async function initSignups() {
             if (!activeId || refs.action.disabled) return;
             currentGameId = activeId;
             refs.action.disabled = true;
-            setBusySpinner(true);
             try {
-                await apiFetch('/api/signups', {
-                    method: 'POST',
-                    body: JSON.stringify({ game_id: activeId })
-                });
-                await loadData();
-            } catch (err) {
-                console.error('Ошибка записи:', err);
-                showSignupsNotice(err?.message || 'Не удалось записаться на матч', true);
+                await runSignupMutation(
+                    () => apiFetch('/api/signups', {
+                        method: 'POST',
+                        body: JSON.stringify({ game_id: activeId }),
+                    }),
+                    'Не удалось записаться на матч'
+                );
             } finally {
-                setBusySpinner(false);
                 refs.action.disabled = false;
             }
         };
@@ -503,27 +503,79 @@ export async function initSignups() {
             if (!activeId || refs.cancel.disabled) return;
             currentGameId = activeId;
             refs.cancel.disabled = true;
-            setBusySpinner(true);
             try {
-                await apiFetch(`/api/signups?game_id=${encodeURIComponent(activeId)}`, { method: 'DELETE' });
-                await loadData();
-            } catch (err) {
-                console.error('Ошибка отмены записи:', err);
-                showSignupsNotice(err?.message || 'Не удалось отменить запись', true);
+                await runSignupMutation(
+                    () => apiFetch(`/api/signups?game_id=${encodeURIComponent(activeId)}`, { method: 'DELETE' }),
+                    'Не удалось отменить запись'
+                );
             } finally {
-                setBusySpinner(false);
                 refs.cancel.disabled = false;
             }
         };
+    }
+
+    function createPlayerRow(player, indexLabel, isAdmin) {
+        const item = document.createElement('div');
+        item.className = 'player-item';
+
+        const displayName = formatPlayerDisplayName(player.user_name || player.name);
+        const paid = isItemPaid(player);
+        const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
+
+        const adminHtml = isAdmin
+            ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
+                <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(player.id)}" data-paid="${!paid}" title="Подтвердить / снять оплату">${paid ? '↩️' : '💳'}</button>
+                <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(player.id)}" title="Удалить из списка">🗑</button>
+            </div>`
+            : '';
+
+        item.innerHTML = `
+            <div class="player-info">
+                <span style="min-width: 28px; color: gray;">${escapeHtml(indexLabel)}</span>
+                <button type="button" class="player-name-trigger ${paidClass}" style="background: none; border: none; padding: 0; margin: 0; width: auto; text-align: left; font-size: 14px; cursor: pointer; text-decoration: none;">
+                    ${escapeHtml(displayName)}
+                </button>
+            </div>
+            ${adminHtml}
+        `;
+
+        const nameBtn = item.querySelector('.player-name-trigger');
+        if (nameBtn) {
+            nameBtn.onclick = () => openPlayerInfoPopup(player);
+        }
+
+        return item;
+    }
+
+    function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, withDivider = false) {
+        if (!playersList.length) return;
+
+        if (withDivider) {
+            const divider = document.createElement('div');
+            divider.style.cssText = 'display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: gray; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;';
+            divider.innerHTML = `
+                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
+                <span>${escapeHtml(titleText)}</span>
+                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
+            `;
+            container.appendChild(divider);
+        } else {
+            const heading = document.createElement('div');
+            heading.style.cssText = 'font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: gray; margin: 6px 0 8px;';
+            heading.textContent = titleText;
+            container.appendChild(heading);
+        }
+
+        playersList.forEach((player, idx) => {
+            container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin));
+        });
     }
 
     function renderPlayers(data) {
         if (!refs.players) return;
         refs.players.innerHTML = '';
 
-        const playerLimit = Number(
-            data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? 18
-        );
+        const playerLimit = getEffectivePlayerLimit(data);
         const roster = normalizeRoster(data?.signups, playerLimit);
 
         if (roster.main.length === 0 && roster.reserve.length === 0) {
@@ -531,64 +583,8 @@ export async function initSignups() {
             return;
         }
 
-        const createRow = (player, indexLabel) => {
-            const item = document.createElement('div');
-            item.className = 'player-item';
-
-            const displayName = formatPlayerDisplayName(player.user_name || player.name);
-            const paid = isItemPaid(player);
-            const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
-
-            const adminHtml = data.is_admin
-                ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
-                    <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(player.id)}" data-paid="${!paid}" title="Подтвердить / снять оплату">${paid ? '↩️' : '💳'}</button>
-                    <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(player.id)}" title="Удалить из списка">🗑</button>
-                </div>`
-                : '';
-
-            item.innerHTML = `
-                <div class="player-info">
-                    <span style="min-width: 28px; color: gray;">${escapeHtml(indexLabel)}</span>
-                    <button type="button" class="player-name-trigger ${paidClass}" style="background: none; border: none; padding: 0; margin: 0; width: auto; text-align: left; font-size: 14px; cursor: pointer; text-decoration: none;">
-                        ${escapeHtml(displayName)}
-                    </button>
-                </div>
-                ${adminHtml}
-            `;
-
-            const nameBtn = item.querySelector('.player-name-trigger');
-            if (nameBtn) {
-                nameBtn.onclick = () => openPlayerInfoPopup(player);
-            }
-
-            return item;
-        };
-
-        if (roster.main.length > 0) {
-            const mainTitle = document.createElement('div');
-            mainTitle.style.cssText = 'font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: gray; margin: 6px 0 8px;';
-            mainTitle.textContent = 'Основной состав';
-            refs.players.appendChild(mainTitle);
-
-            roster.main.forEach((player, idx) => {
-                refs.players.appendChild(createRow(player, `#${idx + 1}`));
-            });
-        }
-
-        if (roster.reserve.length > 0) {
-            const divider = document.createElement('div');
-            divider.style.cssText = 'display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: gray; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;';
-            divider.innerHTML = `
-                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
-                <span>Резерв</span>
-                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
-            `;
-            refs.players.appendChild(divider);
-
-            roster.reserve.forEach((player, idx) => {
-                refs.players.appendChild(createRow(player, `Р${idx + 1}`));
-            });
-        }
+        appendRosterGroup(refs.players, 'Основной состав', roster.main, '#', Boolean(data.is_admin), false);
+        appendRosterGroup(refs.players, 'Резерв', roster.reserve, 'Р', Boolean(data.is_admin), true);
 
         refs.players.querySelectorAll('.toggle-pay').forEach((btn) => {
             btn.onclick = async () => {
@@ -597,21 +593,18 @@ export async function initSignups() {
                 if (!signupId) return;
                 const targetIsPaid = btn.dataset.paid === 'true';
                 btn.disabled = true;
-                setBusySpinner(true);
                 try {
-                    await apiFetch(`/api/signups/${encodeURIComponent(signupId)}/pay`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({
-                            is_paid: targetIsPaid,
-                            payment_status: targetIsPaid ? 'approved' : 'unpaid'
-                        })
-                    });
-                    await loadData();
-                } catch (err) {
-                    console.error('Ошибка смены статуса оплаты:', err);
-                    showSignupsNotice(err?.message || 'Не удалось обновить статус оплаты', true);
+                    await runSignupMutation(
+                        () => apiFetch(`/api/signups/${encodeURIComponent(signupId)}/pay`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({
+                                is_paid: targetIsPaid,
+                                payment_status: targetIsPaid ? 'approved' : 'unpaid',
+                            }),
+                        }),
+                        'Не удалось обновить статус оплаты'
+                    );
                 } finally {
-                    setBusySpinner(false);
                     btn.disabled = false;
                 }
             };
@@ -623,17 +616,14 @@ export async function initSignups() {
                 const signupId = String(btn.dataset.id || '').trim();
                 if (!signupId) return;
                 btn.disabled = true;
-                setBusySpinner(true);
                 try {
-                    await apiFetch(`/api/signups/${encodeURIComponent(signupId)}/admin-remove`, {
-                        method: 'DELETE'
-                    });
-                    await loadData();
-                } catch (err) {
-                    console.error('Ошибка удаления игрока:', err);
-                    showSignupsNotice(err?.message || 'Не удалось удалить участника', true);
+                    await runSignupMutation(
+                        () => apiFetch(`/api/signups/${encodeURIComponent(signupId)}/admin-remove`, {
+                            method: 'DELETE',
+                        }),
+                        'Не удалось удалить участника'
+                    );
                 } finally {
-                    setBusySpinner(false);
                     btn.disabled = false;
                 }
             };
@@ -665,9 +655,7 @@ export async function initSignups() {
             const link = safeUrl(rawMapLink);
             const rawVenueName = game.venue_name ?? game.venue?.name ?? game.loc_name;
             const venueName = escapeHtml(rawVenueName || 'Площадка');
-            const playerLimit = Number(
-                data.player_limit ?? data.max_players ?? game.player_limit ?? game.max_players ?? 18
-            );
+            const playerLimit = getEffectivePlayerLimit(data);
             const roster = normalizeRoster(data.signups, playerLimit);
 
             const startTime = game.start_time ?? game.time_start ?? '—';
@@ -708,7 +696,7 @@ export async function initSignups() {
 
     if (refs.closeReceiptModalBtn && refs.receiptModal) {
         refs.closeReceiptModalBtn.onclick = () => {
-            closeReceiptModal();
+            closeModal(refs.receiptModal);
         };
     }
 
@@ -729,10 +717,10 @@ export async function initSignups() {
 
                 const res = await apiFetch('/api/receipts/upload', {
                     method: 'POST',
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify(payload),
                 });
 
-                closeReceiptModal();
+                closeModal(refs.receiptModal);
                 if (refs.receiptFileInput) refs.receiptFileInput.value = '';
                 window.location.href = buildReceiptTargetUrl(res);
             } catch (err) {

@@ -1,3 +1,19 @@
+:root {
+    --lineups-surface: var(--tg-theme-secondary-bg-color, #1b1d22);
+    --lineups-pill-surface: var(--tg-theme-secondary-bg-color, #1f2228);
+    --lineups-card-bg: var(--tg-theme-bg-color, #121316);
+    --lineups-text: var(--tg-theme-text-color, #ffffff);
+    --lineups-accent: var(--tg-theme-button-color, #3390ec);
+    --lineups-border: rgba(128, 128, 128, 0.22);
+    --lineups-border-strong: rgba(128, 128, 128, 0.35);
+    --lineups-drop-bg: rgba(51, 144, 236, 0.08);
+    --lineups-danger-bg: rgba(229, 83, 83, 0.16);
+    --lineups-danger-text: #ff6b6b;
+    --lineups-radius-lg: 12px;
+    --lineups-radius-md: 10px;
+    --lineups-radius-sm: 8px;
+}
+
 .lineups-topbar {
     display: flex;
     align-items: center;
@@ -26,9 +42,9 @@
     flex: 0 0 auto;
     margin: 0;
     border-radius: 9px;
-    border: 1px solid rgba(128, 128, 128, 0.25);
-    background: var(--tg-theme-secondary-bg-color, #1f2228);
-    color: var(--tg-theme-text-color, #ffffff);
+    border: 1px solid var(--lineups-border);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
@@ -43,8 +59,10 @@
 .lineups-game-select {
     width: 100%;
     padding: 8px;
-    border-radius: 8px;
-    border: 1px solid #ccc;
+    border-radius: var(--lineups-radius-sm);
+    border: 1px solid var(--lineups-border-strong);
+    background: var(--lineups-card-bg);
+    color: var(--lineups-text);
 }
 
 .lineups-toolbar {
@@ -59,10 +77,10 @@
     flex: 1;
     padding: 8px 12px;
     margin: 0;
-    border-radius: 10px;
+    border-radius: var(--lineups-radius-md);
     border: 1px dashed rgba(128, 128, 128, 0.45);
-    background: var(--tg-theme-secondary-bg-color, #1f2228);
-    color: var(--tg-theme-text-color, #ffffff);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -76,10 +94,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 10px;
-    border: 1px solid rgba(128, 128, 128, 0.3);
-    background: var(--tg-theme-secondary-bg-color, #1f2228);
-    color: var(--tg-theme-text-color, #ffffff);
+    border-radius: var(--lineups-radius-md);
+    border: 1px solid var(--lineups-border-strong);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
     font-size: 17px;
     cursor: pointer;
     padding: 0;
@@ -105,17 +123,17 @@
 }
 
 .team-column {
-    background: var(--tg-theme-secondary-bg-color, #1b1d22);
-    border: 1px solid rgba(128, 128, 128, 0.18);
-    border-radius: 12px;
+    background: var(--lineups-surface);
+    border: 1px solid var(--lineups-border);
+    border-radius: var(--lineups-radius-lg);
     padding: 10px;
     min-height: 150px;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .team-column.is-drop-target {
-    border-color: var(--tg-theme-button-color, #3390ec);
-    background: rgba(51, 144, 236, 0.08);
+    border-color: var(--lineups-accent);
+    background: var(--lineups-drop-bg);
 }
 
 .team-col-header {
@@ -131,10 +149,10 @@
     padding: 7px 9px;
     font-size: 15px;
     font-weight: 700;
-    border: 1px solid rgba(128, 128, 128, 0.3);
-    border-radius: 8px;
-    background: var(--tg-theme-bg-color, #121316);
-    color: var(--tg-theme-text-color, #ffffff);
+    border: 1px solid var(--lineups-border-strong);
+    border-radius: var(--lineups-radius-sm);
+    background: var(--lineups-card-bg);
+    color: var(--lineups-text);
     box-sizing: border-box;
 }
 
@@ -143,10 +161,10 @@
     height: 30px;
     flex: 0 0 30px;
     margin: 0;
-    border-radius: 8px;
+    border-radius: var(--lineups-radius-sm);
     border: none;
-    background: rgba(229, 83, 83, 0.16);
-    color: #ff6b6b;
+    background: var(--lineups-danger-bg);
+    color: var(--lineups-danger-text);
     font-size: 14px;
     cursor: pointer;
     padding: 0;
@@ -176,10 +194,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    background: var(--tg-theme-bg-color, #121316);
-    border: 1px solid rgba(128, 128, 128, 0.18);
+    background: var(--lineups-card-bg);
+    border: 1px solid var(--lineups-border);
     padding: 9px 12px;
-    border-radius: 8px;
+    border-radius: var(--lineups-radius-sm);
     font-size: 14px;
     cursor: grab;
     user-select: none;
@@ -210,16 +228,16 @@
 
 .unassigned-box {
     margin-top: 14px;
-    background: var(--tg-theme-secondary-bg-color, #1b1d22);
-    border: 1px solid rgba(128, 128, 128, 0.18);
-    border-radius: 12px;
+    background: var(--lineups-surface);
+    border: 1px solid var(--lineups-border);
+    border-radius: var(--lineups-radius-lg);
     padding: 10px 12px;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .unassigned-box.is-drop-target {
-    border-color: var(--tg-theme-button-color, #3390ec);
-    background: rgba(51, 144, 236, 0.08);
+    border-color: var(--lineups-accent);
+    background: var(--lineups-drop-bg);
 }
 
 .unassigned-title {
@@ -234,6 +252,17 @@
 .btn-save-lineups {
     width: 100%;
     padding: 12px;
-    border-radius: 10px;
+    border-radius: var(--lineups-radius-md);
     font-weight: 700;
+}
+
+.back-pill-btn:focus-visible,
+.lineups-game-select:focus-visible,
+.btn-add-team:focus-visible,
+.btn-auto-split-icon:focus-visible,
+.team-header-input:focus-visible,
+.btn-remove-team:focus-visible,
+.btn-save-lineups:focus-visible {
+    outline: 2px solid var(--lineups-accent);
+    outline-offset: 2px;
 }

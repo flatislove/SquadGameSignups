@@ -4,19 +4,17 @@ from datetime import datetime
 import re
 from zoneinfo import ZoneInfo
 
+from backend.core.config import settings
 from backend.modules.payments.schemas import ParsedReceipt
 
-ALMATY_TZ = ZoneInfo("Asia/Almaty")
+ALMATY_TZ = ZoneInfo(settings.TIMEZONE)
+DEFAULT_CURRENCY = "KZT"
 
 
 def to_almaty(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=ALMATY_TZ)
     return dt.astimezone(ALMATY_TZ)
-
-
-def _to_almaty(dt: datetime) -> datetime:
-    return to_almaty(dt)
 
 
 def normalize_text(value: str | None) -> str:
@@ -149,7 +147,7 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
     return ParsedReceipt(
         receipt_id=receipt_id,
         amount=amount,
-        currency="KZT",
+        currency=DEFAULT_CURRENCY,
         recipient=recipient,
         sender=sender,
         receipt_number=receipt_number,

@@ -5,50 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Перенаправление...</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    .fallback-links {
+      display: none;
+    }
+    .fallback-links.is-visible {
+      display: block;
+    }
+  </style>
 </head>
 <body>
   <p>Перенаправление...</p>
-  <div id="fallback" style="display:none;">
+  <div id="fallback" class="fallback-links">
     <a href="menu.html">Меню</a>
     <a href="signup.html">Запись</a>
     <a href="receipt.html">Чек</a>
   </div>
   <script>
     (function () {
-      const tg = window.Telegram && window.Telegram.WebApp;
-      if (tg && typeof tg.ready === "function") tg.ready();
-      if (tg && typeof tg.expand === "function") tg.expand();
+      const RECEIPT_PREFIX = "receipt_";
+      const GAME_PREFIX = "game_";
+      const FALLBACK_DELAY_MS = 1500;
 
-      const q = new URLSearchParams(window.location.search);
-      const h = window.location.hash.startsWith("#")
-        ? new URLSearchParams(window.location.hash.slice(1))
-        : new URLSearchParams();
-
-      const rawStartParam = (
-        q.get("startapp") ||
-        h.get("tgWebAppStartParam") ||
-        (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
-        ""
-      ).trim();
-
-      let receiptId = (q.get("receipt_id") || h.get("receipt_id") || "").trim();
-      if (!receiptId && rawStartParam.startsWith("receipt_")) {
-        receiptId = rawStartParam.slice("receipt_".length).trim();
-      }
-
-      const cleanGameId = (v) => {
-        if (!v || typeof v !== "string") return "";
-        const s = v.trim();
-        if (!s || s.startsWith("receipt_")) return "";
-        return s.startsWith("game_") ? s.slice("game_".length).trim() : s;
-      };
-
-      const gameId = cleanGameId(
-        q.get("game_id") || q.get("gameId") || h.get("game_id") || h.get("gameId") || rawStartParam
-      );
-
-      const page = (q.get("page") || q.get("view") || "").trim().toLowerCase();
-      const map = {
+      const PAGE_ROUTE_MAP = {
         signup: "signup.html",
         registration: "signup.html",
         receipt: "receipt.html",
@@ -64,30 +43,80 @@
         teams: "lineups.html",
         players: "players.html",
         venues: "venues.html",
-        menu: "menu.html"
+        menu: "menu.html",
       };
 
-      let target = "menu.html";
-      if (receiptId) {
-        target = "receipt.html";
-      } else if (page && map[page]) {
-        target = map[page];
-      } else if (gameId) {
-        target = "signup.html";
+      function extractPrefixedId(rawValue, prefix) {
+        if (!rawValue || typeof rawValue !== "string") return "";
+        const trimmed = rawValue.trim();
+        if (!trimmed.startsWith(prefix)) return "";
+        return trimmed.slice(prefix.length).trim();
       }
 
-      const url = new URL(target, window.location.href);
-      if (receiptId) {
-        url.searchParams.set("receipt_id", receiptId);
-      } else if (gameId) {
-        url.searchParams.set("game_id", gameId);
+      function cleanGameId(rawValue) {
+        if (!rawValue || typeof rawValue !== "string") return "";
+        const trimmed = rawValue.trim();
+        if (!trimmed || trimmed.startsWith(RECEIPT_PREFIX)) return "";
+        return trimmed.startsWith(GAME_PREFIX)
+          ? trimmed.slice(GAME_PREFIX.length).trim()
+          : trimmed;
       }
-      window.location.replace(url.toString());
+
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (tg && typeof tg.ready === "function") tg.ready();
+      if (tg && typeof tg.expand === "function") tg.expand();
+
+      const queryParams = new URLSearchParams(window.location.search);
+      const hashParams = window.location.hash.startsWith("#")
+        ? new URLSearchParams(window.location.hash.slice(1))
+        : new URLSearchParams();
+
+      const rawStartParam = (
+        queryParams.get("startapp") ||
+        hashParams.get("tgWebAppStartParam") ||
+        (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
+        ""
+      ).trim();
+
+      const receiptId = (
+        queryParams.get("receipt_id") ||
+        hashParams.get("receipt_id") ||
+        extractPrefixedId(rawStartParam, RECEIPT_PREFIX)
+      ).trim();
+
+      const gameId = cleanGameId(
+        queryParams.get("game_id") ||
+          queryParams.get("gameId") ||
+          hashParams.get("game_id") ||
+          hashParams.get("gameId") ||
+          rawStartParam
+      );
+
+      const page = (queryParams.get("page") || queryParams.get("view") || "")
+        .trim()
+        .toLowerCase();
+
+      let targetPage = "menu.html";
+      if (receiptId) {
+        targetPage = "receipt.html";
+      } else if (page && PAGE_ROUTE_MAP[page]) {
+        targetPage = PAGE_ROUTE_MAP[page];
+      } else if (gameId) {
+        targetPage = "signup.html";
+      }
+
+      const targetUrl = new URL(targetPage, window.location.href);
+      if (receiptId) {
+        targetUrl.searchParams.set("receipt_id", receiptId);
+      } else if (gameId) {
+        targetUrl.searchParams.set("game_id", gameId);
+      }
+      window.location.replace(targetUrl.toString());
 
       setTimeout(() => {
-        const fb = document.getElementById("fallback");
-        if (fb) fb.style.display = "block";
-      }, 1500);
+        const fallbackEl = document.getElementById("fallback");
+        if (fallbackEl) fallbackEl.classList.add("is-visible");
+      }, FALLBACK_DELAY_MS);
     })();
   </script>
 </body>

@@ -1,5 +1,9 @@
 import { apiFetch } from '../core/api.js';
-import { getStartParam } from '../core/tg.js';
+import { getStartParam, tg } from '../core/tg.js';
+import { escapeHtml } from '../core/ui.js';
+
+const STATUS_TIMEOUT_MS = 3000;
+const GROUP_STORAGE_KEY = 'squad_selected_group_id';
 
 let currentChatId = null;
 let actionsCache = [];
@@ -7,16 +11,6 @@ let venuesCache = [];
 let playersCache = [];
 let editContext = null;
 let isInitialized = false;
-
-function escapeHtml(str) {
-    if (str === null || str === undefined) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
 
 function formatError(err) {
     if (!err) return 'Неизвестная ошибка';
@@ -32,11 +26,15 @@ function formatError(err) {
 function showStatus(msg, isError) {
     const el = document.getElementById('statusMessage');
     if (!el) return;
-    el.style.color = isError ? '#ff6b6b' : '#4ade80';
+    el.classList.remove('is-error', 'is-success');
+    el.classList.add(isError ? 'is-error' : 'is-success');
     el.textContent = msg;
     setTimeout(() => {
-        if (el.textContent === msg) el.textContent = '';
-    }, 3000);
+        if (el.textContent === msg) {
+            el.textContent = '';
+            el.classList.remove('is-error', 'is-success');
+        }
+    }, STATUS_TIMEOUT_MS);
 }
 
 function openEditModal(ctx) {
@@ -100,29 +98,42 @@ function closeEditModal() {
     document.getElementById('editModal')?.classList.remove('is-open');
 }
 
-async function patchAction(id, payload) {
+async function requestActionEndpoint(id, options) {
+    const encodedId = encodeURIComponent(id);
     try {
-        return await apiFetch(`/api/match/community-actions/${encodeURIComponent(id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify(payload)
-        });
+        return await apiFetch(`/api/match/community-actions/${encodedId}`, options);
     } catch (_) {
-        return await apiFetch(`/api/match/actions/${encodeURIComponent(id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify(payload)
-        });
+        return await apiFetch(`/api/match/actions/${encodedId}`, options);
     }
 }
 
+async function patchAction(id, payload) {
+    return requestActionEndpoint(id, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+    });
+}
+
 async function deleteAction(id) {
+    return requestActionEndpoint(id, { method: 'DELETE' });
+}
+
+async function fetchAdminGroups() {
     try {
-        return await apiFetch(`/api/match/community-actions/${encodeURIComponent(id)}`, {
-            method: 'DELETE'
-        });
+        const adminChats = await apiFetch('/api/groups/admin-chats');
+        return Array.isArray(adminChats) ? adminChats : [];
     } catch (_) {
-        return await apiFetch(`/api/match/actions/${encodeURIComponent(id)}`, {
-            method: 'DELETE'
-        });
+        try {
+            const ctx = await apiFetch('/api/me/context');
+            return ctx?.admin_groups || ctx?.groups || [];
+        } catch (__) {
+            try {
+                const res = await apiFetch('/api/groups');
+                return Array.isArray(res) ? res : (res?.groups || []);
+            } catch (___) {
+                return [];
+            }
+        }
     }
 }
 
@@ -132,11 +143,11 @@ async function loadGroupActions(chatId) {
 
     if (!chatId) {
         actionsCache = [];
-        listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Выберите группу, чтобы просмотреть или добавить активности</div>';
+        listEl.innerHTML = '<div class="empty-placeholder">Выберите группу, чтобы просмотреть или добавить активности</div>';
         return;
     }
 
-    listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Загрузка активностей...</div>';
+    listEl.innerHTML = '<div class="empty-placeholder">Загрузка активностей...</div>';
 
     try {
         const res = await apiFetch(`/api/match/actions?chat_id=${encodeURIComponent(chatId)}`);
@@ -144,7 +155,7 @@ async function loadGroupActions(chatId) {
         actionsCache = actions;
 
         if (actions.length === 0) {
-            listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Активностей пока нет</div>';
+            listEl.innerHTML = '<div class="empty-placeholder">Активностей пока нет</div>';
             return;
         }
 
@@ -185,7 +196,7 @@ async function loadGroupActions(chatId) {
             listEl.appendChild(row);
         });
     } catch (err) {
-        listEl.innerHTML = `<div style="color: #ff6b6b; font-size: 13px;">Не удалось загрузить активности: ${escapeHtml(formatError(err))}</div>`;
+        listEl.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить активности: ${escapeHtml(formatError(err))}</div>`;
     }
 }
 
@@ -216,8 +227,8 @@ async function handleAddAction() {
             body: JSON.stringify({
                 chat_id: Number(currentChatId),
                 title,
-                points
-            })
+                points,
+            }),
         });
 
         if (titleEl) titleEl.value = '';
@@ -234,7 +245,7 @@ async function handleAddAction() {
 async function loadVenues() {
     const listEl = document.getElementById('venuesList');
     if (!listEl) return;
-    listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Загрузка площадок...</div>';
+    listEl.innerHTML = '<div class="empty-placeholder">Загрузка площадок...</div>';
 
     try {
         const query = currentChatId ? `?chat_id=${encodeURIComponent(currentChatId)}` : '';
@@ -243,7 +254,7 @@ async function loadVenues() {
         venuesCache = venues;
 
         if (venues.length === 0) {
-            listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Площадок пока нет</div>';
+            listEl.innerHTML = '<div class="empty-placeholder">Площадок пока нет</div>';
             return;
         }
 
@@ -284,7 +295,7 @@ async function loadVenues() {
             listEl.appendChild(row);
         });
     } catch (err) {
-        listEl.innerHTML = `<div style="color: #ff6b6b; font-size: 13px;">Не удалось загрузить площадки: ${escapeHtml(formatError(err))}</div>`;
+        listEl.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить площадки: ${escapeHtml(formatError(err))}</div>`;
     }
 }
 
@@ -308,8 +319,8 @@ async function handleAddVenue() {
             body: JSON.stringify({
                 name,
                 address,
-                chat_id: currentChatId ? Number(currentChatId) : null
-            })
+                chat_id: currentChatId ? Number(currentChatId) : null,
+            }),
         });
         if (nameEl) nameEl.value = '';
         if (addrEl) addrEl.value = '';
@@ -328,11 +339,11 @@ async function loadPlayers(chatId) {
 
     if (!chatId) {
         playersCache = [];
-        listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Выберите группу для просмотра игроков</div>';
+        listEl.innerHTML = '<div class="empty-placeholder">Выберите группу для просмотра игроков</div>';
         return;
     }
 
-    listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Загрузка игроков...</div>';
+    listEl.innerHTML = '<div class="empty-placeholder">Загрузка игроков...</div>';
 
     try {
         const res = await apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(chatId)}`);
@@ -340,7 +351,7 @@ async function loadPlayers(chatId) {
         playersCache = players;
 
         if (players.length === 0) {
-            listEl.innerHTML = '<div style="opacity: 0.7; font-size: 13px;">Игроков в базе пока нет</div>';
+            listEl.innerHTML = '<div class="empty-placeholder">Игроков в базе пока нет</div>';
             return;
         }
 
@@ -382,7 +393,7 @@ async function loadPlayers(chatId) {
             listEl.appendChild(row);
         });
     } catch (err) {
-        listEl.innerHTML = `<div style="color: #ff6b6b; font-size: 13px;">Не удалось загрузить игроков: ${escapeHtml(formatError(err))}</div>`;
+        listEl.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить игроков: ${escapeHtml(formatError(err))}</div>`;
     }
 }
 
@@ -410,8 +421,8 @@ async function handleAddPlayer() {
                 name,
                 gender,
                 telegram_username,
-                chat_id: currentChatId ? Number(currentChatId) : null
-            })
+                chat_id: currentChatId ? Number(currentChatId) : null,
+            }),
         });
         if (nameEl) nameEl.value = '';
         if (unameEl) unameEl.value = '';
@@ -452,7 +463,7 @@ async function handleEditModalSubmit(e) {
             }
             await apiFetch(`/api/venues/${encodeURIComponent(editContext.item.id)}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ name, address })
+                body: JSON.stringify({ name, address }),
             });
             closeEditModal();
             showStatus('✅ Площадка обновлена', false);
@@ -473,8 +484,8 @@ async function handleEditModalSubmit(e) {
                     gender,
                     telegram_username,
                     chat_id: editContext.item.chat_id ?? (currentChatId ? Number(currentChatId) : null),
-                    telegram_id: editContext.item.telegram_id ?? null
-                })
+                    telegram_id: editContext.item.telegram_id ?? null,
+                }),
             });
             closeEditModal();
             showStatus('✅ Игрок обновлён', false);
@@ -491,7 +502,7 @@ async function refreshGroupDependentLists() {
     await Promise.all([
         loadGroupActions(currentChatId),
         loadPlayers(currentChatId),
-        loadVenues()
+        loadVenues(),
     ]);
 }
 
@@ -500,12 +511,8 @@ export async function initSettings() {
     isInitialized = true;
 
     try {
-        if (window.Telegram && window.Telegram.WebApp) {
-            Telegram.WebApp.ready();
-            if (typeof Telegram.WebApp.expand === 'function') {
-                Telegram.WebApp.expand();
-            }
-        }
+        tg?.ready?.();
+        tg?.expand?.();
 
         const params = new URLSearchParams(window.location.search);
         const startParam = typeof getStartParam === 'function' ? getStartParam() : '';
@@ -521,7 +528,7 @@ export async function initSettings() {
                 backBtn.style.display = 'inline-block';
                 const gameIdForMenu = params.get('game_id') || params.get('gameId');
                 backBtn.href = gameIdForMenu
-                    ? 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu)
+                    ? `menu.html?game_id=${encodeURIComponent(gameIdForMenu)}`
                     : 'menu.html';
             } else {
                 backBtn.style.display = 'none';
@@ -535,25 +542,8 @@ export async function initSettings() {
         document.getElementById('editModalForm')?.addEventListener('submit', handleEditModalSubmit);
 
         const sel = document.getElementById('groupSelect');
-        let groups = [];
-        try {
-            const adminChats = await apiFetch('/api/groups/admin-chats');
-            groups = Array.isArray(adminChats) ? adminChats : [];
-        } catch (_) {
-            try {
-                const ctx = await apiFetch('/api/me/context');
-                groups = ctx?.admin_groups || ctx?.groups || [];
-            } catch (__) {
-                try {
-                    const res = await apiFetch('/api/groups');
-                    groups = Array.isArray(res) ? res : (res?.groups || []);
-                } catch (___) {
-                    groups = [];
-                }
-            }
-        }
-
-        const savedGroupId = localStorage.getItem('squad_selected_group_id') || sessionStorage.getItem('squad_selected_group_id') || '';
+        const groups = await fetchAdminGroups();
+        const savedGroupId = localStorage.getItem(GROUP_STORAGE_KEY) || sessionStorage.getItem(GROUP_STORAGE_KEY) || '';
 
         if (!Array.isArray(groups) || groups.length === 0) {
             if (sel) sel.innerHTML = '<option value="">Нет доступных групп</option>';
@@ -580,12 +570,12 @@ export async function initSettings() {
             const val = e.target.value;
             currentChatId = val || null;
             if (val) {
-                localStorage.setItem('squad_selected_group_id', val);
-                sessionStorage.setItem('squad_selected_group_id', val);
+                localStorage.setItem(GROUP_STORAGE_KEY, val);
+                sessionStorage.setItem(GROUP_STORAGE_KEY, val);
                 showStatus('✅ Группа сохранена', false);
             } else {
-                localStorage.removeItem('squad_selected_group_id');
-                sessionStorage.removeItem('squad_selected_group_id');
+                localStorage.removeItem(GROUP_STORAGE_KEY);
+                sessionStorage.removeItem(GROUP_STORAGE_KEY);
             }
             await refreshGroupDependentLists();
         });

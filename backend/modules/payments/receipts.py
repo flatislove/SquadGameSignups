@@ -6,7 +6,6 @@ from backend.modules.payments.ocr import (
 )
 from backend.modules.payments.parser import (
     ALMATY_TZ,
-    _to_almaty,
     is_recipient_match,
     parse_receipt_text,
     to_almaty,
@@ -39,7 +38,6 @@ __all__ = [
     "UnpaidPlayerItem",
     "ValidationCode",
     "ValidationIssue",
-    "_to_almaty",
     "evaluate_receipt_against_games",
     "extract_text_from_image_bytes",
     "extract_text_from_pdf_bytes",

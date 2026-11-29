@@ -13,10 +13,6 @@ from backend.modules.payments.receipts import process_receipt_payload
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_WEBAPP_BASE_URL = "https://volleyballrender.onrender.com"
-DEFAULT_BOT_USERNAME = "squad_game_signups_bot"
-MAX_STARTAPP_LEN = 480
-
 _RU_WEEKDAYS = {
     0: "Понедельник",
     1: "Вторник",
@@ -28,13 +24,14 @@ _RU_WEEKDAYS = {
 }
 
 
+def _resolve_webapp_base_url(base_url: str | None = None) -> str:
+    candidate = base_url or getattr(settings, "WEBAPP_BASE_URL", "")
+    return str(candidate).strip().rstrip("/")
+
+
 def _resolve_bot_username(bot_username: str | None = None) -> str:
-    candidate = (
-        bot_username
-        or getattr(settings, "BOT_USERNAME", "")
-        or DEFAULT_BOT_USERNAME
-    )
-    return str(candidate).strip().lstrip("@") or DEFAULT_BOT_USERNAME
+    candidate = bot_username or getattr(settings, "BOT_USERNAME", "")
+    return str(candidate).strip().lstrip("@")
 
 
 def _encode_receipt_start_payload(
@@ -70,8 +67,7 @@ def _encode_receipt_start_payload(
     compact = {k: val for k, val in compact.items() if val not in (None, "", [])}
 
     raw_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    encoded = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
-    return encoded
+    return base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
 
 
 def _format_hm(raw_time: str) -> str:
@@ -120,8 +116,16 @@ def build_announcement_text(
     reserve_count: int = 0,
 ) -> str:
     date_label = _format_date_with_weekday(str(game_data.get("date") or ""))
-    raw_start = game_data.get("start_time") if game_data.get("start_time") is not None else game_data.get("time_start")
-    raw_end = game_data.get("end_time") if game_data.get("end_time") is not None else game_data.get("time_end")
+    raw_start = (
+        game_data.get("start_time")
+        if game_data.get("start_time") is not None
+        else game_data.get("time_start")
+    )
+    raw_end = (
+        game_data.get("end_time")
+        if game_data.get("end_time") is not None
+        else game_data.get("time_end")
+    )
     start_time = _format_hm(str(raw_start or ""))
     end_time = _format_hm(str(raw_end or ""))
 
@@ -146,7 +150,11 @@ def build_announcement_text(
     else:
         location_line = f"📍 {venue_name}"
 
-    raw_price = game_data.get("price") if game_data.get("price") is not None else game_data.get("cost")
+    raw_price = (
+        game_data.get("price")
+        if game_data.get("price") is not None
+        else game_data.get("cost")
+    )
     price_label = escape(_format_price(raw_price))
 
     raw_organizer = (
@@ -190,14 +198,14 @@ def build_announcement_text(
 
 def build_signup_page_url(
     game_id: str,
-    base_url: str = DEFAULT_WEBAPP_BASE_URL,
+    base_url: str | None = None,
 ) -> str:
-    clean_base = str(base_url or DEFAULT_WEBAPP_BASE_URL).strip().rstrip("/")
+    clean_base = _resolve_webapp_base_url(base_url)
     clean_game_id = quote(str(game_id or "").strip(), safe="")
     return f"{clean_base}/signup.html?game_id={clean_game_id}"
 
 
-def build_signup_deep_link(game_id: str, bot_username: str) -> str:
+def build_signup_deep_link(game_id: str, bot_username: str | None = None) -> str:
     clean_username = _resolve_bot_username(bot_username)
     clean_game_id = str(game_id or "").strip()
     return f"https://t.me/{clean_username}?startapp=game_{clean_game_id}"
@@ -205,7 +213,7 @@ def build_signup_deep_link(game_id: str, bot_username: str) -> str:
 
 def build_receipt_page_url(
     receipt_id: str,
-    base_url: str = DEFAULT_WEBAPP_BASE_URL,
+    base_url: str | None = None,
     bot_username: str | None = None,
     evaluation=None,
     chat_id: int | str | None = None,
@@ -224,7 +232,7 @@ def build_receipt_page_url(
     )
     if encoded_payload:
         candidate_param = f"{base_param}__{encoded_payload}"
-        if len(candidate_param) <= MAX_STARTAPP_LEN:
+        if len(candidate_param) <= settings.MAX_STARTAPP_LEN:
             return f"https://t.me/{clean_username}?startapp={quote(candidate_param, safe='_-')}"
 
     return f"https://t.me/{clean_username}?startapp={quote(base_param, safe='_-')}"
@@ -276,14 +284,14 @@ def build_receipt_message_text(
 
 
 class TelegramGateway:
-    def __init__(self, webapp_base_url: str = DEFAULT_WEBAPP_BASE_URL):
+    def __init__(self, webapp_base_url: str | None = None):
         self._bot = None
-        self._webapp_base_url = webapp_base_url or DEFAULT_WEBAPP_BASE_URL
+        self._webapp_base_url = _resolve_webapp_base_url(webapp_base_url)
 
     def set_bot(self, bot):
         self._bot = bot
 
-    def build_markup(self, game_id: str, bot_username: str) -> InlineKeyboardMarkup:
+    def build_markup(self, game_id: str, bot_username: str | None = None) -> InlineKeyboardMarkup:
         signup_url = build_signup_deep_link(
             game_id=game_id,
             bot_username=bot_username,
@@ -318,7 +326,7 @@ class TelegramGateway:
         chat_id: int,
         game_id: str,
         game_data: dict,
-        bot_username: str,
+        bot_username: str | None = None,
         main_count: int = 0,
         reserve_count: int = 0,
     ):
@@ -364,9 +372,9 @@ class TelegramGateway:
         message_id: int,
         game_id: str,
         game_data: dict,
-        bot_username: str,
-        main_count: int,
-        reserve_count: int,
+        bot_username: str | None = None,
+        main_count: int = 0,
+        reserve_count: int = 0,
     ) -> bool:
         if not self._bot or not chat_id or not message_id:
             return False

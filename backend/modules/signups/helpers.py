@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 _tg_names_cache: dict[int, str] = {}
 _background_tasks: set[asyncio.Task] = set()
 
+MAX_BG_NAME_FETCH = 10
+
 
 async def run_db(fn):
     """Runs synchronous Supabase client calls in a worker thread."""
@@ -89,7 +91,7 @@ async def _fetch_missing_tg_names_in_bg(user_ids: list[int]) -> None:
             if name:
                 _tg_names_cache[uid] = name
         except Exception as e:
-            logger.debug(f"Could not fetch Telegram name for user_id={uid}: {e}")
+            logger.debug("Could not fetch Telegram name for user_id=%s: %s", uid, e)
 
 
 async def find_player_by_telegram(db, tg_user_id: int, chat_id: int | None) -> dict | None:
@@ -110,7 +112,7 @@ async def find_player_by_telegram(db, tg_user_id: int, chat_id: int | None) -> d
         if res_any.data:
             return res_any.data[0]
     except Exception as e:
-        logger.warning(f"Failed to find player by telegram_id={tg_user_id}: {e}")
+        logger.warning("Failed to find player by telegram_id=%s: %s", tg_user_id, e)
     return None
 
 
@@ -124,7 +126,7 @@ async def enrich_signups(db, game_id: str, signups: list[dict]) -> list[dict]:
             for p in (p_res.data or []):
                 players_by_id[str(p["id"])] = p
     except Exception as e:
-        logger.warning(f"Failed to load players for game {game_id}: {e}")
+        logger.warning("Failed to load players for game %s: %s", game_id, e)
 
     missing_tg_ids: list[int] = []
 
@@ -133,7 +135,9 @@ async def enrich_signups(db, game_id: str, signups: list[dict]) -> list[dict]:
         s["signup_status"] = normalized_status
         s["status"] = to_legacy_signup_status(normalized_status)
 
-        payment_status = (s.get("payment_status") or ("approved" if s.get("is_paid") else "unpaid")).strip().lower()
+        payment_status = (
+            s.get("payment_status") or ("approved" if s.get("is_paid") else "unpaid")
+        ).strip().lower()
         s["payment_status"] = payment_status
         s["is_paid"] = payment_status == "approved"
 
@@ -159,7 +163,7 @@ async def enrich_signups(db, game_id: str, signups: list[dict]) -> list[dict]:
                 missing_tg_ids.append(int(uid))
 
     if missing_tg_ids:
-        schedule_background(_fetch_missing_tg_names_in_bg(missing_tg_ids[:10]))
+        schedule_background(_fetch_missing_tg_names_in_bg(missing_tg_ids[:MAX_BG_NAME_FETCH]))
 
     return signups
 
@@ -174,7 +178,7 @@ async def check_game_admin(game: dict, user_id: int | None) -> bool:
     try:
         return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
     except Exception as e:
-        logger.warning(f"Failed to check admin rights for user {user_id} in chat {chat_id}: {e}")
+        logger.warning("Failed to check admin rights for user %s in chat %s: %s", user_id, chat_id, e)
         return False
 
 
@@ -207,4 +211,4 @@ async def sync_announcement_message(game_id: str) -> None:
             reserve_count=reserve_count,
         )
     except Exception as e:
-        logger.warning(f"Failed to sync announcement message for game {game_id}: {e}")
+        logger.warning("Failed to sync announcement message for game %s: %s", game_id, e)

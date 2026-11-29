@@ -4,6 +4,9 @@ export const API_BASE_URL = window.location.hostname === 'localhost' || window.l
     ? 'http://localhost:10000'
     : 'https://volleyballrender.onrender.com';
 
+const DEFAULT_TIMEOUT_MS = 20000;
+const MAX_ERROR_TEXT_LENGTH = 300;
+
 function extractPlainErrorText(rawText, status) {
     const trimmed = String(rawText || '').trim();
     if (!trimmed) {
@@ -12,17 +15,18 @@ function extractPlainErrorText(rawText, status) {
     if (/^\s*<!doctype html|^\s*<html/i.test(trimmed)) {
         return `Ошибка сервера (HTTP ${status})`;
     }
-    return trimmed.slice(0, 300);
+    return trimmed.slice(0, MAX_ERROR_TEXT_LENGTH);
 }
 
 export async function apiFetch(url, options = {}) {
     const initData = tg?.initData || window.Telegram?.WebApp?.initData || '';
     const method = options.method || 'GET';
     const fullUrl = url.startsWith('http') ? url : `${API_BASE_URL}${url}`;
-    const timeoutMs = options.timeoutMs ?? 20000;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
 
     const headers = {
-        'Content-Type': 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
         'X-Telegram-Init-Data': initData,
         ...(options.headers || {})
     };

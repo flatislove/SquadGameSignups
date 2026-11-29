@@ -1,5 +1,18 @@
 from pydantic import BaseModel, field_validator
 
+ALLOWED_GENDERS = ("male", "female", "unknown")
+
+
+def _normalize_gender(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if val in ("male", "м"):
+        return "male"
+    if val in ("female", "ж"):
+        return "female"
+    if val == "unknown":
+        return "unknown"
+    raise ValueError("Пол обязателен (male/female/unknown)")
+
 
 class SignupSchema(BaseModel):
     game_id: str
@@ -23,14 +36,7 @@ class PlayerCreateOrUpdateSchema(BaseModel):
     @field_validator("gender")
     @classmethod
     def validate_gender(cls, v: str) -> str:
-        val = (v or "").strip().lower()
-        if val in ("male", "м"):
-            return "male"
-        if val in ("female", "ж"):
-            return "female"
-        if val == "unknown":
-            return "unknown"
-        raise ValueError("Пол обязателен (male/female/unknown)")
+        return _normalize_gender(v)
 
     @field_validator("telegram_username")
     @classmethod
@@ -50,6 +56,21 @@ class AdminAddSignupSchema(BaseModel):
     telegram_username: str | None = None
     is_paid: bool = False
     payment_status: str | None = None
+
+    @field_validator("gender")
+    @classmethod
+    def validate_optional_gender(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _normalize_gender(v)
+
+    @field_validator("telegram_username")
+    @classmethod
+    def clean_optional_username(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        cleaned = v.strip().lstrip("@")
+        return cleaned or None
 
 
 class TogglePaySchema(BaseModel):

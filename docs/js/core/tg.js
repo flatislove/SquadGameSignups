@@ -1,10 +1,14 @@
 const tg = window.Telegram?.WebApp ?? null;
 
+const GAME_PREFIX = 'game_';
+const RECEIPT_PREFIX = 'receipt_';
+
 if (tg) {
     try {
         tg.ready?.();
         tg.expand?.();
     } catch (_) {
+        // Ignore Telegram WebApp environment errors outside client
     }
 }
 
@@ -13,20 +17,20 @@ export function getStartParam() {
     return typeof value === 'string' ? value.trim() : '';
 }
 
-export function getStartGameId() {
+function parsePrefixedStartParam(prefix) {
     const startParam = getStartParam();
-    if (startParam.startsWith('game_')) {
-        return startParam.slice('game_'.length).trim() || null;
+    if (!startParam.startsWith(prefix)) {
+        return null;
     }
-    return null;
+    return startParam.slice(prefix.length).trim() || null;
+}
+
+export function getStartGameId() {
+    return parsePrefixedStartParam(GAME_PREFIX);
 }
 
 export function getStartReceiptId() {
-    const startParam = getStartParam();
-    if (startParam.startsWith('receipt_')) {
-        return startParam.slice('receipt_'.length).trim() || null;
-    }
-    return null;
+    return parsePrefixedStartParam(RECEIPT_PREFIX);
 }
 
 export { tg };

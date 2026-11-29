@@ -1,17 +1,21 @@
-import hmac
 import hashlib
-import time
+import hmac
 import json
 import logging
+import time
 from urllib.parse import parse_qsl
+
 from fastapi import Header, HTTPException, status
+
 from backend.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 # TTL cache for chat member admin status: {(chat_id, user_id): (is_admin, timestamp)}
 _admin_cache: dict[tuple[int, int], tuple[bool, float]] = {}
-CACHE_TTL = 120  # 2 minutes
+
+ADMIN_CACHE_TTL_SECONDS = getattr(settings, "ADMIN_CACHE_TTL_SECONDS", 120)
+INIT_DATA_MAX_AGE_SECONDS = getattr(settings, "INIT_DATA_MAX_AGE_SECONDS", 86400)
 
 
 def is_superuser(user_id: int | None) -> bool:
@@ -42,7 +46,7 @@ def verify_telegram_init_data(init_data: str) -> dict:
             )
 
         auth_date = int(parsed.get("auth_date", 0))
-        if time.time() - auth_date > 86400:
+        if time.time() - auth_date > INIT_DATA_MAX_AGE_SECONDS:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="initData expired",
@@ -80,7 +84,7 @@ def verify_telegram_init_data(init_data: str) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error validating initData: {e}")
+        logger.error("Error validating initData: %s", e)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid initData format",
@@ -108,7 +112,7 @@ async def verify_chat_admin(bot, chat_id: int, user_id: int) -> bool:
     cached = _admin_cache.get(cache_key)
     if cached is not None:
         is_admin, timestamp = cached
-        if now - timestamp < CACHE_TTL:
+        if now - timestamp < ADMIN_CACHE_TTL_SECONDS:
             return is_admin
 
     try:
@@ -117,5 +121,10 @@ async def verify_chat_admin(bot, chat_id: int, user_id: int) -> bool:
         _admin_cache[cache_key] = (is_admin, now)
         return is_admin
     except Exception as e:
-        logger.error(f"Failed to check chat member status for user {user_id} in chat {chat_id}: {e}")
+        logger.error(
+            "Failed to check chat member status for user %s in chat %s: %s",
+            user_id,
+            chat_id,
+            e,
+        )
         return False

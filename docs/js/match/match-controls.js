@@ -1,18 +1,21 @@
-import { getMatchState, renderMatchUI, getLineupForTeam, initMatchView, persistOverrides, clearPersistedOverrides, createNewMatchForCurrentTeams } from './match-view.js';
+import {
+    getMatchState,
+    renderMatchUI,
+    getLineupForTeam,
+    initMatchView,
+    persistOverrides,
+    clearPersistedOverrides,
+    createNewMatchForCurrentTeams,
+} from './match-view.js';
 import { apiFetch } from '../core/api.js';
+import { escapeHtml, openModal, closeModal } from '../core/ui.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SWIPE_THRESHOLD_PX = 25;
+const SWIPE_ANIM_DURATION_MS = 300;
+const FINISH_MODAL_CLOSE_DELAY_MS = 900;
 
 let swipeAndModalsInitialized = false;
-
-function escapeText(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
 
 function extractSignupPlayerId(signup) {
     const candidates = [
@@ -20,7 +23,7 @@ function extractSignupPlayerId(signup) {
         signup?.player?.id,
         signup?.user?.player_id,
         signup?.id,
-        signup?.user_id
+        signup?.user_id,
     ];
     for (const c of candidates) {
         if (c != null && String(c).trim() !== '') {
@@ -46,25 +49,13 @@ function getPlayerLabel(signup) {
     );
 }
 
-function openModal(id) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.classList.add('is-open');
-    el.style.display = 'flex';
-}
-
-function closeModal(id) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.classList.remove('is-open');
-    el.style.display = 'none';
-}
-
 function setFinishStatusIndicator(state, text) {
     const box = document.getElementById('finishStatusBadge');
     const icon = document.getElementById('finishStatusIcon');
     const label = document.getElementById('finishStatusText');
     if (!box || !icon || !label) return;
+
+    box.classList.remove('is-success', 'is-error');
 
     if (!state) {
         box.style.display = 'none';
@@ -76,19 +67,11 @@ function setFinishStatusIndicator(state, text) {
     label.textContent = text;
 
     if (state === 'success') {
-        box.style.background = 'rgba(34, 197, 94, 0.14)';
-        box.style.borderColor = 'rgba(34, 197, 94, 0.45)';
-        box.style.color = '#4ade80';
+        box.classList.add('is-success');
         icon.textContent = '✓';
-        icon.style.background = '#22c55e';
-        icon.style.color = '#0b1910';
     } else {
-        box.style.background = 'rgba(239, 68, 68, 0.14)';
-        box.style.borderColor = 'rgba(239, 68, 68, 0.45)';
-        box.style.color = '#f87171';
+        box.classList.add('is-error');
         icon.textContent = '✕';
-        icon.style.background = '#ef4444';
-        icon.style.color = '#ffffff';
     }
 }
 
@@ -269,7 +252,7 @@ export function initMatchControls(setActiveView) {
                 setTimeout(() => {
                     closeModal('finishMatchModal');
                     setFinishStatusIndicator(null, '');
-                }, 900);
+                }, FINISH_MODAL_CLOSE_DELAY_MS);
             } catch (err) {
                 console.error('Finish failed:', err);
                 setFinishStatusIndicator('error', 'Ошибка сохранения. Повторите отправку');
@@ -313,7 +296,7 @@ export function initMatchSwipeAndModals() {
 
     [
         { blockId: 'scoreBlockLeft', digitId: 'scoreLeft', isLeft: true },
-        { blockId: 'scoreBlockRight', digitId: 'scoreRight', isLeft: false }
+        { blockId: 'scoreBlockRight', digitId: 'scoreRight', isLeft: false },
     ].forEach(({ blockId, digitId, isLeft }) => {
         const swipeEl = document.getElementById(blockId) || document.getElementById(digitId);
         const animEl = document.getElementById(digitId) || swipeEl;
@@ -336,10 +319,10 @@ export function initMatchSwipeAndModals() {
             const dx = touchEndX - touchStartX;
             const dy = touchEndY - touchStartY;
 
-            if (Math.abs(dx) > 25 && Math.abs(dx) > Math.abs(dy)) {
+            if (Math.abs(dx) > SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy)) {
                 const delta = dx > 0 ? 1 : -1;
                 animEl?.classList.add('swipe-anim');
-                setTimeout(() => animEl?.classList.remove('swipe-anim'), 300);
+                setTimeout(() => animEl?.classList.remove('swipe-anim'), SWIPE_ANIM_DURATION_MS);
                 updateScore(isLeft, delta);
             }
         });
@@ -357,35 +340,18 @@ export function initMatchSwipeAndModals() {
         modal.addEventListener('click', (e) => {
             if (e.target === modal) {
                 if (modal.id === 'finishMatchModal') setFinishStatusIndicator(null, '');
-                modal.classList.remove('is-open');
-                modal.style.display = 'none';
+                closeModal(modal);
             }
         });
     });
 }
 
-function getActionCardStyle(numW) {
+function getActionToneClass(numW) {
     if (numW !== null && !Number.isNaN(numW)) {
-        if (numW > 0) {
-            return {
-                bg: 'rgba(34, 197, 94, 0.16)',
-                border: '1px solid rgba(34, 197, 94, 0.45)',
-                color: '#86efac',
-            };
-        }
-        if (numW < 0) {
-            return {
-                bg: 'rgba(239, 68, 68, 0.16)',
-                border: '1px solid rgba(239, 68, 68, 0.45)',
-                color: '#fca5a5',
-            };
-        }
+        if (numW > 0) return 'action-btn--pos';
+        if (numW < 0) return 'action-btn--neg';
     }
-    return {
-        bg: 'rgba(148, 163, 184, 0.14)',
-        border: '1px solid rgba(148, 163, 184, 0.32)',
-        color: 'var(--tg-theme-text-color, #ffffff)',
-    };
+    return 'action-btn--neu';
 }
 
 function getActionWeight(a) {
@@ -399,9 +365,6 @@ export function openActionModal(playerId, playerName) {
     const nameEl = document.getElementById('actionPlayerName');
     if (nameEl) {
         nameEl.textContent = playerName || '';
-        nameEl.style.fontSize = '19px';
-        nameEl.style.fontWeight = '700';
-        nameEl.style.textAlign = 'center';
     }
     const list = document.getElementById('actionList');
     if (!list) return;
@@ -421,7 +384,7 @@ export function openActionModal(playerId, playerName) {
 
     if (actions.length === 0) {
         const emptyHint = document.createElement('div');
-        emptyHint.style.cssText = 'font-size: 14px; opacity: 0.75; padding: 6px 0; text-align: center;';
+        emptyHint.className = 'match-empty';
         emptyHint.textContent = 'Нет активностей для этой группы. Добавьте их в Настройках.';
         list.appendChild(emptyHint);
         openModal('actionModal');
@@ -430,27 +393,14 @@ export function openActionModal(playerId, playerName) {
 
     actions.forEach((a) => {
         const numW = getActionWeight(a);
-        const styleCfg = getActionCardStyle(numW);
+        const toneClass = getActionToneClass(numW);
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.style.display = 'flex';
-        btn.style.alignItems = 'center';
-        btn.style.justifyContent = 'center';
-        btn.style.width = '100%';
-        btn.style.boxSizing = 'border-box';
-        btn.style.textAlign = 'center';
-        btn.style.padding = '12px 14px';
-        btn.style.borderRadius = '10px';
-        btn.style.border = styleCfg.border;
-        btn.style.background = styleCfg.bg;
-        btn.style.color = styleCfg.color;
-        btn.style.fontSize = '16px';
-        btn.style.fontWeight = '700';
-        btn.style.cursor = 'pointer';
+        btn.className = `action-btn ${toneClass}`;
 
         const actionLabel = a.title || a.action_type || 'Действие';
-        btn.innerHTML = `<span style="width: 100%; text-align: center;">${escapeText(actionLabel)}</span>`;
+        btn.innerHTML = `<span>${escapeHtml(actionLabel)}</span>`;
         btn.addEventListener('click', () => {
             logAction(playerId, playerName, actionLabel, numW);
             closeModal('actionModal');

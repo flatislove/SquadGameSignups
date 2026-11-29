@@ -7,24 +7,82 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/settings.css">
+    <style>
+        .settings-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .settings-back-btn {
+            display: none;
+            text-decoration: none;
+        }
+        .settings-back-btn.is-visible {
+            display: inline-block;
+        }
+        .settings-title {
+            margin: 0;
+            font-size: 18px;
+            flex: 1;
+            text-align: center;
+        }
+        .settings-group-field {
+            margin-bottom: 0;
+        }
+        .settings-group-label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+        .settings-group-select {
+            width: 100%;
+        }
+        .settings-status {
+            margin-bottom: 12px;
+            font-size: 14px;
+            text-align: center;
+            min-height: 20px;
+        }
+        .settings-status.is-error {
+            color: #ff6b6b;
+        }
+        .settings-status.is-success {
+            color: #4ade80;
+        }
+        .settings-submit-btn {
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            font-weight: 600;
+        }
+        .settings-placeholder {
+            opacity: 0.7;
+            font-size: 13px;
+        }
+        .edit-modal-title {
+            margin: 0 0 12px 0;
+            font-size: 16px;
+        }
+    </style>
 </head>
 <body>
     <div class="container">
-        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <a href="menu.html" id="settingsBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <h2 id="settingsTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">⚙️ Настройки</h2>
+        <div class="settings-header">
+            <a href="menu.html" id="settingsBackBtn" class="back-btn settings-back-btn">← Меню</a>
+            <h2 id="settingsTitle" class="settings-title">⚙️ Настройки</h2>
         </div>
 
         <div class="settings-card">
-            <div class="form-group" style="margin-bottom: 0;">
-                <label for="groupSelect" style="display: block; font-weight: bold; margin-bottom: 8px;">Выберите группу:</label>
-                <select id="groupSelect" class="field-select" style="width: 100%;">
+            <div class="form-group settings-group-field">
+                <label for="groupSelect" class="settings-group-label">Выберите группу:</label>
+                <select id="groupSelect" class="field-select settings-group-select">
                     <option value="">Загрузка групп...</option>
                 </select>
             </div>
         </div>
 
-        <div id="statusMessage" style="margin-bottom: 12px; font-size: 14px; text-align: center; min-height: 20px;"></div>
+        <div id="statusMessage" class="settings-status"></div>
 
         <!-- Активности матча -->
         <div class="settings-card" id="communityActionsSection">
@@ -49,14 +107,13 @@
             <button
                 type="button"
                 id="btnAddAction"
-                class="btn-primary"
-                style="width: 100%; padding: 10px; border-radius: 8px; font-weight: 600;"
+                class="btn-primary settings-submit-btn"
             >
                 + Добавить активность
             </button>
 
             <div id="communityActionsList" class="items-list">
-                <div style="opacity: 0.7; font-size: 13px;">Выберите группу, чтобы просмотреть или добавить активности</div>
+                <div class="settings-placeholder">Выберите группу, чтобы просмотреть или добавить активности</div>
             </div>
         </div>
 
@@ -82,14 +139,13 @@
             <button
                 type="button"
                 id="btnAddVenue"
-                class="btn-primary"
-                style="width: 100%; padding: 10px; border-radius: 8px; font-weight: 600;"
+                class="btn-primary settings-submit-btn"
             >
                 + Добавить площадку
             </button>
 
             <div id="venuesList" class="items-list">
-                <div style="opacity: 0.7; font-size: 13px;">Загрузка площадок...</div>
+                <div class="settings-placeholder">Загрузка площадок...</div>
             </div>
         </div>
 
@@ -119,14 +175,13 @@
             <button
                 type="button"
                 id="btnAddPlayer"
-                class="btn-primary"
-                style="width: 100%; padding: 10px; border-radius: 8px; font-weight: 600;"
+                class="btn-primary settings-submit-btn"
             >
                 + Добавить игрока
             </button>
 
             <div id="playersList" class="items-list">
-                <div style="opacity: 0.7; font-size: 13px;">Выберите группу для просмотра игроков</div>
+                <div class="settings-placeholder">Выберите группу для просмотра игроков</div>
             </div>
         </div>
     </div>
@@ -134,7 +189,7 @@
     <!-- Модалка редактирования -->
     <div id="editModal" class="modal-backdrop" aria-hidden="true">
         <div class="modal-box">
-            <h3 id="editModalTitle" style="margin: 0 0 12px 0; font-size: 16px;">Редактирование</h3>
+            <h3 id="editModalTitle" class="edit-modal-title">Редактирование</h3>
             <form id="editModalForm">
                 <div id="editModalFields"></div>
                 <div class="modal-footer">

@@ -183,7 +183,7 @@ def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
 def build_receipt_page_url(receipt_id: str, base_webapp_url: str = "") -> str | None:
     if not receipt_id:
         return None
-    bot_username = (getattr(settings, "BOT_USERNAME", "") or "squad_game_signups_bot").lstrip("@")
+    bot_username = settings.BOT_USERNAME.strip().lstrip("@")
     return f"https://t.me/{bot_username}?startapp=receipt_{quote(receipt_id)}"
 
 

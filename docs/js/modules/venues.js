@@ -1,5 +1,12 @@
 import { apiFetch } from '../core/api.js';
 import { tg } from '../core/tg.js';
+import { openModal, closeModal } from '../core/ui.js';
+
+function normalizeVenuesList(response) {
+    if (Array.isArray(response)) return response;
+    if (Array.isArray(response?.venues)) return response.venues;
+    return [];
+}
 
 export async function initVenues() {
     const venueSelect = document.getElementById('venueSelect');
@@ -50,12 +57,14 @@ export async function initVenues() {
 
         try {
             const url = `/api/venues?chat_id=${encodeURIComponent(chatId)}`;
-            const venues = await apiFetch(url);
+            const response = await apiFetch(url);
+            const venues = normalizeVenuesList(response);
+
             venueSelect.innerHTML = '<option value="">-- Выберите площадку --</option>';
-            (Array.isArray(venues) ? venues : []).forEach((v) => {
+            venues.forEach((v) => {
                 const opt = document.createElement('option');
                 opt.value = v.id;
-                opt.textContent = v.name;
+                opt.textContent = v.name || v.title || 'Площадка';
                 opt.dataset.mapLink = v.map_link || v.map_url || '';
                 venueSelect.appendChild(opt);
             });
@@ -86,23 +95,23 @@ export async function initVenues() {
         openVenueModalBtn.onclick = () => {
             const chatId = getSelectedChatId();
             if (!chatId) {
-                tg.showAlert('⚠️ Сначала выберите группу!');
+                tg?.showAlert?.('⚠️ Сначала выберите группу!');
                 return;
             }
-            venueModal.style.display = 'flex';
+            openModal(venueModal);
         };
     }
 
     if (closeVenueModalBtn && venueModal) {
         closeVenueModalBtn.onclick = () => {
-            venueModal.style.display = 'none';
+            closeModal(venueModal);
         };
     }
 
     if (venueModal) {
         venueModal.addEventListener('click', (e) => {
             if (e.target === venueModal) {
-                venueModal.style.display = 'none';
+                closeModal(venueModal);
             }
         });
     }
@@ -123,11 +132,11 @@ export async function initVenues() {
             const parsedChatId = Number.parseInt(chatId, 10);
 
             if (!chatId || Number.isNaN(parsedChatId)) {
-                tg.showAlert('⚠️ Сначала выберите группу!');
+                tg?.showAlert?.('⚠️ Сначала выберите группу!');
                 return;
             }
             if (!name || !mapLink) {
-                tg.showAlert('⚠️ Заполните название и ссылку на карту');
+                tg?.showAlert?.('⚠️ Заполните название и ссылку на карту');
                 return;
             }
 
@@ -144,8 +153,8 @@ export async function initVenues() {
                     }),
                 });
                 if (res?.success) {
-                    tg.showAlert('✅ Площадка успешно добавлена!');
-                    venueModal.style.display = 'none';
+                    tg?.showAlert?.('✅ Площадка успешно добавлена!');
+                    closeModal(venueModal);
                     venueForm.reset();
                     await loadVenues();
                     if (res.venue && venueSelect) {
@@ -153,7 +162,7 @@ export async function initVenues() {
                     }
                 }
             } catch (err) {
-                tg.showAlert(`❌ Ошибка: ${err?.message || 'Failed to fetch'}`);
+                tg?.showAlert?.(`❌ Ошибка: ${err?.message || 'Failed to fetch'}`);
             } finally {
                 isSubmitting = false;
                 if (submitBtn) submitBtn.disabled = false;

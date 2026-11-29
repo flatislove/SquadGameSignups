@@ -1,18 +1,24 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+import asyncio
+import logging
 from typing import Any
-from backend.core.auth import get_current_user, verify_chat_admin, is_superuser
+
+from fastapi import APIRouter, Depends, HTTPException, status
+import httpx
+from pydantic import BaseModel, Field
+
+from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
-import asyncio
-import httpx
-import logging
 
 router = APIRouter(prefix="/api/gameplay", tags=["gameplay"])
 logger = logging.getLogger(__name__)
 
+DB_MAX_RETRIES = 2
+DB_RETRY_BACKOFF_SECONDS = 0.08
+VALID_MATCH_STATUSES = ("pending", "live", "finished")
 
-async def _db(fn, retries: int = 2):
+
+async def _db(fn, retries: int = DB_MAX_RETRIES):
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
@@ -20,7 +26,7 @@ async def _db(fn, retries: int = 2):
         except (httpx.TransportError, OSError) as exc:
             last_exc = exc
             if attempt < retries:
-                await asyncio.sleep(0.08 * (attempt + 1))
+                await asyncio.sleep(DB_RETRY_BACKOFF_SECONDS * (attempt + 1))
                 continue
             raise
     if last_exc:
@@ -46,21 +52,26 @@ def _to_legacy_status(signup_status: str | None) -> str:
     return "main" if normalized == "confirmed" else normalized
 
 
-async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
+async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
-    game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", game_id).execute())
-    if not game_res.data:
-        return False
-    chat_id = _game_chat_id(game_res.data[0])
     bot = getattr(telegram_gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False
     try:
         return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
     except Exception as e:
-        logger.warning(f"Failed to check admin rights for user {user_id} in chat {chat_id}: {e}")
+        logger.warning("Failed to check admin rights for user %s in chat %s: %s", user_id, chat_id, e)
         return False
+
+
+async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
+    if is_superuser(user_id):
+        return True
+    game_res = await _db(lambda: db.table("games").select("chat_id").eq("id", game_id).execute())
+    if not game_res.data:
+        return False
+    return await _check_chat_admin(_game_chat_id(game_res.data[0]), user_id)
 
 
 class TeamCreateOrUpdateSchema(BaseModel):
@@ -155,7 +166,7 @@ async def get_gameplay_state(
             "players": players,
         }
     except Exception as e:
-        logger.error(f"Error loading gameplay state for game {game_id}: {e}", exc_info=True)
+        logger.error("Error loading gameplay state for game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -190,7 +201,7 @@ async def create_or_update_team(
 
         return {"success": True, "team": team}
     except Exception as e:
-        logger.error(f"Error saving team for game {payload.game_id}: {e}", exc_info=True)
+        logger.error("Error saving team for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -224,7 +235,7 @@ async def assign_lineup(
 
         return {"success": True, "lineup": None}
     except Exception as e:
-        logger.error(f"Error saving lineup for game {payload.game_id}: {e}", exc_info=True)
+        logger.error("Error saving lineup for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -257,7 +268,7 @@ async def create_match(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating match for game {payload.game_id}: {e}", exc_info=True)
+        logger.error("Error creating match for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -283,7 +294,7 @@ async def update_match_score(
         }
         if payload.match_status is not None:
             status_val = payload.match_status.strip().lower()
-            if status_val not in ("pending", "live", "finished"):
+            if status_val not in VALID_MATCH_STATUSES:
                 raise HTTPException(status_code=422, detail="Некорректный match_status")
             update_data["match_status"] = status_val
 
@@ -292,7 +303,7 @@ async def update_match_score(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error updating match score {match_id}: {e}", exc_info=True)
+        logger.error("Error updating match score %s: %s", match_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -301,11 +312,8 @@ async def create_community_action(
     payload: CommunityActionSchema,
     user: dict = Depends(get_current_user),
 ):
-    user_id = user.get("id")
-    bot = getattr(telegram_gateway, "_bot", None)
-    if not is_superuser(user_id):
-        if not user_id or not bot or not await verify_chat_admin(bot, int(payload.chat_id), int(user_id)):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+    if not await _check_chat_admin(int(payload.chat_id), user.get("id")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
 
     db = get_db()
     try:
@@ -317,7 +325,7 @@ async def create_community_action(
         res = await _db(lambda: db.table("community_actions").insert(row).execute())
         return {"success": True, "action": res.data[0] if res.data else row}
     except Exception as e:
-        logger.error(f"Error creating community action: {e}", exc_info=True)
+        logger.error("Error creating community action: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -345,5 +353,5 @@ async def log_game_action(
         res = await _db(lambda: db.table("game_action_logs").insert(row).execute())
         return {"success": True, "log": res.data[0] if res.data else row}
     except Exception as e:
-        logger.error(f"Error logging action for game {payload.game_id}: {e}", exc_info=True)
+        logger.error("Error logging action for game %s: %s", payload.game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

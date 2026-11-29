@@ -7,22 +7,44 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/match.css">
+    <style>
+        .match-hidden {
+            display: none;
+        }
+        .match-main-wrapper {
+            display: none;
+            flex-direction: column;
+        }
+        .match-main-wrapper.is-open {
+            display: flex;
+        }
+        .match-game-selector.is-open {
+            display: block;
+        }
+        .back-pill-btn.is-visible,
+        .btn-lineups-link.is-visible {
+            display: inline-flex;
+        }
+        .match-header-spacer.is-visible {
+            display: inline-block;
+        }
+    </style>
 </head>
 <body>
     <div class="container match-viewport">
         <div class="match-header">
-            <button type="button" id="matchBackBtn" class="back-pill-btn" style="display: none;">← Назад</button>
+            <button type="button" id="matchBackBtn" class="back-pill-btn match-hidden">← Назад</button>
             <span id="matchGameTitle" class="match-header-title">Игра</span>
-            <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link" style="display: none;">👥 Составы</a>
-            <span id="matchHeaderSpacer" class="match-header-spacer"></span>
+            <a href="lineups.html" id="openLineupsBtn" class="btn-lineups-link match-hidden">👥 Составы</a>
+            <span id="matchHeaderSpacer" class="match-header-spacer match-hidden"></span>
         </div>
 
-        <div id="gameSelectorContainer" class="form-group match-game-selector" style="display: none;">
+        <div id="gameSelectorContainer" class="form-group match-game-selector match-hidden">
             <label for="gameSelect">Выберите игру для ведения матча:</label>
             <select id="gameSelect" class="match-game-select"></select>
         </div>
 
-        <div id="matchMainWrapper" style="display: none;">
+        <div id="matchMainWrapper" class="match-main-wrapper">
             <div class="match-score-card">
                 <div class="match-team-selectors">
                     <div class="match-team-select-wrap">
@@ -140,25 +162,27 @@
         import { apiFetch } from './js/core/api.js';
         import { initMatchView } from './js/match/match-view.js';
         import { initMatchControls } from './js/match/match-controls.js';
-        import { closeModal } from './js/core/ui.js';
-        import { getStartParam } from './js/core/tg.js';
+        import { closeModal, escapeHtml } from './js/core/ui.js';
+        import { tg, getStartParam } from './js/core/tg.js';
 
-        function closeModalSafe(id) {
-            if (typeof closeModal === 'function') closeModal(id);
-            document.getElementById(id)?.classList.remove('is-open');
+        const GAME_PREFIX = 'game_';
+
+        function readStartParam() {
+            return typeof getStartParam === 'function'
+                ? (getStartParam() || tg?.initDataUnsafe?.start_param || '')
+                : (tg?.initDataUnsafe?.start_param || '');
         }
 
         function syncLinks(gameId, hasStartapp) {
             const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
             const backBtn = document.getElementById('matchBackBtn');
             if (backBtn) {
-                if (!hasStartapp) {
-                    backBtn.style.display = 'inline-flex';
+                const showBack = !hasStartapp;
+                backBtn.classList.toggle('is-visible', showBack);
+                if (showBack) {
                     backBtn.onclick = () => {
-                        window.location.href = 'menu.html' + qs;
+                        window.location.href = `menu.html${qs}`;
                     };
-                } else {
-                    backBtn.style.display = 'none';
                 }
             }
 
@@ -166,12 +190,12 @@
             const spacer = document.getElementById('matchHeaderSpacer');
             if (lineupsBtn) {
                 if (gameId) {
-                    lineupsBtn.href = 'lineups.html' + qs + (hasStartapp ? '&from=group' : '');
-                    lineupsBtn.style.display = 'inline-flex';
-                    if (spacer) spacer.style.display = 'none';
+                    lineupsBtn.href = `lineups.html${qs}${hasStartapp ? '&from=group' : ''}`;
+                    lineupsBtn.classList.add('is-visible');
+                    spacer?.classList.remove('is-visible');
                 } else {
-                    lineupsBtn.style.display = 'none';
-                    if (spacer) spacer.style.display = hasStartapp ? 'none' : 'inline-block';
+                    lineupsBtn.classList.remove('is-visible');
+                    spacer?.classList.toggle('is-visible', !hasStartapp);
                 }
             }
         }
@@ -193,35 +217,63 @@
         async function activateGameMatch(gameId, hasStartapp) {
             window.CURRENT_GAME_ID = gameId;
             syncLinks(gameId, hasStartapp);
-            document.getElementById('gameSelectorContainer').style.display = 'none';
-            document.getElementById('matchMainWrapper').style.display = 'flex';
+            document.getElementById('gameSelectorContainer')?.classList.remove('is-open');
+            document.getElementById('matchMainWrapper')?.classList.add('is-open');
             initMatchControls(() => {});
             await initMatchView(gameId);
             syncTeamTitlesFromSelectors();
         }
 
+        async function populateGameSelector() {
+            const selectorContainer = document.getElementById('gameSelectorContainer');
+            const sel = document.getElementById('gameSelect');
+            selectorContainer?.classList.add('is-open');
+            if (!sel) return;
+
+            const res = await apiFetch('/api/signups/my-games');
+            const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+            if (games.length > 0) {
+                sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
+                    const g = item.game || item;
+                    const id = g.id || g.game_id;
+                    const dateStr = g.date || 'Уточняется';
+                    const rawStartTime = g.start_time ?? g.time_start ?? '';
+                    const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
+                    const locStr = g.venue_name || g.venue?.name || g.loc_name || g.title || `Игра #${id}`;
+                    return `<option value="${escapeHtml(id)}">${escapeHtml(`${dateStr}${timeStr} — ${locStr}`)}</option>`;
+                }).join('');
+            } else {
+                sel.innerHTML = '<option value="">Нет доступных игр</option>';
+            }
+
+            sel.addEventListener('change', async (e) => {
+                const selectedId = e.target.value;
+                if (selectedId) {
+                    const nextUrl = new URL(window.location.href);
+                    nextUrl.searchParams.set('game_id', selectedId);
+                    window.history.replaceState({}, '', nextUrl.toString());
+                    await activateGameMatch(selectedId, Boolean(window.HAS_STARTAPP));
+                }
+            });
+        }
+
         async function init() {
             try {
-                if (window.Telegram && window.Telegram.WebApp) {
-                    Telegram.WebApp.ready();
-                    if (typeof Telegram.WebApp.expand === 'function') {
-                        Telegram.WebApp.expand();
-                    }
-                }
+                tg?.ready?.();
+                tg?.expand?.();
 
                 const params = new URLSearchParams(window.location.search);
-                const startParam = typeof getStartParam === 'function'
-                    ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
-                    : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+                const startParam = readStartParam();
                 const hasStartapp = Boolean(
-                    (startParam && startParam.startsWith('game_')) ||
+                    (startParam && startParam.startsWith(GAME_PREFIX)) ||
                     params.has('startapp') ||
                     params.has('tgWebAppStartParam')
                 );
+                window.HAS_STARTAPP = hasStartapp;
 
                 let gameId = params.get('game_id') || params.get('gameId');
-                if (!gameId && startParam && startParam.startsWith('game_')) {
-                    gameId = startParam.slice('game_'.length).trim();
+                if (!gameId && startParam && startParam.startsWith(GAME_PREFIX)) {
+                    gameId = startParam.slice(GAME_PREFIX.length).trim();
                 }
 
                 syncLinks(gameId, hasStartapp);
@@ -230,37 +282,11 @@
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
 
                 document.getElementById('finishCancel')?.addEventListener('click', () => {
-                    closeModalSafe('finishMatchModal');
+                    closeModal('finishMatchModal');
                 });
 
                 if (!gameId) {
-                    document.getElementById('gameSelectorContainer').style.display = 'block';
-                    const res = await apiFetch('/api/signups/my-games');
-                    const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
-                    const sel = document.getElementById('gameSelect');
-                    if (games.length > 0) {
-                        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
-                            const g = item.game || item;
-                            const id = g.id || g.game_id;
-                            const dateStr = g.date || 'Уточняется';
-                            const rawStartTime = g.start_time ?? g.time_start ?? '';
-                            const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
-                            const locStr = g.venue_name || g.venue?.name || g.loc_name || g.title || `Игра #${id}`;
-                            return `<option value="${id}">${dateStr}${timeStr} — ${locStr}</option>`;
-                        }).join('');
-                    } else {
-                        sel.innerHTML = '<option value="">Нет доступных игр</option>';
-                    }
-
-                    sel.addEventListener('change', async (e) => {
-                        const selectedId = e.target.value;
-                        if (selectedId) {
-                            const nextUrl = new URL(window.location.href);
-                            nextUrl.searchParams.set('game_id', selectedId);
-                            window.history.replaceState({}, '', nextUrl.toString());
-                            await activateGameMatch(selectedId, hasStartapp);
-                        }
-                    });
+                    await populateGameSelector();
                     return;
                 }
 

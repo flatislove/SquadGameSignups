@@ -10,10 +10,7 @@
         .modal {
             display: none;
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
+            inset: 0;
             background: rgba(0, 0, 0, 0.55);
             align-items: center;
             justify-content: center;
@@ -31,6 +28,54 @@
             max-width: 400px;
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
         }
+        .modal-title {
+            margin-top: 0;
+        }
+        .signup-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .signup-back-btn {
+            display: none;
+            text-decoration: none;
+        }
+        .signup-back-btn.is-visible {
+            display: inline-block;
+        }
+        .signup-title {
+            margin: 0;
+            font-size: 18px;
+            flex: 1;
+            text-align: center;
+        }
+        .no-game-notice {
+            display: none;
+            text-align: center;
+            margin-top: 40px;
+        }
+        .no-game-notice.is-visible {
+            display: block;
+        }
+        .no-game-text {
+            color: gray;
+            margin-bottom: 15px;
+        }
+        .no-game-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+        .no-game-link {
+            text-decoration: none;
+            padding: 10px 16px;
+            border-radius: 8px;
+        }
+        .signup-section.is-hidden,
+        .pane-hidden {
+            display: none;
+        }
         .game-header {
             background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06));
             padding: 15px;
@@ -43,10 +88,34 @@
             margin-bottom: 15px;
             background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06));
         }
+        .status-main-text {
+            margin: 0 0 5px 0;
+            font-weight: bold;
+        }
+        .status-pay-text {
+            margin: 0;
+            font-size: 13px;
+            color: gray;
+        }
         .actions-row {
             display: flex;
             gap: 10px;
             margin-bottom: 15px;
+        }
+        .action-flex-btn {
+            flex: 1;
+        }
+        .admin-panel {
+            margin-top: 15px;
+            border-top: 1px solid rgba(128, 128, 128, 0.2);
+            padding-top: 12px;
+        }
+        .admin-panel-title {
+            margin: 0 0 8px 0;
+        }
+        .admin-add-btn {
+            width: 100%;
+            padding: 8px;
         }
         .players-list {
             margin-top: 15px;
@@ -59,6 +128,73 @@
             padding: 8px 10px;
             border-bottom: 1px solid rgba(128, 128, 128, 0.15);
             font-size: 14px;
+        }
+        .receipt-hint {
+            font-size: 13px;
+            color: gray;
+            margin-top: 0;
+        }
+        .receipt-field {
+            margin-bottom: 15px;
+        }
+        .receipt-file-input {
+            width: 100%;
+            margin-top: 5px;
+        }
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+        }
+        .modal-btn {
+            flex: 1;
+            padding: 10px;
+        }
+        .player-tabs {
+            margin-bottom: 12px;
+            display: flex;
+            gap: 6px;
+        }
+        .player-tab-btn {
+            flex: 1;
+            padding: 6px;
+            font-size: 13px;
+        }
+        .player-search-wrap {
+            margin-bottom: 10px;
+        }
+        .player-search-input,
+        .new-player-input {
+            width: 100%;
+            padding: 8px;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+        }
+        .db-players-list {
+            max-height: 180px;
+            overflow-y: auto;
+            margin-bottom: 12px;
+            font-size: 13px;
+        }
+        .db-players-empty {
+            padding: 6px 0;
+            opacity: 0.75;
+        }
+        .db-players-error {
+            padding: 6px 0;
+            color: #e55353;
+        }
+        .new-player-field {
+            margin-bottom: 8px;
+        }
+        .new-player-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+        .new-player-btn {
+            flex: 1;
+            padding: 8px;
         }
         #globalSpinnerOverlay {
             display: none;
@@ -116,35 +252,35 @@
     <div id="signupToast" role="status" aria-live="polite"></div>
 
     <div class="container">
-        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <a href="menu.html" id="signupBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <h2 id="signupTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">📝 Запись на игру</h2>
+        <div class="signup-header">
+            <a href="menu.html" id="signupBackBtn" class="back-btn signup-back-btn">← Меню</a>
+            <h2 id="signupTitle" class="signup-title">📝 Запись на игру</h2>
         </div>
 
-        <div id="noGameNotice" style="display: none; text-align: center; margin-top: 40px;">
-            <p style="color: gray; margin-bottom: 15px;">Идентификатор игры не указан.</p>
-            <div style="display: flex; gap: 10px; justify-content: center;">
-                <a href="menu.html" class="btn-primary" style="text-decoration: none; padding: 10px 16px; border-radius: 8px;">Главное меню</a>
-                <a href="my-signups.html" class="btn-secondary" style="text-decoration: none; padding: 10px 16px; border-radius: 8px;">Мои записи</a>
+        <div id="noGameNotice" class="no-game-notice">
+            <p class="no-game-text">Идентификатор игры не указан.</p>
+            <div class="no-game-actions">
+                <a href="menu.html" class="btn-primary no-game-link">Главное меню</a>
+                <a href="my-signups.html" class="btn-secondary no-game-link">Мои записи</a>
             </div>
         </div>
 
-        <div id="signupSection">
+        <div id="signupSection" class="signup-section">
             <div id="game-details" class="game-header">Загрузка информации...</div>
             <div id="status-container" class="status-box" style="display: none;">
-                <p id="status-text" style="margin: 0 0 5px 0; font-weight: bold;"></p>
-                <p id="payment-text" style="margin: 0; font-size: 13px; color: gray;"></p>
+                <p id="status-text" class="status-main-text"></p>
+                <p id="payment-text" class="status-pay-text"></p>
             </div>
 
             <div class="actions-row">
-                <button type="button" id="action-btn" class="btn-primary" style="display: none; flex: 1;">Записаться</button>
-                <button type="button" id="cancel-btn" class="btn-danger" style="display: none; flex: 1;">Отменить запись</button>
-                <button type="button" id="confirm-payment-btn" class="btn-gold" style="display: none; flex: 1;">💳 Подтвердить оплату</button>
+                <button type="button" id="action-btn" class="btn-primary action-flex-btn" style="display: none;">Записаться</button>
+                <button type="button" id="cancel-btn" class="btn-danger action-flex-btn" style="display: none;">Отменить запись</button>
+                <button type="button" id="confirm-payment-btn" class="btn-gold action-flex-btn" style="display: none;">💳 Подтвердить оплату</button>
             </div>
 
-            <div id="admin-panel-container" style="display: none; margin-top: 15px; border-top: 1px solid rgba(128, 128, 128, 0.2); padding-top: 12px;">
-                <h4 style="margin: 0 0 8px 0;">⚙️ Управление</h4>
-                <button type="button" id="open-add-player-modal" class="btn-secondary" style="width: 100%; padding: 8px;">➕ Добавить игрока</button>
+            <div id="admin-panel-container" class="admin-panel" style="display: none;">
+                <h4 class="admin-panel-title">⚙️ Управление</h4>
+                <button type="button" id="open-add-player-modal" class="btn-secondary admin-add-btn">➕ Добавить игрока</button>
             </div>
 
             <div class="players-list">
@@ -157,15 +293,15 @@
     <!-- Модалка чека -->
     <div id="receiptModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Загрузка чека</h3>
-            <p style="font-size: 13px; color: gray; margin-top: 0;">Выберите файл чека для подтверждения оплаты.</p>
-            <div class="form-group" style="margin-bottom: 15px;">
+            <h3 class="modal-title">Загрузка чека</h3>
+            <p class="receipt-hint">Выберите файл чека для подтверждения оплаты.</p>
+            <div class="form-group receipt-field">
                 <label for="receiptFileInput">Файл чека:</label>
-                <input type="file" id="receiptFileInput" accept="image/*,.pdf" style="width: 100%; margin-top: 5px;">
+                <input type="file" id="receiptFileInput" class="receipt-file-input" accept="image/*,.pdf">
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" id="submit-receipt-btn" class="btn-primary" style="flex: 1; padding: 10px;">Прикрепить</button>
-                <button type="button" id="close-receipt-modal" class="btn-secondary" style="flex: 1; padding: 10px;">Закрыть</button>
+            <div class="modal-actions">
+                <button type="button" id="submit-receipt-btn" class="btn-primary modal-btn">Прикрепить</button>
+                <button type="button" id="close-receipt-modal" class="btn-secondary modal-btn">Закрыть</button>
             </div>
         </div>
     </div>
@@ -173,34 +309,34 @@
     <!-- Модалка добавления игрока -->
     <div id="playerModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Добавить игрока</h3>
-            <div style="margin-bottom: 12px; display: flex; gap: 6px;">
-                <button type="button" id="tab-db-players" class="btn-secondary" style="flex: 1; padding: 6px; font-size: 13px;">Из базы</button>
-                <button type="button" id="tab-new-player" class="btn-secondary" style="flex: 1; padding: 6px; font-size: 13px;">Новый</button>
+            <h3 class="modal-title">Добавить игрока</h3>
+            <div class="player-tabs">
+                <button type="button" id="tab-db-players" class="btn-secondary player-tab-btn">Из базы</button>
+                <button type="button" id="tab-new-player" class="btn-secondary player-tab-btn">Новый</button>
             </div>
             <div id="dbPlayersPane">
-                <div class="form-group" style="margin-bottom: 10px;">
-                    <input type="text" id="playerSearchInput" placeholder="🔍 Поиск..." style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <div class="form-group player-search-wrap">
+                    <input type="text" id="playerSearchInput" class="player-search-input" placeholder="🔍 Поиск...">
                 </div>
-                <div id="dbPlayersList" style="max-height: 180px; overflow-y: auto; margin-bottom: 12px; font-size: 13px;">Загрузка...</div>
-                <button type="button" id="close-player-modal-db" class="btn-secondary" style="width: 100%; padding: 8px;">Закрыть</button>
+                <div id="dbPlayersList" class="db-players-list">Загрузка...</div>
+                <button type="button" id="close-player-modal-db" class="btn-secondary new-player-btn" style="width: 100%;">Закрыть</button>
             </div>
-            <div id="newPlayerPane" style="display: none;">
+            <div id="newPlayerPane" class="pane-hidden">
                 <form id="playerForm">
-                    <div class="form-group" style="margin-bottom: 8px;">
+                    <div class="form-group new-player-field">
                         <label for="modalUserName">Имя:</label>
-                        <input type="text" id="modalUserName" required style="width: 100%; padding: 6px; border-radius: 4px; border: 1px solid #ccc; box-sizing: border-box;">
+                        <input type="text" id="modalUserName" class="new-player-input" required>
                     </div>
-                    <div class="form-group" style="margin-bottom: 8px;">
+                    <div class="form-group new-player-field">
                         <label for="modalUserGender">Пол:</label>
-                        <select id="modalUserGender" style="width: 100%; padding: 6px; border-radius: 4px; border: 1px solid #ccc; box-sizing: border-box;">
+                        <select id="modalUserGender" class="new-player-input">
                             <option value="male">Мужской</option>
                             <option value="female">Женский</option>
                         </select>
                     </div>
-                    <div style="display: flex; gap: 8px; margin-top: 12px;">
-                        <button type="submit" class="btn-primary" style="flex: 1; padding: 8px;">Сохранить</button>
-                        <button type="button" id="close-player-modal" class="btn-secondary" style="flex: 1; padding: 8px;">Отмена</button>
+                    <div class="new-player-actions">
+                        <button type="submit" class="btn-primary new-player-btn">Сохранить</button>
+                        <button type="button" id="close-player-modal" class="btn-secondary new-player-btn">Отмена</button>
                     </div>
                 </form>
             </div>
@@ -209,13 +345,22 @@
 
     <script type="module">
         import { initSignups } from './js/modules/signups.js';
-        import { getStartParam } from './js/core/tg.js';
+        import { tg, getStartParam } from './js/core/tg.js';
         import { apiFetch } from './js/core/api.js';
-        import { openModal, closeModal } from './js/core/ui.js';
+        import { escapeHtml, openModal, closeModal } from './js/core/ui.js';
+
+        const GAME_PREFIX = 'game_';
+        const TOAST_DURATION_MS = 2600;
 
         let toastTimer = null;
         let dbPlayersCache = [];
         let isInitialized = false;
+
+        function readStartParam() {
+            return typeof getStartParam === 'function'
+                ? (getStartParam() || tg?.initDataUnsafe?.start_param || '')
+                : (tg?.initDataUnsafe?.start_param || '');
+        }
 
         function showSpinner() {
             document.getElementById('globalSpinnerOverlay')?.classList.add('is-visible');
@@ -233,21 +378,16 @@
             if (toastTimer) clearTimeout(toastTimer);
             toastTimer = setTimeout(() => {
                 toast.classList.remove('is-visible');
-            }, 2600);
+            }, TOAST_DURATION_MS);
         }
 
-        function openModalSafe(id) {
-            if (typeof openModal === 'function') {
-                openModal(id);
+        function setPlayerModalTab(tab) {
+            const showDb = tab === 'db';
+            document.getElementById('dbPlayersPane')?.classList.toggle('pane-hidden', !showDb);
+            document.getElementById('newPlayerPane')?.classList.toggle('pane-hidden', showDb);
+            if (!showDb) {
+                document.getElementById('modalUserName')?.focus();
             }
-            document.getElementById(id)?.classList.add('is-open');
-        }
-
-        function closeModalSafe(id) {
-            if (typeof closeModal === 'function') {
-                closeModal(id);
-            }
-            document.getElementById(id)?.classList.remove('is-open');
         }
 
         function fileToBase64(file) {
@@ -276,7 +416,7 @@
                 v: Boolean(evalData?.is_valid),
                 e: Array.isArray(evalData?.errors)
                     ? evalData.errors.map((err) => err?.message).filter(Boolean)
-                    : []
+                    : [],
             };
 
             const jsonStr = JSON.stringify(compactObj);
@@ -300,25 +440,13 @@
 
         function resolveGameId() {
             const params = new URLSearchParams(window.location.search);
-            const tgStart = window.Telegram?.WebApp?.initDataUnsafe?.start_param || '';
-            const helperStart = typeof getStartParam === 'function' ? (getStartParam() || '') : '';
-            const rawStart = params.get('startapp') || params.get('tgWebAppStartParam') || helperStart || tgStart;
+            const rawStart = params.get('startapp') || params.get('tgWebAppStartParam') || readStartParam();
 
             let gameId = params.get('game_id') || params.get('gameId') || window.CURRENT_GAME_ID || '';
             if (!gameId && rawStart) {
-                gameId = rawStart.startsWith('game_') ? rawStart.slice('game_'.length).trim() : rawStart.trim();
+                gameId = rawStart.startsWith(GAME_PREFIX) ? rawStart.slice(GAME_PREFIX.length).trim() : rawStart.trim();
             }
             return gameId || null;
-        }
-
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
         }
 
         function renderDbPlayersList(query = '') {
@@ -331,7 +459,7 @@
                 : dbPlayersCache;
 
             if (!filtered.length) {
-                listEl.innerHTML = '<div style="padding: 6px 0; opacity: 0.75;">Нет игроков в базе</div>';
+                listEl.innerHTML = '<div class="db-players-empty">Нет игроков в базе</div>';
                 return;
             }
 
@@ -361,10 +489,10 @@
                             body: JSON.stringify({
                                 game_id: gameId,
                                 player_id: p.id,
-                                is_paid: false
-                            })
+                                is_paid: false,
+                            }),
                         });
-                        closeModalSafe('playerModal');
+                        closeModal('playerModal');
                         await initSignups();
                         showToast('Игрок добавлен в состав');
                     } catch (err) {
@@ -403,7 +531,7 @@
             } catch (err) {
                 console.error('Ошибка загрузки списка игроков:', err);
                 const msg = err?.message || 'ошибка загрузки списка игроков';
-                listEl.innerHTML = `<div style="padding: 6px 0; color: #e55353;">Ошибка: ${escapeHtml(msg)}</div>`;
+                listEl.innerHTML = `<div class="db-players-error">Ошибка: ${escapeHtml(msg)}</div>`;
             }
         }
 
@@ -412,19 +540,13 @@
             isInitialized = true;
 
             try {
-                if (window.Telegram && window.Telegram.WebApp) {
-                    Telegram.WebApp.ready();
-                    if (typeof Telegram.WebApp.expand === 'function') {
-                        Telegram.WebApp.expand();
-                    }
-                }
+                tg?.ready?.();
+                tg?.expand?.();
 
                 const params = new URLSearchParams(window.location.search);
-                const startParam = typeof getStartParam === 'function'
-                    ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
-                    : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+                const startParam = readStartParam();
                 const hasStartapp = Boolean(
-                    (startParam && startParam.startsWith('game_')) ||
+                    (startParam && startParam.startsWith(GAME_PREFIX)) ||
                     params.has('startapp') ||
                     params.has('tgWebAppStartParam')
                 );
@@ -432,11 +554,11 @@
                 const backBtn = document.getElementById('signupBackBtn');
                 if (backBtn) {
                     if (!hasStartapp) {
-                        backBtn.style.display = 'inline-block';
+                        backBtn.classList.add('is-visible');
                         const gameIdForMenu = params.get('game_id') || params.get('gameId');
                         backBtn.href = gameIdForMenu ? 'my-signups.html' : 'menu.html';
                     } else {
-                        backBtn.style.display = 'none';
+                        backBtn.classList.remove('is-visible');
                     }
                 }
 
@@ -446,18 +568,18 @@
                 }
 
                 if (!gameId && !hasStartapp) {
-                    document.getElementById('noGameNotice').style.display = 'block';
-                    document.getElementById('signupSection').style.display = 'none';
+                    document.getElementById('noGameNotice')?.classList.add('is-visible');
+                    document.getElementById('signupSection')?.classList.add('pane-hidden');
                     return;
                 }
 
                 await initSignups();
 
                 document.getElementById('confirm-payment-btn')?.addEventListener('click', () => {
-                    openModalSafe('receiptModal');
+                    openModal('receiptModal');
                 });
                 document.getElementById('close-receipt-modal')?.addEventListener('click', () => {
-                    closeModalSafe('receiptModal');
+                    closeModal('receiptModal');
                 });
 
                 const submitReceiptBtn = document.getElementById('submit-receipt-btn');
@@ -481,10 +603,10 @@
 
                         const res = await apiFetch('/api/receipts/upload', {
                             method: 'POST',
-                            body: JSON.stringify(payload)
+                            body: JSON.stringify(payload),
                         });
 
-                        closeModalSafe('receiptModal');
+                        closeModal('receiptModal');
                         if (fileInput) fileInput.value = '';
 
                         window.location.href = buildReceiptTargetUrl(res);
@@ -497,27 +619,23 @@
                 });
 
                 document.getElementById('open-add-player-modal')?.addEventListener('click', async () => {
-                    document.getElementById('dbPlayersPane').style.display = 'block';
-                    document.getElementById('newPlayerPane').style.display = 'none';
-                    openModalSafe('playerModal');
+                    setPlayerModalTab('db');
+                    openModal('playerModal');
                     await loadDbPlayersForModal(resolveGameId());
                 });
 
                 document.getElementById('close-player-modal')?.addEventListener('click', () => {
-                    closeModalSafe('playerModal');
+                    closeModal('playerModal');
                 });
                 document.getElementById('close-player-modal-db')?.addEventListener('click', () => {
-                    closeModalSafe('playerModal');
+                    closeModal('playerModal');
                 });
 
                 document.getElementById('tab-db-players')?.addEventListener('click', () => {
-                    document.getElementById('dbPlayersPane').style.display = 'block';
-                    document.getElementById('newPlayerPane').style.display = 'none';
+                    setPlayerModalTab('db');
                 });
                 document.getElementById('tab-new-player')?.addEventListener('click', () => {
-                    document.getElementById('dbPlayersPane').style.display = 'none';
-                    document.getElementById('newPlayerPane').style.display = 'block';
-                    document.getElementById('modalUserName')?.focus();
+                    setPlayerModalTab('new');
                 });
 
                 document.getElementById('playerSearchInput')?.addEventListener('input', (e) => {
@@ -548,7 +666,7 @@
 
                         const createRes = await apiFetch('/api/signups/players', {
                             method: 'POST',
-                            body: JSON.stringify({ name, gender, chat_id: chatId })
+                            body: JSON.stringify({ name, gender, chat_id: chatId }),
                         });
                         const player = createRes?.player || createRes;
 
@@ -557,12 +675,12 @@
                             body: JSON.stringify({
                                 game_id: activeGameId,
                                 player_id: player.id,
-                                is_paid: false
-                            })
+                                is_paid: false,
+                            }),
                         });
 
                         if (nameInput) nameInput.value = '';
-                        closeModalSafe('playerModal');
+                        closeModal('playerModal');
                         await initSignups();
                         showToast('Игрок создан и добавлен в игру');
                     } catch (err) {

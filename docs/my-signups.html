@@ -7,6 +7,34 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <style>
+        .signups-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .signups-back-btn {
+            display: none;
+            text-decoration: none;
+        }
+        .signups-back-btn.is-visible {
+            display: inline-block;
+        }
+        .signups-title {
+            margin: 0;
+            font-size: 18px;
+            flex: 1;
+            text-align: center;
+        }
+        .signups-empty {
+            text-align: center;
+            color: var(--tg-theme-hint-color, #9aa0a6);
+            margin-top: 30px;
+        }
+        .signups-error {
+            color: #f87171;
+            text-align: center;
+        }
         .game-card {
             background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06));
             border: 1px solid rgba(255, 255, 255, 0.07);
@@ -87,27 +115,25 @@
 </head>
 <body>
     <div class="container">
-        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
-            <a href="menu.html" id="mySignupsBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <h2 id="mySignupsTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">📋 Мои записи</h2>
+        <div class="signups-header">
+            <a href="menu.html" id="mySignupsBackBtn" class="back-btn signups-back-btn">← Меню</a>
+            <h2 id="mySignupsTitle" class="signups-title">📋 Мои записи</h2>
         </div>
         <div id="myGamesContainer">Загрузка ваших записей...</div>
     </div>
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
-        import { getStartParam } from './js/core/tg.js';
+        import { tg, getStartParam } from './js/core/tg.js';
+        import { escapeHtml } from './js/core/ui.js';
 
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const GAME_PREFIX = 'game_';
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
+        function readStartParam() {
+            return typeof getStartParam === 'function'
+                ? (getStartParam() || tg?.initDataUnsafe?.start_param || '')
+                : (tg?.initDataUnsafe?.start_param || '');
         }
 
         function cleanGameTitle(rawTitle, venue, dateStr) {
@@ -127,6 +153,12 @@
                 return `Игра · ${dateStr}`;
             }
             return 'Игра';
+        }
+
+        function formatSignupStatus(rawStatus) {
+            if (rawStatus === 'main') return 'Основной состав';
+            if (rawStatus === 'reserve') return 'Резерв';
+            return rawStatus || 'Основной состав';
         }
 
         function renderPayBadge(isPaid) {
@@ -152,98 +184,101 @@
             `;
         }
 
+        function syncBackLink(params) {
+            const backBtn = document.getElementById('mySignupsBackBtn');
+            if (!backBtn) return;
+
+            const startParam = readStartParam();
+            const hasStartapp = startParam.startsWith(GAME_PREFIX)
+                || params.has('startapp')
+                || params.has('tgWebAppStartParam');
+
+            if (hasStartapp) {
+                backBtn.classList.remove('is-visible');
+                return;
+            }
+
+            backBtn.classList.add('is-visible');
+            const gameIdForMenu = params.get('game_id') || params.get('gameId');
+            backBtn.href = gameIdForMenu
+                ? `menu.html?game_id=${encodeURIComponent(gameIdForMenu)}`
+                : 'menu.html';
+        }
+
+        async function fetchMyGamesPayload() {
+            try {
+                return await apiFetch('/api/signups/my-games');
+            } catch (_) {
+                const initData = tg?.initData || '';
+                const response = await fetch('/api/signups/my-games', {
+                    headers: {
+                        'X-Telegram-Init-Data': initData,
+                    },
+                });
+                if (!response.ok) throw new Error('Не удалось загрузить записи');
+                return response.json();
+            }
+        }
+
+        function createGameCard(item) {
+            const g = item.game || item;
+            const gameId = g.id || g.game_id || item.game_id;
+            const rawDate = g.date || g.game_date || '';
+            const startTime = g.start_time ?? g.time_start ?? '';
+            const endTime = g.end_time ?? g.time_end ?? '';
+            const rawTime = startTime ? `${startTime}${endTime ? `–${endTime}` : ''}` : '';
+            const rawVenue = g.venue_name || g.venue?.name || g.loc_name || g.venue || '';
+            const displayTitle = cleanGameTitle(g.title || g.game_title || '', rawVenue, rawDate);
+
+            const paidFlag = Boolean(item.is_paid ?? g.is_paid);
+            const signupStatus = item.signup_status || item.status || 'main';
+            const statusText = formatSignupStatus(signupStatus);
+            const dateTimeText = [rawDate, rawTime].filter(Boolean).join(' ');
+
+            const card = document.createElement('div');
+            card.className = 'game-card';
+            card.innerHTML = `
+                <div class="game-title">${escapeHtml(displayTitle)}</div>
+                ${dateTimeText ? `<div class="game-info">📅 ${escapeHtml(dateTimeText)}</div>` : ''}
+                ${rawVenue ? `<div class="game-info">📍 ${escapeHtml(rawVenue)}</div>` : ''}
+                <div class="game-meta-footer">
+                    <span class="status-chip">${escapeHtml(statusText)}</span>
+                    ${renderPayBadge(paidFlag)}
+                </div>
+            `;
+            card.onclick = () => {
+                if (gameId) {
+                    window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
+                }
+            };
+            return card;
+        }
+
         async function loadMyGames() {
             const container = document.getElementById('myGamesContainer');
             if (!container) return;
 
             try {
-                if (window.Telegram && window.Telegram.WebApp) {
-                    Telegram.WebApp.ready();
-                    if (typeof Telegram.WebApp.expand === 'function') {
-                        Telegram.WebApp.expand();
-                    }
-                }
+                tg?.ready?.();
+                tg?.expand?.();
 
-                const params = new URLSearchParams(window.location.search);
-                const startParam = typeof getStartParam === 'function'
-                    ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
-                    : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
-                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
+                syncBackLink(new URLSearchParams(window.location.search));
 
-                const backBtn = document.getElementById('mySignupsBackBtn');
-                if (backBtn) {
-                    if (!hasStartapp) {
-                        backBtn.style.display = 'inline-block';
-                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
-                        if (gameIdForMenu) {
-                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
-                        } else {
-                            backBtn.href = 'menu.html';
-                        }
-                    } else {
-                        backBtn.style.display = 'none';
-                    }
-                }
-
-                let res = null;
-                try {
-                    res = await apiFetch('/api/signups/my-games');
-                } catch (_) {
-                    const initData = window.Telegram?.WebApp?.initData || '';
-                    const response = await fetch('/api/signups/my-games', {
-                        headers: {
-                            'X-Telegram-Init-Data': initData
-                        }
-                    });
-                    if (!response.ok) throw new Error('Не удалось загрузить записи');
-                    res = await response.json();
-                }
-
+                const res = await fetchMyGamesPayload();
                 const gamesList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
 
                 if (gamesList.length === 0) {
-                    container.innerHTML = '<p style="text-align: center; color: gray; margin-top: 30px;">У вас пока нет записей на игры.</p>';
+                    container.innerHTML = '<p class="signups-empty">У вас пока нет записей на игры.</p>';
                     return;
                 }
 
                 container.innerHTML = '';
                 for (const item of gamesList) {
-                    const g = item.game || item;
-                    const gameId = g.id || g.game_id || item.game_id;
-                    const rawDate = g.date || g.game_date || '';
-                    const startTime = g.start_time ?? g.time_start ?? '';
-                    const endTime = g.end_time ?? g.time_end ?? '';
-                    const rawTime = startTime ? `${startTime}${endTime ? '–' + endTime : ''}` : '';
-                    const rawVenue = g.venue_name || g.venue?.name || g.loc_name || g.venue || '';
-                    const displayTitle = cleanGameTitle(g.title || g.game_title || '', rawVenue, rawDate);
-
-                    const paidFlag = Boolean(item.is_paid ?? g.is_paid);
-                    const signupStatus = item.signup_status || item.status || 'main';
-                    const statusText = signupStatus === 'main'
-                        ? 'Основной состав'
-                        : (signupStatus === 'reserve' ? 'Резерв' : signupStatus);
-
-                    const card = document.createElement('div');
-                    card.className = 'game-card';
-                    card.innerHTML = `
-                        <div class="game-title">${escapeHtml(displayTitle)}</div>
-                        ${(rawDate || rawTime) ? `<div class="game-info">📅 ${escapeHtml([rawDate, rawTime].filter(Boolean).join(' '))}</div>` : ''}
-                        ${rawVenue ? `<div class="game-info">📍 ${escapeHtml(rawVenue)}</div>` : ''}
-                        <div class="game-meta-footer">
-                            <span class="status-chip">${escapeHtml(statusText)}</span>
-                            ${renderPayBadge(paidFlag)}
-                        </div>
-                    `;
-                    card.onclick = () => {
-                        if (gameId) {
-                            window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
-                        }
-                    };
-                    container.appendChild(card);
+                    container.appendChild(createGameCard(item));
                 }
             } catch (err) {
                 console.error(err);
-                container.innerHTML = `<p style="color: red; text-align: center;">Ошибка загрузки записей: ${escapeHtml(err.message)}</p>`;
+                container.innerHTML = `<p class="signups-error">Ошибка загрузки записей: ${escapeHtml(err.message)}</p>`;
             }
         }
 

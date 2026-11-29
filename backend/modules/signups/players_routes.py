@@ -1,4 +1,5 @@
 import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
@@ -11,8 +12,27 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _ensure_player_admin(db, user_id: int | None, game_id: str | None, chat_id) -> None:
+    if game_id:
+        game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
+        if game_res.data and not await check_game_admin(game_res.data[0], user_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        return
+
+    if is_superuser(user_id) or chat_id is None:
+        return
+
+    bot = getattr(telegram_gateway, "_bot", None)
+    if not user_id or not bot or not await verify_chat_admin(bot, int(chat_id), int(user_id)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+
 @router.get("/players")
-async def list_players(chat_id: int | None = None, search: str | None = None, user: dict = Depends(get_current_user)):
+async def list_players(
+    chat_id: int | None = None,
+    search: str | None = None,
+    user: dict = Depends(get_current_user),
+):
     db = get_db()
     try:
         query = db.table("players").select("*")
@@ -31,7 +51,7 @@ async def list_players(chat_id: int | None = None, search: str | None = None, us
             ]
         return {"players": players}
     except Exception as e:
-        logger.error(f"Error listing players: {e}", exc_info=True)
+        logger.error("Error listing players: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -48,7 +68,10 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
                 .execute()
             )
             if existing.data:
-                raise HTTPException(status_code=400, detail="Игрок с таким Telegram ID уже существует в этом чате")
+                raise HTTPException(
+                    status_code=400,
+                    detail="Игрок с таким Telegram ID уже существует в этом чате",
+                )
 
         insert_data = {
             "chat_id": payload.chat_id,
@@ -64,8 +87,8 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating player: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error creating player: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/players/{player_id}")
@@ -78,10 +101,13 @@ async def update_player(
     user_id = user.get("id")
     db = get_db()
     try:
-        if game_id:
-            game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
-            if game_res.data and not await check_game_admin(game_res.data[0], user_id):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        target_chat_id = payload.chat_id
+        if target_chat_id is None:
+            existing_res = await run_db(lambda: db.table("players").select("chat_id").eq("id", player_id).execute())
+            if existing_res.data:
+                target_chat_id = existing_res.data[0].get("chat_id")
+
+        await _ensure_player_admin(db, user_id, game_id, target_chat_id)
 
         if payload.telegram_id is not None and payload.chat_id is not None:
             dup = await run_db(
@@ -93,7 +119,10 @@ async def update_player(
                 .execute()
             )
             if dup.data:
-                raise HTTPException(status_code=400, detail="Другой игрок в этом чате уже использует этот Telegram ID")
+                raise HTTPException(
+                    status_code=400,
+                    detail="Другой игрок в этом чате уже использует этот Telegram ID",
+                )
 
         update_data = {
             "chat_id": payload.chat_id,
@@ -111,8 +140,8 @@ async def update_player(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error updating player {player_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error updating player %s: %s", player_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/players/{player_id}")
@@ -129,19 +158,12 @@ async def delete_player(
             raise HTTPException(status_code=404, detail="Игрок не найден")
         chat_id = p_res.data[0].get("chat_id")
 
-        if game_id:
-            game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
-            if game_res.data and not await check_game_admin(game_res.data[0], user_id):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
-        elif not is_superuser(user_id) and chat_id is not None:
-            bot = getattr(telegram_gateway, "_bot", None)
-            if not bot or not await verify_chat_admin(bot, int(chat_id), int(user_id)):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        await _ensure_player_admin(db, user_id, game_id, chat_id)
 
         await run_db(lambda: db.table("players").delete().eq("id", player_id).execute())
         return {"success": True}
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error deleting player {player_id}: {e}", exc_info=True)
+        logger.error("Error deleting player %s: %s", player_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

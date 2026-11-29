@@ -59,8 +59,14 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         raise HTTPException(status_code=422, detail="start_time is required")
 
     resolved_price = _parse_price(payload.price if payload.price is not None else payload.cost)
-    resolved_limit = payload.player_limit if payload.player_limit is not None else (payload.max_players or 18)
-    resolved_organizer = (payload.organizer_name if payload.organizer_name is not None else (payload.name or "")).strip()
+    resolved_limit = (
+        payload.player_limit
+        if payload.player_limit is not None
+        else (payload.max_players or settings.DEFAULT_PLAYER_LIMIT)
+    )
+    resolved_organizer = (
+        payload.organizer_name if payload.organizer_name is not None else (payload.name or "")
+    ).strip()
     resolved_payment = (
         payload.payment_details if payload.payment_details is not None else (payload.org_payment or "")
     ).strip()
@@ -129,7 +135,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error creating game: {e}", exc_info=True)
+        logger.error("Error creating game: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -151,7 +157,7 @@ async def get_latest_game():
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching latest game: {e}", exc_info=True)
+        logger.error("Error fetching latest game: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -166,5 +172,5 @@ async def get_game(game_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching game {game_id}: {e}", exc_info=True)
+        logger.error("Error fetching game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

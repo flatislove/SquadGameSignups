@@ -10,8 +10,8 @@
         .modal {
             display: none;
             position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.5);
+            inset: 0;
+            background: rgba(0, 0, 0, 0.5);
             align-items: center;
             justify-content: center;
             z-index: 1000;
@@ -26,183 +26,194 @@
             border-radius: 12px;
             width: 90%;
             max-width: 400px;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+        }
+        .announce-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .announce-title {
+            margin: 0;
+            font-size: 18px;
+            flex: 1;
+            text-align: center;
+        }
+        .announce-status {
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+        .announce-status.is-error {
+            color: #d9534f;
+        }
+        .field-control {
+            width: 100%;
+            padding: 8px;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+        }
+        .venue-row {
+            display: flex;
+            gap: 8px;
+        }
+        .venue-select {
+            flex: 3;
+        }
+        .venue-add-btn {
+            flex: 1;
+            margin-top: 0;
+        }
+        .venue-helper {
+            display: block;
+            color: #e68a1e;
+            font-size: 11px;
+            margin-top: 3px;
+        }
+        .submit-announce-btn {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+        .modal-title {
+            margin-top: 0;
+        }
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        .modal-action-btn {
+            flex: 1;
+            padding: 10px;
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="match-header" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+        <div class="announce-header">
             <a href="menu.html" id="announceBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <h2 id="announceTitle" style="margin: 0; font-size: 18px; flex: 1; text-align: center;">🏐 Создать анонс</h2>
+            <h2 id="announceTitle" class="announce-title">🏐 Создать анонс</h2>
         </div>
 
-        <div id="statusMessage" style="margin-bottom: 10px; font-size: 14px;"></div>
+        <div id="statusMessage" class="announce-status"></div>
 
         <form id="gameForm">
             <div class="form-group">
                 <label for="chatSelect">Группа:</label>
-                <select id="chatSelect" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;"></select>
+                <select id="chatSelect" class="field-control" required></select>
             </div>
             <div class="form-group">
                 <label for="gameDate">Дата:</label>
-                <input type="date" id="gameDate" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+                <input type="date" id="gameDate" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="startTime">Начало:</label>
-                <input type="time" id="startTime" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+                <input type="time" id="startTime" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="endTime">Конец:</label>
-                <input type="time" id="endTime" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+                <input type="time" id="endTime" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="publishTime">Публикация:</label>
-                <select id="publishTime" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc;">
+                <select id="publishTime" class="field-control">
                     <option value="now">Сразу в группу</option>
                     <option value="draft">Только сохранить</option>
                 </select>
             </div>
             <div class="form-group">
                 <label for="venueSelect">Площадка:</label>
-                <div style="display: flex; gap: 8px;">
-                    <select id="venueSelect" style="flex: 3; padding: 8px; border-radius: 6px; border: 1px solid #ccc;" required disabled></select>
-                    <button type="button" id="open-venue-modal" class="btn-secondary btn-sm" style="flex: 1; margin-top: 0;" disabled title="Сначала выберите группу">➕</button>
+                <div class="venue-row">
+                    <select id="venueSelect" class="field-control venue-select" required disabled></select>
+                    <button type="button" id="open-venue-modal" class="btn-secondary btn-sm venue-add-btn" disabled title="Сначала выберите группу">➕</button>
                 </div>
-                <small id="venueHelperText" style="display: block; color: #e68a1e; font-size: 11px; margin-top: 3px;">⚠️ Сначала выберите группу</small>
+                <small id="venueHelperText" class="venue-helper">⚠️ Сначала выберите группу</small>
             </div>
             <div class="form-group">
                 <label for="price">Стоимость:</label>
-                <input type="number" id="price" value="2500" min="0" step="any" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <input type="number" id="price" value="2500" min="0" step="any" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="playerLimit">Лимит игроков:</label>
-                <input type="number" id="playerLimit" value="18" min="1" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <input type="number" id="playerLimit" value="18" min="1" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="organizerName">Организатор:</label>
-                <input type="text" id="organizerName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <input type="text" id="organizerName" class="field-control" required>
             </div>
             <div class="form-group">
                 <label for="paymentDetails">Реквизиты для оплаты:</label>
-                <input type="text" id="paymentDetails" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <input type="text" id="paymentDetails" class="field-control" required>
             </div>
-            <button type="submit" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 10px;">Создать анонс</button>
+            <button type="submit" class="btn-primary submit-announce-btn">Создать анонс</button>
         </form>
     </div>
 
     <!-- Модалка новой площадки -->
     <div id="venueModal" class="modal">
         <div class="modal-content">
-            <h3 style="margin-top: 0;">Новая площадка</h3>
+            <h3 class="modal-title">Новая площадка</h3>
             <form id="venueForm">
                 <div class="form-group">
                     <label for="venueName">Название:</label>
-                    <input type="text" id="venueName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    <input type="text" id="venueName" class="field-control" required>
                 </div>
                 <div class="form-group">
                     <label for="venueMapLink">Карта (ссылка):</label>
-                    <input type="url" id="venueMapLink" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    <input type="url" id="venueMapLink" class="field-control" required>
                 </div>
-                <div style="display: flex; gap: 10px; margin-top: 15px;">
-                    <button type="submit" class="btn-primary" style="flex: 1; padding: 10px;">Добавить</button>
-                    <button type="button" id="close-venue-modal" class="btn-secondary" style="flex: 1; padding: 10px;">Отмена</button>
+                <div class="modal-actions">
+                    <button type="submit" class="btn-primary modal-action-btn">Добавить</button>
+                    <button type="button" id="close-venue-modal" class="btn-secondary modal-action-btn">Отмена</button>
                 </div>
             </form>
         </div>
     </div>
 
     <script type="module">
-        import { apiFetch } from './js/core/api.js';
-        import { openModal, closeModal } from './js/core/ui.js';
+        import { tg, getStartParam } from './js/core/tg.js';
         import { initVenues } from './js/modules/venues.js';
         import { initAnnouncements } from './js/modules/announcements.js';
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
+        function syncBackButton(params) {
+            const backBtn = document.getElementById('announceBackBtn');
+            if (!backBtn) return;
 
-        import { getStartParam } from './js/core/tg.js';
+            const startParam = getStartParam();
+            const hasStartapp = startParam.startsWith('game_')
+                || params.has('startapp')
+                || params.has('tgWebAppStartParam');
+
+            if (hasStartapp) {
+                backBtn.style.display = 'none';
+                return;
+            }
+
+            backBtn.style.display = 'inline';
+            const gameIdForMenu = params.get('game_id') || params.get('gameId');
+            backBtn.href = gameIdForMenu
+                ? `menu.html?game_id=${encodeURIComponent(gameIdForMenu)}`
+                : 'menu.html';
+        }
 
         async function init() {
             try {
-                if (window.Telegram && window.Telegram.WebApp) {
-                    Telegram.WebApp.ready();
-                    if (typeof Telegram.WebApp.expand === 'function') {
-                        Telegram.WebApp.expand();
-                    }
-                }
+                tg?.ready?.();
+                tg?.expand?.();
 
-                const params = new URLSearchParams(window.location.search);
-                const startParam = getStartParam();
-                const hasStartapp = startParam.startsWith('game_') || params.has('startapp') || params.has('tgWebAppStartParam');
-
-                const backBtn = document.getElementById('announceBackBtn');
-                if (backBtn) {
-                    if (!hasStartapp) {
-                        backBtn.style.display = 'inline';
-                        const gameIdForMenu = params.get('game_id') || params.get('gameId');
-                        if (gameIdForMenu) {
-                            backBtn.href = 'menu.html?game_id=' + encodeURIComponent(gameIdForMenu);
-                        } else {
-                            backBtn.href = 'menu.html';
-                        }
-                    } else {
-                        backBtn.style.display = 'none';
-                    }
-                }
-
-                // Initialize existing announcement and venue modules
+                syncBackButton(new URLSearchParams(window.location.search));
                 initAnnouncements();
-                initVenues();
-
-                // Wire modal buttons explicitly if needed
-                const openBtn = document.getElementById('open-venue-modal');
-                const closeBtn = document.getElementById('close-venue-modal');
-                const venueModal = document.getElementById('venueModal');
-
-                if (openBtn && venueModal) {
-                    openBtn.addEventListener('click', () => {
-                        if (typeof openModal === 'function') {
-                            openModal('venueModal');
-                        } else {
-                            venueModal.classList.add('is-open');
-                        }
-                    });
-                }
-
-                if (closeBtn && venueModal) {
-                    closeBtn.addEventListener('click', () => {
-                        if (typeof closeModal === 'function') {
-                            closeModal('venueModal');
-                        } else {
-                            venueModal.classList.remove('is-open');
-                        }
-                    });
-                }
-
-                venueModal?.addEventListener('click', (e) => {
-                    if (e.target === venueModal) {
-                        if (typeof closeModal === 'function') {
-                            closeModal('venueModal');
-                        } else {
-                            venueModal.classList.remove('is-open');
-                        }
-                    }
-                });
-
+                await initVenues();
             } catch (err) {
                 console.error(err);
                 const el = document.getElementById('statusMessage');
                 if (el) {
-                    el.style.color = 'red';
-                    el.textContent = 'Ошибка инициализации: ' + err.message;
+                    el.classList.add('is-error');
+                    el.textContent = `Ошибка инициализации: ${err.message}`;
                 }
             }
         }

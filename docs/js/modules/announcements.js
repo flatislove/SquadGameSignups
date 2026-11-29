@@ -1,7 +1,20 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
 
+const DEFAULT_PLAYER_LIMIT = 18;
+const DEFAULT_BOT_USERNAME = 'squad_game_signups_bot';
+
 let loadSeq = 0;
+
+function getFieldValue(...ids) {
+    for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el && el.value !== undefined) {
+            return el.value;
+        }
+    }
+    return '';
+}
 
 function hasValidOptions(selectEl) {
     if (!selectEl) return false;
@@ -85,6 +98,25 @@ export async function loadGroupsForForm() {
     }
 }
 
+function buildGamePayload(chatId) {
+    const venueId = getFieldValue('venueSelect');
+    const rawLimit = getFieldValue('playerLimit', 'maxPlayers') || String(DEFAULT_PLAYER_LIMIT);
+    const parsedLimit = parseInt(rawLimit, 10);
+
+    return {
+        chat_id: chatId,
+        date: getFieldValue('gameDate'),
+        start_time: getFieldValue('startTime'),
+        end_time: getFieldValue('endTime'),
+        publish_time: getFieldValue('publishTime') || 'now',
+        venue_id: venueId ? venueId : null,
+        price: getFieldValue('price', 'cost') || '0',
+        player_limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : DEFAULT_PLAYER_LIMIT,
+        organizer_name: getFieldValue('organizerName', 'orgName').trim(),
+        payment_details: getFieldValue('paymentDetails', 'orgPayment').trim(),
+    };
+}
+
 export function initAnnouncements() {
     const form = document.getElementById('gameForm');
     if (!form) return;
@@ -103,45 +135,23 @@ export function initAnnouncements() {
         e.preventDefault();
 
         const chatSelect = document.getElementById('chatSelect');
-        const venueSelect = document.getElementById('venueSelect');
-
         const chatId = parseInt(chatSelect ? chatSelect.value : '', 10);
         if (!Number.isFinite(chatId)) {
-            tg.showAlert('⚠️ Выберите группу для публикации анонса.');
+            tg?.showAlert?.('⚠️ Выберите группу для публикации анонса.');
             return;
         }
 
-        const rawStartTime = document.getElementById('startTime')?.value ?? '';
-        const rawEndTime = document.getElementById('endTime')?.value ?? '';
-        const rawPrice = (document.getElementById('price') || document.getElementById('cost'))?.value ?? '0';
-        const rawLimit = (document.getElementById('playerLimit') || document.getElementById('maxPlayers'))?.value ?? '18';
-        const rawOrganizer = (document.getElementById('organizerName') || document.getElementById('orgName'))?.value ?? '';
-        const rawPaymentDetails = (document.getElementById('paymentDetails') || document.getElementById('orgPayment'))?.value ?? '';
-
-        const parsedLimit = parseInt(rawLimit, 10);
-
-        const payload = {
-            chat_id: chatId,
-            date: document.getElementById('gameDate')?.value,
-            start_time: rawStartTime,
-            end_time: rawEndTime,
-            publish_time: document.getElementById('publishTime')?.value || 'now',
-            venue_id: venueSelect && venueSelect.value ? venueSelect.value : null,
-            price: rawPrice,
-            player_limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 18,
-            organizer_name: rawOrganizer.trim(),
-            payment_details: rawPaymentDetails.trim()
-        };
+        const payload = buildGamePayload(chatId);
 
         try {
             const res = await apiFetch('/api/games/create', {
                 method: 'POST',
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
             });
 
             if (res?.success) {
                 const gameId = res.game_id;
-                const botUsername = window.BOT_USERNAME || 'squad_game_signups_bot';
+                const botUsername = window.BOT_USERNAME || DEFAULT_BOT_USERNAME;
                 const deepLink = `https://t.me/${botUsername}?startapp=game_${gameId}`;
 
                 const message = `✅ Анонс успешно создан и отправлен в группу!\n\nID игры: ${gameId}\nСсылка на карточку:\n${deepLink}`;
@@ -150,14 +160,14 @@ export function initAnnouncements() {
                     navigator.clipboard.writeText(deepLink).catch(() => {});
                 }
 
-                tg.showAlert(message, () => {});
+                tg?.showAlert?.(message, () => {});
             } else {
                 console.error('[announcements] Unexpected create response:', res);
-                tg.showAlert('❌ Ошибка при создании анонса.');
+                tg?.showAlert?.('❌ Ошибка при создании анонса.');
             }
         } catch (err) {
             console.error('[announcements] Error creating game:', err);
-            tg.showAlert(`❌ Ошибка: ${err.message}`);
+            tg?.showAlert?.(`❌ Ошибка: ${err.message}`);
         }
     });
 }

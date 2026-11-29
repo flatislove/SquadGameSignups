@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 import httpx
+
+from backend.core.config import settings
 
 try:
     from PIL import Image, ImageOps
@@ -19,16 +20,17 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 OCR_SPACE_URL = "https://api.ocr.space/Parse/Image"
+OCR_SPACE_TIMEOUT_SECONDS = 30.0
 
 
 def _post_ocr_space(files: dict, extra_data: dict) -> str:
-    api_key = os.getenv("OCR_SPACE_API_KEY", "").strip()
+    api_key = (getattr(settings, "OCR_SPACE_API_KEY", "") or "").strip()
     if not api_key:
         logger.warning("OCR_SPACE_API_KEY is not set; skipping OCR.space request")
         return ""
 
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=OCR_SPACE_TIMEOUT_SECONDS) as client:
             resp = client.post(
                 OCR_SPACE_URL,
                 data={"apikey": api_key, **extra_data},

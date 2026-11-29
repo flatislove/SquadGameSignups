@@ -66,19 +66,30 @@ export async function syncMatchTeamsToBackend(state = matchState) {
 
     const leftTeam = state.teams[state.leftTeamIndex] || state.teams[0];
     const rightTeam = state.teams[state.rightTeamIndex] || state.teams[1];
-    if (!leftTeam?.id || !rightTeam?.id || String(leftTeam.id) === String(rightTeam.id)) {
+    if (!leftTeam?.id || !rightTeam?.id) return null;
+
+    if (String(leftTeam.id) === String(rightTeam.id) && state.teams.length > 1) {
+        const altIdx = state.teams.findIndex((t) => String(t.id) !== String(leftTeam.id));
+        if (altIdx >= 0) {
+            state.rightTeamIndex = altIdx;
+        }
+    }
+
+    const finalLeft = state.teams[state.leftTeamIndex] || state.teams[0];
+    const finalRight = state.teams[state.rightTeamIndex] || state.teams[1];
+    if (!finalLeft?.id || !finalRight?.id || String(finalLeft.id) === String(finalRight.id)) {
         return null;
     }
 
-    saveTeamSidesOverride(state.gameId, state.matchId, leftTeam.id, rightTeam.id);
+    saveTeamSidesOverride(state.gameId, state.matchId, finalLeft.id, finalRight.id);
 
     const updated = await apiFetch(
         `/api/match/matches/${encodeURIComponent(String(state.matchId))}/score`,
         {
             method: 'PATCH',
             body: JSON.stringify({
-                team_a_id: String(leftTeam.id),
-                team_b_id: String(rightTeam.id),
+                team_a_id: String(finalLeft.id),
+                team_b_id: String(finalRight.id),
                 team_a_score: state.scoreLeft ?? 0,
                 team_b_score: state.scoreRight ?? 0,
                 match_status: state.status || 'live',
@@ -279,8 +290,8 @@ function applyMatchRecord(matchObj) {
     matchState.status = matchObj.match_status || matchObj.status || 'live';
 
     const savedSides = loadTeamSidesOverride(matchState.gameId, matchState.matchId);
-    const effectiveA = matchObj.team_a_id || savedSides?.team_a_id || null;
-    const effectiveB = matchObj.team_b_id || savedSides?.team_b_id || null;
+    const effectiveA = savedSides?.team_a_id || matchObj.team_a_id || null;
+    const effectiveB = savedSides?.team_b_id || matchObj.team_b_id || null;
     applyTeamIdsToIndices(effectiveA, effectiveB);
 }
 

@@ -7,74 +7,6 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/match.css">
-    <style>
-        .match-hidden {
-            display: none;
-        }
-        .match-main-wrapper {
-            display: none;
-            flex-direction: column;
-        }
-        .match-main-wrapper.is-open {
-            display: flex;
-        }
-        .match-game-selector.is-open {
-            display: block;
-        }
-        .back-pill-btn.is-visible,
-        .btn-lineups-link.is-visible {
-            display: inline-flex;
-        }
-        .match-header-spacer.is-visible {
-            display: inline-block;
-        }
-        .live-matches-bar {
-            display: none;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-bottom: 10px;
-            align-items: center;
-        }
-        .live-matches-bar.is-visible {
-            display: flex;
-        }
-        .live-match-tab {
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            background: rgba(255, 255, 255, 0.05);
-            color: inherit;
-            border-radius: 10px;
-            padding: 6px 10px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-        }
-        .live-match-tab.is-active {
-            border-color: #3b82f6;
-            background: rgba(59, 130, 246, 0.22);
-        }
-        .scoreboard-hidden-banner {
-            display: none;
-            padding: 10px 12px;
-            border-radius: 10px;
-            font-size: 13px;
-            background: rgba(255, 255, 255, 0.06);
-            margin-bottom: 10px;
-            text-align: center;
-        }
-        .scoreboard-hidden-banner.is-visible {
-            display: block;
-        }
-        .match-score-center.is-scoreboard-hidden {
-            display: none;
-        }
-        .sub-full-set-row {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 14px;
-            font-size: 13px;
-        }
-    </style>
 </head>
 <body>
     <div class="container match-viewport">
@@ -314,8 +246,9 @@
             applyScoreboardMode(selectedMatch);
             renderLiveMatchesBar(liveMatches, stateData?.teams || [], async (nextMatchId) => {
                 setActiveMatchId(nextMatchId);
-                await initMatchView(gameId, nextMatchId);
                 await loadAndSyncMatchLifecycle(gameId, nextMatchId);
+                await initMatchView(gameId, nextMatchId);
+                syncTeamTitlesFromSelectors();
             });
 
             return selectedMatch;
@@ -375,8 +308,9 @@
                 onMatchFinished: async (nextMatch) => {
                     const nextId = nextMatch?.id || null;
                     setActiveMatchId(nextId);
-                    await initMatchView(gameId, nextId);
                     await loadAndSyncMatchLifecycle(gameId, nextId);
+                    await initMatchView(gameId, nextId);
+                    syncTeamTitlesFromSelectors();
                 },
             });
             await initMatchView(gameId, activeMatch?.id || null);

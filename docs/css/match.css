@@ -19,6 +19,10 @@ body {
     overflow: hidden;
 }
 
+.match-hidden {
+    display: none;
+}
+
 .container.match-viewport {
     height: 100dvh;
     max-height: 100dvh;
@@ -48,11 +52,16 @@ body {
 }
 
 .match-header-spacer {
+    display: none;
     width: 66px;
 }
 
+.match-header-spacer.is-visible {
+    display: inline-block;
+}
+
 .back-pill-btn {
-    display: inline-flex;
+    display: none;
     align-items: center;
     gap: 5px;
     padding: 6px 11px;
@@ -70,8 +79,12 @@ body {
     white-space: nowrap;
 }
 
-.btn-lineups-link {
+.back-pill-btn.is-visible {
     display: inline-flex;
+}
+
+.btn-lineups-link {
+    display: none;
     align-items: center;
     justify-content: center;
     gap: 5px;
@@ -88,8 +101,17 @@ body {
     white-space: nowrap;
 }
 
+.btn-lineups-link.is-visible {
+    display: inline-flex;
+}
+
 .match-game-selector {
+    display: none;
     margin-bottom: 12px;
+}
+
+.match-game-selector.is-open {
+    display: block;
 }
 
 .match-game-select {
@@ -101,12 +123,46 @@ body {
     color: var(--match-text);
 }
 
+.match-main-wrapper,
 #matchMainWrapper {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.match-main-wrapper.is-open,
+#matchMainWrapper.is-open {
     flex: 1;
     min-height: 0;
     display: flex;
-    flex-direction: column;
+}
+
+.live-matches-bar {
+    display: none;
     gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.live-matches-bar.is-visible {
+    display: flex;
+}
+
+.live-match-tab {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--match-text);
+    border-radius: var(--match-radius-md);
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.live-match-tab.is-active {
+    border-color: var(--match-accent);
+    background: rgba(51, 144, 236, 0.22);
 }
 
 .match-score-card {
@@ -141,6 +197,20 @@ body {
     text-align: center;
 }
 
+.scoreboard-hidden-banner {
+    display: none;
+    padding: 10px 12px;
+    border-radius: var(--match-radius-md);
+    font-size: 13px;
+    background: rgba(255, 255, 255, 0.06);
+    margin-top: 4px;
+    text-align: center;
+}
+
+.scoreboard-hidden-banner.is-visible {
+    display: block;
+}
+
 .match-score-center {
     display: flex;
     align-items: stretch;
@@ -148,6 +218,10 @@ body {
     gap: 8px;
     line-height: 1;
     padding: 2px 0;
+}
+
+.match-score-center.is-scoreboard-hidden {
+    display: none;
 }
 
 .match-team-label-hidden {
@@ -173,6 +247,12 @@ body {
     text-align: center;
     letter-spacing: -1px;
     pointer-events: none;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.match-score-digit.swipe-anim {
+    transform: scale(1.08);
+    opacity: 0.85;
 }
 
 .match-score-colon {
@@ -245,7 +325,16 @@ body {
     border-radius: var(--match-radius-md);
     border: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.06);
+    color: var(--match-text);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    cursor: pointer;
+}
+
+.match-empty {
+    opacity: 0.65;
+    font-size: 13px;
+    text-align: center;
+    padding: 8px 4px;
 }
 
 .match-log {
@@ -271,6 +360,15 @@ body {
     justify-content: flex-start;
     align-items: stretch;
     text-align: left;
+}
+
+.match-log-entry {
+    padding: 4px 0;
+    line-height: 1.35;
+}
+
+.match-log-entry.has-divider {
+    border-bottom: 1px solid var(--match-border);
 }
 
 .match-bottom-bar {
@@ -364,6 +462,16 @@ body {
     color: var(--match-text);
 }
 
+.sub-full-set-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 13px;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
 .modal-actions-row {
     display: flex;
     gap: 10px;
@@ -418,6 +526,20 @@ body {
     margin-bottom: 12px;
     font-size: 13px;
     font-weight: 600;
+}
+
+.finish-status-badge.is-success {
+    display: flex;
+    background: rgba(34, 197, 94, 0.14);
+    border-color: rgba(34, 197, 94, 0.4);
+    color: #4ade80;
+}
+
+.finish-status-badge.is-error {
+    display: flex;
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.4);
+    color: #f87171;
 }
 
 .finish-status-icon {

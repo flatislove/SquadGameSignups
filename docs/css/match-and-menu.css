@@ -6,8 +6,8 @@
 
 body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: var(--tg-theme-bg-color, #fff);
-    color: var(--tg-theme-text-color, #000);
+    background: var(--tg-theme-bg-color, #121316);
+    color: var(--tg-theme-text-color, #ffffff);
     margin: 0;
     padding: 15px;
     display: flex;
@@ -43,7 +43,7 @@ body:has(.match-viewport) {
 label {
     display: block;
     font-size: 13px;
-    color: gray;
+    color: var(--tg-theme-hint-color, #9aa3b2);
     margin-bottom: 4px;
 }
 
@@ -52,15 +52,15 @@ input {
     width: 100%;
     padding: 10px;
     box-sizing: border-box;
-    border: 1px solid #ccc;
+    border: 1px solid rgba(128, 128, 128, 0.35);
     border-radius: 8px;
     font-size: 15px;
-    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     color: inherit;
 }
 
 .game-header {
-    background: rgba(0, 123, 255, 0.08);
+    background: rgba(51, 144, 236, 0.14);
     padding: 12px;
     border-radius: 8px;
     margin-bottom: 15px;
@@ -80,7 +80,7 @@ input {
     gap: 8px;
     padding: 9px 10px;
     margin-bottom: 6px;
-    background: var(--tg-theme-secondary-bg-color, #f8f9fa);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     border-radius: 6px;
     font-size: 14px;
 }
@@ -101,7 +101,7 @@ input {
 }
 
 .player-name-unpaid {
-    color: #7a7f87;
+    color: #8f96a3;
     font-weight: 400;
 }
 
@@ -117,7 +117,7 @@ input {
     position: fixed;
     inset: 0;
     z-index: 200;
-    background: rgba(0,0,0,0.55);
+    background: rgba(0, 0, 0, 0.65);
     justify-content: center;
     align-items: center;
 }
@@ -127,7 +127,8 @@ input {
 }
 
 .modal-content {
-    background: var(--tg-theme-bg-color, #fff);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
+    color: var(--tg-theme-text-color, #ffffff);
     padding: 20px;
     border-radius: 10px;
     width: 92%;
@@ -162,13 +163,13 @@ input {
 
 .db-player-meta {
     font-size: 11px;
-    color: gray;
+    color: var(--tg-theme-hint-color, #9aa3b2);
     margin-top: 2px;
 }
 
 button {
     background-color: var(--tg-theme-button-color, #2481cc);
-    color: var(--tg-theme-button-text-color, #fff);
+    color: var(--tg-theme-button-text-color, #ffffff);
     border: none;
     border-radius: 8px;
     padding: 12px 20px;
@@ -184,7 +185,7 @@ button:hover {
 }
 
 .btn-secondary {
-    background-color: #6c757d;
+    background-color: #4b5563;
 }
 
 .btn-danger {
@@ -193,7 +194,7 @@ button:hover {
 
 .btn-gold {
     background-color: #c59b27;
-    color: #fff;
+    color: #ffffff;
 }
 
 .btn-sm {
@@ -207,7 +208,7 @@ button:hover {
     margin-top: 15px;
     padding: 12px;
     border-radius: 8px;
-    background: rgba(0, 0, 0, 0.04);
+    background: rgba(255, 255, 255, 0.05);
     text-align: center;
 }
 
@@ -220,7 +221,7 @@ button:hover {
 .tab-btn {
     flex: 1;
     padding: 8px;
-    background: var(--tg-theme-secondary-bg-color, #e0e0e0);
+    background: var(--tg-theme-secondary-bg-color, #262a33);
     color: inherit;
     border: none;
     border-radius: 6px;
@@ -230,7 +231,7 @@ button:hover {
 
 .tab-btn.active {
     background: var(--tg-theme-button-color, #2481cc);
-    color: #fff;
+    color: #ffffff;
 }
 
 /* ---------- Match mode styles (adaptive & robust) ---------- */
@@ -272,9 +273,9 @@ button:hover {
     width: 30px;
     height: 30px;
     border-radius: 50%;
-    background: var(--tg-theme-secondary-bg-color, #e0e0e0);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     color: inherit;
-    border: 1px solid rgba(128, 128, 128, 0.16);
+    border: 1px solid rgba(128, 128, 128, 0.22);
     font-size: 13px;
     display: flex;
     align-items: center;
@@ -289,9 +290,9 @@ button:hover {
     text-align: center;
     padding: 8px 6px;
     border-radius: 8px;
-    background: var(--tg-theme-secondary-bg-color, #f0f0f0);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     color: inherit;
-    border: 1px solid rgba(128, 128, 128, 0.16);
+    border: 1px solid rgba(128, 128, 128, 0.22);
     font-weight: 600;
     font-size: 13px;
     cursor: pointer;
@@ -341,7 +342,7 @@ button:hover {
 .match-players-col h4 {
     margin: 0 0 4px 0;
     font-size: 13px;
-    color: gray;
+    color: var(--tg-theme-hint-color, #9aa3b2);
     font-weight: 600;
     text-align: center;
     overflow: hidden;
@@ -378,7 +379,7 @@ button:hover {
 .match-log-item {
     padding: 8px 10px;
     border-radius: 8px;
-    background: var(--tg-theme-secondary-bg-color, #f0f0f0);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     margin-bottom: 6px;
     font-size: 13px;
     display: flex;
@@ -389,21 +390,21 @@ button:hover {
 
 .match-log-weight-pos {
     font-weight: bold;
-    color: #2e9e5b;
+    color: #4ade80;
 }
 
 .match-log-weight-neg {
     font-weight: bold;
-    color: #d9534f;
+    color: #f87171;
 }
 
 .match-log-weight-neu {
     font-weight: bold;
-    color: #6c757d;
+    color: #9aa3b2;
 }
 
 .match-empty {
-    color: gray;
+    color: var(--tg-theme-hint-color, #9aa3b2);
     font-size: 13px;
     text-align: center;
     padding: 20px;
@@ -442,7 +443,7 @@ button:hover {
     justify-content: space-between;
     width: 100%;
     border: none;
-    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     padding: 16px 20px;
     border-radius: 12px;
     text-decoration: none;
@@ -450,7 +451,7 @@ button:hover {
     font-weight: bold;
     font-size: 16px;
     cursor: pointer;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
 }
 
 .menu-item:hover {
@@ -460,7 +461,7 @@ button:hover {
 .badge {
     font-size: 12px;
     background: #2481cc;
-    color: #fff;
+    color: #ffffff;
     padding: 3px 8px;
     border-radius: 6px;
 }
@@ -470,8 +471,8 @@ button:hover {
     position: fixed;
     inset: 0;
     z-index: 1000;
-    background: var(--tg-theme-bg-color, #fff);
-    color: var(--tg-theme-text-color, #000);
+    background: var(--tg-theme-bg-color, #121316);
+    color: var(--tg-theme-text-color, #ffffff);
     overflow-y: auto;
     padding: 15px;
 }
@@ -498,7 +499,7 @@ button:hover {
 
 .back-btn {
     border: none;
-    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     color: inherit;
     font-weight: bold;
     font-size: 14px;
@@ -522,7 +523,7 @@ button:hover {
 }
 
 .empty-placeholder {
-    color: var(--tg-theme-hint-color, #888);
+    color: var(--tg-theme-hint-color, #9aa3b2);
     font-size: 14px;
     text-align: center;
     padding: 32px 16px;
@@ -532,11 +533,11 @@ button:hover {
     display: block;
     text-decoration: none;
     color: inherit;
-    background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+    background: var(--tg-theme-secondary-bg-color, #1f2228);
     border-radius: 12px;
     padding: 12px 14px;
     margin-bottom: 10px;
-    border: 1px solid rgba(128, 128, 128, 0.16);
+    border: 1px solid rgba(128, 128, 128, 0.22);
 }
 
 .game-card:last-child {

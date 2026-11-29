@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Составы команд - Squad Game Signups</title>
-    <script src="[https://telegram.org/js/telegram-web-app.js](https://telegram.org/js/telegram-web-app.js)"></script>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/lineups.css">
 </head>
@@ -96,6 +96,20 @@
             }
         }
 
+        function resolveGameId() {
+            const params = new URLSearchParams(window.location.search);
+            const fromQuery = params.get('game_id') || params.get('gameId');
+            if (fromQuery) return String(fromQuery).trim();
+
+            const startParam = typeof getStartParam === 'function'
+                ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
+                : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+            if (startParam && startParam.startsWith('game_')) {
+                return startParam.slice('game_'.length).trim();
+            }
+            return null;
+        }
+
         function detectFromGroup() {
             const params = new URLSearchParams(window.location.search);
             const startParam = typeof getStartParam === 'function'
@@ -140,8 +154,7 @@
                 }
 
                 hasStartapp = detectFromGroup();
-                const params = new URLSearchParams(window.location.search);
-                currentGameId = params.get('game_id') || params.get('gameId');
+                currentGameId = resolveGameId();
 
                 setupBackButton();
                 renderTeamsAndPlayers();
@@ -152,10 +165,13 @@
                 });
                 document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
                 document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
-                    currentGameId = e.target.value;
+                    currentGameId = e.target.value || null;
                     setupBackButton();
                     if (currentGameId) {
                         await loadMatchData(currentGameId);
+                    } else {
+                        allPlayers = [];
+                        renderTeamsAndPlayers();
                     }
                 });
 
@@ -221,10 +237,23 @@
         async function loadMatchData(gameId) {
             showStatus('Загрузка состава...', false);
             try {
-                const [stateRes, signupRes] = await Promise.all([
-                    apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(() => null),
-                    apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null)
+                const [signupRes, stateRes] = await Promise.all([
+                    apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch((err) => {
+                        console.warn('Signups status request failed:', err);
+                        return null;
+                    }),
+                    apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch((err) => {
+                        console.warn('Gameplay state request failed:', err);
+                        return null;
+                    })
                 ]);
+
+                if (!stateRes && !signupRes) {
+                    showStatus('Не удалось загрузить данные игры и список записанных игроков', true);
+                    allPlayers = [];
+                    renderTeamsAndPlayers();
+                    return;
+                }
 
                 const dbTeams = Array.isArray(stateRes?.teams) ? stateRes.teams : [];
                 if (dbTeams.length > 0) {
@@ -259,7 +288,7 @@
                     }
                 });
 
-                allPlayers = roster.map((p, i) => {
+                allPlayers = (Array.isArray(roster) ? roster : []).map((p, i) => {
                     const uuid = extractPlayerUuid(p);
                     const fallbackId = p.user_id ?? p.id ?? i;
                     const pname = p.user_name || p.name || `Игрок #${fallbackId}`;
@@ -273,7 +302,11 @@
                 });
 
                 renderTeamsAndPlayers();
-                showStatus('', false);
+                if (allPlayers.length === 0) {
+                    showStatus('На эту игру пока никто не записан', false);
+                } else {
+                    showStatus('', false);
+                }
             } catch (e) {
                 showStatus('Ошибка загрузки матча: ' + formatErrorMessage(e), true);
             }
@@ -482,7 +515,7 @@
                     const cleanName = (team.name || '').trim() || `Команда ${i + 1}`;
                     const query = team.id ? `?team_id=${encodeURIComponent(String(team.id))}` : '';
 
-                    const res = await apiFetch(`/api/match/teams${query}`, {
+                    const res = await apiFetch(`/api/gameplay/teams${query}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -505,16 +538,16 @@
                     }
                 });
 
-                const assignedPlayers = allPlayers.filter((p) => p.teamKey && p.id && p.isUuid);
+                const uuidPlayers = allPlayers.filter((p) => p.id && p.isUuid);
                 const skippedWithoutUuid = allPlayers.filter((p) => p.teamKey && !p.isUuid);
 
-                await runInBatches(assignedPlayers, 3, (p) =>
-                    apiFetch('/api/match/lineups', {
+                await runInBatches(uuidPlayers, 3, (p) =>
+                    apiFetch('/api/gameplay/lineups', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             game_id: gameIdStr,
-                            team_id: String(p.teamKey),
+                            team_id: p.teamKey ? String(p.teamKey) : null,
                             player_id: String(p.id)
                         })
                     })

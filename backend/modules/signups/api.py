@@ -172,8 +172,7 @@ async def _enrich_signups(db, game_id: str, signups: list[dict]) -> list[dict]:
             else:
                 s["user_name"] = "Участник"
 
-        if "is_paid" not in s:
-            s["is_paid"] = bool(s.get("paid", False))
+        s["is_paid"] = bool(s.get("is_paid", s.get("paid", False)))
 
     if missing_tg_ids:
         _schedule_background(_fetch_missing_tg_names_in_bg(missing_tg_ids[:10]))
@@ -225,7 +224,6 @@ async def _sync_announcement_message(game_id: str) -> None:
         logger.warning(f"Failed to sync announcement message for game {game_id}: {e}")
 
 
-@router.get("/players")
 @router.get("/my-games")
 async def get_my_games(user: dict = Depends(get_current_user)):
     """Returns all games where the current user is signed up, along with their signup status."""
@@ -246,7 +244,7 @@ async def get_my_games(user: dict = Depends(get_current_user)):
             return {"games": []}
 
         game_ids = list({s["game_id"] for s in signups if s.get("game_id")})
-        signup_map = {s["game_id"]: {"status": s.get("status"), "is_paid": s.get("is_paid")} for s in signups}
+        signup_map = {s["game_id"]: {"status": s.get("status"), "is_paid": bool(s.get("is_paid", False))} for s in signups}
 
         games_res = await _db(
             lambda: db.table("games")
@@ -264,7 +262,7 @@ async def get_my_games(user: dict = Depends(get_current_user)):
             result.append({
                 "game": g,
                 "signup_status": s_info.get("status"),
-                "is_paid": s_info.get("is_paid", False)
+                "is_paid": bool(s_info.get("is_paid", False)),
             })
 
         return {"games": result}
@@ -272,13 +270,15 @@ async def get_my_games(user: dict = Depends(get_current_user)):
         logger.error(f"Error fetching my games for user {user_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
+
+@router.get("/players")
 async def list_players(chat_id: int | None = None, search: str | None = None, user: dict = Depends(get_current_user)):
     db = get_db()
     try:
         query = db.table("players").select("*")
-        if chat_id:
+        if chat_id is not None:
             query = query.eq("chat_id", chat_id)
-        
+
         res = await _db(lambda: query.order("name", desc=False).execute())
         players = res.data or []
         if search and search.strip():
@@ -386,6 +386,44 @@ async def update_player(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.delete("/players/{player_id}")
+async def delete_player(
+    player_id: str,
+    game_id: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    user_id = user.get("id")
+    db = get_db()
+    try:
+        p_res = await _db(lambda: db.table("players").select("*").eq("id", player_id).execute())
+        if not p_res.data:
+            raise HTTPException(status_code=404, detail="Игрок не найден")
+        player_rec = p_res.data[0]
+        chat_id = player_rec.get("chat_id")
+
+        if game_id:
+            game_res = await _db(lambda: db.table("games").select("*").eq("id", game_id).execute())
+            if game_res.data and not await _check_game_admin(game_res.data[0], user_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        elif not is_superuser(user_id) and chat_id is not None:
+            bot = getattr(telegram_gateway, "_bot", None)
+            if not bot or not await verify_chat_admin(bot, int(chat_id), int(user_id)):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+        try:
+            await _db(lambda: db.table("signups").update({"player_id": None}).eq("player_id", player_id).execute())
+        except Exception:
+            pass
+
+        await _db(lambda: db.table("players").delete().eq("id", player_id).execute())
+        return {"success": True}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting player {player_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
 @router.get("/status")
 async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)):
     user_id = user.get("id")
@@ -410,12 +448,21 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
         main_list = [s for s in signups if s.get("status") == "main"]
         reserve_list = [s for s in signups if s.get("status") == "reserve"]
 
-        user_signup = next((s for s in signups if s.get("user_id") == user_id), None)
+        user_signup = next(
+            (
+                s for s in signups
+                if (user_id is not None and s.get("user_id") is not None and str(s.get("user_id")) == str(user_id))
+                or (user_id is not None and s.get("telegram_id") is not None and str(s.get("telegram_id")) == str(user_id))
+            ),
+            None,
+        )
 
         status_val = "not_registered"
         message = f"Свободных мест: {max(0, max_players - len(main_list))}"
+        user_is_paid = False
 
         if user_signup:
+            user_is_paid = bool(user_signup.get("is_paid", False))
             if user_signup.get("status") == "main":
                 status_val = "main"
                 message = "✅ Вы записаны в ОСНОВНОЙ состав!"
@@ -425,6 +472,8 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
 
         return {
             "status": status_val,
+            "is_paid": user_is_paid,
+            "signup_id": user_signup.get("id") if user_signup else None,
             "message": message,
             "main_count": len(main_list),
             "reserve_count": len(reserve_list),
@@ -489,7 +538,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
-        
+
         game = game_res.data[0]
         max_players = game.get("max_players") or 0
         chat_id = game.get("group_id")
@@ -673,7 +722,11 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
         if not await _check_game_admin(game_res.data[0], user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-        await _db(lambda: db.table("signups").update({"is_paid": bool(payload.is_paid)}).eq("id", signup_id).execute())
+        update_payload = {"is_paid": bool(payload.is_paid)}
+        if not payload.is_paid:
+            update_payload["paid_receipt_number"] = None
+
+        await _db(lambda: db.table("signups").update(update_payload).eq("id", signup_id).execute())
         return {"success": True, "is_paid": bool(payload.is_paid)}
 
     except HTTPException:

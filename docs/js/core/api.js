@@ -4,6 +4,17 @@ export const API_BASE_URL = window.location.hostname === 'localhost' || window.l
     ? 'http://localhost:10000'
     : 'https://volleyballrender.onrender.com';
 
+function extractPlainErrorText(rawText, status) {
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) {
+        return `HTTP error! status: ${status}`;
+    }
+    if (/^\s*<!doctype html|^\s*<html/i.test(trimmed)) {
+        return `Ошибка сервера (HTTP ${status})`;
+    }
+    return trimmed.slice(0, 300);
+}
+
 export async function apiFetch(url, options = {}) {
     const initData = tg?.initData || window.Telegram?.WebApp?.initData || '';
     const method = options.method || 'GET';
@@ -37,7 +48,7 @@ export async function apiFetch(url, options = {}) {
         }
 
         if (!response.ok) {
-            const detail = parsed?.detail || parsed?.message || rawText || `HTTP error! status: ${response.status}`;
+            const detail = parsed?.detail || parsed?.message || extractPlainErrorText(rawText, response.status);
             const message = typeof detail === 'string' ? detail : JSON.stringify(detail);
             console.error(`[apiFetch] ${method} ${fullUrl} failed:`, {
                 status: response.status,

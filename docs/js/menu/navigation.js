@@ -83,15 +83,20 @@ function initMySignups() {
                     const g = item.game || {};
                     const rawGameId = g.id ?? item.game_id ?? '';
                     const gameId = encodeURIComponent(String(rawGameId));
-                    const isReserve = item.signup_status === 'reserve';
+                    const isReserve = (item.signup_status || item.status) === 'reserve';
                     const statusText = isReserve ? '⚠️ В резерве' : '✅ В основном составе';
-                    const paidText = item.is_paid ? '💳 Оплачено' : '⏳ Не оплачено';
+                    const isPaid = item.payment_status
+                        ? String(item.payment_status).toLowerCase() === 'approved'
+                        : Boolean(item.is_paid);
+                    const paidText = isPaid ? '💳 Оплачено' : '⏳ Не оплачено';
                     const dateStr = escapeHtml(g.date || 'Уточняется');
-                    const timeStr = g.time_start ? escapeHtml(g.time_start) : '';
-                    const locStr = escapeHtml(g.loc_name || g.venue_name || 'Площадка');
+                    const rawStartTime = g.start_time ?? g.time_start ?? '';
+                    const timeStr = rawStartTime ? escapeHtml(rawStartTime) : '';
+                    const rawVenueName = g.venue_name ?? g.venue?.name ?? g.loc_name ?? 'Площадка';
+                    const locStr = escapeHtml(rawVenueName);
 
                     const statusColor = isReserve ? '#e68a1e' : '#2e9e5b';
-                    const paidColor = item.is_paid ? '#2e9e5b' : '#e68a1e';
+                    const paidColor = isPaid ? '#2e9e5b' : '#e68a1e';
 
                     const cardInner = `
                         <div style="font-weight: bold; margin-bottom: 4px; color: inherit;">📅 ${dateStr} ${timeStr}</div>

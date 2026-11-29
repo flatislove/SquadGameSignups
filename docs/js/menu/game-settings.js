@@ -8,11 +8,13 @@ let isSavingTeams = false;
 function getPlayerDisplayName(player) {
     const nested = player?.user || {};
     return (
+        player?.name ||
+        player?.user_name ||
         player?.first_name ||
         player?.username ||
         nested.first_name ||
         nested.username ||
-        `Игрок ${player?.user_id ?? ''}`
+        `Игрок ${player?.user_id ?? player?.player_id ?? ''}`
     );
 }
 
@@ -64,8 +66,9 @@ async function loadGamesForDropdown() {
         games.forEach((item) => {
             const g = item.game || {};
             const dateStr = g.date || 'Уточняется';
-            const timeStr = g.time_start ? ` ${g.time_start}` : '';
-            const locStr = g.loc_name || g.venue_name || 'Площадка';
+            const rawStartTime = g.start_time ?? g.time_start ?? '';
+            const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
+            const locStr = g.venue_name || g.venue?.name || g.loc_name || 'Площадка';
             const option = document.createElement('option');
             option.value = String(g.id ?? item.game_id ?? '');
             option.textContent = `${dateStr}${timeStr} — ${locStr}`;
@@ -106,8 +109,8 @@ async function checkAdminForGame(gameId) {
         }
         const g = res?.game || {};
         if (gameInfo) {
-            const title = escapeHtml(g.title || g.name || 'Игра');
-            const statusText = escapeHtml(res?.status || '-');
+            const title = escapeHtml(g.venue_name || g.venue?.name || g.title || g.name || 'Игра');
+            const statusText = escapeHtml(res?.status || g.status || '-');
             gameInfo.innerHTML = `
                 <div style="font-weight: bold; margin-bottom: 4px;">${title}</div>
                 <div style="color: gray; font-size: 12px;">Статус: ${statusText}</div>
@@ -155,9 +158,9 @@ export async function loadGameSettings(gameId) {
         let teamsToRender = teams.slice();
         if (teamsToRender.length === 0) {
             teamsToRender = [
-                { id: 'new_1', name: 'Команда 1', color: '#2481cc', _new: true },
-                { id: 'new_2', name: 'Команда 2', color: '#e68a1e', _new: true },
-                { id: 'new_3', name: 'Команда 3', color: '#2e9e5b', _new: true },
+                { id: 'new_1', name: 'Команда 1', _new: true },
+                { id: 'new_2', name: 'Команда 2', _new: true },
+                { id: 'new_3', name: 'Команда 3', _new: true },
             ];
         }
 
@@ -439,7 +442,6 @@ async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
                 body: JSON.stringify({
                     game_id: String(gameId),
                     name: newName,
-                    color: team.color || '#2481cc',
                 }),
             });
 

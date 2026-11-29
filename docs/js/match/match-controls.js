@@ -150,12 +150,15 @@ export function initMatchControls(setActiveView) {
             closeModal('teamChangeModal');
 
             if (matchState.matchId) {
+                const leftTeam = matchState.teams?.[matchState.leftTeamIndex] || matchState.teams?.[0];
+                const rightTeam = matchState.teams?.[matchState.rightTeamIndex] || matchState.teams?.[1];
                 try {
                     await apiFetch(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`, {
                         method: 'PATCH',
                         body: JSON.stringify({
-                            left_score: matchState.scoreLeft ?? 0,
-                            right_score: matchState.scoreRight ?? 0,
+                            left_team_id: leftTeam?.id ? String(leftTeam.id) : null,
+                            right_team_id: rightTeam?.id ? String(rightTeam.id) : null,
+                            status: matchState.status || 'live',
                         }),
                     });
                 } catch (err) {

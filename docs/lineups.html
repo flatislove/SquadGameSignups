@@ -226,7 +226,7 @@
                 sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
                     const g = item.game || item;
                     const id = g.game_id || g.id;
-                    const title = g.game_title || g.title || g.loc_name || `Игра #${id}`;
+                    const title = g.venue_name || g.venue?.name || g.game_title || g.title || g.loc_name || `Игра #${id}`;
                     return `<option value="${String(id)}">${String(title)}</option>`;
                 }).join('');
             } catch (e) {

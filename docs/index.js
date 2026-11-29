@@ -64,6 +64,16 @@ function escapeHtml(val) {
         .replace(/"/g, "&quot;");
 }
 
+function readFieldValue(...ids) {
+    for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el && el.value !== undefined) {
+            return String(el.value).trim();
+        }
+    }
+    return "";
+}
+
 async function loadReceiptView(receiptId) {
     const box = getOrCreateReceiptContainer();
     box.style.display = "block";
@@ -282,7 +292,7 @@ async function loadAdminChats() {
 
         chats.forEach(chat => {
             const opt = document.createElement('option');
-            opt.value = chat.id;
+            opt.value = chat.chat_id ?? chat.group_id ?? chat.id;
             opt.textContent = chat.title;
             select.appendChild(opt);
         });
@@ -302,18 +312,23 @@ document.addEventListener("DOMContentLoaded", () => {
         gameForm.addEventListener('submit', async (e) => {
             e.preventDefault();
 
+            const rawPrice = readFieldValue('price', 'cost').replace(/\s+/g, '').replace(',', '.');
+            const numericMatch = rawPrice.match(/-?\d+(?:\.\d+)?/);
+            const parsedPrice = numericMatch ? Number(numericMatch[0]) : 0;
+            const parsedLimit = parseInt(readFieldValue('playerLimit', 'maxPlayers'), 10) || 18;
+
             const payload = {
-                chat_id: document.getElementById('chatSelect').value,
-                date: document.getElementById('gameDate').value,
-                time: document.getElementById('startTime').value,
-                end_time: document.getElementById('endTime').value,
-                publish_time: document.getElementById('publishTime') ? document.getElementById('publishTime').value : 'now',
-                loc_name: document.getElementById('locName').value,
-                loc_link: document.getElementById('locLink').value,
-                cost: document.getElementById('cost').value,
-                max_players: document.getElementById('maxPlayers').value,
-                name: document.getElementById('orgName').value,
-                phone: document.getElementById('orgPhone').value
+                chat_id: readFieldValue('chatSelect'),
+                date: readFieldValue('gameDate'),
+                start_time: readFieldValue('startTime'),
+                end_time: readFieldValue('endTime'),
+                publish_time: readFieldValue('publishTime') || 'now',
+                venue_name: readFieldValue('venueName', 'locName'),
+                venue_map_link: readFieldValue('venueMapLink', 'locLink'),
+                price: parsedPrice,
+                player_limit: parsedLimit,
+                organizer_name: readFieldValue('organizerName', 'orgName'),
+                payment_details: readFieldValue('paymentDetails', 'orgPhone')
             };
 
             try {

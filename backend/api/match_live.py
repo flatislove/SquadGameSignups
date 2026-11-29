@@ -15,19 +15,24 @@ async def _db(fn):
     return await asyncio.to_thread(fn)
 
 
-async def _get_game_group_id(db, game_id: str) -> int | None:
+def _game_chat_id(game: dict) -> int | None:
+    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    return int(raw) if raw is not None else None
+
+
+async def _get_game_chat_id(db, game_id: str) -> int | None:
     game_res = await _db(
-        lambda: db.table("games").select("group_id").eq("id", game_id).execute()
+        lambda: db.table("games").select("chat_id, group_id").eq("id", game_id).execute()
     )
     if not game_res.data:
         return None
-    return game_res.data[0].get("group_id")
+    return _game_chat_id(game_res.data[0])
 
 
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
-    chat_id = await _get_game_group_id(db, game_id)
+    chat_id = await _get_game_chat_id(db, game_id)
     bot = getattr(telegram_gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False
@@ -38,7 +43,7 @@ async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool
         return False
 
 
-async def _check_chat_admin(db, chat_id: int, user_id: int | None) -> bool:
+async def _check_chat_admin(db, chat_id: int | None, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
     bot = getattr(telegram_gateway, "_bot", None)
@@ -54,7 +59,6 @@ async def _check_chat_admin(db, chat_id: int, user_id: int | None) -> bool:
 class TeamCreateOrUpdateSchema(BaseModel):
     game_id: str
     name: str
-    color: str | None = None
 
 
 class LineupAssignSchema(BaseModel):
@@ -72,43 +76,45 @@ class LineupReplaceSchema(BaseModel):
 
 class MatchCreateSchema(BaseModel):
     game_id: str
-    left_team_id: str
-    right_team_id: str
+    team_a_id: str
+    team_b_id: str
+    match_order: int = 1
+    set_number: int = 1
 
 
 class MatchScoreUpdateSchema(BaseModel):
-    left_score: int
-    right_score: int
-    status: str | None = None
+    team_a_score: int
+    team_b_score: int
+    match_status: str | None = None
 
 
 class ActionLogSchema(BaseModel):
     game_id: str
     match_id: str | None = None
-    action_type: str
-    actor_id: int | None = None
-    payload: dict[str, Any] = Field(default_factory=dict)
+    action_id: str
+    player_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
-    weight: float | None = 1.0
+    points: float | None = 1.0
 
 
 @router.get("/{game_id}/state")
 async def get_match_state(game_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
     try:
-        chat_id = await _get_game_group_id(db, game_id)
-        game_check = await _db(lambda: db.table("games").select("id").eq("id", game_id).execute())
+        game_check = await _db(lambda: db.table("games").select("id, chat_id, group_id").eq("id", game_id).execute())
         if not game_check.data:
             raise HTTPException(status_code=404, detail="Game not found")
+        chat_id = _game_chat_id(game_check.data[0])
 
         teams_res, lineups_res, matches_res, actions_res, logs_res = await asyncio.gather(
-            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).execute()),
+            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
             _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
-            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).execute()),
+            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
             _db(
                 lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).execute()
                 if chat_id
@@ -170,25 +176,28 @@ async def create_or_update_match_team(
     user_id = user.get("id")
 
     game_check = await _db(
-        lambda: db.table("games").select("id, group_id").eq("id", payload.game_id).execute()
+        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
         raise HTTPException(status_code=404, detail="Game not found")
-    chat_id = game_check.data[0].get("group_id")
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
         data = {
-            "chat_id": chat_id,
             "game_id": payload.game_id,
-            "name": payload.name,
-            "color": payload.color,
+            "name": payload.name.strip(),
         }
 
         if team_id:
-            res = await _db(lambda: db.table("game_teams").update(data).eq("id", team_id).execute())
+            res = await _db(
+                lambda: db.table("game_teams")
+                .update(data)
+                .eq("id", team_id)
+                .eq("game_id", payload.game_id)
+                .execute()
+            )
         else:
             res = await _db(lambda: db.table("game_teams").insert(data).execute())
 
@@ -208,18 +217,16 @@ async def assign_match_lineup(payload: LineupAssignSchema, user: dict = Depends(
     user_id = user.get("id")
 
     game_check = await _db(
-        lambda: db.table("games").select("id, group_id").eq("id", payload.game_id).execute()
+        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
         raise HTTPException(status_code=404, detail="Game not found")
-    chat_id = game_check.data[0].get("group_id")
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
         data = {
-            "chat_id": chat_id,
             "game_id": payload.game_id,
             "team_id": payload.team_id,
             "player_id": payload.player_id,
@@ -323,24 +330,24 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
     user_id = user.get("id")
 
     game_check = await _db(
-        lambda: db.table("games").select("id, group_id").eq("id", payload.game_id).execute()
+        lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
         raise HTTPException(status_code=404, detail="Game not found")
-    chat_id = game_check.data[0].get("group_id")
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
         data = {
-            "chat_id": chat_id,
             "game_id": payload.game_id,
-            "left_team_id": payload.left_team_id,
-            "right_team_id": payload.right_team_id,
-            "left_score": 0,
-            "right_score": 0,
-            "status": "live",
+            "team_a_id": payload.team_a_id,
+            "team_b_id": payload.team_b_id,
+            "match_order": payload.match_order,
+            "set_number": payload.set_number,
+            "team_a_score": 0,
+            "team_b_score": 0,
+            "match_status": "live",
         }
 
         res = await _db(lambda: db.table("game_matches").insert(data).execute())
@@ -374,11 +381,11 @@ async def update_match_score(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
         update_data = {
-            "left_score": payload.left_score,
-            "right_score": payload.right_score,
+            "team_a_score": payload.team_a_score,
+            "team_b_score": payload.team_b_score,
         }
-        if payload.status:
-            update_data["status"] = payload.status
+        if payload.match_status:
+            update_data["match_status"] = payload.match_status
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         if not res.data:
@@ -397,11 +404,11 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
     user_id = user.get("id")
 
     game_check = await _db(
-        lambda: db.table("games").select("id, group_id").eq("id", payload.game_id).execute()
+        lambda: db.table("games").select("id, chat_id, group_id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
         raise HTTPException(status_code=404, detail="Game not found")
-    chat_id = game_check.data[0].get("group_id")
+    chat_id = _game_chat_id(game_check.data[0])
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
@@ -411,9 +418,9 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
             "chat_id": chat_id,
             "game_id": payload.game_id,
             "match_id": payload.match_id,
-            "action_type": payload.action_type,
-            "actor_id": payload.actor_id or user_id,
-            "payload": payload.payload,
+            "action_id": payload.action_id,
+            "player_id": payload.player_id,
+            "details": payload.details,
         }
 
         res = await _db(lambda: db.table("game_action_logs").insert(data).execute())
@@ -469,11 +476,11 @@ async def create_or_update_community_action(
     if not await _check_chat_admin(db, payload.chat_id, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-    weight_val = payload.weight if payload.weight is not None else 1.0
+    points_val = payload.points if payload.points is not None else 1.0
     data = {
         "chat_id": payload.chat_id,
         "title": payload.title.strip(),
-        "weight": weight_val,
+        "points": points_val,
     }
 
     try:
@@ -490,29 +497,6 @@ async def create_or_update_community_action(
     except HTTPException:
         raise
     except Exception as e:
-        err_str = str(e)
-        if "weight" in err_str and ("PGRST204" in err_str or "does not exist" in err_str):
-            fallback_data = {k: v for k, v in data.items() if k != "weight"}
-            try:
-                if action_id:
-                    res = await _db(
-                        lambda: db.table("community_actions")
-                        .update(fallback_data)
-                        .eq("id", action_id)
-                        .execute()
-                    )
-                else:
-                    res = await _db(
-                        lambda: db.table("community_actions").insert(fallback_data).execute()
-                    )
-                if res.data:
-                    item = dict(res.data[0])
-                    item.setdefault("weight", weight_val)
-                    return {"success": True, "community_action": item}
-            except Exception as inner_err:
-                logger.error(f"Fallback save community action failed: {inner_err}", exc_info=True)
-                raise HTTPException(status_code=500, detail=str(inner_err))
-
         logger.error(f"Error saving community action: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -535,16 +519,9 @@ async def delete_community_action(action_id: str, user: dict = Depends(get_curre
         if not await _check_chat_admin(db, chat_id, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-        for fk_col in ("action_id", "community_action_id"):
-            try:
-                await _db(
-                    lambda col=fk_col: db.table("game_action_logs").delete().eq(col, action_id).execute()
-                )
-            except Exception as fk_err:
-                err_txt = str(fk_err)
-                if "does not exist" in err_txt or "42703" in err_txt or "PGRST204" in err_txt:
-                    continue
-                logger.warning(f"Failed deleting dependent logs by {fk_col}={action_id}: {fk_err}")
+        await _db(
+            lambda: db.table("game_action_logs").delete().eq("action_id", action_id).execute()
+        )
 
         res = await _db(
             lambda: db.table("community_actions")

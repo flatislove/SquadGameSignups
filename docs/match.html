@@ -243,8 +243,9 @@
                             const g = item.game || item;
                             const id = g.id || g.game_id;
                             const dateStr = g.date || 'Уточняется';
-                            const timeStr = g.time_start ? ` ${g.time_start}` : '';
-                            const locStr = g.loc_name || g.venue_name || g.title || `Игра #${id}`;
+                            const rawStartTime = g.start_time ?? g.time_start ?? '';
+                            const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
+                            const locStr = g.venue_name || g.venue?.name || g.loc_name || g.title || `Игра #${id}`;
                             return `<option value="${id}">${dateStr}${timeStr} — ${locStr}</option>`;
                         }).join('');
                     } else {

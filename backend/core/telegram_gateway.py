@@ -98,6 +98,21 @@ def _format_date_with_weekday(raw_date: str) -> str:
     return date_str
 
 
+def _format_price(raw_price) -> str:
+    if raw_price is None or raw_price == "":
+        return "Бесплатно"
+    try:
+        num = float(str(raw_price).replace(",", ".").strip())
+        if num <= 0:
+            return "Бесплатно"
+        if num.is_integer():
+            return f"{int(num)} ₸"
+        return f"{num:g} ₸"
+    except (ValueError, TypeError):
+        cleaned = str(raw_price).strip()
+        return cleaned or "Бесплатно"
+
+
 def build_announcement_text(
     game_data: dict,
     main_count: int = 0,
@@ -105,31 +120,52 @@ def build_announcement_text(
     reserve_count: int = 0,
 ) -> str:
     date_label = _format_date_with_weekday(str(game_data.get("date") or ""))
-    time_start = _format_hm(str(game_data.get("time_start") or ""))
-    time_end = _format_hm(str(game_data.get("time_end") or ""))
+    raw_start = game_data.get("start_time") if game_data.get("start_time") is not None else game_data.get("time_start")
+    raw_end = game_data.get("end_time") if game_data.get("end_time") is not None else game_data.get("time_end")
+    start_time = _format_hm(str(raw_start or ""))
+    end_time = _format_hm(str(raw_end or ""))
 
-    if time_start and time_end:
-        time_label = f"{time_start} - {time_end}"
-    elif time_start:
-        time_label = time_start
+    if start_time and end_time:
+        time_label = f"{start_time} - {end_time}"
+    elif start_time:
+        time_label = start_time
     else:
         time_label = ""
 
     date_line = f"📅 {escape(date_label)}"
 
-    loc_name = escape(str(game_data.get("loc_name") or "Уточняется").strip())
-    loc_link = str(game_data.get("loc_link") or "").strip()
-    if loc_link.startswith(("http://", "https://")):
-        location_line = f'📍 <a href="{escape(loc_link, quote=True)}">{loc_name}</a>'
+    raw_venue_name = (
+        game_data.get("venue_name")
+        if game_data.get("venue_name") is not None
+        else game_data.get("loc_name")
+    )
+    venue_name = escape(str(raw_venue_name or "Уточняется").strip())
+    map_link = str(game_data.get("map_link") or game_data.get("loc_link") or "").strip()
+    if map_link.startswith(("http://", "https://")):
+        location_line = f'📍 <a href="{escape(map_link, quote=True)}">{venue_name}</a>'
     else:
-        location_line = f"📍 {loc_name}"
+        location_line = f"📍 {venue_name}"
 
-    cost = escape(str(game_data.get("cost") or "Бесплатно").strip())
-    org_name = str(game_data.get("org_name") or "").strip()
-    org_phone = str(game_data.get("org_phone") or "").strip()
-    org_part = f"{org_name} ({org_phone})" if org_phone else org_name
+    raw_price = game_data.get("price") if game_data.get("price") is not None else game_data.get("cost")
+    price_label = escape(_format_price(raw_price))
 
-    limit = max_players if max_players is not None else (game_data.get("max_players") or 0)
+    raw_organizer = (
+        game_data.get("organizer_name")
+        if game_data.get("organizer_name") is not None
+        else game_data.get("org_name")
+    )
+    organizer_name = str(raw_organizer or "").strip()
+
+    raw_limit = (
+        max_players
+        if max_players is not None
+        else (
+            game_data.get("player_limit")
+            if game_data.get("player_limit") is not None
+            else game_data.get("max_players")
+        )
+    )
+    limit = int(raw_limit or 0)
     roster_line = escape(f"{main_count}/{limit} Список; {reserve_count} резерв")
 
     lines = [
@@ -141,10 +177,10 @@ def build_announcement_text(
         lines.append(f"🕒 {escape(time_label)}")
     lines.extend([
         location_line,
-        f"💰 {cost}",
+        f"💰 {price_label}",
     ])
-    if org_part:
-        lines.append(f"👤 {escape(org_part)}")
+    if organizer_name:
+        lines.append(f"👤 {escape(organizer_name)}")
     lines.extend([
         "",
         roster_line,
@@ -290,10 +326,15 @@ class TelegramGateway:
             logger.error("TelegramGateway bot instance not set.")
             return None
 
+        raw_limit = (
+            game_data.get("player_limit")
+            if game_data.get("player_limit") is not None
+            else game_data.get("max_players")
+        )
         text = build_announcement_text(
             game_data=game_data,
             main_count=main_count,
-            max_players=game_data.get("max_players"),
+            max_players=raw_limit,
             reserve_count=reserve_count,
         )
         reply_markup = self.build_markup(game_id=game_id, bot_username=bot_username)
@@ -330,10 +371,15 @@ class TelegramGateway:
         if not self._bot or not chat_id or not message_id:
             return False
 
+        raw_limit = (
+            game_data.get("player_limit")
+            if game_data.get("player_limit") is not None
+            else game_data.get("max_players")
+        )
         text = build_announcement_text(
             game_data=game_data,
             main_count=main_count,
-            max_players=game_data.get("max_players"),
+            max_players=raw_limit,
             reserve_count=reserve_count,
         )
         reply_markup = self.build_markup(game_id=game_id, bot_username=bot_username)

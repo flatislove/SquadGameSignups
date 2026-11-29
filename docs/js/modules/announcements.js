@@ -34,7 +34,7 @@ function populateChatSelect(selectEl, groups, { preserveExistingOnEmpty = true }
     selectEl.appendChild(placeholder);
 
     for (const g of list) {
-        const chatId = g.group_id ?? g.chat_id ?? g.id;
+        const chatId = g.chat_id ?? g.group_id ?? g.id;
         const title = g.title ?? g.name ?? `Группа ${chatId}`;
         if (chatId === undefined || chatId === null) continue;
 
@@ -104,7 +104,6 @@ export function initAnnouncements() {
 
         const chatSelect = document.getElementById('chatSelect');
         const venueSelect = document.getElementById('venueSelect');
-        const selectedOption = venueSelect ? venueSelect.options[venueSelect.selectedIndex] : null;
 
         const chatId = parseInt(chatSelect ? chatSelect.value : '', 10);
         if (!Number.isFinite(chatId)) {
@@ -112,19 +111,26 @@ export function initAnnouncements() {
             return;
         }
 
+        const rawStartTime = document.getElementById('startTime')?.value ?? '';
+        const rawEndTime = document.getElementById('endTime')?.value ?? '';
+        const rawPrice = (document.getElementById('price') || document.getElementById('cost'))?.value ?? '0';
+        const rawLimit = (document.getElementById('playerLimit') || document.getElementById('maxPlayers'))?.value ?? '18';
+        const rawOrganizer = (document.getElementById('organizerName') || document.getElementById('orgName'))?.value ?? '';
+        const rawPaymentDetails = (document.getElementById('paymentDetails') || document.getElementById('orgPayment'))?.value ?? '';
+
+        const parsedLimit = parseInt(rawLimit, 10);
+
         const payload = {
             chat_id: chatId,
             date: document.getElementById('gameDate')?.value,
-            time: document.getElementById('startTime')?.value,
-            end_time: document.getElementById('endTime')?.value,
-            publish_time: document.getElementById('publishTime')?.value,
-            venue_id: venueSelect ? venueSelect.value : null,
-            loc_name: selectedOption ? selectedOption.textContent : null,
-            loc_link: selectedOption ? selectedOption.dataset.mapUrl : null,
-            cost: document.getElementById('cost')?.value,
-            max_players: parseInt(document.getElementById('maxPlayers')?.value, 10),
-            name: document.getElementById('orgName')?.value,
-            phone: document.getElementById('orgPhone')?.value
+            start_time: rawStartTime,
+            end_time: rawEndTime,
+            publish_time: document.getElementById('publishTime')?.value || 'now',
+            venue_id: venueSelect && venueSelect.value ? venueSelect.value : null,
+            price: rawPrice,
+            player_limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 18,
+            organizer_name: rawOrganizer.trim(),
+            payment_details: rawPaymentDetails.trim()
         };
 
         try {

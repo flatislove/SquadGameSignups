@@ -211,8 +211,10 @@
                     const g = item.game || item;
                     const gameId = g.id || g.game_id || item.game_id;
                     const rawDate = g.date || g.game_date || '';
-                    const rawTime = g.time_start ? `${g.time_start}${g.time_end ? '–' + g.time_end : ''}` : '';
-                    const rawVenue = g.loc_name || g.venue_name || g.venue || '';
+                    const startTime = g.start_time ?? g.time_start ?? '';
+                    const endTime = g.end_time ?? g.time_end ?? '';
+                    const rawTime = startTime ? `${startTime}${endTime ? '–' + endTime : ''}` : '';
+                    const rawVenue = g.venue_name || g.venue?.name || g.loc_name || g.venue || '';
                     const displayTitle = cleanGameTitle(g.title || g.game_title || '', rawVenue, rawDate);
 
                     const paidFlag = Boolean(item.is_paid ?? g.is_paid);

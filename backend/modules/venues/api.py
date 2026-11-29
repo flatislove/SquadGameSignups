@@ -13,15 +13,16 @@ logger = logging.getLogger(__name__)
 class VenueCreateSchema(BaseModel):
     chat_id: int
     name: str = Field(..., min_length=1)
+    map_link: str | None = None
     map_url: str | None = None
     address: str | None = None
 
 
 class VenueUpdateSchema(BaseModel):
     name: str | None = None
+    map_link: str | None = None
     map_url: str | None = None
     address: str | None = None
-    is_active: bool | None = None
     chat_id: int | None = None
 
 
@@ -44,12 +45,20 @@ async def _ensure_chat_admin(chat_id: int, user_id: int | None) -> None:
         )
 
 
+def _resolve_map_link(
+    map_link: str | None,
+    map_url: str | None,
+    address: str | None,
+) -> str:
+    return (map_link or map_url or address or "").strip()
+
+
 @router.get("")
 async def get_venues(chat_id: int | None = None, user: dict = Depends(get_current_user)):
-    """Returns active venues list."""
+    """Returns venues list."""
     db = get_db()
     try:
-        query = db.table("venues").select("*").eq("is_active", True)
+        query = db.table("venues").select("*")
         if chat_id is not None:
             query = query.eq("chat_id", chat_id)
         res = query.order("name").execute()
@@ -65,17 +74,16 @@ async def create_venue(payload: VenueCreateSchema, user: dict = Depends(get_curr
     user_id = user.get("id")
     await _ensure_chat_admin(payload.chat_id, user_id)
 
-    resolved_url = (payload.map_url or payload.address or "").strip()
-    if not resolved_url:
-        raise HTTPException(status_code=422, detail="map_url or address is required")
+    resolved_link = _resolve_map_link(payload.map_link, payload.map_url, payload.address)
+    if not resolved_link:
+        raise HTTPException(status_code=422, detail="map_link is required")
 
     db = get_db()
     try:
         insert_data = {
             "chat_id": payload.chat_id,
             "name": payload.name.strip(),
-            "map_url": resolved_url,
-            "is_active": True,
+            "map_link": resolved_link,
         }
         res = db.table("venues").insert(insert_data).execute()
         if not res.data:
@@ -109,9 +117,22 @@ async def update_venue(
             await _ensure_chat_admin(target_chat_id, user_id)
 
         raw_update = payload.model_dump(exclude_unset=True)
-        if "address" in raw_update and "map_url" not in raw_update and raw_update["address"]:
-            raw_update["map_url"] = raw_update["address"]
+        resolved_link = _resolve_map_link(
+            raw_update.get("map_link"),
+            raw_update.get("map_url"),
+            raw_update.get("address"),
+        )
+        raw_update.pop("map_url", None)
         raw_update.pop("address", None)
+
+        if "map_link" in payload.model_fields_set or "map_url" in payload.model_fields_set or "address" in payload.model_fields_set:
+            if resolved_link:
+                raw_update["map_link"] = resolved_link
+            else:
+                raw_update.pop("map_link", None)
+
+        if "name" in raw_update and isinstance(raw_update["name"], str):
+            raw_update["name"] = raw_update["name"].strip()
 
         update_data = {k: v for k, v in raw_update.items() if v is not None}
         if not update_data:
@@ -130,7 +151,7 @@ async def update_venue(
 
 @router.delete("/{venue_id}")
 async def delete_venue(venue_id: str, user: dict = Depends(get_current_user)):
-    """Soft delete / deactivate venue."""
+    """Delete venue."""
     user_id = user.get("id")
     db = get_db()
     try:
@@ -142,7 +163,7 @@ async def delete_venue(venue_id: str, user: dict = Depends(get_current_user)):
         if venue_chat_id is not None:
             await _ensure_chat_admin(venue_chat_id, user_id)
 
-        res = db.table("venues").update({"is_active": False}).eq("id", venue_id).execute()
+        res = db.table("venues").delete().eq("id", venue_id).execute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Venue not found")
         return {"success": True}

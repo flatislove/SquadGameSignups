@@ -67,8 +67,8 @@
                     <input type="text" id="venueName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
                 </div>
                 <div class="form-group" style="margin-bottom: 15px;">
-                    <label for="venueMapUrl">Ссылка на карту (URL) *:</label>
-                    <input type="url" id="venueMapUrl" placeholder="https://maps.google.com/..." required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    <label for="venueMapLink">Ссылка на карту *:</label>
+                    <input type="url" id="venueMapLink" placeholder="https://maps.google.com/..." required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
                 </div>
                 <div style="display: flex; gap: 10px;">
                     <button type="submit" class="btn-primary" style="flex: 1; padding: 10px;">Добавить</button>
@@ -118,24 +118,26 @@
         async function loadVenues() {
             showStatus('Загрузка площадок...', false);
             try {
-                const venues = await apiFetch('/api/venues').catch(async () => {
+                const res = await apiFetch('/api/venues').catch(async () => {
                     return await apiFetch('/api/signups/venues');
                 });
+                const venues = Array.isArray(res) ? res : (Array.isArray(res?.venues) ? res.venues : []);
 
                 const container = document.getElementById('venuesListContainer');
-                if (!Array.isArray(venues) || venues.length === 0) {
+                if (venues.length === 0) {
                     container.innerHTML = '<p style="color: gray; text-align: center; margin-top: 20px;">Площадки не найдены.</p>';
+                    showStatus('', false);
                     return;
                 }
 
                 container.innerHTML = venues.map(v => {
                     const name = escapeHtml(v.name || v.title || 'Без названия');
-                    const mapUrl = v.map_url || v.url || '#';
+                    const mapLink = v.map_link || v.map_url || v.url || '#';
                     return `
                         <div class="venue-card">
                             <div>
                                 <div style="font-weight: bold; font-size: 15px; margin-bottom: 4px;">${name}</div>
-                                ${mapUrl && mapUrl !== '#' ? `<a href="${escapeHtml(mapUrl)}" target="_blank" style="font-size: 13px; color: var(--tg-theme-link-color, #2481cc);">🗺️ Открыть карту</a>` : ''}
+                                ${mapLink && mapLink !== '#' ? `<a href="${escapeHtml(mapLink)}" target="_blank" style="font-size: 13px; color: var(--tg-theme-link-color, #2481cc);">🗺️ Открыть карту</a>` : ''}
                             </div>
                         </div>
                     `;
@@ -150,15 +152,24 @@
 
         async function saveVenue() {
             const name = document.getElementById('venueName').value.trim();
-            const mapUrl = document.getElementById('venueMapUrl').value.trim();
+            const mapLink = document.getElementById('venueMapLink').value.trim();
 
-            if (!name || !mapUrl) return;
+            if (!name || !mapLink) return;
+
+            const savedGroupId = localStorage.getItem('squad_selected_group_id') || sessionStorage.getItem('squad_selected_group_id') || '';
+            const payload = {
+                name,
+                map_link: mapLink
+            };
+            if (savedGroupId) {
+                payload.chat_id = Number(savedGroupId);
+            }
 
             try {
                 await apiFetch('/api/venues', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name, map_url: mapUrl })
+                    body: JSON.stringify(payload)
                 });
 
                 if (typeof closeModal === 'function') closeModal('venueModal');

@@ -72,20 +72,20 @@
                 <small id="venueHelperText" style="display: block; color: #e68a1e; font-size: 11px; margin-top: 3px;">⚠️ Сначала выберите группу</small>
             </div>
             <div class="form-group">
-                <label for="cost">Стоимость:</label>
-                <input type="text" id="cost" value="2500 kzt" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <label for="price">Стоимость:</label>
+                <input type="number" id="price" value="2500" min="0" step="any" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
             </div>
             <div class="form-group">
-                <label for="maxPlayers">Лимит игроков:</label>
-                <input type="number" id="maxPlayers" value="18" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <label for="playerLimit">Лимит игроков:</label>
+                <input type="number" id="playerLimit" value="18" min="1" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
             </div>
             <div class="form-group">
-                <label for="orgName">Организатор:</label>
-                <input type="text" id="orgName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <label for="organizerName">Организатор:</label>
+                <input type="text" id="organizerName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
             </div>
             <div class="form-group">
-                <label for="orgPhone">Телефон:</label>
-                <input type="tel" id="orgPhone" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                <label for="paymentDetails">Реквизиты для оплаты:</label>
+                <input type="text" id="paymentDetails" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
             </div>
             <button type="submit" class="btn-primary" style="width: 100%; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 10px;">Создать анонс</button>
         </form>
@@ -101,8 +101,8 @@
                     <input type="text" id="venueName" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
                 </div>
                 <div class="form-group">
-                    <label for="venueMapUrl">Карта (URL):</label>
-                    <input type="url" id="venueMapUrl" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
+                    <label for="venueMapLink">Карта (ссылка):</label>
+                    <input type="url" id="venueMapLink" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box;">
                 </div>
                 <div style="display: flex; gap: 10px; margin-top: 15px;">
                     <button type="submit" class="btn-primary" style="flex: 1; padding: 10px;">Добавить</button>

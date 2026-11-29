@@ -56,7 +56,7 @@ export async function initVenues() {
                 const opt = document.createElement('option');
                 opt.value = v.id;
                 opt.textContent = v.name;
-                opt.dataset.mapUrl = v.map_url || '';
+                opt.dataset.mapLink = v.map_link || v.map_url || '';
                 venueSelect.appendChild(opt);
             });
         } catch (e) {
@@ -116,9 +116,9 @@ export async function initVenues() {
             if (isSubmitting) return;
 
             const nameInput = document.getElementById('venueName');
-            const mapUrlInput = document.getElementById('venueMapUrl');
+            const mapLinkInput = document.getElementById('venueMapLink') || document.getElementById('venueMapUrl');
             const name = (nameInput?.value || '').trim();
-            const mapUrl = (mapUrlInput?.value || '').trim();
+            const mapLink = (mapLinkInput?.value || '').trim();
             const chatId = getSelectedChatId();
             const parsedChatId = Number.parseInt(chatId, 10);
 
@@ -126,7 +126,7 @@ export async function initVenues() {
                 tg.showAlert('⚠️ Сначала выберите группу!');
                 return;
             }
-            if (!name || !mapUrl) {
+            if (!name || !mapLink) {
                 tg.showAlert('⚠️ Заполните название и ссылку на карту');
                 return;
             }
@@ -140,7 +140,7 @@ export async function initVenues() {
                     body: JSON.stringify({
                         chat_id: parsedChatId,
                         name,
-                        map_url: mapUrl,
+                        map_link: mapLink,
                     }),
                 });
                 if (res?.success) {

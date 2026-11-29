@@ -3,9 +3,9 @@ import { apiFetch } from '../core/api.js';
 import { getCurrentSettingsGameId, loadGameSettings } from './game-settings.js';
 
 export function getActionWeight(a) {
+    if (a.points != null) return a.points;
     if (a.weight != null) return a.weight;
     if (a.action_weight != null) return a.action_weight;
-    if (a.points != null) return a.points;
     if (a.payload && a.payload.weight != null) return a.payload.weight;
     return null;
 }
@@ -77,7 +77,7 @@ async function addCommunityAction(gameId) {
     const weightInput = document.getElementById('newActionWeight');
     const errorEl = document.getElementById('gameSettingsError');
     const title = titleInput?.value?.trim();
-    const weightVal = weightInput?.value ? parseFloat(weightInput.value) : 1.0;
+    const pointsVal = weightInput?.value ? parseFloat(weightInput.value) : 1.0;
 
     if (!title) {
         if (errorEl) {
@@ -89,11 +89,11 @@ async function addCommunityAction(gameId) {
     try {
         const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
         const game = statusRes.game || {};
-        const chat_id = game.group_id || game.chat_id;
+        const chat_id = game.chat_id ?? game.group_id;
         if (!chat_id) throw new Error('Не удалось определить chat_id игры');
         await apiFetch('/api/match/community-actions', {
             method: 'POST',
-            body: JSON.stringify({ chat_id: chat_id, title: title, description: null, is_active: true, weight: weightVal })
+            body: JSON.stringify({ chat_id: chat_id, title: title, points: pointsVal })
         });
         titleInput.value = '';
         if (weightInput) weightInput.value = '';

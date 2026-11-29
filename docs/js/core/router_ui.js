@@ -82,12 +82,19 @@ export async function initRouter(options = {}) {
             const adminChats = await apiFetch('/api/groups/admin-chats');
             if (select) {
                 if (Array.isArray(adminChats) && adminChats.length > 0) {
-                    select.innerHTML = adminChats
+                    const normalizedChats = adminChats
+                        .map((c) => ({
+                            id: c.chat_id ?? c.group_id ?? c.id,
+                            title: c.title ?? c.name ?? `Группа ${c.chat_id ?? c.group_id ?? c.id}`
+                        }))
+                        .filter((c) => c.id !== undefined && c.id !== null);
+
+                    select.innerHTML = normalizedChats
                         .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`)
                         .join('');
 
                     const savedChatId = localStorage.getItem('activeChatId');
-                    if (savedChatId && adminChats.some(c => String(c.id) === String(savedChatId))) {
+                    if (savedChatId && normalizedChats.some(c => String(c.id) === String(savedChatId))) {
                         select.value = savedChatId;
                     } else if (select.value) {
                         localStorage.setItem('activeChatId', select.value);

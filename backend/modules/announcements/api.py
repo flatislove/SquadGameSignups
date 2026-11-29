@@ -1,10 +1,11 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+
 from backend.core.auth import get_current_user, verify_chat_admin
+from backend.core.config import settings
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
-from backend.core.config import settings
-import logging
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 logger = logging.getLogger(__name__)
@@ -13,16 +14,30 @@ logger = logging.getLogger(__name__)
 class GameCreateSchema(BaseModel):
     chat_id: int
     date: str
-    time: str  # time_start
+    time: str | None = None
+    start_time: str | None = None
     end_time: str
     publish_time: str = "now"
     venue_id: str | None = None
-    loc_name: str | None = None
-    loc_link: str | None = None
-    cost: str
-    max_players: int = 12
-    name: str  # org_name
-    phone: str  # org_phone
+    cost: float | str = 0
+    price: float | str | None = None
+    max_players: int | None = None
+    player_limit: int | None = None
+    name: str | None = None
+    organizer_name: str | None = None
+    org_payment: str | None = None
+    payment_details: str | None = None
+
+
+def _parse_price(raw_price: float | str) -> float:
+    if isinstance(raw_price, (int, float)):
+        value = float(raw_price)
+    else:
+        cleaned = "".join(ch for ch in raw_price.replace(",", ".") if ch.isdigit() or ch == ".")
+        value = float(cleaned) if cleaned else 0.0
+    if value < 0:
+        raise HTTPException(status_code=422, detail="Price must be non-negative")
+    return round(value, 2)
 
 
 @router.post("/create")
@@ -39,36 +54,52 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
             detail="User is not an administrator in this group",
         )
 
+    resolved_start_time = (payload.start_time or payload.time or "").strip()
+    if not resolved_start_time:
+        raise HTTPException(status_code=422, detail="start_time is required")
+
+    resolved_price = _parse_price(payload.price if payload.price is not None else payload.cost)
+    resolved_limit = payload.player_limit if payload.player_limit is not None else (payload.max_players or 18)
+    resolved_organizer = (payload.organizer_name if payload.organizer_name is not None else (payload.name or "")).strip()
+    resolved_payment = (
+        payload.payment_details if payload.payment_details is not None else (payload.org_payment or "")
+    ).strip()
+
     db = get_db()
 
     try:
-        loc_name = payload.loc_name or ""
-        loc_link = payload.loc_link or ""
         venue_id = payload.venue_id
+        venue_name = ""
+        venue_map_link = ""
 
         if venue_id:
-            venue_res = db.table("venues").select("*").eq("id", venue_id).execute()
+            venue_res = (
+                db.table("venues")
+                .select("id, chat_id, name, map_link")
+                .eq("id", venue_id)
+                .execute()
+            )
             if venue_res.data:
-                v = venue_res.data[0]
-                if v.get("chat_id") and int(v.get("chat_id")) != int(payload.chat_id):
-                    raise HTTPException(status_code=400, detail="Выбранная площадка принадлежит другому чату")
-                loc_name = v["name"]
-                loc_link = v["map_url"]
+                venue = venue_res.data[0]
+                if venue.get("chat_id") and int(venue["chat_id"]) != int(payload.chat_id):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Выбранная площадка принадлежит другому чату",
+                    )
+                venue_name = venue.get("name") or ""
+                venue_map_link = venue.get("map_link") or ""
 
         game_insert = {
-            "group_id": payload.chat_id,
-            "date": payload.date,
-            "time_start": payload.time,
-            "time_end": payload.end_time,
+            "chat_id": payload.chat_id,
             "venue_id": venue_id,
-            "loc_name": loc_name,
-            "loc_link": str(loc_link),
-            "cost": payload.cost,
-            "max_players": payload.max_players,
-            "org_name": payload.name,
-            "org_phone": payload.phone,
+            "date": payload.date,
+            "start_time": resolved_start_time,
+            "end_time": payload.end_time,
+            "price": resolved_price,
+            "player_limit": resolved_limit,
+            "organizer_name": resolved_organizer,
+            "payment_details": resolved_payment,
             "status": "active",
-            "publish_time": payload.publish_time,
         }
 
         res = db.table("games").insert(game_insert).execute()
@@ -79,14 +110,19 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         game_id = created_game["id"]
 
         if payload.publish_time == "now":
+            announcement_payload = {
+                **created_game,
+                "venue_name": venue_name,
+                "map_link": venue_map_link,
+            }
             msg_id = await telegram_gateway.send_game_announcement(
                 chat_id=payload.chat_id,
                 game_id=game_id,
-                game_data=game_insert,
+                game_data=announcement_payload,
                 bot_username=settings.BOT_USERNAME,
             )
             if msg_id:
-                db.table("games").update({"message_id": msg_id}).eq("id", game_id).execute()
+                db.table("games").update({"announcement_message_id": msg_id}).eq("id", game_id).execute()
 
         return {"success": True, "game_id": game_id}
 

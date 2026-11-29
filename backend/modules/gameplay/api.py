@@ -27,14 +27,32 @@ async def _db(fn, retries: int = 2):
         raise last_exc
 
 
+def _game_chat_id(game: dict) -> int | None:
+    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    return int(raw) if raw is not None else None
+
+
+def _normalize_signup_status(raw_status: str | None) -> str:
+    val = (raw_status or "").strip().lower()
+    if val in ("confirmed", "main"):
+        return "confirmed"
+    if val in ("reserve", "cancelled"):
+        return val
+    return "confirmed"
+
+
+def _to_legacy_status(signup_status: str | None) -> str:
+    normalized = _normalize_signup_status(signup_status)
+    return "main" if normalized == "confirmed" else normalized
+
+
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
-    game_res = await _db(lambda: db.table("games").select("group_id").eq("id", game_id).execute())
+    game_res = await _db(lambda: db.table("games").select("chat_id, group_id").eq("id", game_id).execute())
     if not game_res.data:
         return False
-    game = game_res.data[0]
-    chat_id = game.get("group_id")
+    chat_id = _game_chat_id(game_res.data[0])
     bot = getattr(telegram_gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False
@@ -48,7 +66,6 @@ async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool
 class TeamCreateOrUpdateSchema(BaseModel):
     game_id: str
     name: str
-    color: str | None = None
 
 
 class LineupAssignSchema(BaseModel):
@@ -59,28 +76,30 @@ class LineupAssignSchema(BaseModel):
 
 class MatchCreateSchema(BaseModel):
     game_id: str
-    left_team_id: str
-    right_team_id: str
+    team_a_id: str
+    team_b_id: str
+    match_order: int = 1
+    set_number: int = 1
 
 
 class MatchScoreUpdateSchema(BaseModel):
-    left_score: int
-    right_score: int
-    status: str | None = None
+    team_a_score: int
+    team_b_score: int
+    match_status: str | None = None
 
 
 class ActionLogSchema(BaseModel):
     game_id: str
     match_id: str | None = None
-    action_type: str
-    payload: dict[str, Any] = Field(default_factory=dict)
+    action_id: str
+    player_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
-    description: str | None = None
-    is_active: bool = True
+    points: float = 1.0
 
 
 @router.get("/{game_id}/state")
@@ -90,13 +109,13 @@ async def get_gameplay_state(
 ):
     db = get_db()
     try:
-        teams_res = await _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).execute())
+        teams_res, lineups_res, signups_res = await asyncio.gather(
+            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
+            _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
+            _db(lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at").execute()),
+        )
         teams = teams_res.data or []
-
-        lineups_res = await _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute())
         lineups = lineups_res.data or []
-
-        signups_res = await _db(lambda: db.table("signups").select("*").eq("game_id", game_id).execute())
         signups = signups_res.data or []
 
         player_ids = [str(s["player_id"]) for s in signups if s.get("player_id")]
@@ -110,19 +129,23 @@ async def get_gameplay_state(
         for s in signups:
             pid = str(s["player_id"]) if s.get("player_id") else None
             p_info = players_map.get(pid, {}) if pid else {}
+            tg_id = p_info.get("telegram_id")
             name = (
                 p_info.get("name")
-                or s.get("user_name")
-                or s.get("name")
-                or (f"Игрок #{s.get('user_id')}" if s.get("user_id") is not None else "Игрок")
+                or (f"Игрок #{tg_id}" if tg_id is not None else "Игрок")
             )
+            signup_status = _normalize_signup_status(s.get("signup_status"))
+            payment_status = (s.get("payment_status") or "unpaid").strip().lower()
             players.append({
                 "signup_id": s.get("id"),
                 "player_id": pid,
-                "user_id": s.get("user_id"),
+                "user_id": tg_id,
+                "telegram_id": tg_id,
                 "name": name,
-                "status": s.get("status"),
-                "is_paid": bool(s.get("is_paid", False)),
+                "signup_status": signup_status,
+                "status": _to_legacy_status(signup_status),
+                "payment_status": payment_status,
+                "is_paid": payment_status == "approved",
             })
 
         return {
@@ -151,8 +174,6 @@ async def create_or_update_team(
             "game_id": payload.game_id,
             "name": payload.name.strip(),
         }
-        if payload.color is not None:
-            data["color"] = payload.color
 
         if team_id:
             res = await _db(
@@ -204,4 +225,125 @@ async def assign_lineup(
         return {"success": True, "lineup": None}
     except Exception as e:
         logger.error(f"Error saving lineup for game {payload.game_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/matches")
+async def create_match(
+    payload: MatchCreateSchema,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+    if payload.team_a_id == payload.team_b_id:
+        raise HTTPException(status_code=400, detail="Команды матча должны различаться")
+
+    try:
+        row = {
+            "game_id": payload.game_id,
+            "team_a_id": payload.team_a_id,
+            "team_b_id": payload.team_b_id,
+            "match_order": payload.match_order,
+            "set_number": payload.set_number,
+            "team_a_score": 0,
+            "team_b_score": 0,
+            "match_status": "pending",
+        }
+        res = await _db(lambda: db.table("game_matches").insert(row).execute())
+        match = res.data[0] if res.data else row
+        return {"success": True, "match": match}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating match for game {payload.game_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.patch("/matches/{match_id}/score")
+async def update_match_score(
+    match_id: str,
+    payload: MatchScoreUpdateSchema,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        m_res = await _db(lambda: db.table("game_matches").select("id, game_id").eq("id", match_id).execute())
+        if not m_res.data:
+            raise HTTPException(status_code=404, detail="Match not found")
+        game_id = m_res.data[0]["game_id"]
+
+        if not await _check_game_admin_by_id(db, game_id, user.get("id")):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+        update_data: dict[str, Any] = {
+            "team_a_score": max(0, payload.team_a_score),
+            "team_b_score": max(0, payload.team_b_score),
+        }
+        if payload.match_status is not None:
+            status_val = payload.match_status.strip().lower()
+            if status_val not in ("pending", "live", "finished"):
+                raise HTTPException(status_code=422, detail="Некорректный match_status")
+            update_data["match_status"] = status_val
+
+        res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
+        return {"success": True, "match": res.data[0] if res.data else {"id": match_id, **update_data}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating match score {match_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/actions")
+async def create_community_action(
+    payload: CommunityActionSchema,
+    user: dict = Depends(get_current_user),
+):
+    user_id = user.get("id")
+    bot = getattr(telegram_gateway, "_bot", None)
+    if not is_superuser(user_id):
+        if not user_id or not bot or not await verify_chat_admin(bot, int(payload.chat_id), int(user_id)):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+    db = get_db()
+    try:
+        row = {
+            "chat_id": payload.chat_id,
+            "title": payload.title.strip(),
+            "points": float(payload.points),
+        }
+        res = await _db(lambda: db.table("community_actions").insert(row).execute())
+        return {"success": True, "action": res.data[0] if res.data else row}
+    except Exception as e:
+        logger.error(f"Error creating community action: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/action-logs")
+async def log_game_action(
+    payload: ActionLogSchema,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    if not await _check_game_admin_by_id(db, payload.game_id, user.get("id")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+    try:
+        game_res = await _db(lambda: db.table("games").select("chat_id, group_id").eq("id", payload.game_id).execute())
+        chat_id = _game_chat_id(game_res.data[0]) if game_res.data else None
+
+        row = {
+            "chat_id": chat_id,
+            "game_id": payload.game_id,
+            "match_id": payload.match_id,
+            "action_id": payload.action_id,
+            "player_id": payload.player_id,
+            "details": payload.details or {},
+        }
+        res = await _db(lambda: db.table("game_action_logs").insert(row).execute())
+        return {"success": True, "log": res.data[0] if res.data else row}
+    except Exception as e:
+        logger.error(f"Error logging action for game {payload.game_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

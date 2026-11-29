@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from backend.modules.payments.parser import is_recipient_match, to_almaty
@@ -11,6 +12,21 @@ from backend.modules.payments.schemas import (
     ValidationCode,
     ValidationIssue,
 )
+
+
+def _to_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return Decimal(str(value).replace(",", ".").strip())
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _format_price_label(price_dec: Decimal) -> str:
+    if price_dec == price_dec.to_integral_value():
+        return str(int(price_dec))
+    return str(price_dec.normalize())
 
 
 def evaluate_receipt_against_games(
@@ -62,7 +78,7 @@ def evaluate_receipt_against_games(
     assert receipt.paid_at is not None
     assert receipt.recipient is not None
 
-    # paid_dt_local = to_almaty(receipt.paid_at)
+    receipt_amount_dec = _to_decimal(receipt.amount)
     active_games = [g for g in games if not g.get("is_finished", False)]
 
     matched_by_organizer = [
@@ -90,11 +106,11 @@ def evaluate_receipt_against_games(
         title = str(game.get("title") or f"Игра {game_id}")
         organizer_name = str(game.get("organizer_name") or "")
         created_at = to_almaty(game["created_at"])
-        price = game.get("price")
+        price_dec = _to_decimal(game.get("price"))
 
         game_failed = False
 
-        if price is None:
+        if price_dec is None or receipt_amount_dec is None:
             game_failed = True
             game_specific_errors.append(
                 ValidationIssue(
@@ -102,24 +118,17 @@ def evaluate_receipt_against_games(
                     message=f"«{title}»: не задана стоимость игры",
                 )
             )
-        elif int(price) != receipt.amount:
+        elif price_dec != receipt_amount_dec:
             game_failed = True
             game_specific_errors.append(
                 ValidationIssue(
                     code=ValidationCode.AMOUNT_MISMATCH,
-                    message=f"«{title}»: сумма чека ({receipt.amount} ₸) не совпадает со стоимостью игры ({int(price)} ₸)",
+                    message=(
+                        f"«{title}»: сумма чека ({receipt.amount} ₸) не совпадает "
+                        f"со стоимостью игры ({_format_price_label(price_dec)} ₸)"
+                    ),
                 )
             )
-
-        # Временно отключено для тестов:
-        # if paid_dt_local <= created_at:
-        #     game_failed = True
-        #     game_specific_errors.append(
-        #         ValidationIssue(
-        #            code=ValidationCode.PAID_BEFORE_ANNOUNCEMENT,
-        #            message=f"«{title}»: дата оплаты в чеке раньше создания анонса",
-        #        )
-        #     )
 
         used_nums = used_numbers_by_game.get(game_id, set())
         if receipt.receipt_number in used_nums:
@@ -131,7 +140,7 @@ def evaluate_receipt_against_games(
                 )
             )
 
-        if not game_failed and price is not None:
+        if not game_failed and price_dec is not None:
             unpaid = [
                 UnpaidPlayerItem(
                     signup_id=str(s["signup_id"]),
@@ -147,7 +156,7 @@ def evaluate_receipt_against_games(
                     game_id=game_id,
                     title=title,
                     announcement_created_at=created_at,
-                    price=int(price),
+                    price=int(price_dec) if price_dec == price_dec.to_integral_value() else float(price_dec),
                     organizer_name=organizer_name,
                     unpaid_players=unpaid,
                 )

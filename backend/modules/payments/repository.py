@@ -23,6 +23,25 @@ def get_parsed_receipt(receipt_id: str) -> ParsedReceipt | None:
     return RECEIPTS_STORE.get(receipt_id)
 
 
+def _extract_receipt_number_from_link(receipt_link: Any) -> str:
+    raw = str(receipt_link or "").strip()
+    if not raw:
+        return ""
+    if "receipt_number=" in raw:
+        tail = raw.split("receipt_number=", 1)[1]
+        return tail.split("&", 1)[0].strip()
+    if raw.startswith("receipt:"):
+        return raw.split(":", 1)[1].strip()
+    return raw
+
+
+def _is_signup_paid(row: dict[str, Any]) -> bool:
+    payment_status = str(row.get("payment_status") or "").strip().lower()
+    if payment_status:
+        return payment_status == "approved"
+    return bool(row.get("is_paid", False))
+
+
 def mark_receipt_number_used(
     game_id: str,
     receipt_number: str,
@@ -36,7 +55,7 @@ def mark_receipt_number_used(
 
     if not signup_id:
         logger.warning(
-            "mark_receipt_number_used called without signup_id for game=%s receipt=%s; skipping bulk update",
+            "mark_receipt_number_used called without signup_id for game=%s receipt=%s; skipping update",
             game_id,
             clean_num,
         )
@@ -44,12 +63,12 @@ def mark_receipt_number_used(
 
     db = get_db()
     try:
-        db.table("signups").update({"paid_receipt_number": clean_num}).eq("id", signup_id).eq(
+        db.table("signups").update({"receipt_link": clean_num}).eq("id", signup_id).eq(
             "game_id", str(game_id)
         ).execute()
     except Exception as exc:
         logger.warning(
-            "Failed to persist receipt_number=%s to signup=%s (game=%s): %s",
+            "Failed to persist receipt_link=%s to signup=%s (game=%s): %s",
             clean_num,
             signup_id,
             game_id,
@@ -57,12 +76,16 @@ def mark_receipt_number_used(
         )
 
 
-def _parse_cost_to_int(raw_cost: Any) -> int | None:
-    if raw_cost is None or isinstance(raw_cost, bool):
+def _parse_price_to_int(raw_price: Any) -> int | None:
+    if raw_price is None or isinstance(raw_price, bool):
         return None
-    if isinstance(raw_cost, (int, float)):
-        return int(raw_cost)
-    digits = re.sub(r"[^\d]", "", str(raw_cost))
+    if isinstance(raw_price, (int, float)):
+        return int(round(float(raw_price)))
+    cleaned = str(raw_price).replace(",", ".").strip()
+    match = re.search(r"\d+(?:\.\d+)?", cleaned)
+    if match:
+        return int(round(float(match.group(0))))
+    digits = re.sub(r"[^\d]", "", cleaned)
     return int(digits) if digits else None
 
 
@@ -78,65 +101,67 @@ def _parse_dt(raw_dt: Any) -> datetime:
     return datetime.now(ALMATY_TZ)
 
 
-def _build_game_title(row: dict[str, Any]) -> str:
-    loc = str(row.get("loc_name") or "").strip()
+def _build_game_title(row: dict[str, Any], venues_by_id: dict[str, str]) -> str:
+    venue_id = str(row.get("venue_id") or "").strip()
+    venue_name = venues_by_id.get(venue_id) or str(row.get("loc_name") or "").strip()
     date_str = str(row.get("date") or "").strip()
-    time_start = str(row.get("time_start") or "").strip()[:5]
-    parts = [p for p in (loc, date_str, time_start) if p]
+    start_time_raw = row.get("start_time") if row.get("start_time") is not None else row.get("time_start")
+    start_time = str(start_time_raw or "").strip()[:5]
+    parts = [p for p in (venue_name, date_str, start_time) if p]
     return " · ".join(parts) if parts else f"Игра {row.get('id')}"
 
 
-def _resolve_player_name(row: dict[str, Any], users_by_id: dict[str, str]) -> str:
+def _resolve_player_name(row: dict[str, Any], players_by_id: dict[str, str]) -> str:
+    player_id = str(row.get("player_id") or "").strip()
+    if player_id and player_id in players_by_id and players_by_id[player_id]:
+        return players_by_id[player_id]
+
     for key in ("player_name", "user_name", "full_name", "display_name", "name"):
         val = str(row.get(key) or "").strip()
         if val:
             return val
 
-    first = str(row.get("first_name") or "").strip()
-    last = str(row.get("last_name") or "").strip()
-    full = f"{first} {last}".strip()
-    if full:
-        return full
-
     uid = str(row["user_id"]).strip() if row.get("user_id") is not None else ""
-    if uid and uid in users_by_id and users_by_id[uid]:
-        return users_by_id[uid]
-
-    username = str(row.get("username") or "").strip()
-    if username:
-        return username if username.startswith("@") else f"@{username}"
+    if uid and uid in players_by_id and players_by_id[uid]:
+        return players_by_id[uid]
 
     return f"Участник {row.get('id')}"
 
 
-def _load_users_map(db: Any, user_ids: set[str]) -> dict[str, str]:
-    if not user_ids:
+def _load_venues_map(db: Any, venue_ids: set[str]) -> dict[str, str]:
+    if not venue_ids:
         return {}
     result: dict[str, str] = {}
-    ids_list = list(user_ids)
-    for table_name in ("users", "profiles", "players"):
-        try:
-            res = db.table(table_name).select("*").in_("id", ids_list).execute()
-            for u in res.data or []:
-                uid = str(u.get("id") or "").strip()
-                if not uid:
-                    continue
-                name = (
-                    str(
-                        u.get("full_name")
-                        or u.get("name")
-                        or u.get("display_name")
-                        or u.get("first_name")
-                        or ""
-                    ).strip()
-                )
-                if not name and u.get("username"):
-                    uname = str(u["username"]).strip()
-                    name = uname if uname.startswith("@") else f"@{uname}"
-                if name and uid not in result:
-                    result[uid] = name
-        except Exception:
-            continue
+    try:
+        res = db.table("venues").select("id, name").in_("id", list(venue_ids)).execute()
+        for v in res.data or []:
+            vid = str(v.get("id") or "").strip()
+            name = str(v.get("name") or "").strip()
+            if vid and name:
+                result[vid] = name
+    except Exception as exc:
+        logger.warning("Failed to load venues map: %s", exc)
+    return result
+
+
+def _load_players_map(db: Any, player_ids: set[str]) -> dict[str, str]:
+    if not player_ids:
+        return {}
+    result: dict[str, str] = {}
+    try:
+        res = db.table("players").select("id, name, telegram_username").in_("id", list(player_ids)).execute()
+        for p in res.data or []:
+            pid = str(p.get("id") or "").strip()
+            if not pid:
+                continue
+            name = str(p.get("name") or "").strip()
+            if not name and p.get("telegram_username"):
+                uname = str(p["telegram_username"]).strip().lstrip("@")
+                name = f"@{uname}" if uname else ""
+            if name:
+                result[pid] = name
+    except Exception as exc:
+        logger.warning("Failed to load players map: %s", exc)
     return result
 
 
@@ -158,33 +183,45 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
         return [], used_by_game
 
     game_ids = [str(g["id"]) for g in game_rows if g.get("id") is not None]
+    venue_ids = {
+        str(g["venue_id"]).strip()
+        for g in game_rows
+        if g.get("venue_id") is not None and str(g.get("venue_id")).strip()
+    }
+    venues_by_id = _load_venues_map(db, venue_ids)
+
     signups_by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
 
     try:
         signups_res = db.table("signups").select("*").in_("game_id", game_ids).execute()
         signup_rows = signups_res.data or []
 
-        user_ids = {
-            str(s["user_id"]).strip()
+        player_ids = {
+            str(s["player_id"]).strip()
             for s in signup_rows
-            if s.get("user_id") is not None and str(s.get("user_id")).strip()
+            if s.get("player_id") is not None and str(s.get("player_id")).strip()
         }
-        users_by_id = _load_users_map(db, user_ids)
+        players_by_id = _load_players_map(db, player_ids)
 
         for s in signup_rows:
             gid = str(s.get("game_id"))
             if gid not in signups_by_game:
                 continue
-            receipt_num = s.get("paid_receipt_number") or s.get("receipt_number")
+
+            receipt_num = _extract_receipt_number_from_link(
+                s.get("receipt_link") or s.get("paid_receipt_number") or s.get("receipt_number")
+            )
             if receipt_num:
-                used_by_game.setdefault(gid, set()).add(str(receipt_num).strip())
+                used_by_game.setdefault(gid, set()).add(receipt_num)
 
             signups_by_game[gid].append(
                 {
                     "signup_id": str(s.get("id")),
+                    "player_id": str(s["player_id"]) if s.get("player_id") is not None else None,
                     "user_id": str(s["user_id"]) if s.get("user_id") is not None else None,
-                    "name": _resolve_player_name(s, users_by_id),
-                    "is_paid": bool(s.get("is_paid", False)),
+                    "name": _resolve_player_name(s, players_by_id),
+                    "is_paid": _is_signup_paid(s),
+                    "payment_status": str(s.get("payment_status") or "unpaid"),
                 }
             )
     except Exception as exc:
@@ -194,13 +231,19 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
     for row in game_rows:
         gid = str(row["id"])
         status = str(row.get("status") or "").lower()
+        raw_price = row.get("price") if row.get("price") is not None else row.get("cost")
+        raw_organizer = (
+            row.get("organizer_name")
+            if row.get("organizer_name") is not None
+            else row.get("org_name")
+        )
         normalized_games.append(
             {
                 "id": gid,
-                "title": _build_game_title(row),
-                "organizer_name": str(row.get("org_name") or "").strip(),
+                "title": _build_game_title(row, venues_by_id),
+                "organizer_name": str(raw_organizer or "").strip(),
                 "created_at": _parse_dt(row.get("created_at")),
-                "price": _parse_cost_to_int(row.get("cost")),
+                "price": _parse_price_to_int(raw_price),
                 "is_finished": status in {"finished", "completed", "closed", "cancelled"},
                 "signups": signups_by_game.get(gid, []),
             }
@@ -212,12 +255,7 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
 def persist_player_paid(signup_id: str, receipt_number: str) -> None:
     db = get_db()
     clean_num = str(receipt_number or "").strip()
-    try:
-        db.table("signups").update(
-            {
-                "is_paid": True,
-                "paid_receipt_number": clean_num,
-            }
-        ).eq("id", signup_id).execute()
-    except Exception:
-        db.table("signups").update({"is_paid": True}).eq("id", signup_id).execute()
+    update_data: dict[str, Any] = {"payment_status": "approved"}
+    if clean_num:
+        update_data["receipt_link"] = clean_num
+    db.table("signups").update(update_data).eq("id", signup_id).execute()

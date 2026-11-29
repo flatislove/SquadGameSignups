@@ -49,6 +49,7 @@ function openEditModal(ctx) {
     titleEl.textContent = ctx.title;
 
     if (ctx.type === 'action') {
+        const currentPoints = ctx.item.points ?? ctx.item.weight ?? 1;
         fieldsEl.innerHTML = `
             <div class="modal-field">
                 <label for="editActionTitle">Название</label>
@@ -56,7 +57,7 @@ function openEditModal(ctx) {
             </div>
             <div class="modal-field">
                 <label for="editActionWeight">Вес</label>
-                <input id="editActionWeight" class="field-input" type="number" step="0.5" value="${escapeHtml(ctx.item.weight ?? 1)}">
+                <input id="editActionWeight" class="field-input" type="number" step="0.5" value="${escapeHtml(currentPoints)}">
             </div>
         `;
     } else if (ctx.type === 'venue') {
@@ -151,7 +152,7 @@ async function loadGroupActions(chatId) {
         actions.forEach((act) => {
             const id = act.id;
             const title = act.title || act.name || act.action_type || 'Действие';
-            const weight = act.weight ?? 1;
+            const weight = act.points ?? act.weight ?? 1;
 
             const row = document.createElement('div');
             row.className = 'entity-row';
@@ -206,7 +207,7 @@ async function handleAddAction() {
     }
 
     const parsedWeight = parseFloat(weightEl?.value ?? '1');
-    const weight = Number.isNaN(parsedWeight) ? 1 : parsedWeight;
+    const points = Number.isNaN(parsedWeight) ? 1 : parsedWeight;
 
     if (btnEl) btnEl.disabled = true;
     try {
@@ -215,8 +216,7 @@ async function handleAddAction() {
             body: JSON.stringify({
                 chat_id: Number(currentChatId),
                 title,
-                weight,
-                is_active: true
+                points
             })
         });
 
@@ -434,12 +434,12 @@ async function handleEditModalSubmit(e) {
         if (editContext.type === 'action') {
             const title = (document.getElementById('editActionTitle')?.value || '').trim();
             const parsedW = parseFloat(document.getElementById('editActionWeight')?.value ?? '1');
-            const weight = Number.isNaN(parsedW) ? 1 : parsedW;
+            const points = Number.isNaN(parsedW) ? 1 : parsedW;
             if (!title) {
                 showStatus('Название не может быть пустым', true);
                 return;
             }
-            await patchAction(editContext.item.id, { title, weight });
+            await patchAction(editContext.item.id, { title, points });
             closeEditModal();
             showStatus('✅ Активность обновлена', false);
             await loadGroupActions(currentChatId);
@@ -563,7 +563,7 @@ export async function initSettings() {
 
         if (sel) {
             sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map((g) => {
-                const id = g.id || g.group_id || g.chat_id;
+                const id = g.chat_id ?? g.group_id ?? g.id;
                 const title = g.title || g.group_title || g.name || `Группа #${id}`;
                 const selected = String(id) === String(savedGroupId) ? 'selected' : '';
                 return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;

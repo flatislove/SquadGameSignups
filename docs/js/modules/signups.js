@@ -28,6 +28,18 @@ function formatUsername(rawUsername) {
     return cleaned ? `@${cleaned}` : 'Не указан';
 }
 
+function formatPriceLabel(rawPrice) {
+    if (rawPrice === null || rawPrice === undefined || rawPrice === '') {
+        return '—';
+    }
+    const num = Number(String(rawPrice).replace(',', '.').trim());
+    if (Number.isFinite(num)) {
+        if (num <= 0) return 'Бесплатно';
+        return `${Number.isInteger(num) ? num : num} ₸`;
+    }
+    return String(rawPrice).trim() || '—';
+}
+
 function parseGameIdFromValue(rawVal) {
     if (!rawVal || typeof rawVal !== 'string') return '';
     const trimmed = rawVal.trim();
@@ -223,35 +235,50 @@ function openPlayerInfoPopup(player) {
     modal.style.display = 'flex';
 }
 
-function normalizeRoster(signupsList, maxPlayers) {
-    const rawList = Array.isArray(signupsList) ? [...signupsList] : [];
-    const limit = Number.isFinite(Number(maxPlayers)) && Number(maxPlayers) > 0
-        ? Number(maxPlayers)
+function getItemSlotStatus(item) {
+    const raw = String(item?.signup_status || item?.status || '').trim().toLowerCase();
+    if (raw === 'confirmed' || raw === 'main') return 'main';
+    if (raw === 'reserve') return 'reserve';
+    return '';
+}
+
+function isItemPaid(item) {
+    const paymentStatus = String(item?.payment_status || '').trim().toLowerCase();
+    if (paymentStatus) return paymentStatus === 'approved';
+    return Boolean(item?.is_paid);
+}
+
+function normalizeRoster(signupsList, playerLimit) {
+    const rawList = Array.isArray(signupsList)
+        ? signupsList.filter((item) => String(item?.signup_status || item?.status || '').toLowerCase() !== 'cancelled')
+        : [];
+    const limit = Number.isFinite(Number(playerLimit)) && Number(playerLimit) > 0
+        ? Number(playerLimit)
         : rawList.length;
 
-    const explicitlyMain = rawList.filter((item) => item.status === 'main');
-    const explicitlyReserve = rawList.filter((item) => item.status === 'reserve');
-    const otherItems = rawList.filter((item) => item.status !== 'main' && item.status !== 'reserve');
+    const explicitlyMain = rawList.filter((item) => getItemSlotStatus(item) === 'main');
+    const explicitlyReserve = rawList.filter((item) => getItemSlotStatus(item) === 'reserve');
+    const otherItems = rawList.filter((item) => !getItemSlotStatus(item));
 
     const mainList = [...explicitlyMain];
     const reserveList = [...explicitlyReserve];
 
     for (const item of otherItems) {
         if (mainList.length < limit) {
-            mainList.push({ ...item, status: 'main' });
+            mainList.push({ ...item, status: 'main', signup_status: 'confirmed' });
         } else {
-            reserveList.push({ ...item, status: 'reserve' });
+            reserveList.push({ ...item, status: 'reserve', signup_status: 'reserve' });
         }
     }
 
     while (mainList.length < limit && reserveList.length > 0) {
         const promoted = reserveList.shift();
-        mainList.push({ ...promoted, status: 'main' });
+        mainList.push({ ...promoted, status: 'main', signup_status: 'confirmed' });
     }
 
     return {
-        main: mainList.map((p) => ({ ...p, status: 'main' })),
-        reserve: reserveList.map((p) => ({ ...p, status: 'reserve' }))
+        main: mainList.map((p) => ({ ...p, status: 'main', signup_status: 'confirmed' })),
+        reserve: reserveList.map((p) => ({ ...p, status: 'reserve', signup_status: 'reserve' }))
     };
 }
 
@@ -359,12 +386,14 @@ export async function initSignups() {
     }
 
     function syncUserStatusAndActions(data) {
-        const maxPlayers = Number(data?.max_players ?? data?.game?.max_players ?? 18);
-        const roster = normalizeRoster(data?.signups, maxPlayers);
+        const playerLimit = Number(
+            data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? 18
+        );
+        const roster = normalizeRoster(data?.signups, playerLimit);
         const totalSigned = roster.main.length + roster.reserve.length;
-        const freeSlots = Math.max(0, maxPlayers - totalSigned);
+        const freeSlots = Math.max(0, playerLimit - totalSigned);
 
-        const rawStatus = data?.status || 'not_registered';
+        const rawStatus = String(data?.signup_status || data?.status || 'not_registered').toLowerCase();
         const isRegistered = rawStatus !== 'not_registered';
 
         const currentUserId = tg?.initDataUnsafe?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
@@ -383,8 +412,10 @@ export async function initSignups() {
             return Boolean(p.is_current_user);
         });
 
-        const resolvedStatus = matchedPlayer?.status || (rawStatus === 'reserve' ? 'reserve' : (isRegistered ? 'main' : 'not_registered'));
-        const resolvedIsPaid = Boolean(matchedPlayer?.is_paid ?? data?.is_paid ?? false);
+        const matchedSlot = matchedPlayer ? getItemSlotStatus(matchedPlayer) : '';
+        const resolvedStatus = matchedSlot
+            || (rawStatus === 'reserve' ? 'reserve' : (isRegistered ? 'main' : 'not_registered'));
+        const resolvedIsPaid = matchedPlayer ? isItemPaid(matchedPlayer) : isItemPaid(data);
 
         currentUserState = {
             status: isRegistered || Boolean(matchedPlayer) ? resolvedStatus : 'not_registered',
@@ -490,8 +521,10 @@ export async function initSignups() {
         if (!refs.players) return;
         refs.players.innerHTML = '';
 
-        const maxPlayers = Number(data?.max_players ?? data?.game?.max_players ?? 18);
-        const roster = normalizeRoster(data?.signups, maxPlayers);
+        const playerLimit = Number(
+            data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? 18
+        );
+        const roster = normalizeRoster(data?.signups, playerLimit);
 
         if (roster.main.length === 0 && roster.reserve.length === 0) {
             refs.players.innerHTML = '<div style="color: gray; font-size: 13px;">Пока никто не записался.</div>';
@@ -503,11 +536,12 @@ export async function initSignups() {
             item.className = 'player-item';
 
             const displayName = formatPlayerDisplayName(player.user_name || player.name);
-            const paidClass = player.is_paid ? 'player-name-paid' : 'player-name-unpaid';
+            const paid = isItemPaid(player);
+            const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
 
             const adminHtml = data.is_admin
                 ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
-                    <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(player.id)}" data-paid="${!player.is_paid}" title="Подтвердить / снять оплату">${player.is_paid ? '↩️' : '💳'}</button>
+                    <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(player.id)}" data-paid="${!paid}" title="Подтвердить / снять оплату">${paid ? '↩️' : '💳'}</button>
                     <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(player.id)}" title="Удалить из списка">🗑</button>
                 </div>`
                 : '';
@@ -567,7 +601,10 @@ export async function initSignups() {
                 try {
                     await apiFetch(`/api/signups/${encodeURIComponent(signupId)}/pay`, {
                         method: 'PATCH',
-                        body: JSON.stringify({ is_paid: targetIsPaid })
+                        body: JSON.stringify({
+                            is_paid: targetIsPaid,
+                            payment_status: targetIsPaid ? 'approved' : 'unpaid'
+                        })
                     });
                     await loadData();
                 } catch (err) {
@@ -624,20 +661,29 @@ export async function initSignups() {
         try {
             const data = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
             const game = data.game || {};
-            const link = safeUrl(game.loc_link);
-            const locName = escapeHtml(game.loc_name || 'Площадка');
-            const maxPlayers = Number(data.max_players ?? game.max_players ?? 18);
-            const roster = normalizeRoster(data.signups, maxPlayers);
+            const rawMapLink = game.map_link ?? game.venue?.map_link ?? game.loc_link;
+            const link = safeUrl(rawMapLink);
+            const rawVenueName = game.venue_name ?? game.venue?.name ?? game.loc_name;
+            const venueName = escapeHtml(rawVenueName || 'Площадка');
+            const playerLimit = Number(
+                data.player_limit ?? data.max_players ?? game.player_limit ?? game.max_players ?? 18
+            );
+            const roster = normalizeRoster(data.signups, playerLimit);
+
+            const startTime = game.start_time ?? game.time_start ?? '—';
+            const endTime = game.end_time ?? game.time_end ?? '—';
+            const priceLabel = formatPriceLabel(game.price ?? game.cost);
+            const organizerName = game.organizer_name ?? game.org_name ?? '—';
 
             if (refs.details) {
                 const locationHtml = link
-                    ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; padding-bottom: 1px;">${locName} ↗</a>`
-                    : locName;
+                    ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; padding-bottom: 1px;">${venueName} ↗</a>`
+                    : venueName;
 
                 refs.details.innerHTML = `
-                    <div style="margin-bottom: 4px;"><b>📅</b> ${escapeHtml(game.date || '—')} (${escapeHtml(game.time_start || '—')}–${escapeHtml(game.time_end || '—')})</div>
+                    <div style="margin-bottom: 4px;"><b>📅</b> ${escapeHtml(game.date || '—')} (${escapeHtml(startTime)}–${escapeHtml(endTime)})</div>
                     <div style="margin-bottom: 4px;"><b>📍</b> ${locationHtml}</div>
-                    <div><b>💰</b> ${escapeHtml(game.cost || '—')} &nbsp;•&nbsp; <b>👤</b> ${escapeHtml(game.org_name || '—')}</div>
+                    <div><b>💰</b> ${escapeHtml(priceLabel)} &nbsp;•&nbsp; <b>👤</b> ${escapeHtml(organizerName)}</div>
                 `;
             }
 
@@ -645,7 +691,7 @@ export async function initSignups() {
                 refs.totalCount.textContent = String(roster.main.length + roster.reserve.length);
             }
             if (refs.maxCount) {
-                refs.maxCount.textContent = String(maxPlayers);
+                refs.maxCount.textContent = String(playerLimit);
             }
 
             syncUserStatusAndActions(data);

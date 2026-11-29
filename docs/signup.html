@@ -389,7 +389,7 @@
                 let chatId = null;
                 if (gameId) {
                     const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
-                    chatId = statusRes?.game?.group_id || statusRes?.game?.chat_id || null;
+                    chatId = statusRes?.game?.chat_id ?? statusRes?.game?.group_id ?? null;
                 }
                 const query = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : '';
                 let pRes;
@@ -544,7 +544,7 @@
                     showSpinner();
                     try {
                         const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(activeGameId)}`);
-                        const chatId = statusRes?.game?.group_id || statusRes?.game?.chat_id || null;
+                        const chatId = statusRes?.game?.chat_id ?? statusRes?.game?.group_id ?? null;
 
                         const createRes = await apiFetch('/api/signups/players', {
                             method: 'POST',

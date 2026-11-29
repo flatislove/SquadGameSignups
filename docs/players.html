@@ -133,11 +133,10 @@
         async function loadPlayers() {
             showStatus('Загрузка игроков...', false);
             try {
-                // Try typical players endpoint or fallback to signups/players
-                allPlayers = await apiFetch('/api/players').catch(async () => {
+                const res = await apiFetch('/api/players').catch(async () => {
                     return await apiFetch('/api/signups/players');
                 });
-                if (!Array.isArray(allPlayers)) allPlayers = [];
+                allPlayers = Array.isArray(res) ? res : (Array.isArray(res?.players) ? res.players : []);
                 renderPlayers(allPlayers);
                 showStatus('', false);
             } catch (e) {
@@ -154,7 +153,7 @@
             }
 
             container.innerHTML = list.map(p => {
-                const name = escapeHtml(p.user_name || p.name || 'Без имени');
+                const name = escapeHtml(p.name || p.user_name || 'Без имени');
                 const username = p.telegram_username ? escapeHtml('@' + p.telegram_username.replace(/^@/, '')) : '';
                 const tgId = p.telegram_id || p.user_id || '';
                 const gender = p.gender === 'female' ? 'Женский' : 'Мужской';
@@ -179,7 +178,7 @@
                 return;
             }
             const filtered = allPlayers.filter(p => {
-                const name = (p.user_name || p.name || '').toLowerCase();
+                const name = (p.name || p.user_name || '').toLowerCase();
                 const username = (p.telegram_username || '').toLowerCase();
                 const tgId = String(p.telegram_id || p.user_id || '');
                 return name.includes(q) || username.includes(q) || tgId.includes(q);
@@ -199,7 +198,7 @@
                 await apiFetch('/api/players', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ user_name: name, gender, telegram_id: telegramId, telegram_username: telegramUsername })
+                    body: JSON.stringify({ name, gender, telegram_id: telegramId, telegram_username: telegramUsername })
                 });
 
                 if (typeof closeModal === 'function') closeModal('playerModal');

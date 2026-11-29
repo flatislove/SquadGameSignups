@@ -208,7 +208,7 @@ export async function initMatchView(gameId) {
             [];
         matchState.signups = Array.isArray(roster) ? roster : [];
 
-        matchState.chatId = gameObj.group_id ?? gameObj.chatId ?? gameObj.chat_id ?? null;
+        matchState.chatId = gameObj.chat_id ?? gameObj.group_id ?? gameObj.chatId ?? null;
 
         if (matchState.leftTeamIndex >= matchState.teams.length) matchState.leftTeamIndex = 0;
         if (matchState.rightTeamIndex >= matchState.teams.length) {
@@ -235,7 +235,13 @@ export async function initMatchView(gameId) {
             : (isSameGame ? (matchState.matchLineupOverrides || {}) : {});
 
         if (titleEl) {
-            titleEl.textContent = gameObj.title || gameObj.name || gameObj.loc_name || 'Игра';
+            titleEl.textContent =
+                gameObj.venue_name ||
+                gameObj.venue?.name ||
+                gameObj.loc_name ||
+                gameObj.title ||
+                gameObj.name ||
+                'Игра';
         }
         renderMatchUI();
     } catch (err) {

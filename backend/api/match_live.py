@@ -402,15 +402,22 @@ async def update_match_score(
 async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_current_user)):
     db = get_db()
     user_id = user.get("id")
+    logger.info(
+        f"POST /api/match/logs payload={payload.model_dump()} user_id={user_id}"
+    )
 
     game_check = await _db(
         lambda: db.table("games").select("id, chat_id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
+        logger.warning(f"POST /api/match/logs: game {payload.game_id} not found")
         raise HTTPException(status_code=404, detail="Game not found")
     chat_id = _game_chat_id(game_check.data[0])
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
+        logger.warning(
+            f"POST /api/match/logs: forbidden for user_id={user_id}, game_id={payload.game_id}, chat_id={chat_id}"
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
@@ -425,7 +432,9 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
 
         res = await _db(lambda: db.table("game_action_logs").insert(data).execute())
         if not res.data:
+            logger.error(f"POST /api/match/logs: empty insert response for data={data}")
             raise HTTPException(status_code=500, detail="Failed to log action")
+        logger.info(f"POST /api/match/logs: inserted id={res.data[0].get('id')}")
         return {"success": True, "action_log": res.data[0]}
     except HTTPException:
         raise

@@ -5,14 +5,26 @@ from backend.core.auth import get_current_user, verify_chat_admin, is_superuser
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
 import asyncio
+import httpx
 import logging
 
 router = APIRouter(prefix="/api/gameplay", tags=["gameplay"])
 logger = logging.getLogger(__name__)
 
 
-async def _db(fn):
-    return await asyncio.to_thread(fn)
+async def _db(fn, retries: int = 2):
+    last_exc: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            return await asyncio.to_thread(fn)
+        except (httpx.TransportError, OSError) as exc:
+            last_exc = exc
+            if attempt < retries:
+                await asyncio.sleep(0.08 * (attempt + 1))
+                continue
+            raise
+    if last_exc:
+        raise last_exc
 
 
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:

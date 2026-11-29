@@ -571,6 +571,7 @@ def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
     assert receipt.amount is not None
 
     target_signup["is_paid"] = True
+    
     target_signup["paid_receipt_id"] = receipt.receipt_id
     target_signup["paid_receipt_number"] = receipt.receipt_number
     target_signup["paid_at"] = datetime.now(timezone.utc)

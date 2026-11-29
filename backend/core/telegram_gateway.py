@@ -272,6 +272,7 @@ class TelegramGateway:
         chat_id: int | str,
         raw_text: str | None = None,
         pdf_bytes: bytes | None = None,
+        image_bytes: bytes | None = None,
     ):
         if not self._bot:
             logger.error("TelegramGateway bot instance not set.")
@@ -280,6 +281,7 @@ class TelegramGateway:
         result = process_receipt_payload(
             raw_text=raw_text,
             pdf_bytes=pdf_bytes,
+            image_bytes=image_bytes,
             webapp_base_url=self._webapp_base_url,
         )
         text = build_receipt_message_text(result.tag, result.evaluation)

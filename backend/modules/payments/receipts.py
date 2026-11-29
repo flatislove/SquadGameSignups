@@ -321,10 +321,10 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
     """
     text = raw_text or ""
 
-    # 1. Сумма: например "2400〒", "2 400 ₸", "2400 KZT", а также частые артефакты OCR после суммы
+    # 1. Сумма: например "2 400 T", "2400〒", "2 400 ₸", "2400 KZT"
     amount: int | None = None
     amount_match = re.search(
-        r"(?<!\d)(\d[\d\s]{0,9})(?:\s*(?:〒|₸|kzt|тенге|[tт7z]))",
+        r"(?<!\d)(\d[\d\s]{0,9})(?:\s*(?:〒|₸|kzt|тенге|[tт7z]))(?=\s|$|[^а-яa-z0-9])",
         text,
         flags=re.IGNORECASE,
     )
@@ -333,15 +333,33 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
         if digits_only.isdigit():
             amount = int(digits_only)
 
-    # 2. Номер квитанции
+    # 2. Номер квитанции: сначала рядом с меткой, затем после "Перевод клиенту Kaspi" или длинное число
     receipt_number: str | None = None
-    num_match = re.search(
-        r"(?:№\s*квитанции|квитанция\s*№|номер\s*чека|чек\s*№|№\s*чека)\s*[:|]?\s*([A-Za-z0-9_-]{4,40})",
+    num_labeled_match = re.search(
+        r"(?:№|n[°oº]?)\s*(?:квитанции|чека)|(?:квитанция|номер\s*чека|чек)\s*(?:№|n[°oº]?)?[:|\s]+([A-Za-z0-9_-]{4,40})",
         text,
         flags=re.IGNORECASE,
     )
-    if num_match:
-        receipt_number = num_match.group(1).strip()
+    if num_labeled_match:
+        candidate = num_labeled_match.group(1).strip()
+        if re.fullmatch(r"\d{8,30}", candidate):
+            receipt_number = candidate
+
+    if not receipt_number:
+        kaspi_num_match = re.search(
+            r"перевод\s+клиенту\s+kaspi[\s\S]{0,100}?\b(\d{10,25})\b",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if kaspi_num_match:
+            receipt_number = kaspi_num_match.group(1).strip()
+
+    if not receipt_number:
+        for candidate in re.findall(r"\b(\d{10,25})\b", text):
+            if amount is not None and candidate == str(amount):
+                continue
+            receipt_number = candidate
+            break
 
     # 3. Дата и время (например "26.11.2026 15:40" или "26.11.2026 15:40:12")
     paid_at: datetime | None = None
@@ -374,7 +392,7 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
             if not candidate:
                 continue
             if re.match(
-                r"^(тип перевода|перевод|№|дата|комиссия|отправитель|откуда)",
+                r"^(тип перевода|перевод|№|n[°oº]?|дата|комиссия|отправитель|откуда)",
                 candidate,
                 re.IGNORECASE,
             ):
@@ -390,7 +408,16 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
         flags=re.IGNORECASE,
     )
     if sender_match:
-        sender = sender_match.group(1).strip().splitlines()[0].strip(" |\t\r")
+        first_line = sender_match.group(1).strip().splitlines()[0].strip(" |\t\r")
+        if first_line:
+            sender = first_line
+        else:
+            after_sender = text[sender_match.end():]
+            for line in after_sender.splitlines():
+                cand = line.strip(" |\t\r")
+                if cand:
+                    sender = cand
+                    break
 
     return ParsedReceipt(
         receipt_id=receipt_id,

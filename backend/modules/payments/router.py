@@ -212,8 +212,13 @@ def process_receipt_payload(
         used_numbers_by_game=used_by_game,
     )
 
-    tag = "#чек_валиден" if evaluation.is_valid else "#чек_ошибка"
-    button_text = "Открыть чек" if evaluation.is_valid else "Посмотреть причины"
+    if evaluation.is_valid:
+        tag = "Чек проверен — его можно использовать для оплаты."
+        button_text = "Отметить оплату"
+    else:
+        tag = "Чек не прошёл проверку."
+        button_text = "Посмотреть причины"
+
     button_url = build_receipt_page_url(receipt_id=receipt_id, base_webapp_url=webapp_base_url)
 
     return ReceiptUploadResponse(
@@ -319,10 +324,15 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     if chat_id and message_id:
         from backend.core.telegram_gateway import telegram_gateway
 
+        status_caption = (
+            "Чек проверен — его можно использовать для оплаты."
+            if evaluation.is_valid
+            else "Чек не прошёл проверку."
+        )
         await telegram_gateway.mark_receipt_message_paid(
             chat_id=chat_id,
             message_id=message_id,
-            tag="#чек_валиден",
+            tag=status_caption,
             evaluation=evaluation,
             player_name=player_name,
             paid_amount=receipt.amount,

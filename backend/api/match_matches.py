@@ -12,6 +12,7 @@ from backend.api.match_common import (
     VALID_MATCH_STATUSES,
     _db,
     _ensure_game_writable,
+    _resolve_set_credit_player,
 )
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
@@ -52,6 +53,57 @@ class MatchFinishSchema(BaseModel):
     next_team_a_id: str | None = None
     next_team_b_id: str | None = None
     show_score_on_screen: bool | None = None
+
+
+def _build_substitutions_summary(match_id: str) -> list[dict[str, Any]]:
+    raw_subs = ACTIVE_MATCH_SUBSTITUTIONS.get(str(match_id), []) or []
+    summary: list[dict[str, Any]] = []
+    for item in raw_subs:
+        starter_id = str(item.get("starter_player_id") or "")
+        sub_id = str(item.get("substitute_player_id") or "")
+        full_set = bool(item.get("played_full_set", False))
+        credit_id = str(
+            item.get("credit_player_id")
+            or _resolve_set_credit_player(starter_id, sub_id, full_set)
+        )
+        summary.append({
+            "team_id": str(item.get("team_id") or ""),
+            "starter_player_id": starter_id,
+            "substitute_player_id": sub_id,
+            "played_full_set": full_set,
+            "credit_player_id": credit_id,
+        })
+    return summary
+
+
+async def _finalize_match_substitutions(
+    db,
+    match_id: str,
+    finished_match: dict[str, Any],
+) -> dict[str, Any]:
+    subs_summary = _build_substitutions_summary(match_id)
+    ACTIVE_MATCH_SUBSTITUTIONS.pop(str(match_id), None)
+
+    if not subs_summary:
+        return finished_match
+
+    existing_snapshot = finished_match.get("rating_snapshot")
+    snapshot_dict = dict(existing_snapshot) if isinstance(existing_snapshot, dict) else {}
+    snapshot_dict["substitutions_credit"] = subs_summary
+
+    try:
+        updated_res = await _db(
+            lambda: db.table("game_matches")
+            .update({"rating_snapshot": snapshot_dict})
+            .eq("id", match_id)
+            .execute()
+        )
+        if updated_res.data:
+            return updated_res.data[0]
+    except Exception as exc:
+        logger.warning("Failed to persist substitution credit snapshot for match %s: %s", match_id, exc)
+
+    return {**finished_match, "rating_snapshot": snapshot_dict}
 
 
 async def _create_live_match_row(
@@ -287,7 +339,7 @@ async def update_match_score(
         finished_match = res.data[0]
         next_match = None
         if became_finished:
-            ACTIVE_MATCH_SUBSTITUTIONS.pop(str(match_id), None)
+            finished_match = await _finalize_match_substitutions(db, match_id, finished_match)
             if payload.spawn_next_match:
                 next_match = await _spawn_next_live_match(
                     db=db,
@@ -333,7 +385,7 @@ async def finish_match(
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         finished_match = res.data[0] if res.data else {**match_obj, **update_data}
-        ACTIVE_MATCH_SUBSTITUTIONS.pop(str(match_id), None)
+        finished_match = await _finalize_match_substitutions(db, match_id, finished_match)
 
         next_match = None
         if payload.spawn_next_match:

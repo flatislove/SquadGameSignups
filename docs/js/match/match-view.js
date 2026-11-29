@@ -36,13 +36,6 @@ export function loadSavedOverrides(gameId, matchId) {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') return parsed;
         }
-        if (matchId) {
-            const fallbackRaw = sessionStorage.getItem(getOverridesStorageKey(gameId, 'active'));
-            if (fallbackRaw) {
-                const parsed = JSON.parse(fallbackRaw);
-                if (parsed && typeof parsed === 'object') return parsed;
-            }
-        }
     } catch (_) {
         // Ignore storage access restrictions
     }
@@ -54,7 +47,6 @@ export function persistOverrides(state) {
     const data = JSON.stringify(state.matchLineupOverrides || {});
     try {
         sessionStorage.setItem(getOverridesStorageKey(state.gameId, state.matchId), data);
-        sessionStorage.setItem(getOverridesStorageKey(state.gameId, 'active'), data);
     } catch (_) {
         // Ignore storage access restrictions
     }
@@ -158,8 +150,7 @@ function filterLogsForActiveMatch(logs, activeMatchId) {
     const list = Array.isArray(logs) ? logs : [];
     if (!activeMatchId) return list;
     const targetId = String(activeMatchId);
-    const matched = list.filter((item) => item && item.match_id != null && String(item.match_id) === targetId);
-    return matched.length > 0 ? matched : list;
+    return list.filter((item) => item && item.match_id != null && String(item.match_id) === targetId);
 }
 
 function mergeRecentLogs(serverLogs, prevLogs, activeMatchId) {
@@ -242,34 +233,56 @@ export async function createNewMatchForCurrentTeams(state = matchState) {
     if (!createdMatch?.id) return null;
 
     state.matches = [...existingMatches, createdMatch];
+    state.matchLineupOverrides = {};
+    state.logs = [];
+    state.lastAction = null;
     applyMatchRecord(createdMatch);
     persistOverrides(state);
     return state.matchId;
 }
 
-export function setActiveMatchId(matchId) {
-    const found = (matchState.matches || []).find((m) => String(m.id) === String(matchId));
+export async function setActiveMatchId(matchId) {
+    const nextId = matchId ? String(matchId) : null;
+    const found = (matchState.matches || []).find((m) => String(m.id) === nextId);
     if (found) {
         applyMatchRecord(found);
     } else {
-        matchState.matchId = matchId || null;
+        matchState.matchId = nextId;
     }
+    matchState.matchLineupOverrides = loadSavedOverrides(matchState.gameId, matchState.matchId);
+    matchState.logs = filterLogsForActiveMatch(matchState.logs, matchState.matchId);
+    matchState.lastAction = matchState.logs[0] || null;
     renderMatchUI();
+
+    if (matchState.gameId && matchState.matchId) {
+        try {
+            const stateRes = await apiFetch(
+                `/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`
+            );
+            const rawLogs = Array.isArray(stateRes?.logs) ? stateRes.logs : [];
+            matchState.logs = mergeRecentLogs(rawLogs, [], matchState.matchId);
+            matchState.lastAction = matchState.logs[0] || null;
+            renderMatchUI();
+        } catch (err) {
+            console.warn('Failed to refresh logs for selected match:', err);
+        }
+    }
 }
 
 export function getMatchState() {
     return matchState;
 }
 
-export async function initMatchView(gameId) {
+export async function initMatchView(gameId, preferredMatchId = null) {
     const isSameGame = String(matchState.gameId) === String(gameId);
     matchState.gameId = gameId;
     const titleEl = document.getElementById('matchGameTitle');
     if (titleEl) titleEl.textContent = 'Загрузка...';
 
     try {
+        const query = preferredMatchId ? `?match_id=${encodeURIComponent(preferredMatchId)}` : '';
         const [stateRes, statusRes] = await Promise.all([
-            apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`),
+            apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${query}`),
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => ({})),
         ]);
 
@@ -297,10 +310,12 @@ export async function initMatchView(gameId) {
         const matches = Array.isArray(stateRes?.matches) ? stateRes.matches : [];
         matchState.matches = matches;
 
-        const currentSelected = matchState.matchId
-            ? matches.find((m) => String(m.id) === String(matchState.matchId))
+        const targetId = preferredMatchId || matchState.matchId;
+        const currentSelected = targetId
+            ? matches.find((m) => String(m.id) === String(targetId))
             : null;
-        const liveMatch = matches.find((m) => (m.match_status || m.status) === 'live');
+        const liveMatches = matches.filter((m) => (m.match_status || m.status) === 'live');
+        const liveMatch = liveMatches[liveMatches.length - 1] || null;
         const chosenMatch = currentSelected || liveMatch || null;
 
         if (chosenMatch) {
@@ -334,7 +349,9 @@ export async function initMatchView(gameId) {
         const saved = loadSavedOverrides(matchState.gameId, matchState.matchId);
         matchState.matchLineupOverrides = Object.keys(saved).length > 0
             ? saved
-            : (isSameGame ? (matchState.matchLineupOverrides || {}) : {});
+            : (isSameGame && String(chosenMatch?.id || '') === String(matchState.matchId || '')
+                ? (matchState.matchLineupOverrides || {})
+                : {});
 
         if (titleEl) {
             titleEl.textContent =

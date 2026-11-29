@@ -16,6 +16,7 @@ const SWIPE_ANIM_DURATION_MS = 300;
 const FINISH_MODAL_CLOSE_DELAY_MS = 900;
 
 let swipeAndModalsInitialized = false;
+let currentControlsCallbacks = {};
 
 function extractSignupPlayerId(signup) {
     const candidates = [
@@ -75,13 +76,19 @@ function setFinishStatusIndicator(state, text) {
     }
 }
 
-export function initMatchControls(setActiveView) {
+export function initMatchControls(callbacksOrViewSetter = {}) {
+    if (typeof callbacksOrViewSetter === 'function') {
+        currentControlsCallbacks = { setActiveView: callbacksOrViewSetter };
+    } else if (callbacksOrViewSetter && typeof callbacksOrViewSetter === 'object') {
+        currentControlsCallbacks = { ...currentControlsCallbacks, ...callbacksOrViewSetter };
+    }
+
     const backBtn = document.getElementById('matchBackBtn');
     if (backBtn && !backBtn.dataset.boundByControls) {
         backBtn.dataset.boundByControls = 'true';
         backBtn.addEventListener('click', () => {
-            if (typeof setActiveView === 'function') {
-                setActiveView('signup');
+            if (typeof currentControlsCallbacks.setActiveView === 'function') {
+                currentControlsCallbacks.setActiveView('signup');
             }
         });
     }
@@ -96,7 +103,9 @@ export function initMatchControls(setActiveView) {
             const select = document.getElementById('teamChangeSelect');
             if (select) {
                 select.innerHTML = '';
-                const currentTeam = side === 'Left' ? matchState.teams?.[0] : matchState.teams?.[1];
+                const currentTeam = side === 'Left'
+                    ? matchState.teams?.[matchState.leftTeamIndex]
+                    : matchState.teams?.[matchState.rightTeamIndex];
                 (matchState.teams || []).forEach((t) => {
                     const opt = document.createElement('option');
                     opt.value = String(t.id);
@@ -140,6 +149,7 @@ export function initMatchControls(setActiveView) {
                             team_a_score: matchState.scoreLeft ?? 0,
                             team_b_score: matchState.scoreRight ?? 0,
                             match_status: matchState.status || 'live',
+                            spawn_next_match: false,
                         }),
                     });
                 } catch (err) {
@@ -168,13 +178,17 @@ export function initMatchControls(setActiveView) {
             const matchState = getMatchState();
             if (!matchState.gameId) return;
             try {
-                await apiFetch(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}`, {
-                    method: 'POST',
-                });
+                const matchQuery = matchState.matchId
+                    ? `&match_id=${encodeURIComponent(matchState.matchId)}`
+                    : '';
+                await apiFetch(
+                    `/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}${matchQuery}`,
+                    { method: 'POST' }
+                );
                 matchState.logs = (matchState.logs || []).slice(1);
                 matchState.lastAction = matchState.logs[0] || null;
                 if (typeof initMatchView === 'function') {
-                    await initMatchView(matchState.gameId);
+                    await initMatchView(matchState.gameId, matchState.matchId);
                 } else {
                     renderMatchUI();
                 }
@@ -218,16 +232,21 @@ export function initMatchControls(setActiveView) {
 
             try {
                 const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
+                let nextMatch = null;
 
                 if (activeMatchId) {
-                    await apiFetch(`/api/match/matches/${encodeURIComponent(activeMatchId)}/score`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({
-                            team_a_score: leftScore,
-                            team_b_score: rightScore,
-                            match_status: 'finished',
-                        }),
-                    });
+                    const finishRes = await apiFetch(
+                        `/api/match/matches/${encodeURIComponent(activeMatchId)}/finish`,
+                        {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                team_a_score: leftScore,
+                                team_b_score: rightScore,
+                                spawn_next_match: true,
+                            }),
+                        }
+                    );
+                    nextMatch = finishRes?.next_match || null;
                     matchState.matches = (matchState.matches || []).map((m) =>
                         String(m.id) === String(activeMatchId)
                             ? { ...m, team_a_score: leftScore, team_b_score: rightScore, match_status: 'finished' }
@@ -246,8 +265,20 @@ export function initMatchControls(setActiveView) {
                 matchState.logs = [];
                 matchState.lastAction = null;
 
-                await createNewMatchForCurrentTeams(matchState);
+                if (nextMatch?.id) {
+                    matchState.matches = [...(matchState.matches || []), nextMatch];
+                    matchState.matchId = nextMatch.id;
+                    matchState.status = nextMatch.match_status || 'live';
+                    window.CURRENT_MATCH_ID = String(nextMatch.id);
+                } else {
+                    await createNewMatchForCurrentTeams(matchState);
+                }
+
                 renderMatchUI();
+
+                if (typeof currentControlsCallbacks.onMatchFinished === 'function') {
+                    await currentControlsCallbacks.onMatchFinished(nextMatch);
+                }
 
                 setTimeout(() => {
                     closeModal('finishMatchModal');
@@ -269,12 +300,14 @@ export function initMatchSwipeAndModals() {
     if (swipeAndModalsInitialized) return;
     swipeAndModalsInitialized = true;
 
-    document.getElementById('replacePlayerConfirm')?.addEventListener('click', () => {
+    document.getElementById('replacePlayerConfirm')?.addEventListener('click', async () => {
         const outSelect = document.getElementById('replaceOutSelect');
         const inSelect = document.getElementById('replaceInSelect');
+        const fullSetCheckbox = document.getElementById('replacePlayedFullSet');
         const outId = outSelect?.value;
         const inId = inSelect?.value;
         const inName = inSelect?.selectedOptions?.[0]?.textContent || '';
+        const playedFullSet = Boolean(fullSetCheckbox?.checked);
         const matchState = getMatchState();
         if (!outId || !inId) return;
 
@@ -284,11 +317,37 @@ export function initMatchSwipeAndModals() {
         matchState.matchLineupOverrides[String(outId)] = {
             player_id: String(inId),
             player_name: inName,
+            played_full_set: playedFullSet,
         };
         persistOverrides(matchState);
 
         renderMatchUI();
         closeModal('replacePlayerModal');
+        if (fullSetCheckbox) fullSetCheckbox.checked = false;
+
+        const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
+        const sideIdx = matchState.activeSide === 'Right'
+            ? matchState.rightTeamIndex
+            : matchState.leftTeamIndex;
+        const teamId = matchState.teams?.[sideIdx]?.id;
+
+        if (matchState.gameId && activeMatchId && teamId) {
+            try {
+                await apiFetch('/api/match/substitutions', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        game_id: String(matchState.gameId),
+                        match_id: String(activeMatchId),
+                        team_id: String(teamId),
+                        starter_player_id: String(outId),
+                        substitute_player_id: String(inId),
+                        played_full_set: playedFullSet,
+                    }),
+                });
+            } catch (err) {
+                console.error('Substitution sync failed:', err);
+            }
+        }
     });
 
     let touchStartX = 0;
@@ -460,7 +519,7 @@ async function logAction(playerId, playerName, actionType, weight) {
         matchState.logs = [savedLog, ...(Array.isArray(matchState.logs) ? matchState.logs : [])].slice(0, 3);
 
         if (typeof initMatchView === 'function') {
-            await initMatchView(matchState.gameId);
+            await initMatchView(matchState.gameId, activeMatchId);
         } else {
             renderMatchUI();
         }
@@ -557,6 +616,7 @@ async function updateScore(isLeft, delta) {
                 team_a_score: matchState.scoreLeft,
                 team_b_score: matchState.scoreRight,
                 match_status: 'live',
+                spawn_next_match: false,
             }),
         });
     } catch (err) {

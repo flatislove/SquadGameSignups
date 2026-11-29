@@ -159,6 +159,18 @@
             };
         }
 
+        async function postWithFallback(primaryUrl, fallbackUrl, options) {
+            try {
+                return await apiFetch(primaryUrl, options);
+            } catch (err) {
+                const statusCode = err?.status || err?.statusCode || 0;
+                if (statusCode === 404 || statusCode === 405) {
+                    return await apiFetch(fallbackUrl, options);
+                }
+                throw err;
+            }
+        }
+
         async function init() {
             try {
                 tg?.ready?.();
@@ -248,25 +260,25 @@
         async function loadMatchData(gameId) {
             showStatus('Загрузка состава...', false);
             try {
-                const [signupRes, stateRes] = await Promise.all([
+                const [signupRes, matchStateRes] = await Promise.all([
                     apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch((err) => {
                         console.warn('Signups status request failed:', err);
                         return null;
                     }),
-                    apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch((err) => {
-                        console.warn('Gameplay state request failed:', err);
-                        return null;
+                    apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async (err) => {
+                        console.warn('Match state request failed, trying gameplay state:', err);
+                        return apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null);
                     })
                 ]);
 
-                if (!stateRes && !signupRes) {
+                if (!matchStateRes && !signupRes) {
                     showStatus('Не удалось загрузить данные игры и список записанных игроков', true);
                     allPlayers = [];
                     renderTeamsAndPlayers();
                     return;
                 }
 
-                const dbTeams = Array.isArray(stateRes?.teams) ? stateRes.teams : [];
+                const dbTeams = Array.isArray(matchStateRes?.teams) ? matchStateRes.teams : [];
                 if (dbTeams.length > 0) {
                     teams = dbTeams.map((t, idx) => ({
                         id: t.id != null ? String(t.id) : null,
@@ -288,10 +300,10 @@
                     signupRes?.signups ||
                     signupRes?.players ||
                     signupRes?.confirmed_players ||
-                    stateRes?.players ||
+                    matchStateRes?.players ||
                     [];
 
-                const dbLineups = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
+                const dbLineups = Array.isArray(matchStateRes?.lineups) ? matchStateRes.lineups : [];
                 const playerToTeamMap = new Map();
                 dbLineups.forEach((l) => {
                     if (l.player_id != null && l.team_id != null) {
@@ -526,14 +538,18 @@
                     const cleanName = (team.name || '').trim() || `Команда ${i + 1}`;
                     const query = team.id ? `?team_id=${encodeURIComponent(String(team.id))}` : '';
 
-                    const res = await apiFetch(`/api/gameplay/teams${query}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            game_id: gameIdStr,
-                            name: cleanName
-                        })
-                    });
+                    const res = await postWithFallback(
+                        `/api/match/teams${query}`,
+                        `/api/gameplay/teams${query}`,
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                game_id: gameIdStr,
+                                name: cleanName
+                            })
+                        }
+                    );
 
                     const savedId = res?.team?.id != null ? String(res.team.id) : (team.id ? String(team.id) : null);
                     teams[i].id = savedId;
@@ -553,15 +569,19 @@
                 const skippedWithoutUuid = allPlayers.filter((p) => p.teamKey && !p.isUuid);
 
                 await runInBatches(uuidPlayers, LINEUPS_SAVE_BATCH_SIZE, (p) =>
-                    apiFetch('/api/gameplay/lineups', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            game_id: gameIdStr,
-                            team_id: p.teamKey ? String(p.teamKey) : null,
-                            player_id: String(p.id)
-                        })
-                    })
+                    postWithFallback(
+                        '/api/match/lineups',
+                        '/api/gameplay/lineups',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                game_id: gameIdStr,
+                                team_id: p.teamKey ? String(p.teamKey) : null,
+                                player_id: String(p.id)
+                            })
+                        }
+                    )
                 );
 
                 renderTeamsAndPlayers();

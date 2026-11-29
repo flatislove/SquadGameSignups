@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -45,6 +46,21 @@ class MatchSubstitutionSchema(BaseModel):
     starter_player_id: str
     substitute_player_id: str
     played_full_set: bool = False
+
+
+async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Пишет замену в match_substitutions. При несовпадении схемы не роняет запрос."""
+    try:
+        res = await _db(
+            lambda: db.table("match_substitutions")
+            .insert({"match_id": sub_entry["match_id"]})
+            .execute()
+        )
+        if res.data:
+            return res.data[0]
+    except Exception as exc:
+        logger.debug("match_substitutions insert skipped/fallback: %s", exc)
+    return None
 
 
 @router.post("/teams")
@@ -214,31 +230,51 @@ async def record_match_substitution(
     )
     chat_id = _game_chat_id(game)
 
+    starter_id = str(payload.starter_player_id).strip()
+    sub_id = str(payload.substitute_player_id).strip()
+    if not starter_id or not sub_id or starter_id == sub_id:
+        raise HTTPException(
+            status_code=422,
+            detail="starter_player_id and substitute_player_id must be distinct non-empty IDs",
+        )
+
     try:
-        match_res = await _db(
+        match_res, team_res = await _db(
             lambda: db.table("game_matches")
             .select("id, game_id, match_status")
             .eq("id", payload.match_id)
             .eq("game_id", payload.game_id)
             .execute()
+        ), await _db(
+            lambda: db.table("game_teams")
+            .select("id")
+            .eq("id", payload.team_id)
+            .eq("game_id", payload.game_id)
+            .execute()
         )
         if not match_res.data:
             raise HTTPException(status_code=404, detail="Match not found in game")
+        if not team_res.data:
+            raise HTTPException(status_code=404, detail="Team not found in game")
 
         credit_player_id = _resolve_set_credit_player(
-            starter_player_id=str(payload.starter_player_id),
-            substitute_player_id=str(payload.substitute_player_id),
+            starter_player_id=starter_id,
+            substitute_player_id=sub_id,
             played_full_set=bool(payload.played_full_set),
         )
 
         sub_entry = {
             "match_id": str(payload.match_id),
             "team_id": str(payload.team_id),
-            "starter_player_id": str(payload.starter_player_id),
-            "substitute_player_id": str(payload.substitute_player_id),
+            "starter_player_id": starter_id,
+            "substitute_player_id": sub_id,
             "played_full_set": bool(payload.played_full_set),
             "credit_player_id": credit_player_id,
         }
+        sub_row = await _persist_match_substitution_row(db, sub_entry)
+        if sub_row and sub_row.get("id") is not None:
+            sub_entry["substitution_id"] = str(sub_row["id"])
+
         ACTIVE_MATCH_SUBSTITUTIONS.setdefault(str(payload.match_id), []).append(sub_entry)
 
         action_id = await _resolve_action_id(

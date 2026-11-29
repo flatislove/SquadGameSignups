@@ -28,6 +28,52 @@
         .match-header-spacer.is-visible {
             display: inline-block;
         }
+        .live-matches-bar {
+            display: none;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+        .live-matches-bar.is-visible {
+            display: flex;
+        }
+        .live-match-tab {
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.05);
+            color: inherit;
+            border-radius: 10px;
+            padding: 6px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .live-match-tab.is-active {
+            border-color: #3b82f6;
+            background: rgba(59, 130, 246, 0.22);
+        }
+        .scoreboard-hidden-banner {
+            display: none;
+            padding: 10px 12px;
+            border-radius: 10px;
+            font-size: 13px;
+            background: rgba(255, 255, 255, 0.06);
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        .scoreboard-hidden-banner.is-visible {
+            display: block;
+        }
+        .match-score-center.is-scoreboard-hidden {
+            display: none;
+        }
+        .sub-full-set-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 14px;
+            font-size: 13px;
+        }
     </style>
 </head>
 <body>
@@ -45,6 +91,8 @@
         </div>
 
         <div id="matchMainWrapper" class="match-main-wrapper">
+            <div id="liveMatchesBar" class="live-matches-bar" aria-label="Активные live-матчи"></div>
+
             <div class="match-score-card">
                 <div class="match-team-selectors">
                     <div class="match-team-select-wrap">
@@ -60,7 +108,10 @@
                         </select>
                     </div>
                 </div>
-                <div class="match-score-center">
+                <div id="scoreboardHiddenBanner" class="scoreboard-hidden-banner">
+                    Табло не подключено — действия пишутся в журнал матча, счёт вводится при завершении партии
+                </div>
+                <div id="matchScoreCenter" class="match-score-center">
                     <span id="teamLeftLabel" class="match-team-label-hidden">Команда 1</span>
                     <div id="scoreBlockLeft" class="match-score-block" aria-label="Счёт команды слева">
                         <div id="scoreLeft" class="match-score-digit">0</div>
@@ -115,6 +166,10 @@
                 <label for="replaceInSelect">Кто заходит из остальных игроков:</label>
                 <select id="replaceInSelect" class="modal-select"></select>
             </div>
+            <label class="sub-full-set-row">
+                <input type="checkbox" id="replacePlayedFullSet">
+                <span>Заменяющий проводит всю партию (засчитать партию заменяющему)</span>
+            </label>
             <div class="modal-actions-row">
                 <button type="button" id="replacePlayerConfirm" class="btn-primary modal-btn-half">Заменить</button>
                 <button type="button" id="replacePlayerCancel" class="btn-secondary modal-btn-half">Отмена</button>
@@ -173,6 +228,99 @@
                 : (tg?.initDataUnsafe?.start_param || '');
         }
 
+        function getActiveMatchId() {
+            return window.CURRENT_MATCH_ID || null;
+        }
+
+        function setActiveMatchId(matchId) {
+            window.CURRENT_MATCH_ID = matchId ? String(matchId) : null;
+        }
+
+        function applyScoreboardMode(matchObj) {
+            const showScore = matchObj ? Boolean(matchObj.show_score_on_screen ?? true) : true;
+            const scoreCenter = document.getElementById('matchScoreCenter');
+            const hiddenBanner = document.getElementById('scoreboardHiddenBanner');
+            if (scoreCenter) {
+                scoreCenter.classList.toggle('is-scoreboard-hidden', !showScore);
+            }
+            if (hiddenBanner) {
+                hiddenBanner.classList.toggle('is-visible', !showScore);
+            }
+        }
+
+        function renderLiveMatchesBar(liveMatches, teams, onSelectMatch) {
+            const bar = document.getElementById('liveMatchesBar');
+            if (!bar) return;
+
+            const list = Array.isArray(liveMatches) ? liveMatches : [];
+            if (list.length <= 1) {
+                bar.classList.remove('is-visible');
+                bar.innerHTML = '';
+                return;
+            }
+
+            const teamMap = new Map((teams || []).map((t) => [String(t.id), t.name || 'Команда']));
+            const activeId = getActiveMatchId();
+
+            bar.classList.add('is-visible');
+            bar.innerHTML = list.map((m, idx) => {
+                const mid = String(m.id);
+                const tA = teamMap.get(String(m.team_a_id)) || 'Команда А';
+                const tB = teamMap.get(String(m.team_b_id)) || 'Команда Б';
+                const setNum = m.set_number || (idx + 1);
+                const isActive = mid === String(activeId);
+                return `<button type="button" class="live-match-tab ${isActive ? 'is-active' : ''}" data-match-id="${escapeHtml(mid)}">Партия ${escapeHtml(setNum)}: ${escapeHtml(tA)} — ${escapeHtml(tB)}</button>`;
+            }).join('');
+
+            bar.querySelectorAll('.live-match-tab').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const targetId = btn.getAttribute('data-match-id');
+                    if (targetId && targetId !== getActiveMatchId()) {
+                        onSelectMatch(targetId);
+                    }
+                });
+            });
+        }
+
+        async function loadAndSyncMatchLifecycle(gameId, preferredMatchId = null) {
+            if (!gameId) return null;
+
+            const ensured = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/ensure-live`, {
+                method: 'POST',
+                body: JSON.stringify({ show_score_on_screen: true }),
+            });
+
+            const stateQuery = preferredMatchId
+                ? `?match_id=${encodeURIComponent(preferredMatchId)}`
+                : '';
+            const stateData = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${stateQuery}`);
+
+            const liveMatches = Array.isArray(stateData?.live_matches) && stateData.live_matches.length > 0
+                ? stateData.live_matches
+                : (Array.isArray(ensured?.live_matches) ? ensured.live_matches : []);
+
+            let selectedMatch = null;
+            if (preferredMatchId) {
+                selectedMatch = liveMatches.find((m) => String(m.id) === String(preferredMatchId)) || null;
+            }
+            if (!selectedMatch && getActiveMatchId()) {
+                selectedMatch = liveMatches.find((m) => String(m.id) === String(getActiveMatchId())) || null;
+            }
+            if (!selectedMatch) {
+                selectedMatch = ensured?.match || liveMatches[liveMatches.length - 1] || null;
+            }
+
+            setActiveMatchId(selectedMatch ? selectedMatch.id : null);
+            applyScoreboardMode(selectedMatch);
+            renderLiveMatchesBar(liveMatches, stateData?.teams || [], async (nextMatchId) => {
+                setActiveMatchId(nextMatchId);
+                await initMatchView(gameId, nextMatchId);
+                await loadAndSyncMatchLifecycle(gameId, nextMatchId);
+            });
+
+            return selectedMatch;
+        }
+
         function syncLinks(gameId, hasStartapp) {
             const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
             const backBtn = document.getElementById('matchBackBtn');
@@ -216,11 +364,22 @@
 
         async function activateGameMatch(gameId, hasStartapp) {
             window.CURRENT_GAME_ID = gameId;
+            setActiveMatchId(null);
             syncLinks(gameId, hasStartapp);
             document.getElementById('gameSelectorContainer')?.classList.remove('is-open');
             document.getElementById('matchMainWrapper')?.classList.add('is-open');
-            initMatchControls(() => {});
-            await initMatchView(gameId);
+
+            const activeMatch = await loadAndSyncMatchLifecycle(gameId);
+            initMatchControls({
+                getMatchId: () => getActiveMatchId(),
+                onMatchFinished: async (nextMatch) => {
+                    const nextId = nextMatch?.id || null;
+                    setActiveMatchId(nextId);
+                    await initMatchView(gameId, nextId);
+                    await loadAndSyncMatchLifecycle(gameId, nextId);
+                },
+            });
+            await initMatchView(gameId, activeMatch?.id || null);
             syncTeamTitlesFromSelectors();
         }
 

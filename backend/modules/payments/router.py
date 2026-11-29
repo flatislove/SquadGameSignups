@@ -137,10 +137,34 @@ def _extract_msg_meta(receipt_id: str | None) -> tuple[int | str | None, int | N
             return None, None
         chat_id = obj.get("c") or None
         raw_mid = obj.get("m")
-        message_id = int(raw_mid) if raw_mid is not None and str(raw_mid).isdigit() else None
+        message_id = int(raw_mid) if raw_mid is not None and str(raw_mid).lstrip("-").isdigit() else None
         return chat_id, message_id
     except Exception:
         return None, None
+
+
+def _normalize_chat_id(raw_chat_id: int | str | None) -> int | str | None:
+    if raw_chat_id is None:
+        return None
+    if isinstance(raw_chat_id, int):
+        return raw_chat_id
+    s = str(raw_chat_id).strip()
+    if not s:
+        return None
+    try:
+        return int(s)
+    except ValueError:
+        return s
+
+
+def _normalize_message_id(raw_mid: int | str | None) -> int | None:
+    if raw_mid is None:
+        return None
+    try:
+        val = int(raw_mid)
+        return val if val > 0 else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _build_receipt_from_payload(
@@ -371,32 +395,43 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     )
 
     meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
-    chat_id = (
+    chat_id = _normalize_chat_id(
         payload.chat_id
-        or (payload.receipt.chat_id if payload.receipt else None)
-        or meta_chat_id
+        if payload.chat_id is not None
+        else (payload.receipt.chat_id if payload.receipt and payload.receipt.chat_id is not None else meta_chat_id)
     )
     raw_mid = (
         payload.message_id
-        or (payload.receipt.message_id if payload.receipt else None)
-        or meta_msg_id
+        if payload.message_id is not None
+        else (payload.receipt.message_id if payload.receipt and payload.receipt.message_id is not None else meta_msg_id)
     )
-    try:
-        message_id = int(raw_mid) if raw_mid is not None else None
-    except (TypeError, ValueError):
-        message_id = None
+    message_id = _normalize_message_id(raw_mid)
 
     if chat_id and message_id:
         from backend.core.telegram_gateway import telegram_gateway
 
         status_caption = VALID_RECEIPT_MESSAGE if evaluation.is_valid else INVALID_RECEIPT_MESSAGE
-        await telegram_gateway.mark_receipt_message_paid(
+        updated = await telegram_gateway.mark_receipt_message_paid(
             chat_id=chat_id,
             message_id=message_id,
             tag=status_caption,
             evaluation=evaluation,
             player_name=player_name,
             paid_amount=receipt.amount,
+        )
+        if not updated:
+            logger.warning(
+                "mark_receipt_message_paid returned False for receipt=%s chat_id=%s message_id=%s",
+                receipt.receipt_id,
+                chat_id,
+                message_id,
+            )
+    else:
+        logger.info(
+            "Skipping Telegram receipt message edit: missing chat_id=%s or message_id=%s for receipt_id=%s",
+            chat_id,
+            message_id,
+            payload.receipt_id,
         )
 
     return MarkPaidResponse(

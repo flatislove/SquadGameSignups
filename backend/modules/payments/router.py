@@ -111,6 +111,18 @@ def _parse_paid_at(raw: Any) -> datetime | None:
         return None
 
 
+def _build_receipt_id_with_meta(
+    base_id: str,
+    chat_id: int | str | None = None,
+    message_id: int | str | None = None,
+) -> str:
+    if not chat_id and message_id is None:
+        return base_id
+    payload = json.dumps({"c": chat_id, "m": message_id}, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    return f"{base_id}__{encoded}"
+
+
 def _extract_msg_meta(receipt_id: str | None) -> tuple[int | str | None, int | None]:
     if not receipt_id or "__" not in str(receipt_id):
         return None, None
@@ -190,8 +202,20 @@ def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
 def build_receipt_page_url(receipt_id: str, base_webapp_url: str = "") -> str | None:
     if not receipt_id:
         return None
-    bot_username = settings.BOT_USERNAME.strip().lstrip("@")
+    bot_username = settings.clean_bot_username
+    if not bot_username:
+        return None
     return f"https://t.me/{bot_username}?startapp=receipt_{quote(receipt_id)}"
+
+
+def _sanitize_evaluation_response(evaluation: ReceiptEvaluationResponse) -> ReceiptEvaluationResponse:
+    is_valid = bool(evaluation.is_valid)
+    return ReceiptEvaluationResponse(
+        is_valid=is_valid,
+        summary_message=VALID_RECEIPT_MESSAGE if is_valid else INVALID_RECEIPT_MESSAGE,
+        errors=[],
+        eligible_games=list(evaluation.eligible_games or []),
+    )
 
 
 def process_receipt_payload(
@@ -199,6 +223,9 @@ def process_receipt_payload(
     pdf_bytes: bytes | None = None,
     image_bytes: bytes | None = None,
     webapp_base_url: str = "",
+    chat_id: int | str | None = None,
+    message_id: int | str | None = None,
+    receipt_id: str | None = None,
 ) -> ReceiptUploadResponse:
     text = (raw_text or "").strip()
     if not text and pdf_bytes:
@@ -206,17 +233,25 @@ def process_receipt_payload(
     if not text and image_bytes:
         text = extract_text_from_image_bytes(image_bytes)
 
-    receipt_id = uuid4().hex
-    logger.info("Receipt %s extracted text length=%d", receipt_id, len(text))
+    raw_id = (receipt_id or "").strip()
+    base_id = raw_id.split("__", 1)[0] if raw_id else uuid4().hex
+    resolved_receipt_id = _build_receipt_id_with_meta(
+        base_id=base_id,
+        chat_id=chat_id,
+        message_id=message_id,
+    )
+    logger.info("Receipt %s extracted text length=%d", resolved_receipt_id, len(text))
 
-    parsed = parse_receipt_text(receipt_id=receipt_id, raw_text=text)
+    parsed = parse_receipt_text(receipt_id=base_id, raw_text=text)
     save_parsed_receipt(parsed)
 
     games, used_by_game = load_active_games_with_signups()
-    evaluation = evaluate_receipt_against_games(
-        receipt=parsed,
-        games=games,
-        used_numbers_by_game=used_by_game,
+    evaluation = _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=parsed,
+            games=games,
+            used_numbers_by_game=used_by_game,
+        )
     )
 
     if evaluation.is_valid:
@@ -226,10 +261,13 @@ def process_receipt_payload(
         tag = INVALID_RECEIPT_MESSAGE
         button_text = "Открыть"
 
-    button_url = build_receipt_page_url(receipt_id=receipt_id, base_webapp_url=webapp_base_url)
+    button_url = build_receipt_page_url(
+        receipt_id=resolved_receipt_id,
+        base_webapp_url=webapp_base_url,
+    )
 
     return ReceiptUploadResponse(
-        receipt_id=receipt_id,
+        receipt_id=resolved_receipt_id,
         tag=tag,
         button_text=button_text,
         button_url=button_url,
@@ -264,10 +302,12 @@ def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEval
         raise HTTPException(status_code=400, detail="Не переданы данные чека")
 
     games, used_by_game = load_active_games_with_signups()
-    return evaluate_receipt_against_games(
-        receipt=receipt,
-        games=games,
-        used_numbers_by_game=used_by_game,
+    return _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=receipt,
+            games=games,
+            used_numbers_by_game=used_by_game,
+        )
     )
 
 
@@ -279,10 +319,12 @@ def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
     games, used_by_game = load_active_games_with_signups()
-    return evaluate_receipt_against_games(
-        receipt=receipt,
-        games=games,
-        used_numbers_by_game=used_by_game,
+    return _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=receipt,
+            games=games,
+            used_numbers_by_game=used_by_game,
+        )
     )
 
 
@@ -297,10 +339,12 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     if not game:
         raise HTTPException(status_code=404, detail="Игра не найдена")
 
-    evaluation = evaluate_receipt_against_games(
-        receipt=receipt,
-        games=[game],
-        used_numbers_by_game=used_by_game,
+    evaluation = _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=receipt,
+            games=[game],
+            used_numbers_by_game=used_by_game,
+        )
     )
     if not evaluation.is_valid or not evaluation.eligible_games:
         raise HTTPException(status_code=400, detail=INVALID_RECEIPT_MESSAGE)

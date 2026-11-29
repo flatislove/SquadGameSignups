@@ -210,7 +210,11 @@ def build_receipt_page_url(
     if not clean_receipt_id:
         return None
     clean_username = _resolve_bot_username(bot_username)
+    if not clean_username:
+        logger.warning("Cannot build receipt deep link: BOT_USERNAME is empty.")
+        return None
 
+    max_startapp_len = int(getattr(settings, "MAX_STARTAPP_LEN", 480) or 480)
     base_param = f"receipt_{clean_receipt_id}"
     encoded_payload = _encode_receipt_start_payload(
         chat_id=chat_id,
@@ -218,7 +222,7 @@ def build_receipt_page_url(
     )
     if encoded_payload:
         candidate_param = f"{base_param}__{encoded_payload}"
-        if len(candidate_param) <= settings.MAX_STARTAPP_LEN:
+        if len(candidate_param) <= max_startapp_len:
             return f"https://t.me/{clean_username}?startapp={quote(candidate_param, safe='_-')}"
 
     return f"https://t.me/{clean_username}?startapp={quote(base_param, safe='_-')}"
@@ -292,8 +296,9 @@ class TelegramGateway:
         )
         if not receipt_url:
             return None
+        label = str(button_text or "Открыть").strip() or "Открыть"
         return InlineKeyboardMarkup([
-            [InlineKeyboardButton(text=button_text, url=receipt_url)]
+            [InlineKeyboardButton(text=label, url=receipt_url)]
         ])
 
     async def send_game_announcement(

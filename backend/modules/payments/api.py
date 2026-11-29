@@ -51,6 +51,22 @@ class BotReceiptIngestResponse(BaseModel):
     evaluation: ReceiptEvaluationResponse
 
 
+def _sanitize_evaluation(evaluation: object) -> ReceiptEvaluationResponse:
+    if isinstance(evaluation, ReceiptEvaluationResponse):
+        is_valid = bool(evaluation.is_valid)
+        eligible_games = list(evaluation.eligible_games or [])
+    else:
+        is_valid = bool(getattr(evaluation, "is_valid", False))
+        eligible_games = list(getattr(evaluation, "eligible_games", []) or [])
+
+    return ReceiptEvaluationResponse(
+        is_valid=is_valid,
+        summary_message=VALID_RECEIPT_MESSAGE if is_valid else INVALID_RECEIPT_MESSAGE,
+        errors=[],
+        eligible_games=eligible_games,
+    )
+
+
 @router.post("/ingest", response_model=BotReceiptIngestResponse)
 def ingest_receipt_from_bot(payload: BotReceiptIngestRequest) -> BotReceiptIngestResponse:
     pdf_bytes: bytes | None = None
@@ -87,20 +103,10 @@ def ingest_receipt_from_bot(payload: BotReceiptIngestRequest) -> BotReceiptInges
         image_bytes=image_bytes,
     )
 
-    evaluation = res.evaluation
-    if not isinstance(evaluation, ReceiptEvaluationResponse):
-        is_valid = bool(getattr(evaluation, "is_valid", False))
-        evaluation = ReceiptEvaluationResponse(
-            is_valid=is_valid,
-            summary_message=VALID_RECEIPT_MESSAGE if is_valid else INVALID_RECEIPT_MESSAGE,
-            errors=[],
-            eligible_games=list(getattr(evaluation, "eligible_games", []) or []),
-        )
-
     return BotReceiptIngestResponse(
         receipt_id=res.receipt_id,
         tag=res.tag,
         button_text=res.button_text,
         button_url=res.button_url,
-        evaluation=evaluation,
+        evaluation=_sanitize_evaluation(res.evaluation),
     )

@@ -78,10 +78,10 @@ async def get_gameplay_state(
 ):
     db = get_db()
     try:
-        teams_res = await _db(lambda: db.table("teams").select("*").eq("game_id", game_id).execute())
+        teams_res = await _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).execute())
         teams = teams_res.data or []
 
-        lineups_res = await _db(lambda: db.table("lineups").select("*").eq("game_id", game_id).execute())
+        lineups_res = await _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute())
         lineups = lineups_res.data or []
 
         signups_res = await _db(lambda: db.table("signups").select("*").eq("game_id", game_id).execute())
@@ -143,10 +143,16 @@ async def create_or_update_team(
             data["color"] = payload.color
 
         if team_id:
-            res = await _db(lambda: db.table("teams").update(data).eq("id", team_id).eq("game_id", payload.game_id).execute())
+            res = await _db(
+                lambda: db.table("game_teams")
+                .update(data)
+                .eq("id", team_id)
+                .eq("game_id", payload.game_id)
+                .execute()
+            )
             team = res.data[0] if res.data else {"id": team_id, **data}
         else:
-            res = await _db(lambda: db.table("teams").insert(data).execute())
+            res = await _db(lambda: db.table("game_teams").insert(data).execute())
             team = res.data[0] if res.data else data
 
         return {"success": True, "team": team}
@@ -166,7 +172,7 @@ async def assign_lineup(
 
     try:
         await _db(
-            lambda: db.table("lineups")
+            lambda: db.table("game_lineups")
             .delete()
             .eq("game_id", payload.game_id)
             .eq("player_id", payload.player_id)
@@ -179,7 +185,7 @@ async def assign_lineup(
                 "team_id": payload.team_id,
                 "player_id": payload.player_id,
             }
-            res = await _db(lambda: db.table("lineups").insert(row).execute())
+            res = await _db(lambda: db.table("game_lineups").insert(row).execute())
             lineup = res.data[0] if res.data else row
             return {"success": True, "lineup": lineup}
 

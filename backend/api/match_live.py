@@ -10,6 +10,8 @@ import logging
 router = APIRouter(prefix="/api/match", tags=["match"])
 logger = logging.getLogger(__name__)
 
+VALID_MATCH_STATUSES = ("pending", "live", "finished")
+
 
 async def _db(fn):
     return await asyncio.to_thread(fn)
@@ -373,17 +375,39 @@ async def replace_match_lineup(payload: LineupReplaceSchema, user: dict = Depend
 async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_current_user)):
     db = get_db()
     user_id = user.get("id")
+    logger.info(f"POST /api/match/matches payload={payload.model_dump()} user_id={user_id}")
+
+    if not payload.team_a_id or not payload.team_b_id or payload.team_a_id == payload.team_b_id:
+        logger.warning(f"POST /api/match/matches: invalid teams team_a={payload.team_a_id}, team_b={payload.team_b_id}")
+        raise HTTPException(status_code=400, detail="Команды матча должны существовать и различаться")
 
     game_check = await _db(
         lambda: db.table("games").select("id").eq("id", payload.game_id).execute()
     )
     if not game_check.data:
+        logger.warning(f"POST /api/match/matches: game {payload.game_id} not found")
         raise HTTPException(status_code=404, detail="Game not found")
 
     if not await _check_game_admin_by_id(db, payload.game_id, user_id):
+        logger.warning(f"POST /api/match/matches: forbidden for user_id={user_id}, game_id={payload.game_id}")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
+        teams_check = await _db(
+            lambda: db.table("game_teams")
+            .select("id")
+            .eq("game_id", payload.game_id)
+            .in_("id", [payload.team_a_id, payload.team_b_id])
+            .execute()
+        )
+        found_ids = {str(t["id"]) for t in (teams_check.data or [])}
+        if str(payload.team_a_id) not in found_ids or str(payload.team_b_id) not in found_ids:
+            logger.warning(
+                f"POST /api/match/matches: teams not found in game {payload.game_id}: "
+                f"team_a={payload.team_a_id}, team_b={payload.team_b_id}, found={found_ids}"
+            )
+            raise HTTPException(status_code=400, detail="Одна или обе команды не найдены в этой игре")
+
         data = {
             "game_id": payload.game_id,
             "team_a_id": payload.team_a_id,
@@ -397,7 +421,9 @@ async def create_match(payload: MatchCreateSchema, user: dict = Depends(get_curr
 
         res = await _db(lambda: db.table("game_matches").insert(data).execute())
         if not res.data:
+            logger.error(f"POST /api/match/matches: empty insert response for data={data}")
             raise HTTPException(status_code=500, detail="Failed to create match")
+        logger.info(f"POST /api/match/matches: created match id={res.data[0].get('id')}")
         return {"success": True, "match": res.data[0]}
     except HTTPException:
         raise
@@ -414,6 +440,7 @@ async def update_match_score(
 ):
     db = get_db()
     user_id = user.get("id")
+    logger.info(f"PATCH /api/match/matches/{match_id}/score payload={payload.model_dump()} user_id={user_id}")
 
     try:
         match_res = await _db(lambda: db.table("game_matches").select("*").eq("id", match_id).execute())
@@ -425,12 +452,15 @@ async def update_match_score(
         if not await _check_game_admin_by_id(db, game_id, user_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
-        update_data = {
-            "team_a_score": payload.team_a_score,
-            "team_b_score": payload.team_b_score,
+        update_data: dict[str, Any] = {
+            "team_a_score": max(0, payload.team_a_score),
+            "team_b_score": max(0, payload.team_b_score),
         }
-        if payload.match_status:
-            update_data["match_status"] = payload.match_status
+        if payload.match_status is not None:
+            status_val = payload.match_status.strip().lower()
+            if status_val not in VALID_MATCH_STATUSES:
+                raise HTTPException(status_code=422, detail=f"Invalid match_status: {payload.match_status}")
+            update_data["match_status"] = status_val
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         if not res.data:

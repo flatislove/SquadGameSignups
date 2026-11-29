@@ -3,9 +3,10 @@ import contextlib
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from telegram import Update
 from telegram.constants import ChatAction
 from telegram.request import HTTPXRequest
@@ -221,6 +222,17 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    raw_body = await request.body()
+    logger.warning(
+        f"422 Validation Error on {request.method} {request.url.path} | "
+        f"body={raw_body.decode('utf-8', errors='replace')} | errors={exc.errors()}"
+    )
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+
 
 # Configure CORS
 app.add_middleware(

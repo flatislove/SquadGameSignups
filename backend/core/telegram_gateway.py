@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from datetime import datetime
 from html import escape
@@ -360,6 +361,31 @@ class TelegramGateway:
             )
             return False
 
+    async def delete_message(
+        self,
+        chat_id: int | str,
+        message_id: int,
+    ) -> bool:
+        if not self._bot or not chat_id or not message_id:
+            return False
+
+        try:
+            await self._bot.delete_message(
+                chat_id=chat_id,
+                message_id=int(message_id),
+            )
+            return True
+        except TelegramError as te:
+            logger.warning(
+                f"Failed to delete message {message_id} in chat {chat_id}: {te}"
+            )
+            return False
+        except Exception as e:
+            logger.warning(
+                f"Unexpected error deleting message {message_id} in chat {chat_id}: {e}"
+            )
+            return False
+
     async def send_receipt_result(
         self,
         chat_id: int | str,
@@ -372,7 +398,8 @@ class TelegramGateway:
             logger.error("TelegramGateway bot instance not set.")
             return None
 
-        result = process_receipt_payload(
+        result = await asyncio.to_thread(
+            process_receipt_payload,
             raw_text=raw_text,
             pdf_bytes=pdf_bytes,
             image_bytes=image_bytes,

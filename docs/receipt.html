@@ -550,13 +550,17 @@
                     card.classList.add('is-expanded');
                 }
 
+                const unpaid = Array.isArray(game.unpaid_players)
+                    ? game.unpaid_players.filter(p => !p.is_paid)
+                    : [];
+
                 const headerBtn = document.createElement('button');
                 headerBtn.type = 'button';
                 headerBtn.className = 'game-card-header';
                 headerBtn.innerHTML = `
                     <div>
                         <div class="game-name">${escapeHtml(game.title)}</div>
-                        <div class="game-meta">Организатор: ${escapeHtml(game.organizer_name)}</div>
+                        <div class="game-meta">Организатор: ${escapeHtml(game.organizer_name)} • Неоплаченных: ${unpaid.length}</div>
                     </div>
                     <span class="game-price-badge">${escapeHtml(game.price)} ₸</span>
                 `;
@@ -570,14 +574,10 @@
                 const playersWrap = document.createElement('div');
                 playersWrap.className = 'players-list';
 
-                const unpaid = Array.isArray(game.unpaid_players)
-                    ? game.unpaid_players.filter(p => !p.is_paid)
-                    : [];
-
                 if (unpaid.length === 0) {
                     const emptyEl = document.createElement('div');
                     emptyEl.className = 'empty-note';
-                    emptyEl.textContent = 'Все участники этой игры уже оплатили';
+                    emptyEl.textContent = 'В этой игре нет неоплаченных участников';
                     playersWrap.appendChild(emptyEl);
                 } else {
                     const caption = document.createElement('div');

@@ -16,6 +16,8 @@ from fastapi import APIRouter, HTTPException
 import httpx
 from pydantic import BaseModel, Field
 
+from backend.core.db import get_db
+
 try:
     from PIL import Image, ImageOps
     import pytesseract
@@ -117,11 +119,117 @@ class MarkPaidResponse(BaseModel):
     paid_amount: int
 
 
-# --- Временное хранилище на сервере (замените на запросы в БД / репозитории проекта) ---
-
+# Кэш распознанных чеков в памяти процесса + использованные номера чеков по играм
 RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
-USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}  # game_id -> {receipt_number}
-GAMES_STORE: dict[str, dict[str, Any]] = {}
+USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
+
+
+def _parse_cost_to_int(raw_cost: Any) -> int | None:
+    if raw_cost is None:
+        return None
+    if isinstance(raw_cost, bool):
+        return None
+    if isinstance(raw_cost, (int, float)):
+        return int(raw_cost)
+    digits = re.sub(r"[^\d]", "", str(raw_cost))
+    if not digits:
+        return None
+    return int(digits)
+
+
+def _parse_dt(raw_dt: Any) -> datetime:
+    if isinstance(raw_dt, datetime):
+        return _to_almaty(raw_dt)
+    if isinstance(raw_dt, str) and raw_dt.strip():
+        s = raw_dt.strip().replace("Z", "+00:00")
+        try:
+            return _to_almaty(datetime.fromisoformat(s))
+        except ValueError:
+            pass
+    return datetime.now(ALMATY_TZ)
+
+
+def _build_game_title(row: dict[str, Any]) -> str:
+    loc = str(row.get("loc_name") or "").strip()
+    date_str = str(row.get("date") or "").strip()
+    time_start = str(row.get("time_start") or "").strip()[:5]
+    parts = [p for p in (loc, date_str, time_start) if p]
+    return " · ".join(parts) if parts else f"Игра {row.get('id')}"
+
+
+def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
+    """
+    Загружает активные игры и записи участников из Supabase.
+    """
+    db = get_db()
+    used_by_game: dict[str, set[str]] = {
+        gid: set(nums) for gid, nums in USED_RECEIPT_NUMBERS_BY_GAME.items()
+    }
+
+    games_res = (
+        db.table("games")
+        .select("*")
+        .eq("status", "active")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    game_rows = games_res.data or []
+    if not game_rows:
+        return [], used_by_game
+
+    game_ids = [str(g["id"]) for g in game_rows if g.get("id") is not None]
+
+    signups_by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
+    try:
+        signups_res = (
+            db.table("signups")
+            .select("*")
+            .in_("game_id", game_ids)
+            .execute()
+        )
+        for s in signups_res.data or []:
+            gid = str(s.get("game_id"))
+            if gid not in signups_by_game:
+                continue
+            receipt_num = s.get("paid_receipt_number") or s.get("receipt_number")
+            if receipt_num:
+                used_by_game.setdefault(gid, set()).add(str(receipt_num).strip())
+
+            display_name = (
+                s.get("player_name")
+                or s.get("display_name")
+                or s.get("name")
+                or s.get("username")
+                or f"Участник {s.get('id')}"
+            )
+            signups_by_game[gid].append(
+                {
+                    "signup_id": str(s.get("id")),
+                    "user_id": str(s["user_id"]) if s.get("user_id") is not None else None,
+                    "name": str(display_name),
+                    "is_paid": bool(s.get("is_paid", False)),
+                }
+            )
+    except Exception as exc:
+        logger.warning("Failed to load signups for active games: %s", exc)
+
+    normalized_games: list[dict[str, Any]] = []
+    for row in game_rows:
+        gid = str(row["id"])
+        status = str(row.get("status") or "").lower()
+        normalized_games.append(
+            {
+                "id": gid,
+                "title": _build_game_title(row),
+                "organizer_name": str(row.get("org_name") or "").strip(),
+                "created_at": _parse_dt(row.get("created_at")),
+                "price": _parse_cost_to_int(row.get("cost")),
+                "is_finished": status in {"finished", "completed", "closed", "cancelled"},
+                "signups": signups_by_game.get(gid, []),
+            }
+        )
+
+    return normalized_games, used_by_game
 
 
 def ocr_pdf_via_ocr_space(pdf_bytes: bytes, language: str = "rus") -> str:
@@ -155,12 +263,11 @@ def ocr_pdf_via_ocr_space(pdf_bytes: bytes, language: str = "rus") -> str:
             return ""
 
         parsed_results = payload.get("ParsedResults") or []
-        text = "\n".join(
+        return "\n".join(
             (item.get("ParsedText") or "").strip()
             for item in parsed_results
             if (item.get("ParsedText") or "").strip()
         ).strip()
-        return text
     except Exception as exc:
         logger.warning("OCR.space PDF request failed: %s", exc)
         return ""
@@ -205,9 +312,7 @@ def ocr_image_via_ocr_space(image_bytes: bytes, language: str = "rus") -> str:
 
 def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
     """
-    Извлекает текст из PDF-квитанции.
-    1. Пробует текстовый слой через pypdf.
-    2. Если текста нет (картинка внутри PDF) — вызывает OCR.space.
+    Извлекает текст из PDF-квитанции: сначала через pypdf, затем через OCR.space.
     """
     if not pdf_bytes:
         return ""
@@ -619,10 +724,11 @@ def process_receipt_payload(
     parsed = parse_receipt_text(receipt_id=receipt_id, raw_text=text)
     RECEIPTS_STORE[receipt_id] = parsed
 
+    games, used_by_game = load_active_games_with_signups()
     evaluation = evaluate_receipt_against_games(
         receipt=parsed,
-        games=list(GAMES_STORE.values()),
-        used_numbers_by_game=USED_RECEIPT_NUMBERS_BY_GAME,
+        games=games,
+        used_numbers_by_game=used_by_game,
     )
 
     tag = "#чек_валиден" if evaluation.is_valid else "#чек_ошибка"
@@ -657,10 +763,11 @@ def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
+    games, used_by_game = load_active_games_with_signups()
     return evaluate_receipt_against_games(
         receipt=receipt,
-        games=list(GAMES_STORE.values()),
-        used_numbers_by_game=USED_RECEIPT_NUMBERS_BY_GAME,
+        games=games,
+        used_numbers_by_game=used_by_game,
     )
 
 
@@ -670,21 +777,22 @@ def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
-    game = GAMES_STORE.get(payload.game_id)
+    games, used_by_game = load_active_games_with_signups()
+    game = next((g for g in games if str(g["id"]) == str(payload.game_id)), None)
     if not game:
         raise HTTPException(status_code=404, detail="Игра не найдена")
 
     evaluation = evaluate_receipt_against_games(
         receipt=receipt,
         games=[game],
-        used_numbers_by_game=USED_RECEIPT_NUMBERS_BY_GAME,
+        used_numbers_by_game=used_by_game,
     )
     if not evaluation.is_valid or not evaluation.eligible_games:
         reasons = "; ".join(e.message for e in evaluation.errors) or "Чек не прошёл валидацию"
         raise HTTPException(status_code=400, detail=reasons)
 
     target_signup = next(
-        (s for s in game.get("signups", []) if str(s.get("signup_id")) == payload.signup_id),
+        (s for s in game.get("signups", []) if str(s.get("signup_id")) == str(payload.signup_id)),
         None,
     )
     if not target_signup:
@@ -695,19 +803,25 @@ def mark_player_paid(payload: MarkPaidRequest) -> MarkPaidResponse:
     assert receipt.receipt_number is not None
     assert receipt.amount is not None
 
-    target_signup["is_paid"] = True
-    target_signup["paid_receipt_id"] = receipt.receipt_id
-    target_signup["paid_receipt_number"] = receipt.receipt_number
-    target_signup["paid_at"] = datetime.now(timezone.utc)
+    db = get_db()
+    try:
+        db.table("signups").update(
+            {
+                "is_paid": True,
+                "paid_receipt_number": receipt.receipt_number,
+            }
+        ).eq("id", payload.signup_id).execute()
+    except Exception:
+        db.table("signups").update({"is_paid": True}).eq("id", payload.signup_id).execute()
 
-    USED_RECEIPT_NUMBERS_BY_GAME.setdefault(payload.game_id, set()).add(receipt.receipt_number)
+    USED_RECEIPT_NUMBERS_BY_GAME.setdefault(str(payload.game_id), set()).add(receipt.receipt_number)
 
     return MarkPaidResponse(
         ok=True,
         receipt_id=receipt.receipt_id,
         receipt_number=receipt.receipt_number,
-        game_id=payload.game_id,
-        signup_id=payload.signup_id,
+        game_id=str(payload.game_id),
+        signup_id=str(payload.signup_id),
         player_name=str(target_signup.get("name") or f"Участник {payload.signup_id}"),
         paid_amount=receipt.amount,
     )

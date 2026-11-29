@@ -18,11 +18,11 @@ async def _db(fn):
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
-    game_res = await _db(lambda: db.table("games").select("group_id, chat_id").eq("id", game_id).execute())
+    game_res = await _db(lambda: db.table("games").select("group_id").eq("id", game_id).execute())
     if not game_res.data:
         return False
     game = game_res.data[0]
-    chat_id = game.get("group_id") or game.get("chat_id")
+    chat_id = game.get("group_id")
     bot = getattr(telegram_gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False

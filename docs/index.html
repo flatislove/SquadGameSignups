@@ -11,6 +11,7 @@
   <div id="fallback" style="display:none;">
     <a href="menu.html">Меню</a>
     <a href="signup.html">Запись</a>
+    <a href="receipt.html">Чек</a>
   </div>
   <script>
     (function () {
@@ -18,27 +19,39 @@
       if (tg && typeof tg.ready === "function") tg.ready();
       if (tg && typeof tg.expand === "function") tg.expand();
 
-      const cleanId = (v) => {
-        if (!v || typeof v !== "string") return "";
-        const s = v.trim();
-        return s.startsWith("game_") ? s.slice(5).trim() : s;
-      };
-
       const q = new URLSearchParams(window.location.search);
       const h = window.location.hash.startsWith("#")
         ? new URLSearchParams(window.location.hash.slice(1))
         : new URLSearchParams();
 
-      const gameId = cleanId(
-        q.get("game_id") || q.get("gameId") || q.get("startapp") ||
-        h.get("game_id") || h.get("gameId") || h.get("tgWebAppStartParam") ||
-        (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || ""
+      const rawStartParam = (
+        q.get("startapp") ||
+        h.get("tgWebAppStartParam") ||
+        (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
+        ""
+      ).trim();
+
+      let receiptId = (q.get("receipt_id") || h.get("receipt_id") || "").trim();
+      if (!receiptId && rawStartParam.startsWith("receipt_")) {
+        receiptId = rawStartParam.slice("receipt_".length).trim();
+      }
+
+      const cleanGameId = (v) => {
+        if (!v || typeof v !== "string") return "";
+        const s = v.trim();
+        if (!s || s.startsWith("receipt_")) return "";
+        return s.startsWith("game_") ? s.slice("game_".length).trim() : s;
+      };
+
+      const gameId = cleanGameId(
+        q.get("game_id") || q.get("gameId") || h.get("game_id") || h.get("gameId") || rawStartParam
       );
 
       const page = (q.get("page") || q.get("view") || "").trim().toLowerCase();
       const map = {
         signup: "signup.html",
         registration: "signup.html",
+        receipt: "receipt.html",
         match: "match.html",
         game: "match.html",
         announce: "announce.html",
@@ -55,14 +68,20 @@
       };
 
       let target = "menu.html";
-      if (page && map[page]) {
+      if (receiptId) {
+        target = "receipt.html";
+      } else if (page && map[page]) {
         target = map[page];
       } else if (gameId) {
         target = "signup.html";
       }
 
       const url = new URL(target, window.location.href);
-      if (gameId) url.searchParams.set("game_id", gameId);
+      if (receiptId) {
+        url.searchParams.set("receipt_id", receiptId);
+      } else if (gameId) {
+        url.searchParams.set("game_id", gameId);
+      }
       window.location.replace(url.toString());
 
       setTimeout(() => {

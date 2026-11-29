@@ -1,20 +1,199 @@
-const tg = window.Telegram.WebApp;
-tg.expand();
+const tg = window.Telegram?.WebApp;
+if (tg) {
+    tg.ready?.();
+    tg.expand?.();
+}
 
-const user = tg.initDataUnsafe?.user;
+const user = tg?.initDataUnsafe?.user;
 const userId = user ? user.id : null;
 
+function extractReceiptId() {
+    const q = new URLSearchParams(window.location.search);
+    const h = window.location.hash.startsWith("#")
+        ? new URLSearchParams(window.location.hash.slice(1))
+        : new URLSearchParams();
+
+    const direct = (
+        q.get("receipt_id") ||
+        h.get("receipt_id") ||
+        q.get("receiptId") ||
+        h.get("receiptId") ||
+        ""
+    ).trim();
+    if (direct) {
+        return direct.startsWith("receipt_") ? direct.slice("receipt_".length).trim() : direct;
+    }
+
+    const startParam = (
+        q.get("startapp") ||
+        h.get("tgWebAppStartParam") ||
+        tg?.initDataUnsafe?.start_param ||
+        ""
+    ).trim();
+
+    if (startParam.startsWith("receipt_")) {
+        return startParam.slice("receipt_".length).trim();
+    }
+    return "";
+}
+
+function getOrCreateReceiptContainer() {
+    let box = document.getElementById("receipt-container");
+    if (!box) {
+        box = document.createElement("div");
+        box.id = "receipt-container";
+        box.style.marginTop = "16px";
+        box.style.padding = "12px";
+        box.style.borderRadius = "10px";
+        box.style.background = "rgba(255, 255, 255, 0.06)";
+        const anchor = document.getElementById("status-container") || document.body;
+        if (anchor === document.body) {
+            document.body.appendChild(box);
+        } else {
+            anchor.insertAdjacentElement("afterend", box);
+        }
+    }
+    return box;
+}
+
+function escapeHtml(val) {
+    return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+async function loadReceiptView(receiptId) {
+    const box = getOrCreateReceiptContainer();
+    box.style.display = "block";
+    box.innerHTML = "<p>Загрузка чека...</p>";
+
+    try {
+        const res = await fetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
+        const data = await res.json();
+
+        if (!res.ok) {
+            box.innerHTML = `<p>❌ ${escapeHtml(data.detail || "Чек не найден")}</p>`;
+            return;
+        }
+
+        const rec = data.receipt || {};
+        const headerHtml = `
+            <div><strong>${data.is_valid ? "✅ Чек валиден" : "❌ Чек не прошёл проверку"}</strong></div>
+            <div>💰 Сумма: <strong>${escapeHtml(rec.amount ?? "—")} ₸</strong></div>
+            <div>👤 Получатель: <strong>${escapeHtml(rec.recipient || "—")}</strong></div>
+            <div>🧾 № чека: <strong>${escapeHtml(rec.receipt_number || "—")}</strong></div>
+            <div>🕒 Дата: <strong>${escapeHtml(rec.paid_at || "—")}</strong></div>
+        `;
+
+        let errorsHtml = "";
+        if (Array.isArray(data.errors) && data.errors.length > 0) {
+            const items = data.errors.map((e) => `<li>${escapeHtml(e.message)}</li>`).join("");
+            errorsHtml = `<div style="margin-top:8px;"><strong>Причины:</strong><ul>${items}</ul></div>`;
+        }
+
+        let gamesHtml = "";
+        if (data.is_valid && Array.isArray(data.eligible_games)) {
+            gamesHtml = data.eligible_games
+                .map((game) => {
+                    const players = Array.isArray(game.unpaid_players) ? game.unpaid_players : [];
+                    const buttons = players.length
+                        ? players
+                              .map(
+                                  (p) => `
+                            <button
+                                type="button"
+                                class="mark-paid-btn"
+                                data-receipt-id="${escapeHtml(rec.receipt_id || receiptId)}"
+                                data-game-id="${escapeHtml(game.game_id)}"
+                                data-signup-id="${escapeHtml(p.signup_id)}"
+                                style="display:block;width:100%;margin-top:6px;padding:8px 10px;cursor:pointer;"
+                            >
+                                Отметить оплату: ${escapeHtml(p.display_name)}
+                            </button>`
+                              )
+                              .join("")
+                        : "<div>Нет неоплаченных участников</div>";
+
+                    return `
+                        <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);">
+                            <div><strong>🏐 ${escapeHtml(game.title)}</strong> (${escapeHtml(game.price)} ₸)</div>
+                            ${buttons}
+                        </div>`;
+                })
+                .join("");
+        }
+
+        box.innerHTML = headerHtml + errorsHtml + gamesHtml;
+
+        box.querySelectorAll(".mark-paid-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                btn.disabled = true;
+                const payload = {
+                    receipt_id: btn.getAttribute("data-receipt-id"),
+                    game_id: btn.getAttribute("data-game-id"),
+                    signup_id: btn.getAttribute("data-signup-id"),
+                };
+                try {
+                    const payRes = await fetch("/api/receipts/mark-paid", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload),
+                    });
+                    const payData = await payRes.json();
+                    if (!payRes.ok) {
+                        const msg = payData.detail || "Не удалось отметить оплату";
+                        tg?.showAlert ? tg.showAlert(msg) : alert(msg);
+                        btn.disabled = false;
+                        return;
+                    }
+                    const okMsg = `✅ Оплата отмечена: ${payData.player_name} (${payData.paid_amount} ₸)`;
+                    tg?.showAlert ? tg.showAlert(okMsg) : alert(okMsg);
+                    loadReceiptView(receiptId);
+                    if (userId) fetchStatus(userId);
+                } catch (err) {
+                    console.error("Ошибка отметки оплаты:", err);
+                    tg?.showAlert
+                        ? tg.showAlert("Ошибка соединения при отметке оплаты")
+                        : alert("Ошибка соединения при отметке оплаты");
+                    btn.disabled = false;
+                }
+            });
+        });
+    } catch (e) {
+        console.error("Ошибка загрузки чека:", e);
+        box.innerHTML = "<p>❌ Не удалось загрузить данные чека</p>";
+    }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+    const receiptId = extractReceiptId();
+    if (receiptId) {
+        const userInfoEl = document.getElementById("user-info");
+        if (userInfoEl) {
+            userInfoEl.innerText = user?.first_name
+                ? `Привет, ${user.first_name}! Проверка чека`
+                : "Проверка чека";
+        }
+        loadReceiptView(receiptId);
+        if (userId) {
+            fetchStatus(userId);
+            loadAdminChats();
+        }
+        return;
+    }
+
     if (!userId) {
         document.getElementById("user-info").innerText = "Ошибка: не удалось определить пользователя.";
         return;
     }
 
     document.getElementById("user-info").innerText = `Привет, ${user.first_name || 'Игрок'}!`;
-    
+
     // Загружаем статус записи на игру
     fetchStatus(userId);
-    
+
     // Проверяем, является ли пользователь админом, чтобы показать вкладку создания анонса
     loadAdminChats();
 });
@@ -23,7 +202,7 @@ document.addEventListener("DOMContentLoaded", () => {
 function switchTab(tab) {
     document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    
+
     if (tab === 'signup') {
         document.getElementById('signupSection').classList.add('active');
         event.target.classList.add('active');
@@ -92,7 +271,7 @@ async function loadAdminChats() {
         const response = await fetch(`/api/admin-chats?user_id=${userId}`);
         const chats = await response.json();
         const select = document.getElementById('chatSelect');
-        
+
         if (!select) return;
         select.innerHTML = '';
 
@@ -122,13 +301,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (gameForm) {
         gameForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            
+
             const payload = {
                 chat_id: document.getElementById('chatSelect').value,
                 date: document.getElementById('gameDate').value,
                 time: document.getElementById('startTime').value,
                 end_time: document.getElementById('endTime').value,
-                publish_time: document.getElementById('publishTime') ? document.getElementById('publishTime').value : 'now', // Передаем время публикации
+                publish_time: document.getElementById('publishTime') ? document.getElementById('publishTime').value : 'now',
                 loc_name: document.getElementById('locName').value,
                 loc_link: document.getElementById('locLink').value,
                 cost: document.getElementById('cost').value,
@@ -144,10 +323,9 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: JSON.stringify(payload)
                 });
                 const result = await response.json();
-                
+
                 if (result.success) {
                     tg.showAlert("✅ Анонс успешно отправлен на сервер!");
-                    // Убрали tg.close(), чтобы приложение не закрывалось моментально, позволяя увидеть результат
                 } else {
                     tg.showAlert("❌ Ошибка при создании анонса.");
                 }

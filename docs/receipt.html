@@ -282,7 +282,9 @@
         const RECEIPT_PREFIX = 'receipt_';
         const RECEIPT_CLOSE_DELAY_MS = 900;
 
-        let currentReceiptId = null;
+        let currentReceiptToken = null;
+        let currentChatId = null;
+        let currentMessageId = null;
 
         function readStartParam() {
             return typeof getStartParam === 'function'
@@ -290,7 +292,33 @@
                 : (tg?.initDataUnsafe?.start_param || '');
         }
 
-        function resolveReceiptId() {
+        function decodeMessageMetaFromToken(token) {
+            if (!token || !token.includes('__')) {
+                return { chatId: null, messageId: null };
+            }
+            const encoded = token.split('__').slice(1).join('__').trim();
+            if (!encoded) {
+                return { chatId: null, messageId: null };
+            }
+            try {
+                let b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+                b64 += '='.repeat((4 - (b64.length % 4)) % 4);
+                const jsonStr = atob(b64);
+                const parsed = JSON.parse(jsonStr);
+                if (!parsed || typeof parsed !== 'object') {
+                    return { chatId: null, messageId: null };
+                }
+                const chatId = parsed.c ?? null;
+                const rawMid = parsed.m;
+                const numMid = Number(rawMid);
+                const messageId = Number.isInteger(numMid) && numMid > 0 ? numMid : null;
+                return { chatId, messageId };
+            } catch (_) {
+                return { chatId: null, messageId: null };
+            }
+        }
+
+        function resolveReceiptContext() {
             const params = new URLSearchParams(window.location.search);
             const rawQueryId = (params.get('receipt_id') || params.get('receiptId') || '').trim();
             const startParam = readStartParam();
@@ -304,10 +332,29 @@
                 rawToken = startParam.slice(RECEIPT_PREFIX.length).trim();
             }
 
-            if (rawToken.includes('__')) {
-                return (rawToken.split('__')[0] || '').trim();
-            }
-            return rawToken;
+            const baseReceiptId = rawToken.includes('__')
+                ? (rawToken.split('__')[0] || '').trim()
+                : rawToken;
+
+            const meta = decodeMessageMetaFromToken(rawToken);
+            const fallbackChatId =
+                params.get('chat_id') ||
+                tg?.initDataUnsafe?.chat?.id ||
+                tg?.initDataUnsafe?.user?.id ||
+                null;
+            const rawFallbackMid = params.get('message_id');
+            const parsedFallbackMid = rawFallbackMid ? Number(rawFallbackMid) : null;
+            const fallbackMid =
+                parsedFallbackMid && Number.isInteger(parsedFallbackMid) && parsedFallbackMid > 0
+                    ? parsedFallbackMid
+                    : null;
+
+            return {
+                rawToken,
+                baseReceiptId,
+                chatId: meta.chatId ?? fallbackChatId,
+                messageId: meta.messageId ?? fallbackMid,
+            };
         }
 
         function showToast(type, message) {
@@ -350,18 +397,26 @@
         }
 
         async function handleMarkPaid(gameId, signupId, playerName, buttonEl) {
-            if (!gameId || !signupId || !currentReceiptId) return;
+            if (!gameId || !signupId || !currentReceiptToken) return;
             hideToast();
             if (buttonEl) buttonEl.disabled = true;
 
             try {
+                const payload = {
+                    receipt_id: currentReceiptToken,
+                    game_id: String(gameId),
+                    signup_id: String(signupId),
+                };
+                if (currentChatId !== null && currentChatId !== undefined) {
+                    payload.chat_id = currentChatId;
+                }
+                if (currentMessageId !== null && currentMessageId !== undefined) {
+                    payload.message_id = currentMessageId;
+                }
+
                 const res = await apiFetch('/api/receipts/mark-paid', {
                     method: 'POST',
-                    body: JSON.stringify({
-                        receipt_id: currentReceiptId,
-                        game_id: String(gameId),
-                        signup_id: String(signupId)
-                    })
+                    body: JSON.stringify(payload),
                 });
 
                 const markedName = res?.player_name || playerName || 'Участник';
@@ -461,17 +516,17 @@
             });
         }
 
-        async function loadReceiptPage(receiptId) {
+        async function loadReceiptPage(baseReceiptId) {
             hideToast();
 
-            if (!receiptId) {
+            if (!baseReceiptId) {
                 renderResultSummary(false, 'Чек не прошёл проверку.');
                 renderEligibleGames([]);
                 return;
             }
 
             try {
-                const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
+                const data = await apiFetch(`/api/receipts/${encodeURIComponent(baseReceiptId)}`);
                 const isValid = Boolean(data?.is_valid);
                 const summaryMessage = data?.summary_message || (
                     isValid ? 'Чек прошёл проверку.' : 'Чек не прошёл проверку.'
@@ -496,8 +551,12 @@
             tg?.ready?.();
             tg?.expand?.();
 
-            currentReceiptId = resolveReceiptId();
-            await loadReceiptPage(currentReceiptId);
+            const ctx = resolveReceiptContext();
+            currentReceiptToken = ctx.rawToken || ctx.baseReceiptId;
+            currentChatId = ctx.chatId;
+            currentMessageId = ctx.messageId;
+
+            await loadReceiptPage(ctx.baseReceiptId);
         }
 
         if (document.readyState === 'loading') {

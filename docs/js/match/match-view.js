@@ -2,6 +2,7 @@ import { apiFetch } from '../core/api.js';
 import { escapeHtml } from '../core/ui.js';
 
 const STORAGE_PREFIX = 'match_lineup_overrides_v1';
+const TEAM_SIDES_STORAGE_PREFIX = 'match_team_sides_v1';
 const MAX_VISIBLE_LOGS = 3;
 
 let matchState = {
@@ -26,6 +27,73 @@ let matchState = {
 
 function getOverridesStorageKey(gameId, matchId) {
     return `${STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
+
+function getTeamSidesStorageKey(gameId, matchId) {
+    return `${TEAM_SIDES_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
+
+export function saveTeamSidesOverride(gameId, matchId, teamAId, teamBId) {
+    if (!gameId || !teamAId || !teamBId) return;
+    try {
+        sessionStorage.setItem(
+            getTeamSidesStorageKey(gameId, matchId),
+            JSON.stringify({ team_a_id: String(teamAId), team_b_id: String(teamBId) })
+        );
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
+}
+
+export function loadTeamSidesOverride(gameId, matchId) {
+    if (!gameId) return null;
+    try {
+        const raw = sessionStorage.getItem(getTeamSidesStorageKey(gameId, matchId));
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.team_a_id && parsed.team_b_id) {
+                return parsed;
+            }
+        }
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
+    return null;
+}
+
+export async function syncMatchTeamsToBackend(state = matchState) {
+    if (!state?.matchId || !Array.isArray(state.teams) || state.teams.length === 0) return null;
+
+    const leftTeam = state.teams[state.leftTeamIndex] || state.teams[0];
+    const rightTeam = state.teams[state.rightTeamIndex] || state.teams[1];
+    if (!leftTeam?.id || !rightTeam?.id || String(leftTeam.id) === String(rightTeam.id)) {
+        return null;
+    }
+
+    saveTeamSidesOverride(state.gameId, state.matchId, leftTeam.id, rightTeam.id);
+
+    const updated = await apiFetch(
+        `/api/match/matches/${encodeURIComponent(String(state.matchId))}/score`,
+        {
+            method: 'PATCH',
+            body: JSON.stringify({
+                team_a_id: String(leftTeam.id),
+                team_b_id: String(rightTeam.id),
+                team_a_score: state.scoreLeft ?? 0,
+                team_b_score: state.scoreRight ?? 0,
+                match_status: state.status || 'live',
+                spawn_next_match: false,
+            }),
+        }
+    );
+
+    if (updated?.match) {
+        state.matches = (state.matches || []).map((m) =>
+            String(m.id) === String(state.matchId) ? updated.match : m
+        );
+        return updated.match;
+    }
+    return null;
 }
 
 export function loadSavedOverrides(gameId, matchId) {
@@ -57,6 +125,8 @@ export function clearPersistedOverrides(gameId, matchId) {
     try {
         sessionStorage.removeItem(getOverridesStorageKey(gameId, matchId));
         sessionStorage.removeItem(getOverridesStorageKey(gameId, 'active'));
+        sessionStorage.removeItem(getTeamSidesStorageKey(gameId, matchId));
+        sessionStorage.removeItem(getTeamSidesStorageKey(gameId, 'active'));
     } catch (_) {
         // Ignore storage access restrictions
     }
@@ -184,6 +254,17 @@ function formatTimeOnly(rawDate) {
     return timeMatch ? timeMatch[1] : '';
 }
 
+function applyTeamIdsToIndices(teamAId, teamBId) {
+    if (teamAId) {
+        const idxA = matchState.teams.findIndex((t) => String(t.id) === String(teamAId));
+        if (idxA >= 0) matchState.leftTeamIndex = idxA;
+    }
+    if (teamBId) {
+        const idxB = matchState.teams.findIndex((t) => String(t.id) === String(teamBId));
+        if (idxB >= 0) matchState.rightTeamIndex = idxB;
+    }
+}
+
 function applyMatchRecord(matchObj) {
     if (!matchObj) {
         matchState.matchId = null;
@@ -197,14 +278,10 @@ function applyMatchRecord(matchObj) {
     matchState.scoreRight = matchObj.team_b_score ?? matchObj.right_score ?? 0;
     matchState.status = matchObj.match_status || matchObj.status || 'live';
 
-    if (matchObj.team_a_id) {
-        const idxA = matchState.teams.findIndex((t) => String(t.id) === String(matchObj.team_a_id));
-        if (idxA >= 0) matchState.leftTeamIndex = idxA;
-    }
-    if (matchObj.team_b_id) {
-        const idxB = matchState.teams.findIndex((t) => String(t.id) === String(matchObj.team_b_id));
-        if (idxB >= 0) matchState.rightTeamIndex = idxB;
-    }
+    const savedSides = loadTeamSidesOverride(matchState.gameId, matchState.matchId);
+    const effectiveA = matchObj.team_a_id || savedSides?.team_a_id || null;
+    const effectiveB = matchObj.team_b_id || savedSides?.team_b_id || null;
+    applyTeamIdsToIndices(effectiveA, effectiveB);
 }
 
 export async function createNewMatchForCurrentTeams(state = matchState) {
@@ -405,13 +482,23 @@ function syncTeamSelectors() {
     leftSel.value = String(matchState.leftTeamIndex);
     rightSel.value = String(matchState.rightTeamIndex);
 
-    leftSel.onchange = () => {
+    leftSel.onchange = async () => {
         matchState.leftTeamIndex = Number(leftSel.value) || 0;
         renderMatchUI();
+        try {
+            await syncMatchTeamsToBackend(matchState);
+        } catch (err) {
+            console.error('Left team selector sync failed:', err);
+        }
     };
-    rightSel.onchange = () => {
+    rightSel.onchange = async () => {
         matchState.rightTeamIndex = Number(rightSel.value) || 0;
         renderMatchUI();
+        try {
+            await syncMatchTeamsToBackend(matchState);
+        } catch (err) {
+            console.error('Right team selector sync failed:', err);
+        }
     };
 }
 

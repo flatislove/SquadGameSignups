@@ -3,8 +3,9 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from telegram import Update
 from telegram.request import HTTPXRequest
-from telegram.ext import Application, CommandHandler, ChatMemberHandler, filters
+from telegram.ext import Application, ChatMemberHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from httpx import ReadTimeout, ConnectTimeout, PoolTimeout
 
 from backend.core.config import settings
@@ -21,6 +22,44 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 telegram_application = None
+
+
+async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat:
+        return
+
+    raw_text: str | None = None
+    pdf_bytes: bytes | None = None
+    image_bytes: bytes | None = None
+
+    if message.document:
+        doc = message.document
+        file_name = (doc.file_name or "").lower()
+        mime_type = (doc.mime_type or "").lower()
+        tg_file = await doc.get_file()
+        data = bytes(await tg_file.download_as_bytearray())
+        if file_name.endswith(".pdf") or "pdf" in mime_type or data.startswith(b"%PDF"):
+            pdf_bytes = data
+        elif "image/" in mime_type or file_name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            image_bytes = data
+    elif message.photo:
+        photo = message.photo[-1]
+        tg_file = await photo.get_file()
+        image_bytes = bytes(await tg_file.download_as_bytearray())
+    elif message.text:
+        raw_text = message.text
+
+    if raw_text is None and pdf_bytes is None and image_bytes is None:
+        return
+
+    await telegram_gateway.send_receipt_result(
+        chat_id=chat.id,
+        raw_text=raw_text,
+        pdf_bytes=pdf_bytes,
+        image_bytes=image_bytes,
+    )
 
 
 @asynccontextmanager
@@ -55,6 +94,12 @@ async def lifespan(app: FastAPI):
         )
         telegram_application.add_handler(
             ChatMemberHandler(track_chats, ChatMemberHandler.MY_CHAT_MEMBER)
+        )
+        telegram_application.add_handler(
+            MessageHandler(
+                filters.ChatType.PRIVATE & ~filters.COMMAND & (filters.TEXT | filters.Document.ALL | filters.PHOTO),
+                handle_private_receipt,
+            )
         )
 
         # Start bot with retries

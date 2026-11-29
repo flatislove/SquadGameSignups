@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+
+from backend.api.match_common import (
+    ACTIVE_MATCH_SUBSTITUTIONS,
+    DEFAULT_ACTION_POINTS,
+    _check_chat_admin,
+    _db,
+    _ensure_game_writable,
+    _game_chat_id,
+    _resolve_action_id,
+)
+from backend.core.auth import get_current_user
+from backend.core.db import get_db
+
+router = APIRouter(tags=["match-logs"])
+logger = logging.getLogger(__name__)
+
+
+class ActionLogSchema(BaseModel):
+    game_id: str
+    match_id: str | None = None
+    action_id: str | None = None
+    action_type: str | None = None
+    actor_id: str | None = None
+    player_id: str | None = None
+    details: dict[str, Any] | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CommunityActionSchema(BaseModel):
+    chat_id: int
+    title: str
+    points: float | None = DEFAULT_ACTION_POINTS
+
+
+@router.get("/{game_id}/state")
+async def get_match_state(
+    game_id: str,
+    match_id: str | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        game_check = await _db(lambda: db.table("games").select("id, chat_id").eq("id", game_id).execute())
+        if not game_check.data:
+            raise HTTPException(status_code=404, detail="Game not found")
+        chat_id = _game_chat_id(game_check.data[0])
+
+        teams_res, lineups_res, matches_res, actions_res = await asyncio.gather(
+            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
+            _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
+            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
+            _db(
+                lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).execute()
+                if chat_id
+                else type("obj", (), {"data": []})()
+            ),
+        )
+
+        if match_id:
+            logs_res = await _db(
+                lambda: db.table("game_action_logs")
+                .select("*")
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("created_at", desc=True)
+                .execute()
+            )
+        else:
+            logs_res = await _db(
+                lambda: db.table("game_action_logs")
+                .select("*")
+                .eq("game_id", game_id)
+                .order("created_at", desc=True)
+                .execute()
+            )
+
+        matches_list = matches_res.data or []
+        live_matches = [
+            m for m in matches_list if str(m.get("match_status") or "").strip().lower() == "live"
+        ]
+        logs_list = logs_res.data or []
+        last_action = logs_list[0] if logs_list else None
+
+        active_subs = (
+            ACTIVE_MATCH_SUBSTITUTIONS.get(str(match_id), [])
+            if match_id
+            else []
+        )
+
+        return {
+            "teams": teams_res.data or [],
+            "lineups": lineups_res.data or [],
+            "matches": matches_list,
+            "live_matches": live_matches,
+            "actions": actions_res.data or [],
+            "logs": logs_list,
+            "last_action": last_action,
+            "active_substitutions": active_subs,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error fetching match state for game %s: %s", game_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/actions")
+async def get_match_actions(chat_id: int, user: dict = Depends(get_current_user)):
+    db = get_db()
+    try:
+        actions_res = await _db(
+            lambda: db.table("community_actions")
+            .select("*")
+            .eq("chat_id", chat_id)
+            .execute()
+        )
+        return {"actions": actions_res.data or []}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error fetching actions for chat %s: %s", chat_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/logs")
+async def create_action_log(
+    payload: ActionLogSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    user_id = user.get("id")
+    logger.info("POST /api/match/logs payload=%s user_id=%s", payload.model_dump(), user_id)
+
+    game = await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
+    chat_id = _game_chat_id(game)
+
+    try:
+        extra = payload.payload or {}
+        resolved_action_id = await _resolve_action_id(
+            db=db,
+            chat_id=chat_id,
+            action_id=payload.action_id,
+            action_type=payload.action_type,
+            extra_payload=extra,
+        )
+        resolved_player_id = payload.player_id or extra.get("player_id")
+        merged_details: dict[str, Any] = {}
+        if extra:
+            merged_details.update(extra)
+        if payload.details:
+            merged_details.update(payload.details)
+        if payload.action_type and "action_type" not in merged_details:
+            merged_details["action_type"] = payload.action_type
+        if payload.actor_id is not None and "actor_id" not in merged_details:
+            merged_details["actor_id"] = payload.actor_id
+
+        data = {
+            "chat_id": chat_id,
+            "game_id": payload.game_id,
+            "match_id": payload.match_id,
+            "action_id": resolved_action_id,
+            "player_id": resolved_player_id,
+            "details": merged_details,
+        }
+
+        res = await _db(lambda: db.table("game_action_logs").insert(data).execute())
+        if not res.data:
+            logger.error("POST /api/match/logs: empty insert response for data=%s", data)
+            raise HTTPException(status_code=500, detail="Failed to log action")
+        return {"success": True, "action_log": res.data[0]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error logging action: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/logs/undo")
+async def undo_last_action_log(
+    game_id: str,
+    match_id: str | None = Query(default=None),
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    user_id = user.get("id")
+    await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
+
+    try:
+        if match_id:
+            logs_res = await _db(
+                lambda: db.table("game_action_logs")
+                .select("*")
+                .eq("game_id", game_id)
+                .eq("match_id", match_id)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+        else:
+            logs_res = await _db(
+                lambda: db.table("game_action_logs")
+                .select("*")
+                .eq("game_id", game_id)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+        if not logs_res.data:
+            raise HTTPException(status_code=404, detail="No action logs found to undo")
+
+        last_log = logs_res.data[0]
+        await _db(lambda: db.table("game_action_logs").delete().eq("id", last_log["id"]).execute())
+
+        details = last_log.get("details") or {}
+        if details.get("action_type") == "substitution" and last_log.get("match_id"):
+            subs = ACTIVE_MATCH_SUBSTITUTIONS.get(str(last_log["match_id"]))
+            if subs:
+                subs.pop()
+
+        return {"success": True, "undone_action": last_log}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error undoing last action log for game %s: %s", game_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/community-actions")
+async def create_or_update_community_action(
+    payload: CommunityActionSchema,
+    action_id: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    user_id = user.get("id")
+
+    clean_title = payload.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=422, detail="Action title must not be empty")
+
+    if not await _check_chat_admin(payload.chat_id, user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+    points_val = payload.points if payload.points is not None else DEFAULT_ACTION_POINTS
+    data = {
+        "chat_id": payload.chat_id,
+        "title": clean_title,
+        "points": points_val,
+    }
+
+    try:
+        if action_id:
+            existing_res = await _db(
+                lambda: db.table("community_actions").select("id, chat_id").eq("id", action_id).execute()
+            )
+            if not existing_res.data:
+                raise HTTPException(status_code=404, detail="Community action not found")
+            existing_chat_id = existing_res.data[0].get("chat_id")
+            if existing_chat_id is not None and not await _check_chat_admin(int(existing_chat_id), user_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+            res = await _db(
+                lambda: db.table("community_actions").update(data).eq("id", action_id).execute()
+            )
+        else:
+            res = await _db(lambda: db.table("community_actions").insert(data).execute())
+
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Failed to save community action")
+        return {"success": True, "community_action": res.data[0]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error saving community action: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.delete("/community-actions/{action_id}")
+async def delete_community_action(action_id: str, user: dict = Depends(get_current_user)):
+    db = get_db()
+    user_id = user.get("id")
+
+    try:
+        action_res = await _db(
+            lambda: db.table("community_actions").select("*").eq("id", action_id).execute()
+        )
+        if not action_res.data:
+            raise HTTPException(status_code=404, detail="Community action not found")
+
+        action_obj = action_res.data[0]
+        chat_id = action_obj.get("chat_id")
+
+        if not await _check_chat_admin(chat_id, user_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+
+        await _db(
+            lambda: db.table("game_action_logs").delete().eq("action_id", action_id).execute()
+        )
+
+        res = await _db(
+            lambda: db.table("community_actions")
+            .delete()
+            .eq("id", action_id)
+            .execute()
+        )
+        if not res.data:
+            raise HTTPException(status_code=500, detail="Failed to delete community action")
+        return {"success": True, "deleted_id": action_id, "community_action": res.data[0]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error deleting community action %s: %s", action_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")

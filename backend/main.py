@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -6,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from telegram import Update
+from telegram.constants import ChatAction
 from telegram.request import HTTPXRequest
 from telegram.ext import Application, ChatMemberHandler, CommandHandler, ContextTypes, MessageHandler, filters
 from httpx import ReadTimeout, ConnectTimeout, PoolTimeout
@@ -32,6 +34,61 @@ RECEIPT_HTML_CANDIDATES = [
 ]
 
 
+async def _run_with_receipt_dynamics(
+    bot,
+    chat_id: int,
+    coro,
+    action: ChatAction = ChatAction.UPLOAD_DOCUMENT,
+):
+    status_msg = None
+    with contextlib.suppress(Exception):
+        await bot.send_chat_action(chat_id=chat_id, action=action)
+        status_msg = await bot.send_message(chat_id=chat_id, text="Проверка чека")
+
+    stop_event = asyncio.Event()
+
+    async def _animate() -> None:
+        frames = (
+            "Проверка чека",
+            "Проверка чека.",
+            "Проверка чека..",
+            "Проверка чека...",
+        )
+        idx = 0
+        elapsed = 0.0
+        while not stop_event.is_set():
+            await asyncio.sleep(1.3)
+            if stop_event.is_set():
+                break
+            elapsed += 1.3
+            idx = (idx + 1) % len(frames)
+
+            if status_msg is not None:
+                with contextlib.suppress(Exception):
+                    await bot.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=status_msg.message_id,
+                        text=frames[idx],
+                    )
+
+            if elapsed >= 3.9:
+                elapsed = 0.0
+                with contextlib.suppress(Exception):
+                    await bot.send_chat_action(chat_id=chat_id, action=action)
+
+    anim_task = asyncio.create_task(_animate())
+    try:
+        return await coro
+    finally:
+        stop_event.set()
+        anim_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await anim_task
+        if status_msg is not None:
+            with contextlib.suppress(Exception):
+                await bot.delete_message(chat_id=chat_id, message_id=status_msg.message_id)
+
+
 async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     chat = update.effective_chat
@@ -41,6 +98,7 @@ async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_T
     raw_text: str | None = None
     pdf_bytes: bytes | None = None
     image_bytes: bytes | None = None
+    chat_action = ChatAction.UPLOAD_DOCUMENT
 
     if message.document:
         doc = message.document
@@ -58,15 +116,21 @@ async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_T
         image_bytes = bytes(await tg_file.download_as_bytearray())
     elif message.text:
         raw_text = message.text
+        chat_action = ChatAction.TYPING
 
     if raw_text is None and pdf_bytes is None and image_bytes is None:
         return
 
-    await telegram_gateway.send_receipt_result(
+    await _run_with_receipt_dynamics(
+        bot=context.bot,
         chat_id=chat.id,
-        raw_text=raw_text,
-        pdf_bytes=pdf_bytes,
-        image_bytes=image_bytes,
+        action=chat_action,
+        coro=telegram_gateway.send_receipt_result(
+            chat_id=chat.id,
+            raw_text=raw_text,
+            pdf_bytes=pdf_bytes,
+            image_bytes=image_bytes,
+        ),
     )
 
 

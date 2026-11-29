@@ -311,6 +311,16 @@
             return gameId || null;
         }
 
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
         function renderDbPlayersList(query = '') {
             const listEl = document.getElementById('dbPlayersList');
             if (!listEl) return;
@@ -381,11 +391,19 @@
                     const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
                     chatId = statusRes?.game?.group_id || statusRes?.game?.chat_id || null;
                 }
-                const pRes = await apiFetch('/api/signups/players-list' + (chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''));
+                const query = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : '';
+                let pRes;
+                try {
+                    pRes = await apiFetch(`/api/signups/players${query}`);
+                } catch (_) {
+                    pRes = await apiFetch(`/api/signups/players-list${query}`);
+                }
                 dbPlayersCache = Array.isArray(pRes) ? pRes : (pRes?.players || []);
                 renderDbPlayersList(document.getElementById('playerSearchInput')?.value || '');
-            } catch (_) {
-                listEl.innerHTML = '<div style="padding: 6px 0; color: #e55353;">Ошибка загрузки списка игроков</div>';
+            } catch (err) {
+                console.error('Ошибка загрузки списка игроков:', err);
+                const msg = err?.message || 'ошибка загрузки списка игроков';
+                listEl.innerHTML = `<div style="padding: 6px 0; color: #e55353;">Ошибка: ${escapeHtml(msg)}</div>`;
             }
         }
 

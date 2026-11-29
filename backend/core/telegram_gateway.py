@@ -5,6 +5,8 @@ from urllib.parse import quote
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
 
+from backend.modules.payments.receipts import process_receipt_payload
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_WEBAPP_BASE_URL = "https://flatislove.github.io/SquadGameSignups"
@@ -113,6 +115,15 @@ def build_signup_deep_link(game_id: str, bot_username: str) -> str:
     return f"https://t.me/{clean_username}?startapp=game_{clean_game_id}"
 
 
+def build_receipt_page_url(
+    receipt_id: str,
+    base_url: str = DEFAULT_WEBAPP_BASE_URL,
+) -> str:
+    clean_base = str(base_url or DEFAULT_WEBAPP_BASE_URL).strip().rstrip("/")
+    clean_receipt_id = quote(str(receipt_id or "").strip(), safe="")
+    return f"{clean_base}/receipt.html?receipt_id={clean_receipt_id}"
+
+
 def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
     try:
         return InlineKeyboardButton(
@@ -125,6 +136,27 @@ def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
             text="Запись",
             url=signup_url,
         )
+
+
+def build_receipt_message_text(tag: str, evaluation) -> str:
+    rec = evaluation.receipt
+    lines = [
+        escape(tag),
+        "",
+        f"💰 Сумма: <b>{escape(str(rec.amount))} ₸</b>" if rec.amount is not None else "💰 Сумма: не распознана",
+        f"👤 Получатель: <b>{escape(rec.recipient)}</b>" if rec.recipient else "👤 Получатель: не распознан",
+        f"🧾 № чека: <b>{escape(rec.receipt_number)}</b>" if rec.receipt_number else "🧾 № чека: не распознан",
+    ]
+    if rec.paid_at:
+        lines.append(f"🕒 Дата и время: <b>{escape(rec.paid_at.strftime('%d.%m.%Y %H:%M'))}</b>")
+
+    if not evaluation.is_valid and evaluation.errors:
+        lines.append("")
+        lines.append("<b>Причины:</b>")
+        for err in evaluation.errors:
+            lines.append(f"• {escape(err.message)}")
+
+    return "\n".join(lines)
 
 
 class TelegramGateway:
@@ -141,6 +173,15 @@ class TelegramGateway:
             bot_username=bot_username,
         )
         return InlineKeyboardMarkup([[_build_signup_button(signup_url)]])
+
+    def build_receipt_markup(self, receipt_id: str, button_text: str) -> InlineKeyboardMarkup:
+        receipt_url = build_receipt_page_url(
+            receipt_id=receipt_id,
+            base_url=self._webapp_base_url,
+        )
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton(text=button_text, url=receipt_url)]
+        ])
 
     async def send_game_announcement(
         self,
@@ -225,6 +266,40 @@ class TelegramGateway:
                 f"Unexpected error editing announcement message {message_id} in chat {chat_id}: {e}"
             )
             return False
+
+    async def send_receipt_result(
+        self,
+        chat_id: int | str,
+        raw_text: str | None = None,
+        pdf_bytes: bytes | None = None,
+    ):
+        if not self._bot:
+            logger.error("TelegramGateway bot instance not set.")
+            return None
+
+        result = process_receipt_payload(
+            raw_text=raw_text,
+            pdf_bytes=pdf_bytes,
+            webapp_base_url=self._webapp_base_url,
+        )
+        text = build_receipt_message_text(result.tag, result.evaluation)
+        reply_markup = self.build_receipt_markup(result.receipt_id, result.button_text)
+
+        try:
+            msg = await self._bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return msg.message_id
+        except TelegramError as te:
+            logger.error(f"Telegram error sending receipt result to chat {chat_id}: {te}")
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error sending receipt result to chat {chat_id}: {e}")
+            return None
 
 
 telegram_gateway = TelegramGateway()

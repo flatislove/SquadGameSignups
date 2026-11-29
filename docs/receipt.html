@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Проверка чека — Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        :root {
+            --bg: var(--tg-theme-bg-color, #111318);
+            --card-bg: var(--tg-theme-secondary-bg-color, #1a1d24);
+            --text: var(--tg-theme-text-color, #f4f6fb);
+            --hint: var(--tg-theme-hint-color, #9aa3b2);
+            --accent: var(--tg-theme-button-color, #3390ec);
+            --accent-text: var(--tg-theme-button-text-color, #ffffff);
+            --border: rgba(255, 255, 255, 0.09);
+            --ok-bg: rgba(34, 197, 94, 0.14);
+            --ok-border: rgba(34, 197, 94, 0.42);
+            --ok-text: #4ade80;
+            --err-bg: rgba(239, 68, 68, 0.14);
+            --err-border: rgba(239, 68, 68, 0.42);
+            --err-text: #f87171;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 14px;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            line-height: 1.4;
+        }
+
+        .page {
+            max-width: 520px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .header-title {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 700;
+            text-align: center;
+            flex: 1;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            border: 1px solid transparent;
+        }
+
+        .status-pill.is-valid {
+            background: var(--ok-bg);
+            border-color: var(--ok-border);
+            color: var(--ok-text);
+        }
+
+        .status-pill.is-invalid {
+            background: var(--err-bg);
+            border-color: var(--err-border);
+            color: var(--err-text);
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 14px;
+        }
+
+        .card-title {
+            margin: 0 0 10px 0;
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .receipt-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .receipt-field {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+
+        .receipt-label {
+            font-size: 11px;
+            color: var(--hint);
+            margin-bottom: 3px;
+        }
+
+        .receipt-value {
+            font-size: 14px;
+            font-weight: 700;
+            word-break: break-word;
+        }
+
+        .errors-card {
+            background: var(--err-bg);
+            border: 1px solid var(--err-border);
+            border-radius: 14px;
+            padding: 14px;
+        }
+
+        .errors-title {
+            margin: 0 0 8px 0;
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--err-text);
+        }
+
+        .errors-list {
+            margin: 0;
+            padding-left: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 13px;
+            color: var(--text);
+        }
+
+        .games-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .game-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            overflow: hidden;
+        }
+
+        .game-card-header {
+            width: 100%;
+            background: transparent;
+            border: 0;
+            color: var(--text);
+            padding: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .game-card-header:hover {
+            background: rgba(255, 255, 255, 0.03);
+        }
+
+        .game-name {
+            font-size: 15px;
+            font-weight: 700;
+            margin-bottom: 3px;
+        }
+
+        .game-meta {
+            font-size: 12px;
+            color: var(--hint);
+        }
+
+        .game-price-badge {
+            flex-shrink: 0;
+            padding: 6px 10px;
+            border-radius: 9px;
+            font-size: 13px;
+            font-weight: 700;
+            background: rgba(51, 144, 236, 0.16);
+            color: #60a5fa;
+            border: 1px solid rgba(51, 144, 236, 0.35);
+        }
+
+        .game-players-panel {
+            display: none;
+            padding: 0 14px 14px 14px;
+            border-top: 1px solid var(--border);
+        }
+
+        .game-card.is-expanded .game-players-panel {
+            display: block;
+            padding-top: 12px;
+        }
+
+        .players-caption {
+            font-size: 12px;
+            color: var(--hint);
+            margin-bottom: 8px;
+        }
+
+        .players-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .player-pay-btn {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 11px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--text);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: left;
+        }
+
+        .player-pay-btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .player-pay-tag {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--ok-text);
+            flex-shrink: 0;
+        }
+
+        .empty-note {
+            font-size: 13px;
+            color: var(--hint);
+            padding: 6px 0;
+        }
+
+        .toast-box {
+            display: none;
+            padding: 12px 14px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .toast-box.is-visible {
+            display: block;
+        }
+
+        .toast-box.is-ok {
+            background: var(--ok-bg);
+            border: 1px solid var(--ok-border);
+            color: var(--ok-text);
+        }
+
+        .toast-box.is-err {
+            background: var(--err-bg);
+            border: 1px solid var(--err-border);
+            color: var(--err-text);
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div class="header">
+            <h1 class="header-title">Проверка чека</h1>
+            <span id="receiptStatusPill" class="status-pill" style="display: none;"></span>
+        </div>
+
+        <div id="toastBox" class="toast-box"></div>
+
+        <section class="card" id="receiptInfoCard">
+            <h2 class="card-title">Данные чека</h2>
+            <div class="receipt-grid">
+                <div class="receipt-field">
+                    <div class="receipt-label">Сумма</div>
+                    <div class="receipt-value" id="recAmount">—</div>
+                </div>
+                <div class="receipt-field">
+                    <div class="receipt-label">№ чека</div>
+                    <div class="receipt-value" id="recNumber">—</div>
+                </div>
+                <div class="receipt-field">
+                    <div class="receipt-label">Получатель</div>
+                    <div class="receipt-value" id="recRecipient">—</div>
+                </div>
+                <div class="receipt-field">
+                    <div class="receipt-label">Дата и время</div>
+                    <div class="receipt-value" id="recPaidAt">—</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="errors-card" id="errorsSection" style="display: none;">
+            <h2 class="errors-title">Чек не прошёл проверку</h2>
+            <ul class="errors-list" id="errorsList"></ul>
+        </section>
+
+        <section id="gamesSection" style="display: none;">
+            <h2 class="card-title" style="margin-bottom: 8px;">Подходящие игры</h2>
+            <div class="games-list" id="gamesList"></div>
+        </section>
+    </div>
+
+    <script type="module">
+        import { apiFetch } from './js/core/api.js';
+        import { getStartParam } from './js/core/tg.js';
+
+        let currentReceiptId = null;
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function resolveReceiptId() {
+            const params = new URLSearchParams(window.location.search);
+            const fromQuery = params.get('receipt_id') || params.get('receiptId');
+            if (fromQuery && fromQuery.trim()) {
+                return fromQuery.trim();
+            }
+
+            const startParam = typeof getStartParam === 'function'
+                ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
+                : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+
+            if (startParam && startParam.startsWith('receipt_')) {
+                return startParam.slice('receipt_'.length).trim();
+            }
+            return '';
+        }
+
+        function formatPaidAt(raw) {
+            if (!raw) return 'Не распознана';
+            const dt = new Date(raw);
+            if (Number.isNaN(dt.getTime())) return String(raw);
+            return dt.toLocaleString('ru-RU', {
+                timeZone: 'Asia/Almaty',
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        function showToast(type, message) {
+            const box = document.getElementById('toastBox');
+            if (!box) return;
+            box.className = `toast-box is-visible ${type === 'ok' ? 'is-ok' : 'is-err'}`;
+            box.textContent = message;
+        }
+
+        function hideToast() {
+            const box = document.getElementById('toastBox');
+            if (!box) return;
+            box.className = 'toast-box';
+            box.textContent = '';
+        }
+
+        function renderReceiptSummary(receipt, isValid) {
+            const pill = document.getElementById('receiptStatusPill');
+            if (pill) {
+                pill.style.display = 'inline-flex';
+                pill.className = `status-pill ${isValid ? 'is-valid' : 'is-invalid'}`;
+                pill.textContent = isValid ? '✓ Валиден' : '✕ Ошибка';
+            }
+
+            const amountEl = document.getElementById('recAmount');
+            const numberEl = document.getElementById('recNumber');
+            const recipientEl = document.getElementById('recRecipient');
+            const paidAtEl = document.getElementById('recPaidAt');
+
+            if (amountEl) {
+                amountEl.textContent = receipt?.amount != null ? `${receipt.amount} ₸` : 'Не распознана';
+            }
+            if (numberEl) {
+                numberEl.textContent = receipt?.receipt_number || 'Не распознан';
+            }
+            if (recipientEl) {
+                recipientEl.textContent = receipt?.recipient || 'Не распознан';
+            }
+            if (paidAtEl) {
+                paidAtEl.textContent = formatPaidAt(receipt?.paid_at);
+            }
+        }
+
+        async function handleMarkPaid(gameId, signupId, playerName, buttonEl) {
+            if (!currentReceiptId || !gameId || !signupId) return;
+            hideToast();
+            if (buttonEl) buttonEl.disabled = true;
+
+            try {
+                const res = await apiFetch('/api/receipts/mark-paid', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        receipt_id: currentReceiptId,
+                        game_id: String(gameId),
+                        signup_id: String(signupId)
+                    })
+                });
+
+                const markedName = res?.player_name || playerName || 'Участник';
+                const paidAmount = res?.paid_amount != null ? `${res.paid_amount} ₸` : '';
+                showToast('ok', `Оплата проставлена: ${markedName}${paidAmount ? ` (${paidAmount})` : ''}`);
+
+                await loadReceiptPage(currentReceiptId, { preserveToast: true });
+            } catch (err) {
+                console.error('Mark paid error:', err);
+                showToast('err', err?.message || 'Не удалось проставить оплату');
+                if (buttonEl) buttonEl.disabled = false;
+            }
+        }
+
+        function renderEligibleGames(games) {
+            const section = document.getElementById('gamesSection');
+            const list = document.getElementById('gamesList');
+            if (!section || !list) return;
+
+            if (!Array.isArray(games) || games.length === 0) {
+                section.style.display = 'none';
+                list.innerHTML = '';
+                return;
+            }
+
+            section.style.display = 'block';
+            list.innerHTML = '';
+
+            games.forEach((game, idx) => {
+                const card = document.createElement('div');
+                card.className = 'game-card';
+                if (games.length === 1 && idx === 0) {
+                    card.classList.add('is-expanded');
+                }
+
+                const headerBtn = document.createElement('button');
+                headerBtn.type = 'button';
+                headerBtn.className = 'game-card-header';
+                headerBtn.innerHTML = `
+                    <div>
+                        <div class="game-name">${escapeHtml(game.title)}</div>
+                        <div class="game-meta">Организатор: ${escapeHtml(game.organizer_name)}</div>
+                    </div>
+                    <span class="game-price-badge">${escapeHtml(game.price)} ₸</span>
+                `;
+                headerBtn.addEventListener('click', () => {
+                    card.classList.toggle('is-expanded');
+                });
+
+                const panel = document.createElement('div');
+                panel.className = 'game-players-panel';
+
+                const caption = document.createElement('div');
+                caption.className = 'players-caption';
+                caption.textContent = 'Выберите участника без оплаты:';
+                panel.appendChild(caption);
+
+                const playersWrap = document.createElement('div');
+                playersWrap.className = 'players-list';
+
+                const unpaid = Array.isArray(game.unpaid_players)
+                    ? game.unpaid_players.filter(p => !p.is_paid)
+                    : [];
+
+                if (unpaid.length === 0) {
+                    const emptyEl = document.createElement('div');
+                    emptyEl.className = 'empty-note';
+                    emptyEl.textContent = 'Все участники этой игры уже оплатили';
+                    playersWrap.appendChild(emptyEl);
+                } else {
+                    unpaid.forEach((player) => {
+                        const pBtn = document.createElement('button');
+                        pBtn.type = 'button';
+                        pBtn.className = 'player-pay-btn';
+                        pBtn.innerHTML = `
+                            <span>${escapeHtml(player.display_name)}</span>
+                            <span class="player-pay-tag">Отметить оплату</span>
+                        `;
+                        pBtn.addEventListener('click', () => {
+                            handleMarkPaid(game.game_id, player.signup_id, player.display_name, pBtn);
+                        });
+                        playersWrap.appendChild(pBtn);
+                    });
+                }
+
+                panel.appendChild(playersWrap);
+                card.appendChild(headerBtn);
+                card.appendChild(panel);
+                list.appendChild(card);
+            });
+        }
+
+        function renderErrors(errors) {
+            const section = document.getElementById('errorsSection');
+            const list = document.getElementById('errorsList');
+            if (!section || !list) return;
+
+            if (!Array.isArray(errors) || errors.length === 0) {
+                section.style.display = 'none';
+                list.innerHTML = '';
+                return;
+            }
+
+            section.style.display = 'block';
+            list.innerHTML = errors
+                .map(err => `<li>${escapeHtml(err.message)}</li>`)
+                .join('');
+        }
+
+        async function loadReceiptPage(receiptId, { preserveToast = false } = {}) {
+            if (!preserveToast) hideToast();
+
+            if (!receiptId) {
+                renderReceiptSummary(null, false);
+                renderErrors([{ message: 'Не передан идентификатор чека (receipt_id)' }]);
+                renderEligibleGames([]);
+                return;
+            }
+
+            try {
+                const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
+                renderReceiptSummary(data.receipt, Boolean(data.is_valid));
+
+                if (data.is_valid) {
+                    renderErrors([]);
+                    renderEligibleGames(data.eligible_games || []);
+                } else {
+                    renderEligibleGames([]);
+                    renderErrors(data.errors || [{ message: 'Чек не прошёл валидацию' }]);
+                }
+            } catch (err) {
+                console.error('Failed to load receipt:', err);
+                renderReceiptSummary(null, false);
+                renderEligibleGames([]);
+                renderErrors([{ message: err?.message || 'Не удалось загрузить данные чека' }]);
+            }
+        }
+
+        async function init() {
+            if (window.Telegram && window.Telegram.WebApp) {
+                Telegram.WebApp.ready();
+                if (typeof Telegram.WebApp.expand === 'function') {
+                    Telegram.WebApp.expand();
+                }
+            }
+
+            currentReceiptId = resolveReceiptId();
+            await loadReceiptPage(currentReceiptId);
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

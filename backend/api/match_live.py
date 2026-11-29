@@ -91,15 +91,60 @@ class MatchScoreUpdateSchema(BaseModel):
 class ActionLogSchema(BaseModel):
     game_id: str
     match_id: str | None = None
-    action_id: str
+    action_id: str | None = None
+    action_type: str | None = None
+    actor_id: str | None = None
     player_id: str | None = None
-    details: dict[str, Any] = Field(default_factory=dict)
+    details: dict[str, Any] | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
     points: float | None = 1.0
+
+
+async def _resolve_action_id(
+    db,
+    chat_id: int | None,
+    action_id: str | None,
+    action_type: str | None,
+    extra_payload: dict[str, Any],
+) -> str:
+    if action_id:
+        return str(action_id)
+
+    title = (action_type or "").strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="action_id or action_type is required")
+
+    if chat_id is not None:
+        existing = await _db(
+            lambda: db.table("community_actions")
+            .select("id, title")
+            .eq("chat_id", chat_id)
+            .execute()
+        )
+        for row in (existing.data or []):
+            if (row.get("title") or "").strip().lower() == title.lower():
+                return str(row["id"])
+
+        raw_weight = extra_payload.get("weight", 1.0)
+        try:
+            points_val = float(raw_weight) if raw_weight is not None else 1.0
+        except (TypeError, ValueError):
+            points_val = 1.0
+
+        created = await _db(
+            lambda: db.table("community_actions")
+            .insert({"chat_id": chat_id, "title": title, "points": points_val})
+            .execute()
+        )
+        if created.data and created.data[0].get("id"):
+            return str(created.data[0]["id"])
+
+    raise HTTPException(status_code=422, detail="Unable to resolve action_id")
 
 
 @router.get("/{game_id}/state")
@@ -421,13 +466,32 @@ async def create_action_log(payload: ActionLogSchema, user: dict = Depends(get_c
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
     try:
+        extra = payload.payload or {}
+        resolved_action_id = await _resolve_action_id(
+            db=db,
+            chat_id=chat_id,
+            action_id=payload.action_id,
+            action_type=payload.action_type,
+            extra_payload=extra,
+        )
+        resolved_player_id = payload.player_id or extra.get("player_id")
+        merged_details: dict[str, Any] = {}
+        if extra:
+            merged_details.update(extra)
+        if payload.details:
+            merged_details.update(payload.details)
+        if payload.action_type and "action_type" not in merged_details:
+            merged_details["action_type"] = payload.action_type
+        if payload.actor_id is not None and "actor_id" not in merged_details:
+            merged_details["actor_id"] = payload.actor_id
+
         data = {
             "chat_id": chat_id,
             "game_id": payload.game_id,
             "match_id": payload.match_id,
-            "action_id": payload.action_id,
-            "player_id": payload.player_id,
-            "details": payload.details,
+            "action_id": resolved_action_id,
+            "player_id": resolved_player_id,
+            "details": merged_details,
         }
 
         res = await _db(lambda: db.table("game_action_logs").insert(data).execute())

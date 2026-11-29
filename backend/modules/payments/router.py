@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 
+from backend.core.config import settings
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,
@@ -45,11 +46,11 @@ def _decode_base64_field(value: str | None, field_name: str) -> bytes | None:
         raise HTTPException(status_code=400, detail=f"Некорректный base64 для поля {field_name}") from exc
 
 
-def build_receipt_page_url(receipt_id: str, base_webapp_url: str) -> str | None:
-    if not base_webapp_url:
+def build_receipt_page_url(receipt_id: str, base_webapp_url: str = "") -> str | None:
+    if not receipt_id:
         return None
-    sep = "&" if "?" in base_webapp_url else "?"
-    return f"{base_webapp_url}{sep}receipt_id={quote(receipt_id)}"
+    bot_username = (getattr(settings, "BOT_USERNAME", "") or "squad_game_signups_bot").lstrip("@")
+    return f"https://t.me/{bot_username}?startapp=receipt_{quote(receipt_id)}"
 
 
 def process_receipt_payload(

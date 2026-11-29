@@ -5,11 +5,13 @@ from urllib.parse import quote
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
 
+from backend.core.config import settings
 from backend.modules.payments.receipts import process_receipt_payload
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_WEBAPP_BASE_URL = "https://volleyballrender.onrender.com"
+DEFAULT_BOT_USERNAME = "squad_game_signups_bot"
 
 _RU_WEEKDAYS = {
     0: "Понедельник",
@@ -20,6 +22,15 @@ _RU_WEEKDAYS = {
     5: "Суббота",
     6: "Воскресенье",
 }
+
+
+def _resolve_bot_username(bot_username: str | None = None) -> str:
+    candidate = (
+        bot_username
+        or getattr(settings, "BOT_USERNAME", "")
+        or DEFAULT_BOT_USERNAME
+    )
+    return str(candidate).strip().lstrip("@") or DEFAULT_BOT_USERNAME
 
 
 def _format_hm(raw_time: str) -> str:
@@ -110,7 +121,7 @@ def build_signup_page_url(
 
 
 def build_signup_deep_link(game_id: str, bot_username: str) -> str:
-    clean_username = str(bot_username or "").strip().lstrip("@")
+    clean_username = _resolve_bot_username(bot_username)
     clean_game_id = str(game_id or "").strip()
     return f"https://t.me/{clean_username}?startapp=game_{clean_game_id}"
 
@@ -118,12 +129,13 @@ def build_signup_deep_link(game_id: str, bot_username: str) -> str:
 def build_receipt_page_url(
     receipt_id: str,
     base_url: str = DEFAULT_WEBAPP_BASE_URL,
+    bot_username: str | None = None,
 ) -> str | None:
-    clean_base = str(base_url or DEFAULT_WEBAPP_BASE_URL).strip().rstrip("/")
     clean_receipt_id = quote(str(receipt_id or "").strip(), safe="")
-    if not clean_base or not clean_receipt_id:
+    if not clean_receipt_id:
         return None
-    return f"{clean_base}/receipt.html?receipt_id={clean_receipt_id}"
+    clean_username = _resolve_bot_username(bot_username)
+    return f"https://t.me/{clean_username}?startapp=receipt_{clean_receipt_id}"
 
 
 def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
@@ -176,10 +188,16 @@ class TelegramGateway:
         )
         return InlineKeyboardMarkup([[_build_signup_button(signup_url)]])
 
-    def build_receipt_markup(self, receipt_id: str, button_text: str) -> InlineKeyboardMarkup | None:
+    def build_receipt_markup(
+        self,
+        receipt_id: str,
+        button_text: str,
+        bot_username: str | None = None,
+    ) -> InlineKeyboardMarkup | None:
         receipt_url = build_receipt_page_url(
             receipt_id=receipt_id,
             base_url=self._webapp_base_url,
+            bot_username=bot_username,
         )
         if not receipt_url:
             return None
@@ -277,6 +295,7 @@ class TelegramGateway:
         raw_text: str | None = None,
         pdf_bytes: bytes | None = None,
         image_bytes: bytes | None = None,
+        bot_username: str | None = None,
     ):
         if not self._bot:
             logger.error("TelegramGateway bot instance not set.")
@@ -289,7 +308,11 @@ class TelegramGateway:
             webapp_base_url=self._webapp_base_url,
         )
         text = build_receipt_message_text(result.tag, result.evaluation)
-        reply_markup = self.build_receipt_markup(result.receipt_id, result.button_text)
+        reply_markup = self.build_receipt_markup(
+            result.receipt_id,
+            result.button_text,
+            bot_username=bot_username,
+        )
 
         try:
             msg = await self._bot.send_message(

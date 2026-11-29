@@ -21,4 +21,12 @@ export function getStartGameId() {
     return null;
 }
 
+export function getStartReceiptId() {
+    const startParam = getStartParam();
+    if (startParam.startsWith('receipt_')) {
+        return startParam.slice('receipt_'.length).trim() || null;
+    }
+    return null;
+}
+
 export { tg };

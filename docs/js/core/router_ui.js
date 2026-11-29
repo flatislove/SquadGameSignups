@@ -9,6 +9,21 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;');
 }
 
+function resolveReceiptId(urlParams) {
+    const fromQuery = (urlParams.get('receipt_id') || urlParams.get('receiptId') || '').trim();
+    if (fromQuery) {
+        return fromQuery.startsWith('receipt_') ? fromQuery.slice('receipt_'.length).trim() : fromQuery;
+    }
+
+    const startParam = getStartParam() || (urlParams.get('startapp') || '').trim();
+    if (startParam.startsWith('receipt_')) {
+        const receiptId = startParam.slice('receipt_'.length).trim();
+        if (receiptId) return receiptId;
+    }
+
+    return null;
+}
+
 function resolveGameId(urlParams) {
     const fromQuery = (urlParams.get('game_id') || '').trim();
     if (fromQuery) return fromQuery;
@@ -28,6 +43,15 @@ function resolveGameId(urlParams) {
 
 export async function initRouter(options = {}) {
     const urlParams = new URLSearchParams(window.location.search);
+    const receiptId = options.receiptId || resolveReceiptId(urlParams);
+
+    if (receiptId) {
+        const targetUrl = new URL('receipt.html', window.location.href);
+        targetUrl.searchParams.set('receipt_id', receiptId);
+        window.location.replace(targetUrl.toString());
+        return { mode: 'receipt', receiptId };
+    }
+
     const gameId = options.gameId || resolveGameId(urlParams);
     const viewParam = options.view || (urlParams.get('view') || '').trim();
 

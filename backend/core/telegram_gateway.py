@@ -1,5 +1,7 @@
+import base64
 from datetime import datetime
 from html import escape
+import json
 import logging
 from urllib.parse import quote
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -12,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WEBAPP_BASE_URL = "https://volleyballrender.onrender.com"
 DEFAULT_BOT_USERNAME = "squad_game_signups_bot"
+MAX_STARTAPP_LEN = 480
 
 _RU_WEEKDAYS = {
     0: "Понедельник",
@@ -31,6 +34,37 @@ def _resolve_bot_username(bot_username: str | None = None) -> str:
         or DEFAULT_BOT_USERNAME
     )
     return str(candidate).strip().lstrip("@") or DEFAULT_BOT_USERNAME
+
+
+def _encode_receipt_start_payload(evaluation) -> str:
+    if not evaluation:
+        return ""
+
+    rec = getattr(evaluation, "receipt", None)
+    errors = getattr(evaluation, "errors", None) or []
+
+    paid_at_str = ""
+    paid_at = getattr(rec, "paid_at", None) if rec else None
+    if paid_at:
+        paid_at_str = (
+            paid_at.strftime("%d.%m.%Y %H:%M")
+            if hasattr(paid_at, "strftime")
+            else str(paid_at)[:16]
+        )
+
+    compact = {
+        "v": 1 if getattr(evaluation, "is_valid", False) else 0,
+        "a": getattr(rec, "amount", None) if rec else None,
+        "n": str(getattr(rec, "receipt_number", "") or "")[:32],
+        "r": str(getattr(rec, "recipient", "") or "")[:40],
+        "d": paid_at_str[:20],
+        "e": [str(getattr(err, "message", err))[:80] for err in errors[:3]],
+    }
+    compact = {k: val for k, val in compact.items() if val not in (None, "", [])}
+
+    raw_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
+    return encoded
 
 
 def _format_hm(raw_time: str) -> str:
@@ -130,12 +164,21 @@ def build_receipt_page_url(
     receipt_id: str,
     base_url: str = DEFAULT_WEBAPP_BASE_URL,
     bot_username: str | None = None,
+    evaluation=None,
 ) -> str | None:
-    clean_receipt_id = quote(str(receipt_id or "").strip(), safe="")
+    clean_receipt_id = str(receipt_id or "").strip()
     if not clean_receipt_id:
         return None
     clean_username = _resolve_bot_username(bot_username)
-    return f"https://t.me/{clean_username}?startapp=receipt_{clean_receipt_id}"
+
+    base_param = f"receipt_{clean_receipt_id}"
+    encoded_payload = _encode_receipt_start_payload(evaluation)
+    if encoded_payload:
+        candidate_param = f"{base_param}__{encoded_payload}"
+        if len(candidate_param) <= MAX_STARTAPP_LEN:
+            return f"https://t.me/{clean_username}?startapp={quote(candidate_param, safe='_-')}"
+
+    return f"https://t.me/{clean_username}?startapp={quote(base_param, safe='_-')}"
 
 
 def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
@@ -193,11 +236,13 @@ class TelegramGateway:
         receipt_id: str,
         button_text: str,
         bot_username: str | None = None,
+        evaluation=None,
     ) -> InlineKeyboardMarkup | None:
         receipt_url = build_receipt_page_url(
             receipt_id=receipt_id,
             base_url=self._webapp_base_url,
             bot_username=bot_username,
+            evaluation=evaluation,
         )
         if not receipt_url:
             return None
@@ -312,6 +357,7 @@ class TelegramGateway:
             result.receipt_id,
             result.button_text,
             bot_username=bot_username,
+            evaluation=result.evaluation,
         )
 
         try:

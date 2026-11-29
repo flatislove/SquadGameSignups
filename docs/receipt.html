@@ -338,21 +338,70 @@
                 .replace(/'/g, '&#39;');
         }
 
-        function resolveReceiptId() {
-            const params = new URLSearchParams(window.location.search);
-            const fromQuery = params.get('receipt_id') || params.get('receiptId');
-            if (fromQuery && fromQuery.trim()) {
-                return fromQuery.trim();
-            }
+        function decodeCompactPayload(encoded) {
+            if (!encoded || typeof encoded !== 'string') return null;
+            try {
+                let b64 = encoded.trim().replace(/-/g, '+').replace(/_/g, '/');
+                while (b64.length % 4) b64 += '=';
+                const binary = atob(b64);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) {
+                    bytes[i] = binary.charCodeAt(i);
+                }
+                const jsonStr = new TextDecoder('utf-8').decode(bytes);
+                const obj = JSON.parse(jsonStr);
+                if (!obj || typeof obj !== 'object') return null;
 
+                const errors = Array.isArray(obj.e)
+                    ? obj.e.filter(Boolean).map((msg) => ({ message: String(msg) }))
+                    : [];
+
+                return {
+                    receipt: {
+                        amount: obj.a ?? null,
+                        receipt_number: obj.n || null,
+                        recipient: obj.r || null,
+                        paid_at: obj.d || null
+                    },
+                    is_valid: Boolean(obj.v),
+                    errors
+                };
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function resolveReceiptContext() {
+            const params = new URLSearchParams(window.location.search);
+            const rawQueryId = (params.get('receipt_id') || params.get('receiptId') || '').trim();
             const startParam = typeof getStartParam === 'function'
                 ? (getStartParam() || window.Telegram?.WebApp?.initDataUnsafe?.start_param || '')
                 : (window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
 
-            if (startParam && startParam.startsWith('receipt_')) {
-                return startParam.slice('receipt_'.length).trim();
+            let rawToken = '';
+            if (rawQueryId) {
+                rawToken = rawQueryId.startsWith('receipt_')
+                    ? rawQueryId.slice('receipt_'.length).trim()
+                    : rawQueryId;
+            } else if (startParam && startParam.startsWith('receipt_')) {
+                rawToken = startParam.slice('receipt_'.length).trim();
             }
-            return '';
+
+            let receiptId = rawToken;
+            let encodedPayload = (params.get('d') || params.get('payload') || '').trim();
+
+            if (rawToken.includes('__')) {
+                const parts = rawToken.split('__');
+                receiptId = (parts[0] || '').trim();
+                if (!encodedPayload) {
+                    encodedPayload = parts.slice(1).join('__').trim();
+                }
+            }
+
+            return {
+                receiptId,
+                fallbackData: decodeCompactPayload(encodedPayload)
+            };
         }
 
         function formatPaidAt(raw) {
@@ -532,29 +581,49 @@
                 .join('');
         }
 
-        async function loadReceiptPage(receiptId, { preserveToast = false } = {}) {
+        function applyEvaluationData(data) {
+            renderReceiptSummary(data?.receipt || null, Boolean(data?.is_valid));
+
+            if (data?.is_valid) {
+                renderErrors([]);
+                renderEligibleGames(data.eligible_games || []);
+            } else {
+                renderEligibleGames([]);
+                renderErrors(data?.errors || [{ message: 'Чек не прошёл валидацию' }]);
+            }
+        }
+
+        async function loadReceiptPage(receiptId, { preserveToast = false, fallbackData = null } = {}) {
             if (!preserveToast) hideToast();
 
+            if (fallbackData) {
+                applyEvaluationData(fallbackData);
+            }
+
             if (!receiptId) {
-                renderReceiptSummary(null, false);
-                renderErrors([{ message: 'Не передан идентификатор чека (receipt_id)' }]);
-                renderEligibleGames([]);
+                if (!fallbackData) {
+                    renderReceiptSummary(null, false);
+                    renderErrors([{ message: 'Не передан идентификатор чека (receipt_id)' }]);
+                    renderEligibleGames([]);
+                }
                 return;
             }
 
             try {
                 const data = await apiFetch(`/api/receipts/${encodeURIComponent(receiptId)}`);
-                renderReceiptSummary(data.receipt, Boolean(data.is_valid));
-
-                if (data.is_valid) {
-                    renderErrors([]);
-                    renderEligibleGames(data.eligible_games || []);
-                } else {
-                    renderEligibleGames([]);
-                    renderErrors(data.errors || [{ message: 'Чек не прошёл валидацию' }]);
-                }
+                applyEvaluationData(data);
             } catch (err) {
                 console.error('Failed to load receipt:', err);
+                if (fallbackData) {
+                    const extraErrors = [
+                        ...(fallbackData.errors || []),
+                        { message: 'Сессия чека на сервере сбросилась — отправьте чек повторно для отметки оплаты' }
+                    ];
+                    renderReceiptSummary(fallbackData.receipt, Boolean(fallbackData.is_valid));
+                    renderEligibleGames([]);
+                    renderErrors(extraErrors);
+                    return;
+                }
                 renderReceiptSummary(null, false);
                 renderEligibleGames([]);
                 renderErrors([{ message: err?.message || 'Не удалось загрузить данные чека' }]);
@@ -569,8 +638,9 @@
                 }
             }
 
-            currentReceiptId = resolveReceiptId();
-            await loadReceiptPage(currentReceiptId);
+            const { receiptId, fallbackData } = resolveReceiptContext();
+            currentReceiptId = receiptId;
+            await loadReceiptPage(currentReceiptId, { fallbackData });
         }
 
         if (document.readyState === 'loading') {

@@ -168,7 +168,7 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("")
+@router.delete("/")
 async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
     user_id = user.get("id")
     db = get_db()
@@ -215,7 +215,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("")
+@router.post("/")
 async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_user)):
     user_id = user.get("id")
     game_id = payload.game_id

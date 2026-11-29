@@ -510,13 +510,19 @@ function renderLog() {
         ? matchState.logs
         : (matchState.lastAction ? [matchState.lastAction] : []);
 
+    if (sourceLogs.length === 0) {
+        container.innerHTML = `<div class="match-empty" style="text-align: left; padding: 4px 2px;">Лог пуст (match: ${escapeHtml(String(matchState.matchId || 'none'))})</div>`;
+        return;
+    }
+
     const entries = sourceLogs
         .map(formatLogEntry)
         .filter(Boolean)
         .slice(0, 3);
 
     if (entries.length === 0) {
-        container.innerHTML = '<div class="match-empty" style="text-align: left; padding: 4px 2px;">Лог действий пуст</div>';
+        const preview = escapeHtml(JSON.stringify(sourceLogs[0]).slice(0, 140));
+        container.innerHTML = `<div class="match-empty" style="text-align: left; padding: 4px 2px; font-size: 12px;">Не распарсился лог: ${preview}</div>`;
         return;
     }
 

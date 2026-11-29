@@ -174,7 +174,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
 
     try:
-        game_res = await run_db(lambda: db.table("games").select("player_limit, chat_id, group_id").eq("id", game_id).execute())
+        game_res = await run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute())
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
         game = game_res.data[0]
@@ -223,7 +223,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
     try:
         game_res, signups_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id, group_id").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()),
             run_db(lambda: db.table("signups").select("id, player_id, signup_status").eq("game_id", game_id).execute()),
         )
 
@@ -477,7 +477,7 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         game_id = s_res.data[0]["game_id"]
 
         game_res, all_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id, group_id").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
                 .select("id, signup_status")

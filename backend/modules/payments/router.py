@@ -13,7 +13,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.core.config import settings
-from backend.core.telegram_gateway import telegram_gateway
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,
@@ -318,6 +317,8 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
         message_id = None
 
     if chat_id and message_id:
+        from backend.core.telegram_gateway import telegram_gateway
+
         await telegram_gateway.mark_receipt_message_paid(
             chat_id=chat_id,
             message_id=message_id,

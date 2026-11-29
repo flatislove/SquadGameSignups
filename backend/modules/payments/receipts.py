@@ -4,7 +4,13 @@ from backend.modules.payments.ocr import (
     ocr_image_via_ocr_space,
     ocr_pdf_via_ocr_space,
 )
-from backend.modules.payments.parser import is_recipient_match, parse_receipt_text
+from backend.modules.payments.parser import (
+    ALMATY_TZ,
+    _to_almaty,
+    is_recipient_match,
+    parse_receipt_text,
+    to_almaty,
+)
 from backend.modules.payments.repository import load_active_games_with_signups
 from backend.modules.payments.router import process_receipt_payload, router
 from backend.modules.payments.schemas import (
@@ -22,6 +28,7 @@ from backend.modules.payments.schemas import (
 from backend.modules.payments.validator import evaluate_receipt_against_games
 
 __all__ = [
+    "ALMATY_TZ",
     "EligibleGameCard",
     "MarkPaidRequest",
     "MarkPaidResponse",
@@ -32,6 +39,7 @@ __all__ = [
     "UnpaidPlayerItem",
     "ValidationCode",
     "ValidationIssue",
+    "_to_almaty",
     "evaluate_receipt_against_games",
     "extract_text_from_image_bytes",
     "extract_text_from_pdf_bytes",
@@ -42,4 +50,5 @@ __all__ = [
     "parse_receipt_text",
     "process_receipt_payload",
     "router",
+    "to_almaty",
 ]

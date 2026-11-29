@@ -15,6 +15,10 @@ def to_almaty(dt: datetime) -> datetime:
     return dt.astimezone(ALMATY_TZ)
 
 
+def _to_almaty(dt: datetime) -> datetime:
+    return to_almaty(dt)
+
+
 def normalize_text(value: str | None) -> str:
     if not value:
         return ""

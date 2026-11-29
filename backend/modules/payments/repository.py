@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
 USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
 FINISHED_GAME_STATUSES = frozenset({"finished", "completed", "closed", "cancelled"})
-ACTIVE_QUERY_STATUSES = ["open", "live", "active"]
+ACTIVE_QUERY_STATUSES = ["open", "live"]
 
 
 def save_parsed_receipt(receipt: ParsedReceipt) -> None:

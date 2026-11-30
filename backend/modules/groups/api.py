@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any
 
@@ -18,6 +19,15 @@ def _is_group_bot_active(group: dict[str, Any]) -> bool:
     return True
 
 
+def _parse_chat_id(raw_chat_id: Any) -> int | None:
+    if raw_chat_id is None or isinstance(raw_chat_id, bool):
+        return None
+    try:
+        return int(raw_chat_id)
+    except (TypeError, ValueError):
+        return None
+
+
 @router.get("/admin-chats")
 async def get_admin_chats(user: dict = Depends(get_current_user)):
     """
@@ -36,21 +46,37 @@ async def get_admin_chats(user: dict = Depends(get_current_user)):
         return []
 
     try:
-        res = db.table("groups").select("*").execute()
+        res = await asyncio.to_thread(lambda: db.table("groups").select("*").execute())
         groups = res.data or []
 
-        admin_chats = []
+        candidates: list[tuple[int, str]] = []
         for group in groups:
             if not _is_group_bot_active(group):
                 continue
-            chat_id = group.get("chat_id")
+            chat_id = _parse_chat_id(group.get("chat_id"))
             if chat_id is None:
                 continue
+            title = str(group.get("title") or "").strip() or "Волейбольная группа"
+            candidates.append((chat_id, title))
 
-            if await verify_chat_admin(bot, int(chat_id), int(user_id)):
+        if not candidates:
+            return []
+
+        parsed_user_id = int(user_id)
+        checks = await asyncio.gather(
+            *(verify_chat_admin(bot, chat_id, parsed_user_id) for chat_id, _ in candidates),
+            return_exceptions=True,
+        )
+
+        admin_chats: list[dict[str, Any]] = []
+        for (chat_id, title), allowed in zip(candidates, checks):
+            if isinstance(allowed, Exception):
+                logger.warning("Admin check failed for chat %s and user %s: %s", chat_id, parsed_user_id, allowed)
+                continue
+            if bool(allowed):
                 admin_chats.append({
                     "id": chat_id,
-                    "title": group.get("title") or "Волейбольная группа",
+                    "title": title,
                 })
 
         return admin_chats

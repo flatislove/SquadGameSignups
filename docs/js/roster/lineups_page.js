@@ -33,6 +33,14 @@ function readStartParam() {
         : (tg?.initDataUnsafe?.start_param || '');
 }
 
+function escapeAttrOrText(raw) {
+    return String(raw ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 function getTeamKey(team) {
     return team.id != null ? String(team.id) : team.localKey;
 }
@@ -300,6 +308,7 @@ async function init() {
         document.getElementById('btnSaveTeams')?.addEventListener('click', saveTeamsAndLineups);
         document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
             currentGameId = e.target.value || null;
+            selectedPlayerKey = null;
             setupBackButton();
             if (currentGameId) {
                 await loadMatchData(currentGameId);
@@ -359,12 +368,14 @@ async function loadGamesList() {
             return;
         }
 
-        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
-            const g = item.game || item;
-            const id = g.game_id || g.id;
-            const title = g.venue_name || g.venue?.name || g.game_title || g.title || g.loc_name || `Игра #${id}`;
-            return `<option value="${String(id)}">${String(title)}</option>`;
-        }).join('');
+        if (sel) {
+            sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
+                const g = item.game || item;
+                const id = g.game_id || g.id;
+                const title = g.venue_name || g.venue?.name || g.game_title || g.title || g.loc_name || `Игра #${id}`;
+                return `<option value="${escapeAttrOrText(id)}">${escapeAttrOrText(title)}</option>`;
+            }).join('');
+        }
     } catch (e) {
         showStatus('Не удалось загрузить список игр: ' + formatErrorMessage(e), true);
     }
@@ -455,8 +466,15 @@ async function loadMatchData(gameId) {
             };
         });
 
-        if (allPlayers.length > 0 && !selectedPlayerKey) {
-            selectedPlayerKey = String(getBalancerPlayerId(allPlayers[0], 0));
+        if (allPlayers.length > 0) {
+            const stillExists = selectedPlayerKey
+                ? allPlayers.some((p, idx) => String(getBalancerPlayerId(p, idx)) === String(selectedPlayerKey))
+                : false;
+            if (!stillExists) {
+                selectedPlayerKey = String(getBalancerPlayerId(allPlayers[0], 0));
+            }
+        } else {
+            selectedPlayerKey = null;
         }
 
         renderTeamsAndPlayers();
@@ -670,7 +688,7 @@ async function saveTeamsAndLineups() {
     }
 
     const btn = document.getElementById('btnSaveTeams');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     showStatus('Сохранение...', false);
 
     try {
@@ -741,7 +759,7 @@ async function saveTeamsAndLineups() {
     } catch (e) {
         showStatus('Ошибка сохранения: ' + formatErrorMessage(e), true);
     } finally {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
     }
 }
 

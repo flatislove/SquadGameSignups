@@ -45,12 +45,19 @@
             }
         }
 
-        function appendGameIdToLinks(gameId) {
-            if (!gameId) return;
+        function appendContextParamsToLinks(gameId, chatId) {
+            if (!gameId && !chatId) return;
+
             document.querySelectorAll('a[href]').forEach((link) => {
+                const rawHref = (link.getAttribute('href') || '').trim();
+                if (!rawHref || rawHref.startsWith('#')) return;
+
                 try {
                     const url = new URL(link.href, window.location.href);
-                    url.searchParams.set('game_id', gameId);
+                    if (url.origin !== window.location.origin) return;
+
+                    if (gameId) url.searchParams.set('game_id', gameId);
+                    if (chatId) url.searchParams.set('chat_id', chatId);
                     link.href = url.toString();
                 } catch (err) {
                     console.warn('Skip invalid link URL:', link.href, err);
@@ -61,8 +68,9 @@
         initTelegramWebApp();
 
         const params = new URLSearchParams(window.location.search);
-        const gameId = params.get('game_id') || params.get('gameId');
-        appendGameIdToLinks(gameId);
+        const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+        const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+        appendContextParamsToLinks(gameId, chatId);
     </script>
 </body>
 </html>

@@ -405,7 +405,10 @@ export async function initSettings() {
         initDepositModule({
             getChatId: () => currentChatId,
             onTopupSuccess: async (chatId) => {
-                await loadPlayers(chatId);
+                await Promise.all([
+                    loadPlayers(chatId),
+                    loadGroupDepositSection(chatId),
+                ]);
             },
         });
 
@@ -441,21 +444,26 @@ export async function initSettings() {
 
         if (!Array.isArray(groups) || groups.length === 0) {
             if (sel) sel.innerHTML = '<option value="">Нет доступных групп</option>';
+            await loadGroupDepositSection(null);
             await loadVenues();
             return;
         }
 
+        let matchedSaved = false;
         if (sel) {
             sel.innerHTML = '<option value="">-- Выберите группу --</option>' + groups.map((g) => {
                 const id = g.chat_id ?? g.group_id ?? g.id;
                 const title = g.title || g.group_title || g.name || `Группа #${id}`;
-                const selected = String(id) === String(savedGroupId) ? 'selected' : '';
-                return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;
+                const selected = savedGroupId && String(id) === String(savedGroupId);
+                if (selected) matchedSaved = true;
+                return `<option value="${escapeHtml(id)}" ${selected ? 'selected' : ''}>${escapeHtml(title)}</option>`;
             }).join('');
         }
 
-        if (savedGroupId) {
+        if (savedGroupId && matchedSaved) {
             currentChatId = savedGroupId;
+        } else if (sel && sel.value) {
+            currentChatId = sel.value;
         }
 
         await refreshGroupDependentLists();

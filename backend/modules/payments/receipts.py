@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,

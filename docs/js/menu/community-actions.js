@@ -4,6 +4,8 @@ import { getCurrentSettingsGameId, loadGameSettings } from './game-settings.js';
 
 const DEFAULT_ACTION_WEIGHT = 1.0;
 
+let isSubmittingAction = false;
+
 function showSettingsError(errorEl, message) {
     if (!errorEl) return;
     errorEl.textContent = message;
@@ -66,7 +68,7 @@ export function renderActions(container, actions) {
         delBtn.className = 'btn-mini btn-mini-danger';
         delBtn.textContent = 'Удалить';
         delBtn.dataset.actionId = a.id;
-        delBtn.addEventListener('click', () => deleteCommunityAction(a.id));
+        delBtn.addEventListener('click', () => deleteCommunityAction(a.id, delBtn));
 
         actionEl.appendChild(info);
         actionEl.appendChild(delBtn);
@@ -79,10 +81,12 @@ export function wireAddActionButton(gameId) {
     if (!addBtn) return;
     const newBtn = addBtn.cloneNode(true);
     addBtn.parentNode.replaceChild(newBtn, addBtn);
-    newBtn.addEventListener('click', () => addCommunityAction(gameId));
+    newBtn.addEventListener('click', () => addCommunityAction(gameId, newBtn));
 }
 
-async function addCommunityAction(gameId) {
+async function addCommunityAction(gameId, addBtnEl = null) {
+    if (isSubmittingAction) return;
+
     const titleInput = document.getElementById('newActionTitle');
     const weightInput = document.getElementById('newActionWeight');
     const errorEl = document.getElementById('gameSettingsError');
@@ -92,14 +96,22 @@ async function addCommunityAction(gameId) {
 
     if (!title) {
         showSettingsError(errorEl, 'Введите название действия');
+        titleInput?.focus();
+        return;
+    }
+
+    if (!gameId) {
+        showSettingsError(errorEl, 'Не выбран матч для добавления действия');
         return;
     }
 
     clearSettingsError(errorEl);
+    isSubmittingAction = true;
+    if (addBtnEl) addBtnEl.disabled = true;
 
     try {
         const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
-        const game = statusRes.game || {};
+        const game = statusRes?.game || {};
         const chatId = game.chat_id ?? game.group_id;
         if (!chatId) {
             throw new Error('Не удалось определить chat_id игры');
@@ -108,20 +120,27 @@ async function addCommunityAction(gameId) {
             method: 'POST',
             body: JSON.stringify({ chat_id: chatId, title, points: pointsVal }),
         });
-        titleInput.value = '';
+        if (titleInput) titleInput.value = '';
         if (weightInput) weightInput.value = '';
         await loadGameSettings(gameId);
     } catch (err) {
         console.error('Failed to add community action:', err);
         showSettingsError(errorEl, `Ошибка добавления действия: ${err?.message || ''}`);
+    } finally {
+        isSubmittingAction = false;
+        if (addBtnEl) addBtnEl.disabled = false;
     }
 }
 
-async function deleteCommunityAction(actionId) {
+async function deleteCommunityAction(actionId, delBtnEl = null) {
+    if (isSubmittingAction || !actionId) return;
+
     const errorEl = document.getElementById('gameSettingsError');
     if (!confirm('Отключить это действие сообщества?')) return;
 
     clearSettingsError(errorEl);
+    isSubmittingAction = true;
+    if (delBtnEl) delBtnEl.disabled = true;
 
     try {
         await apiFetch(`/api/match/community-actions/${encodeURIComponent(actionId)}`, { method: 'DELETE' });
@@ -132,5 +151,8 @@ async function deleteCommunityAction(actionId) {
     } catch (err) {
         console.error('Failed to delete community action:', err);
         showSettingsError(errorEl, `Ошибка удаления: ${err?.message || ''}`);
+    } finally {
+        isSubmittingAction = false;
+        if (delBtnEl) delBtnEl.disabled = false;
     }
 }

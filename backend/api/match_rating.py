@@ -195,6 +195,15 @@ async def recalculate_match_rating(
     else:
         winners, losers = team_b_players, team_a_players
 
+    winner_set = set(winners)
+    losers = [pid for pid in losers if pid not in winner_set]
+    if not winners or not losers:
+        return {
+            "match_id": match_id,
+            "skipped": True,
+            "reason": "empty_team_lineups",
+        }
+
     def get_player_stats(pid: str) -> tuple[float, float, int, int]:
         p_row = players_by_id.get(pid) or {}
         mu = float(p_row.get("mu") if p_row.get("mu") is not None else DEFAULT_MU)
@@ -354,7 +363,7 @@ async def recalculate_game_ratings(
             _db(lambda: db.table("game_action_logs").select("*").eq("game_id", game_id).execute()),
             _db(
                 lambda: db.table("community_actions").select("id, points").eq("chat_id", chat_id).execute()
-                if chat_id
+                if chat_id is not None
                 else type("obj", (), {"data": []})()
             ),
         )

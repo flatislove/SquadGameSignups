@@ -38,8 +38,8 @@ class EnsureLiveMatchSchema(BaseModel):
 
 
 class MatchScoreUpdateSchema(BaseModel):
-    team_a_score: int
-    team_b_score: int
+    team_a_score: int = Field(ge=0)
+    team_b_score: int = Field(ge=0)
     team_a_id: str | None = None
     team_b_id: str | None = None
     match_status: str | None = None
@@ -165,11 +165,25 @@ async def _spawn_next_live_match(
             return None
 
     existing_matches = await _db(
-        lambda: db.table("game_matches").select("match_order, set_number").eq("game_id", game_id).execute()
+        lambda: db.table("game_matches")
+        .select("id, match_order, set_number, match_status")
+        .eq("game_id", game_id)
+        .execute()
     )
     rows = existing_matches.data or []
     max_order = max([int(m.get("match_order") or 0) for m in rows] or [0])
     max_set = max([int(m.get("set_number") or 0) for m in rows] or [0])
+
+    already_open = next(
+        (
+            m for m in rows
+            if str(m.get("match_status") or "").strip().lower() in ("live", "scheduled")
+            and int(m.get("match_order") or 0) > int(finished_match.get("match_order") or 0)
+        ),
+        None,
+    )
+    if already_open:
+        return already_open
 
     screen_flag = (
         bool(show_score_on_screen)
@@ -195,7 +209,10 @@ async def list_game_matches(
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    await _db(lambda: db.table("games").select("id").eq("id", game_id).execute())
+    game_res = await _db(lambda: db.table("games").select("id").eq("id", game_id).execute())
+    if not game_res.data:
+        raise HTTPException(status_code=404, detail="Game not found")
+
     matches_res = await _db(
         lambda: db.table("game_matches")
         .select("*")

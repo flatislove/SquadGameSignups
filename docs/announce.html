@@ -164,7 +164,7 @@
                 </div>
                 <div class="form-group">
                     <label for="venueMapLink">Карта (ссылка):</label>
-                    <input type="url" id="venueMapLink" class="field-control" required>
+                    <input type="text" id="venueMapLink" class="field-control" placeholder="https://..." required>
                 </div>
                 <div class="modal-actions">
                     <button type="submit" class="btn-primary modal-action-btn">Добавить</button>
@@ -193,7 +193,7 @@
                 return;
             }
 
-            backBtn.style.display = 'inline';
+            backBtn.style.display = '';
             const gameIdForMenu = params.get('game_id') || params.get('gameId');
             backBtn.href = gameIdForMenu
                 ? `menu.html?game_id=${encodeURIComponent(gameIdForMenu)}`
@@ -206,14 +206,14 @@
                 tg?.expand?.();
 
                 syncBackButton(new URLSearchParams(window.location.search));
-                initAnnouncements();
+                await Promise.resolve(initAnnouncements());
                 await initVenues();
             } catch (err) {
                 console.error(err);
                 const el = document.getElementById('statusMessage');
                 if (el) {
                     el.classList.add('is-error');
-                    el.textContent = `Ошибка инициализации: ${err.message}`;
+                    el.textContent = `Ошибка инициализации: ${err?.message || 'неизвестная ошибка'}`;
                 }
             }
         }

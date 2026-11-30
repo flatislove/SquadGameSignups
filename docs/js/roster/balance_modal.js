@@ -69,16 +69,35 @@ export function mountBalanceModal({
             const cfg = getInitialConfig() || {};
             const teamsInput = document.getElementById('lbTeamsCount');
             const sizeInput = document.getElementById('lbTeamSize');
+            const genderCheck = document.getElementById('lbBalancedGender');
+
             if (teamsInput && Number.isFinite(Number(cfg.teamsCount))) {
                 teamsInput.value = String(Math.min(8, Math.max(2, Number(cfg.teamsCount))));
             }
             if (sizeInput && Number.isFinite(Number(cfg.teamSize))) {
                 sizeInput.value = String(Math.min(12, Math.max(1, Number(cfg.teamSize))));
             }
+            if (genderCheck && typeof cfg.balancedGender === 'boolean') {
+                genderCheck.checked = cfg.balancedGender;
+            }
         }
 
         modal.classList.add('is-open');
     };
+
+    if (!modal.dataset.lbBackdropBound) {
+        modal.dataset.lbBackdropBound = 'true';
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                close();
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && modal.classList.contains('is-open')) {
+                close();
+            }
+        });
+    }
 
     if (triggerBtnId) {
         const triggerBtn = document.getElementById(triggerBtnId);
@@ -155,6 +174,11 @@ export function mountBalanceModal({
                 const namesById = new Map((players || []).map((p) => [String(p.player_id), p.name || p.player_id]));
 
                 if (variantsEl) {
+                    if (variants.length === 0) {
+                        variantsEl.innerHTML = '<div class="lb-error">Не удалось подобрать варианты под текущие ограничения.</div>';
+                        return;
+                    }
+
                     variantsEl.innerHTML = variants
                         .map((variant) => {
                             const m = variant.metrics || {};

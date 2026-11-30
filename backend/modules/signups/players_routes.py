@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
-from backend.modules.signups.helpers import check_game_admin, run_db
+from backend.modules.signups.helpers import cache_tg_name, check_game_admin, run_db
 from backend.modules.signups.schemas import PlayerCreateOrUpdateSchema
 
 router = APIRouter()
@@ -29,6 +29,11 @@ def _normalize_username(value: Any) -> str | None:
         return None
     cleaned = str(value).strip().lstrip("@")
     return cleaned or None
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    err_str = str(exc).lower()
+    return "23505" in err_str or "duplicate key" in err_str or "unique constraint" in err_str
 
 
 async def _ensure_player_admin(
@@ -92,12 +97,19 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
     try:
         await _ensure_player_admin(db, user_id, None, payload.chat_id)
 
-        if payload.telegram_id is not None and payload.chat_id is not None:
+        clean_name = payload.name.strip() if isinstance(payload.name, str) else ""
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Имя игрока не может быть пустым")
+
+        tg_id_int = _to_int_or_none(payload.telegram_id)
+        chat_id_int = _to_int_or_none(payload.chat_id)
+
+        if tg_id_int is not None and chat_id_int is not None:
             existing = await run_db(
                 lambda: db.table("players")
                 .select("id")
-                .eq("telegram_id", payload.telegram_id)
-                .eq("chat_id", payload.chat_id)
+                .eq("telegram_id", tg_id_int)
+                .eq("chat_id", chat_id_int)
                 .execute()
             )
             if existing.data:
@@ -107,19 +119,29 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
                 )
 
         insert_data = {
-            "chat_id": payload.chat_id,
-            "name": payload.name.strip() if isinstance(payload.name, str) else payload.name,
+            "chat_id": chat_id_int if chat_id_int is not None else payload.chat_id,
+            "name": clean_name,
             "gender": payload.gender,
-            "telegram_id": payload.telegram_id,
+            "telegram_id": tg_id_int,
             "telegram_username": _normalize_username(payload.telegram_username),
         }
         res = await run_db(lambda: db.table("players").insert(insert_data).execute())
         if not res.data:
             raise HTTPException(status_code=500, detail="Не удалось сохранить игрока в базу")
-        return {"success": True, "player": res.data[0]}
+
+        saved = res.data[0]
+        if tg_id_int is not None:
+            cache_tg_name(tg_id_int, clean_name)
+
+        return {"success": True, "player": saved}
     except HTTPException:
         raise
     except Exception as e:
+        if _is_unique_violation(e):
+            raise HTTPException(
+                status_code=400,
+                detail="Игрок с таким Telegram ID уже существует в этом чате",
+            )
         logger.error("Error creating player: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -135,12 +157,13 @@ async def update_player(
     db = get_db()
     try:
         existing_res = await run_db(
-            lambda: db.table("players").select("id, chat_id").eq("id", player_id).execute()
+            lambda: db.table("players").select("id, chat_id, name, telegram_id").eq("id", player_id).execute()
         )
         if not existing_res.data:
             raise HTTPException(status_code=404, detail="Игрок не найден")
 
-        current_chat_id = existing_res.data[0].get("chat_id")
+        current_row = existing_res.data[0]
+        current_chat_id = current_row.get("chat_id")
         target_chat_id = payload.chat_id if payload.chat_id is not None else current_chat_id
 
         await _ensure_player_admin(db, user_id, game_id, current_chat_id)
@@ -149,11 +172,12 @@ async def update_player(
         if payload.chat_id is not None and tgt_chat_int != cur_chat_int:
             await _ensure_player_admin(db, user_id, None, target_chat_id)
 
-        if payload.telegram_id is not None and target_chat_id is not None:
+        tg_id_int = _to_int_or_none(payload.telegram_id) if payload.telegram_id is not None else None
+        if tg_id_int is not None and target_chat_id is not None:
             dup = await run_db(
                 lambda: db.table("players")
                 .select("id")
-                .eq("telegram_id", payload.telegram_id)
+                .eq("telegram_id", tg_id_int)
                 .eq("chat_id", target_chat_id)
                 .neq("id", player_id)
                 .execute()
@@ -166,13 +190,16 @@ async def update_player(
 
         update_data: dict[str, Any] = {}
         if payload.chat_id is not None:
-            update_data["chat_id"] = payload.chat_id
+            update_data["chat_id"] = tgt_chat_int if tgt_chat_int is not None else payload.chat_id
         if payload.name is not None:
-            update_data["name"] = payload.name.strip() if isinstance(payload.name, str) else payload.name
+            clean_name = payload.name.strip() if isinstance(payload.name, str) else ""
+            if not clean_name:
+                raise HTTPException(status_code=400, detail="Имя игрока не может быть пустым")
+            update_data["name"] = clean_name
         if payload.gender is not None:
             update_data["gender"] = payload.gender
         if payload.telegram_id is not None:
-            update_data["telegram_id"] = payload.telegram_id
+            update_data["telegram_id"] = tg_id_int
         if payload.telegram_username is not None:
             update_data["telegram_username"] = _normalize_username(payload.telegram_username)
 
@@ -183,10 +210,21 @@ async def update_player(
         if not res.data:
             raise HTTPException(status_code=404, detail="Игрок не найден")
 
-        return {"success": True, "player": res.data[0]}
+        saved = res.data[0]
+        final_tg_id = _to_int_or_none(saved.get("telegram_id"))
+        final_name = saved.get("name")
+        if final_tg_id is not None and final_name:
+            cache_tg_name(final_tg_id, str(final_name))
+
+        return {"success": True, "player": saved}
     except HTTPException:
         raise
     except Exception as e:
+        if _is_unique_violation(e):
+            raise HTTPException(
+                status_code=400,
+                detail="Другой игрок в этом чате уже использует этот Telegram ID",
+            )
         logger.error("Error updating player %s: %s", player_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 

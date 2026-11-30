@@ -25,12 +25,17 @@ def _score_buckets(
     together_total = len(together_groups)
     together_satisfied = 0
     for grp in together_groups:
-        ids = [pid for pid in grp if pid in player_team]
-        if len(ids) <= 1:
+        seen_ids: list[str] = []
+        seen_set: set[str] = set()
+        for pid in grp:
+            if pid in player_team and pid not in seen_set:
+                seen_set.add(pid)
+                seen_ids.append(pid)
+        if len(seen_ids) <= 1:
             together_satisfied += 1
             continue
-        base_team = player_team[ids[0]]
-        if all(player_team[pid] == base_team for pid in ids[1:]):
+        base_team = player_team[seen_ids[0]]
+        if all(player_team[pid] == base_team for pid in seen_ids[1:]):
             together_satisfied += 1
 
     apart_total = len(apart_pairs)
@@ -40,7 +45,7 @@ def _score_buckets(
             apart_satisfied += 1
             continue
         p_a, p_b = pair[0], pair[1]
-        if p_a in player_team and p_b in player_team:
+        if p_a != p_b and p_a in player_team and p_b in player_team:
             if player_team[p_a] != player_team[p_b]:
                 apart_satisfied += 1
         else:
@@ -123,14 +128,12 @@ def _improve_buckets_with_swaps(
         team_names=team_names,
     )
     best_score = best_metrics.score
-    num_teams = len(buckets)
-    if num_teams < 2:
+    non_empty_indices = [i for i, b in enumerate(buckets) if b]
+    if len(non_empty_indices) < 2:
         return best_metrics, best_teams
 
     for _ in range(steps):
-        t1, t2 = rng.sample(range(num_teams), 2)
-        if not buckets[t1] or not buckets[t2]:
-            continue
+        t1, t2 = rng.sample(non_empty_indices, 2)
         i1 = rng.randrange(len(buckets[t1]))
         i2 = rng.randrange(len(buckets[t2]))
 
@@ -161,6 +164,10 @@ def build_balanced_variants(
     variants_count: int = 5,
     team_names: list[str] | None = None,
 ) -> list[LineupVariantOut]:
+    target_variants = max(1, int(variants_count))
+    if not players or teams_count < 1 or team_size < 1:
+        return []
+
     rng = random.Random(42)
     max_slots = teams_count * team_size
     if len(players) > max_slots:
@@ -219,12 +226,14 @@ def build_balanced_variants(
             continue
         seen.add(key)
         unique_variants.append((metrics, teams_out))
-        if len(unique_variants) >= variants_count:
+        if len(unique_variants) >= target_variants:
             break
 
-    while len(unique_variants) < variants_count and scored:
-        _, metrics, teams_out = scored[len(unique_variants) % len(scored)]
+    fallback_idx = 0
+    while len(unique_variants) < target_variants and scored:
+        _, metrics, teams_out = scored[fallback_idx % len(scored)]
         unique_variants.append((metrics, teams_out))
+        fallback_idx += 1
 
     titles = [
         "Ровный баланс по μ и σ",
@@ -241,5 +250,5 @@ def build_balanced_variants(
             teams=teams_out,
             metrics=metrics,
         )
-        for i, (metrics, teams_out) in enumerate(unique_variants[:variants_count])
+        for i, (metrics, teams_out) in enumerate(unique_variants[:target_variants])
     ]

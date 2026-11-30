@@ -5,6 +5,7 @@ import base64
 from datetime import datetime
 import json
 import logging
+import math
 import re
 from typing import Any
 from urllib.parse import quote
@@ -98,15 +99,16 @@ def _parse_int_amount(raw: Any) -> int | None:
     if isinstance(raw, int):
         return raw
     if isinstance(raw, float):
-        return int(round(raw))
+        return int(round(raw)) if math.isfinite(raw) else None
     match = re.search(r"-?\d+(?:[.,]\d+)?", str(raw).replace("\u00a0", " "))
     if not match:
         return None
     token = match.group(0).replace(",", ".")
     try:
-        return int(round(float(token)))
+        val = float(token)
     except ValueError:
         return None
+    return int(round(val)) if math.isfinite(val) else None
 
 
 def _parse_paid_at(raw: Any) -> datetime | None:
@@ -197,6 +199,18 @@ def _is_unique_violation(exc: Exception) -> bool:
         or "duplicate key" in err_str
         or "uq_receipt_verifications_chat_number" in err_str
     )
+
+
+def _check_upload_bytes_limit(data: bytes | None, label: str) -> None:
+    if data is None:
+        return
+    max_mb = int(getattr(settings, "MAX_UPLOAD_MB", 10) or 10)
+    max_bytes = max(1, max_mb) * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Превышен максимальный размер {label} ({max_mb} МБ)",
+        )
 
 
 def _build_receipt_from_payload(
@@ -387,7 +401,10 @@ def process_receipt_payload(
 @router.post("/upload", response_model=ReceiptUploadResponse)
 async def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
     pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
+    _check_upload_bytes_limit(pdf_bytes, "PDF-файла")
+
     image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
+    _check_upload_bytes_limit(image_bytes, "изображения")
 
     clean_text = (payload.raw_text or "").strip()
     if not clean_text and pdf_bytes is None and image_bytes is None:
@@ -553,6 +570,24 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
         raise HTTPException(status_code=400, detail="В чеке отсутствует номер или сумма оплаты")
 
     player_name = str(target_signup.get("name") or f"Участник {payload.signup_id}")
+    player_id = target_signup.get("player_id")
+
+    meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
+    chat_id = _normalize_chat_id(
+        payload.chat_id
+        if payload.chat_id is not None
+        else (
+            payload.receipt.chat_id
+            if payload.receipt and payload.receipt.chat_id is not None
+            else (meta_chat_id if meta_chat_id is not None else game.get("chat_id"))
+        )
+    )
+    raw_mid = (
+        payload.message_id
+        if payload.message_id is not None
+        else (payload.receipt.message_id if payload.receipt and payload.receipt.message_id is not None else meta_msg_id)
+    )
+    message_id = _normalize_message_id(raw_mid)
 
     await asyncio.to_thread(
         persist_player_paid,
@@ -566,18 +601,17 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
         signup_id=str(payload.signup_id),
     )
 
-    meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
-    chat_id = _normalize_chat_id(
-        payload.chat_id
-        if payload.chat_id is not None
-        else (payload.receipt.chat_id if payload.receipt and payload.receipt.chat_id is not None else meta_chat_id)
-    )
-    raw_mid = (
-        payload.message_id
-        if payload.message_id is not None
-        else (payload.receipt.message_id if payload.receipt and payload.receipt.message_id is not None else meta_msg_id)
-    )
-    message_id = _normalize_message_id(raw_mid)
+    if chat_id is not None:
+        await asyncio.to_thread(
+            record_receipt_verification,
+            chat_id=chat_id,
+            player_id=str(player_id) if player_id else None,
+            receipt_id=receipt.receipt_id,
+            receipt_number=receipt.receipt_number,
+            amount=float(receipt.amount),
+            status="accepted",
+            raw_text=receipt.raw_text or "",
+        )
 
     if chat_id and message_id:
         from backend.core.telegram_gateway import telegram_gateway
@@ -590,6 +624,7 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
             evaluation=evaluation,
             player_name=player_name,
             paid_amount=receipt.amount,
+            parsed=receipt,
         )
         if not updated:
             logger.warning(

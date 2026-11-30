@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -7,6 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.ext import ContextTypes
 
+from backend.core.auth import clear_admin_cache
 from backend.core.config import settings
 from backend.core.db import get_db
 
@@ -19,16 +21,17 @@ def _append_startapp_param(base_url: str, startapp_value: str | None) -> str:
         return base_url
 
     parsed = urlparse(base_url)
-    # Для t.me ссылок startapp передаётся query-параметром
-    if parsed.netloc.lower() in ("t.me", "telegram.me", "www.t.me"):
-        params = dict(parse_qsl(parsed.query, keep_blank_values=True))
-        params.setdefault("startapp", clean_val)
-        return urlunparse(parsed._replace(query=urlencode(params)))
-
-    # Для прямого URL WebApp прокидываем startapp в query
     params = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    params.setdefault("startapp", clean_val)
+    params["startapp"] = clean_val
     return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+def _is_telegram_deep_link(url: str) -> bool:
+    try:
+        host = (urlparse(url).netloc or "").lower()
+        return host in ("t.me", "telegram.me", "www.t.me")
+    except Exception:
+        return False
 
 
 async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -52,10 +55,12 @@ async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             is_active,
         )
 
+        clear_admin_cache()
+
         db = get_db()
         try:
-            existing_res = (
-                db.table("groups")
+            existing_res = await asyncio.to_thread(
+                lambda: db.table("groups")
                 .select("title, settings")
                 .eq("chat_id", chat.id)
                 .limit(1)
@@ -79,14 +84,16 @@ async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
             resolved_title = (chat.title or "").strip() or existing_title or "Волейбольная группа"
 
-            db.table("groups").upsert(
-                {
-                    "chat_id": chat.id,
-                    "title": resolved_title,
-                    "settings": current_settings,
-                },
-                on_conflict="chat_id",
-            ).execute()
+            await asyncio.to_thread(
+                lambda: db.table("groups").upsert(
+                    {
+                        "chat_id": chat.id,
+                        "title": resolved_title,
+                        "settings": current_settings,
+                    },
+                    on_conflict="chat_id",
+                ).execute()
+            )
         except Exception as e:
             logger.error("Failed to upsert group %s in DB: %s", chat.id, e)
 
@@ -111,15 +118,12 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     startapp_arg = context.args[0] if getattr(context, "args", None) else None
     target_url = _append_startapp_param(base_webapp_url, startapp_arg)
 
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                text="🏐 Управлять записью",
-                web_app=WebAppInfo(url=target_url),
-            )
-        ]
-    ]
+    if _is_telegram_deep_link(target_url):
+        button = InlineKeyboardButton(text="🏐 Управлять записью", url=target_url)
+    else:
+        button = InlineKeyboardButton(text="🏐 Управлять записью", web_app=WebAppInfo(url=target_url))
+
     await update.message.reply_text(
         "Привет! Нажми на кнопку ниже, чтобы открыть мини-приложение для записи на волейбол или создания анонсов:",
-        reply_markup=InlineKeyboardMarkup(keyboard),
+        reply_markup=InlineKeyboardMarkup([[button]]),
     )

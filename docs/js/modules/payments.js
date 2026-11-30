@@ -6,7 +6,7 @@ function resolveCurrentGameId() {
         return window.CURRENT_GAME_ID.trim();
     }
     const params = new URLSearchParams(window.location.search);
-    const fromQuery = (params.get('game_id') || '').trim();
+    const fromQuery = (params.get('game_id') || params.get('gameId') || '').trim();
     return fromQuery || null;
 }
 
@@ -73,7 +73,7 @@ export function initPayments() {
             tg?.showAlert?.(summaryMsg);
         } catch (err) {
             console.error('[payments] Receipt upload failed:', err);
-            const errMsg = 'Не удалось проверить чек.';
+            const errMsg = err?.data?.detail || err?.message || 'Не удалось проверить чек.';
             setReceiptStatus(statusEl, errMsg);
             tg?.showAlert?.(errMsg);
         } finally {

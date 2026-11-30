@@ -1,16 +1,27 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 
 from backend.api.match_common import _db
 from backend.core.db import get_db
 
 router = APIRouter(tags=["day-report"])
+
+
+def _is_minus_action(title: str, points: Any) -> bool:
+    try:
+        if points is not None and float(points) < 0:
+            return True
+    except (TypeError, ValueError):
+        pass
+    low = title.lower()
+    return any(marker in low for marker in ("ошиб", "минус", "error", "fault"))
 
 
 async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
@@ -20,7 +31,7 @@ async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
     game = g_res.data[0]
     chat_id = game.get("chat_id")
 
-    teams_res, lineups_res, matches_res, logs_res, actions_res = await (
+    teams_res, lineups_res, matches_res, logs_res, actions_res = await asyncio.gather(
         _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).execute()),
         _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
         _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
@@ -38,7 +49,6 @@ async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
     logs = logs_res.data or []
     actions = actions_res.data or []
 
-    # Собираем игроков и их метрики по категориям (атака / скидка / подача)
     player_ids = {
         str(row["player_id"])
         for row in lineups
@@ -81,18 +91,18 @@ async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
         if pid not in stats_by_player:
             continue
         a_meta = action_meta_by_id.get(str(lg.get("action_id") or "")) or {}
-        title = str(a_meta.get("title") or a_meta.get("name") or lg.get("action_type") or "").lower()
+        title = str(a_meta.get("title") or a_meta.get("name") or lg.get("action_type") or "")
         category = str(a_meta.get("category") or "").lower()
-        is_minus = "ошиб" in title or "минус" in title or "-" in title or (a_meta.get("points") or 0) < 0
+        is_minus = _is_minus_action(title, a_meta.get("points"))
 
-        if "скид" in title or "tip" in category or "скид" in category:
+        if "скид" in title.lower() or "tip" in category or "скид" in category:
             if is_minus:
                 stats_by_player[pid]["tip_minus"] += 1
                 stats_by_player[pid]["net_score"] -= 1
             else:
                 stats_by_player[pid]["tip_plus"] += 1
                 stats_by_player[pid]["net_score"] += 1
-        elif "подач" in title or "serve" in category or "подач" in category:
+        elif "подач" in title.lower() or "serve" in category or "подач" in category:
             if is_minus:
                 stats_by_player[pid]["serve_minus"] += 1
                 stats_by_player[pid]["net_score"] -= 1
@@ -117,25 +127,30 @@ async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
 
     statistics = sorted(
         stats_by_player.values(),
-        key=lambda x: (x["attack_plus"] + x["tip_plus"] + x["serve_plus"] - x["net_score"]),
+        key=lambda x: (
+            x["net_score"],
+            x["attack_plus"] + x["tip_plus"] + x["serve_plus"],
+            x["name"],
+        ),
         reverse=True,
     )
 
-    # STANDINGS и TEAMS
-    team_players_map: dict[str, list[str]] = {str(t["id"]): [] for t in teams if t.get("id") is not None}
+    team_player_ids_map: dict[str, list[str]] = {
+        str(t["id"]): [] for t in teams if t.get("id") is not None
+    }
     for l in lineups:
         tid = str(l.get("team_id") or "")
         pid = str(l.get("player_id") or "")
-        if tid in team_players_map and pid in stats_by_player:
-            name = stats_by_player[pid]["name"]
-            if name not in team_players_map[tid]:
-                team_players_map[tid].append(name)
+        if tid in team_player_ids_map and pid in stats_by_player:
+            if pid not in team_player_ids_map[tid]:
+                team_player_ids_map[tid].append(pid)
 
     standings_map: dict[str, dict[str, Any]] = {}
     for t in teams:
         tid = str(t["id"])
-        t_pids = set(team_players_map.get(tid) or [])
-        p_rows = [r for r in stats_by_player.values() if r["name"] in t_pids]
+        t_pids = team_player_ids_map.get(tid) or []
+        p_rows = [stats_by_player[pid] for pid in t_pids if pid in stats_by_player]
+        player_names = sorted({r["name"] for r in p_rows})
         standings_map[tid] = {
             "team_id": tid,
             "team_name": t.get("name") or "Команда",
@@ -150,7 +165,7 @@ async def build_open_day_report(db, game_id: str) -> dict[str, Any]:
             "serve_minus": sum(r["serve_minus"] for r in p_rows),
             "diff": 0,
             "points": 0,
-            "players": sorted(team_players_map.get(tid) or []),
+            "players": player_names,
         }
 
     for m in matches:
@@ -218,9 +233,7 @@ async def open_live_report_page(game_id: str):
 @router.get("/api/games/{game_id}/report.png")
 async def get_day_report_png(game_id: str, download: bool = Query(default=False)):
     db = get_db()
-    report = await build_open_day_report(db, game_id)
-    # Здесь подключается рендер в PNG (например, Playwright HTML->PNG или Pillow)
-    # Ниже заглушка, если рендерер ещё не подключён
+    _report = await build_open_day_report(db, game_id)
     raise HTTPException(
         status_code=501,
         detail="Подключите рендерер PNG (Playwright/Pillow) в get_day_report_png",

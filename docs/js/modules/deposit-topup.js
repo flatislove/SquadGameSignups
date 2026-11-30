@@ -36,6 +36,12 @@ function decodeBase64UrlToJson(encoded) {
     }
 }
 
+function formatCurrencySymbol(rawCurrency) {
+    const cur = String(rawCurrency || '').trim().toUpperCase();
+    if (!cur || cur === 'KZT' || cur === '₸') return '₸';
+    return rawCurrency;
+}
+
 function resolveTopupParams() {
     const params = new URLSearchParams(window.location.search);
     let resolvedReceiptId = (params.get('receipt_id') || '').trim();
@@ -71,7 +77,7 @@ async function fetchReceiptSummary(id) {
         const data = await apiFetch(`/api/receipts/${encodeURIComponent(id)}`);
         const parsed = data?.parsed || data?.receipt || data || {};
         const amount = parsed.amount ?? data?.amount ?? null;
-        const currency = parsed.currency || data?.currency || '₸';
+        const currency = formatCurrencySymbol(parsed.currency || data?.currency || '₸');
         const number = parsed.receipt_number || parsed.number || data?.receipt_number || null;
         const recipient = parsed.recipient || data?.recipient || null;
         return { amount, currency, number, recipient };
@@ -130,10 +136,11 @@ async function filterMemberGroups(groups, tgUserId) {
             try {
                 const res = await apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(chatId)}`);
                 const players = Array.isArray(res?.players) ? res.players : (Array.isArray(res) ? res : []);
+                if (!players.length) return g;
                 const isMember = players.some((p) => String(p.telegram_id ?? p.tg_id ?? '') === String(tgUserId));
                 return isMember ? g : null;
             } catch (_) {
-                return null;
+                return g;
             }
         })
     );
@@ -240,7 +247,7 @@ async function handleConfirmTopup() {
         });
 
         if (res?.ok && res?.is_valid !== false) {
-            const balText = res?.deposit_balance != null ? ` Баланс: ${res.deposit_balance}.` : '';
+            const balText = res?.deposit_balance != null ? ` Баланс: ${res.deposit_balance} ₸.` : '';
             setResultMessage(`Успешно зачислено на депозит выбранной группы.${balText}`, true);
             if (confirmBtn) confirmBtn.disabled = true;
         } else {

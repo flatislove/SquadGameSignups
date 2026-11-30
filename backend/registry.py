@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, FastAPI
 
 from backend.api.day_lifecycle import router as day_lifecycle_router
@@ -15,6 +17,7 @@ from backend.modules.payments.api import router as payments_router
 from backend.modules.signups.api import router as signups_router
 from backend.modules.venues.api import router as venues_router
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/me", tags=["me"])
 
 
@@ -24,6 +27,7 @@ async def get_my_context(user: dict = Depends(get_current_user)):
     return {
         "id": user.get("id"),
         "first_name": user.get("first_name"),
+        "last_name": user.get("last_name"),
         "username": user.get("username"),
     }
 
@@ -46,3 +50,4 @@ def register_all_routers(app: FastAPI) -> None:
     app.include_router(reports_router)
 
     app.state._routers_registered = True
+    logger.info("Registered all API routers")

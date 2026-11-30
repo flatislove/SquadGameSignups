@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException
 
-from backend.api.match_common import _db
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+
+from backend.api.match_common import _check_chat_admin, _db, _ensure_game_writable, _game_chat_id
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
 from backend.modules.lineup_balance.contracts import (
@@ -18,6 +21,16 @@ from backend.modules.lineup_balance.contracts import (
 from backend.modules.lineup_balance.solver import build_balanced_variants
 
 router = APIRouter(prefix="/api/lineup-balance", tags=["lineup-balance"])
+logger = logging.getLogger(__name__)
+
+
+def _safe_float(val: Any, default: float = 1.0) -> float:
+    if val is None or isinstance(val, bool):
+        return float(default)
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return float(default)
 
 
 async def _resolve_chat_id(db: Any, group_id: str) -> int:
@@ -41,7 +54,7 @@ async def _resolve_chat_id(db: Any, group_id: str) -> int:
         ]
         if any(isinstance(c, str) and c.strip() == raw for c in candidates):
             cid = row.get("chat_id") or row.get("id")
-            if cid is not None:
+            if cid is not None and not isinstance(cid, bool):
                 try:
                     return int(cid)
                 except (ValueError, TypeError):
@@ -53,8 +66,13 @@ async def _resolve_chat_id(db: Any, group_id: str) -> int:
     )
 
 
+async def _require_chat_admin_or_403(chat_id: int | None, user_id: int | None) -> None:
+    if chat_id is None or not await _check_chat_admin(int(chat_id), user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
+
+
 def _serialize_action(row: dict[str, Any]) -> dict[str, Any]:
-    pts = float(row.get("points") if row.get("points") is not None else 1.0)
+    pts = _safe_float(row.get("points"), default=1.0)
     return {
         **row,
         "group_id": str(row.get("chat_id", "")),
@@ -70,11 +88,7 @@ def _serialize_day_record(
     default_points: float = 1.0,
 ) -> dict[str, Any]:
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
-    raw_weight = details.get("weight", default_points)
-    try:
-        weight_val = float(raw_weight)
-    except (ValueError, TypeError):
-        weight_val = float(default_points)
+    weight_val = _safe_float(details.get("weight", default_points), default=default_points)
 
     title_val = (
         action_title
@@ -92,16 +106,33 @@ def _serialize_day_record(
     }
 
 
-async def _build_day_summary(db: Any, game_id: str, match_id: str | None = None) -> dict[str, Any]:
+async def _build_day_summary(
+    db: Any,
+    game_id: str,
+    match_id: str | None = None,
+    chat_id: int | None = None,
+) -> dict[str, Any]:
     q = db.table("game_action_logs").select("*").eq("game_id", str(game_id))
     if match_id:
         q = q.eq("match_id", str(match_id))
-    res = await _db(lambda: q.order("created_at", desc=True).execute())
-    rows = res.data or []
 
-    actions_res = await _db(lambda: db.table("community_actions").select("id, title, points").execute())
+    if chat_id is not None:
+        res, actions_res = await _db(
+            lambda: (
+                q.order("created_at", desc=True).execute(),
+                db.table("community_actions").select("id, title, points").eq("chat_id", int(chat_id)).execute(),
+            )
+        )
+        rows = res.data or []
+        act_rows = actions_res.data or []
+    else:
+        res = await _db(lambda: q.order("created_at", desc=True).execute())
+        rows = res.data or []
+        actions_res = await _db(lambda: db.table("community_actions").select("id, title, points").execute())
+        act_rows = actions_res.data or []
+
     actions_map: dict[str, dict[str, Any]] = {
-        str(a.get("id")): a for a in (actions_res.data or []) if a.get("id") is not None
+        str(a.get("id")): a for a in act_rows if a.get("id") is not None
     }
 
     total_weight = 0.0
@@ -112,11 +143,11 @@ async def _build_day_summary(db: Any, game_id: str, match_id: str | None = None)
     for r in rows:
         act_id = str(r.get("action_id") or "")
         act_meta = actions_map.get(act_id) or {}
-        def_pts = float(act_meta.get("points") if act_meta.get("points") is not None else 1.0)
+        def_pts = _safe_float(act_meta.get("points"), default=1.0)
         rec = _serialize_day_record(r, action_title=act_meta.get("title"), default_points=def_pts)
         serialized.append(rec)
 
-        w = float(rec.get("weight") or 0.0)
+        w = _safe_float(rec.get("weight"), default=0.0)
         total_weight = round(total_weight + w, 2)
 
         pid = str(rec.get("player_id") or "unknown")
@@ -198,8 +229,8 @@ async def split_lineups(
             gender = g_raw if g_raw in ("male", "female") else "unknown"
             raw_mu = row.get("mu") if row.get("mu") is not None else p_info.get("mu")
             raw_sigma = row.get("sigma") if row.get("sigma") is not None else p_info.get("sigma")
-            mu = float(raw_mu if raw_mu is not None else 25.0)
-            sigma = float(raw_sigma if raw_sigma is not None else 8.333)
+            mu = _safe_float(raw_mu, default=25.0)
+            sigma = _safe_float(raw_sigma, default=8.333)
             roster.append(BalancerPlayerIn(player_id=pid, name=name, gender=gender, mu=mu, sigma=sigma))
 
     if not roster:
@@ -241,14 +272,17 @@ async def add_group_activity(
 ):
     db = get_db()
     chat_id = await _resolve_chat_id(db, group_id)
-    points_val = float(
-        getattr(payload, "points", None)
-        if getattr(payload, "points", None) is not None
-        else payload.default_weight
-    )
+    await _require_chat_admin_or_403(chat_id, user.get("id"))
+
+    clean_title = payload.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Название активности не может быть пустым")
+
+    raw_pts = getattr(payload, "points", None)
+    points_val = _safe_float(raw_pts if raw_pts is not None else payload.default_weight, default=1.0)
     row = {
         "chat_id": chat_id,
-        "title": payload.title.strip(),
+        "title": clean_title,
         "points": points_val,
     }
     res = await _db(lambda: db.table("community_actions").insert(row).execute())
@@ -266,15 +300,20 @@ async def patch_group_activity(
 ):
     db = get_db()
     chat_id = await _resolve_chat_id(db, group_id)
+    await _require_chat_admin_or_403(chat_id, user.get("id"))
+
     patch: dict[str, Any] = {}
     if payload.title is not None:
-        patch["title"] = payload.title.strip()
+        clean_title = payload.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Название активности не может быть пустым")
+        patch["title"] = clean_title
 
     pts = getattr(payload, "points", None)
     if pts is not None:
-        patch["points"] = float(pts)
+        patch["points"] = _safe_float(pts, default=1.0)
     elif payload.default_weight is not None:
-        patch["points"] = float(payload.default_weight)
+        patch["points"] = _safe_float(payload.default_weight, default=1.0)
 
     if not patch:
         raise HTTPException(status_code=400, detail="Нет данных для обновления")
@@ -305,6 +344,7 @@ async def list_day_records(
 @router.post("/day-records")
 async def create_day_record(
     payload: DayActivityRecordCreate,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
@@ -315,19 +355,20 @@ async def create_day_record(
         raise HTTPException(status_code=404, detail="Вид активности не найден")
 
     act = act_res.data[0]
-    default_pts = float(act.get("points") if act.get("points") is not None else 1.0)
-    weight_val = float(payload.weight) if payload.weight is not None else default_pts
+    default_pts = _safe_float(act.get("points"), default=1.0)
+    weight_val = _safe_float(payload.weight, default=default_pts) if payload.weight is not None else default_pts
 
-    chat_id = act.get("chat_id")
-    if chat_id is None and payload.game_id:
-        game_res = await _db(
-            lambda: db.table("games").select("chat_id").eq("id", payload.game_id).limit(1).execute()
-        )
-        if game_res.data:
-            chat_id = game_res.data[0].get("chat_id")
+    game_chat: int | None = None
+    if payload.game_id:
+        game = await _ensure_game_writable(db, str(payload.game_id), user.get("id"), allow_closed_edit=allow_closed_edit)
+        game_chat = _game_chat_id(game)
 
+    chat_id = act.get("chat_id") if act.get("chat_id") is not None else game_chat
     if chat_id is None:
+        await _require_chat_admin_or_403(None, user.get("id"))
         raise HTTPException(status_code=400, detail="Не удалось определить chat_id для записи активности")
+
+    await _require_chat_admin_or_403(int(chat_id), user.get("id"))
 
     details: dict[str, Any] = {
         "weight": weight_val,
@@ -348,7 +389,7 @@ async def create_day_record(
     if not res.data:
         raise HTTPException(status_code=500, detail="Не удалось создать запись активности")
 
-    summary_data = await _build_day_summary(db, game_id=payload.game_id, match_id=payload.match_id)
+    summary_data = await _build_day_summary(db, game_id=payload.game_id, match_id=payload.match_id, chat_id=int(chat_id))
     return {
         "success": True,
         "record": _serialize_day_record(res.data[0], action_title=act.get("title"), default_points=default_pts),
@@ -360,6 +401,7 @@ async def create_day_record(
 async def update_day_record(
     record_id: str,
     payload: DayActivityRecordUpdate,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
@@ -370,9 +412,20 @@ async def update_day_record(
         raise HTTPException(status_code=404, detail="Запись активности не найдена")
 
     current = existing.data[0]
+    game_id_str = str(current.get("game_id") or "")
+    if game_id_str:
+        game = await _ensure_game_writable(db, game_id_str, user.get("id"), allow_closed_edit=allow_closed_edit)
+        target_chat = current.get("chat_id") if current.get("chat_id") is not None else _game_chat_id(game)
+    else:
+        target_chat = current.get("chat_id")
+
+    await _require_chat_admin_or_403(int(target_chat) if target_chat is not None else None, user.get("id"))
+
     current_details = dict(current.get("details") or {}) if isinstance(current.get("details"), dict) else {}
     patch: dict[str, Any] = {}
     has_change = False
+    resolved_title: str | None = None
+    resolved_default_pts: float = 1.0
 
     if payload.player_id is not None:
         patch["player_id"] = payload.player_id
@@ -385,15 +438,16 @@ async def update_day_record(
         if not act_res.data:
             raise HTTPException(status_code=404, detail="Вид активности не найден")
         act = act_res.data[0]
-        default_pts = float(act.get("points") if act.get("points") is not None else 1.0)
+        resolved_title = act.get("title")
+        resolved_default_pts = _safe_float(act.get("points"), default=1.0)
         patch["action_id"] = payload.activity_id
-        current_details["activity_title"] = act.get("title")
+        current_details["activity_title"] = resolved_title
         if payload.weight is None:
-            current_details["weight"] = default_pts
+            current_details["weight"] = resolved_default_pts
         has_change = True
 
     if payload.weight is not None:
-        current_details["weight"] = float(payload.weight)
+        current_details["weight"] = _safe_float(payload.weight, default=1.0)
         has_change = True
 
     if payload.notes is not None:
@@ -408,13 +462,12 @@ async def update_day_record(
         lambda: db.table("game_action_logs").update(patch).eq("id", record_id).execute()
     )
     saved = res.data[0] if res.data else {**current, **patch}
-    game_id_str = str(saved.get("game_id") or current.get("game_id") or "")
     match_id_str = str(saved.get("match_id") or current.get("match_id") or "") or None
     summary_data = await _build_day_summary(db, game_id=game_id_str, match_id=match_id_str) if game_id_str else {"summary": {}}
 
     return {
         "success": True,
-        "record": _serialize_day_record(saved),
+        "record": _serialize_day_record(saved, action_title=resolved_title, default_points=resolved_default_pts),
         "summary": summary_data["summary"],
     }
 
@@ -422,11 +475,12 @@ async def update_day_record(
 @router.delete("/day-records/{record_id}")
 async def delete_day_record(
     record_id: str,
+    allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
     existing = await _db(
-        lambda: db.table("game_action_logs").select("id, game_id, match_id").eq("id", record_id).execute()
+        lambda: db.table("game_action_logs").select("id, game_id, match_id, chat_id").eq("id", record_id).execute()
     )
     if not existing.data:
         raise HTTPException(status_code=404, detail="Запись активности не найдена")
@@ -434,6 +488,13 @@ async def delete_day_record(
     row = existing.data[0]
     game_id_str = str(row.get("game_id") or "")
     match_id_str = str(row.get("match_id") or "") or None
+    if game_id_str:
+        game = await _ensure_game_writable(db, game_id_str, user.get("id"), allow_closed_edit=allow_closed_edit)
+        target_chat = row.get("chat_id") if row.get("chat_id") is not None else _game_chat_id(game)
+    else:
+        target_chat = row.get("chat_id")
+
+    await _require_chat_admin_or_403(int(target_chat) if target_chat is not None else None, user.get("id"))
 
     await _db(lambda: db.table("game_action_logs").delete().eq("id", record_id).execute())
     summary_data = await _build_day_summary(db, game_id=game_id_str, match_id=match_id_str) if game_id_str else {"summary": {}}

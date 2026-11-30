@@ -85,6 +85,18 @@ function readFieldValue(...ids) {
     return '';
 }
 
+function readSelectedVenueMeta() {
+    const venueSelect = document.getElementById('venueSelect');
+    if (!venueSelect || !venueSelect.value) {
+        return { venueName: '', venueMapLink: '' };
+    }
+    const selectedOpt = venueSelect.selectedOptions?.[0] || null;
+    return {
+        venueName: selectedOpt ? String(selectedOpt.textContent || '').trim() : '',
+        venueMapLink: selectedOpt?.dataset?.mapLink ? String(selectedOpt.dataset.mapLink).trim() : '',
+    };
+}
+
 function renderEligibleGames(games, fallbackReceiptId) {
     if (!Array.isArray(games)) return '';
     return games
@@ -117,8 +129,9 @@ function renderEligibleGames(games, fallbackReceiptId) {
 
 async function handleMarkPaidClick(btn, receiptId) {
     btn.disabled = true;
+    const targetReceiptId = btn.getAttribute('data-receipt-id') || receiptId;
     const payload = {
-        receipt_id: btn.getAttribute('data-receipt-id'),
+        receipt_id: targetReceiptId,
         game_id: btn.getAttribute('data-game-id'),
         signup_id: btn.getAttribute('data-signup-id'),
     };
@@ -128,7 +141,7 @@ async function handleMarkPaidClick(btn, receiptId) {
             body: JSON.stringify(payload),
         });
         notifyUser(`✅ Оплата отмечена: ${payData.player_name} (${payData.paid_amount} ₸)`);
-        await loadReceiptView(receiptId);
+        await loadReceiptView(targetReceiptId);
         if (userId) await fetchStatus(userId);
     } catch (err) {
         console.error('Ошибка отметки оплаты:', err);
@@ -166,7 +179,7 @@ async function loadReceiptView(receiptId) {
         box.innerHTML = headerHtml + errorsHtml + gamesHtml;
 
         box.querySelectorAll('.mark-paid-btn').forEach((btn) => {
-            btn.addEventListener('click', () => handleMarkPaidClick(btn, receiptId));
+            btn.addEventListener('click', () => handleMarkPaidClick(btn, rec.receipt_id || receiptId));
         });
     } catch (e) {
         console.error('Ошибка загрузки чека:', e);
@@ -263,6 +276,11 @@ async function loadAdminChats() {
 
         const tabSwitcher = document.getElementById('tabSwitcher');
         if (tabSwitcher) tabSwitcher.style.display = 'flex';
+
+        if (select.value) {
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            window.dispatchEvent(new CustomEvent('activeChatChanged', { detail: { chatId: select.value } }));
+        }
     } catch (e) {
         console.error('Не удалось загрузить админ-чаты:', e);
     }
@@ -272,13 +290,17 @@ function initGameFormSubmit() {
     const gameForm = document.getElementById('gameForm');
     if (!gameForm) return;
 
+    const submitBtn = gameForm.querySelector('button[type="submit"]');
+
     gameForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (submitBtn?.disabled) return;
 
         const rawPrice = readFieldValue('price', 'cost').replace(/\s+/g, '').replace(',', '.');
         const numericMatch = rawPrice.match(/-?\d+(?:\.\d+)?/);
         const parsedPrice = numericMatch ? Number(numericMatch[0]) : 0;
         const parsedLimit = parseInt(readFieldValue('playerLimit', 'maxPlayers'), 10) || DEFAULT_PLAYER_LIMIT;
+        const selectedVenue = readSelectedVenueMeta();
 
         const payload = {
             chat_id: readFieldValue('chatSelect'),
@@ -286,14 +308,16 @@ function initGameFormSubmit() {
             start_time: readFieldValue('startTime'),
             end_time: readFieldValue('endTime'),
             publish_time: readFieldValue('publishTime') || 'now',
-            venue_name: readFieldValue('venueName', 'locName'),
-            venue_map_link: readFieldValue('venueMapLink', 'locLink'),
+            venue_id: readFieldValue('venueSelect') || null,
+            venue_name: readFieldValue('venueName', 'locName') || selectedVenue.venueName,
+            venue_map_link: readFieldValue('venueMapLink', 'locLink') || selectedVenue.venueMapLink,
             price: parsedPrice,
             player_limit: parsedLimit,
             organizer_name: readFieldValue('organizerName', 'orgName'),
             payment_details: readFieldValue('paymentDetails', 'orgPhone'),
         };
 
+        if (submitBtn) submitBtn.disabled = true;
         try {
             const result = await apiFetch('/api/create-game', {
                 method: 'POST',
@@ -308,6 +332,8 @@ function initGameFormSubmit() {
         } catch (err) {
             console.error('Ошибка создания игры:', err);
             notifyUser('❌ Ошибка соединения с сервером.');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
         }
     });
 }

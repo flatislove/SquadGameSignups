@@ -22,12 +22,17 @@ def _to_decimal(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return Decimal(str(value).replace(",", ".").strip())
+        dec = Decimal(str(value).replace(",", ".").strip())
     except (InvalidOperation, ValueError):
         return None
+    if not dec.is_finite():
+        return None
+    return dec
 
 
 def _normalize_price_value(price_dec: Decimal) -> int | float:
+    if not price_dec.is_finite():
+        return 0
     if price_dec == price_dec.to_integral_value():
         return int(price_dec)
     return float(price_dec.normalize())
@@ -133,6 +138,8 @@ def evaluate_receipt_against_games(
         created_at = to_almaty(game["created_at"]) if game.get("created_at") else now_almaty
         raw_fee = game.get("entry_fee") if game.get("entry_fee") is not None else game.get("price")
         price_dec = _to_decimal(raw_fee) or Decimal("0")
+        if price_dec < Decimal("0"):
+            price_dec = Decimal("0")
         organizer_name = str(game.get("organizer_name") or "").strip()
 
         unpaid = [
@@ -144,7 +151,7 @@ def evaluate_receipt_against_games(
             )
             for s in game.get("signups", [])
             if not s.get("is_paid", False)
-            and str(s.get("signup_status") or "").strip().lower() != "cancelled"
+            and str(s.get("signup_status") or "").strip().lower() not in {"cancelled", "reserve"}
         ]
         eligible_cards.append(
             EligibleGameCard(

@@ -8,6 +8,16 @@ function normalizeVenuesList(response) {
     return [];
 }
 
+function normalizeChatIdPayload(chatId) {
+    const trimmed = String(chatId || '').trim();
+    if (!trimmed) return null;
+    if (/^-?\d+$/.test(trimmed)) {
+        const parsed = Number.parseInt(trimmed, 10);
+        return Number.isSafeInteger(parsed) ? parsed : trimmed;
+    }
+    return trimmed;
+}
+
 export async function initVenues() {
     const venueSelect = document.getElementById('venueSelect');
     const venueModal = document.getElementById('venueModal');
@@ -77,15 +87,19 @@ export async function initVenues() {
     updateVenueState();
     await loadVenues();
 
-    window.addEventListener('activeChatChanged', async (event) => {
-        const nextChatId = event?.detail?.chatId;
-        if (chatSelect && nextChatId !== undefined && nextChatId !== null) {
-            chatSelect.value = String(nextChatId);
-        }
-        await loadVenues();
-    });
+    if (!window.__venuesChatChangedBound) {
+        window.__venuesChatChangedBound = true;
+        window.addEventListener('activeChatChanged', async (event) => {
+            const nextChatId = event?.detail?.chatId;
+            if (chatSelect && nextChatId !== undefined && nextChatId !== null) {
+                chatSelect.value = String(nextChatId);
+            }
+            await loadVenues();
+        });
+    }
 
-    if (chatSelect) {
+    if (chatSelect && !chatSelect.dataset.venuesBound) {
+        chatSelect.dataset.venuesBound = 'true';
         chatSelect.addEventListener('change', async () => {
             await loadVenues();
         });
@@ -108,7 +122,8 @@ export async function initVenues() {
         };
     }
 
-    if (venueModal) {
+    if (venueModal && !venueModal.dataset.venuesBackdropBound) {
+        venueModal.dataset.venuesBackdropBound = 'true';
         venueModal.addEventListener('click', (e) => {
             if (e.target === venueModal) {
                 closeModal(venueModal);
@@ -129,9 +144,9 @@ export async function initVenues() {
             const name = (nameInput?.value || '').trim();
             const mapLink = (mapLinkInput?.value || '').trim();
             const chatId = getSelectedChatId();
-            const parsedChatId = Number.parseInt(chatId, 10);
+            const normalizedChatId = normalizeChatIdPayload(chatId);
 
-            if (!chatId || Number.isNaN(parsedChatId)) {
+            if (!chatId || normalizedChatId === null) {
                 tg?.showAlert?.('⚠️ Сначала выберите группу!');
                 return;
             }
@@ -147,18 +162,20 @@ export async function initVenues() {
                 const res = await apiFetch('/api/venues', {
                     method: 'POST',
                     body: JSON.stringify({
-                        chat_id: parsedChatId,
+                        chat_id: normalizedChatId,
                         name,
                         map_link: mapLink,
                     }),
                 });
-                if (res?.success) {
+
+                const createdVenue = res?.venue || (res?.id ? res : null);
+                if (res?.success || createdVenue) {
                     tg?.showAlert?.('✅ Площадка успешно добавлена!');
                     closeModal(venueModal);
                     venueForm.reset();
                     await loadVenues();
-                    if (res.venue && venueSelect) {
-                        venueSelect.value = String(res.venue.id);
+                    if (createdVenue?.id && venueSelect) {
+                        venueSelect.value = String(createdVenue.id);
                     }
                 }
             } catch (err) {

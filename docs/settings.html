@@ -103,6 +103,7 @@
                     class="field-input field-grow"
                     placeholder="Название площадки"
                     maxlength="120"
+                    autocomplete="off"
                 >
                 <input
                     type="text"
@@ -110,6 +111,7 @@
                     class="field-input field-grow"
                     placeholder="Адрес / описание (необязательно)"
                     maxlength="200"
+                    autocomplete="off"
                 >
             </div>
             <button
@@ -138,6 +140,7 @@
                     class="field-input field-grow"
                     placeholder="Имя игрока"
                     maxlength="100"
+                    autocomplete="off"
                 >
                 <select id="playerGenderInput" class="field-select field-sm">
                     <option value="male">Мужской</option>
@@ -149,6 +152,9 @@
                     class="field-input field-sm"
                     placeholder="@username"
                     maxlength="64"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    autocomplete="off"
                 >
             </div>
             <button
@@ -179,6 +185,19 @@
         </div>
     </div>
 
+    <script>
+        (function syncSettingsBackLink() {
+            const backBtn = document.getElementById('settingsBackBtn');
+            if (!backBtn) return;
+            const params = new URLSearchParams(window.location.search);
+            const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+            const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            const url = new URL(backBtn.getAttribute('href') || 'menu.html', window.location.href);
+            if (gameId) url.searchParams.set('game_id', gameId);
+            if (chatId) url.searchParams.set('chat_id', chatId);
+            backBtn.href = url.toString();
+        })();
+    </script>
     <script type="module" src="./js/modules/settings.js"></script>
 </body>
 </html>

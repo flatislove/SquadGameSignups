@@ -55,6 +55,31 @@ async def _resolve_default_live_match_id(db, game_id: str) -> str | None:
     return None
 
 
+async def _load_game_meta(db, game_id: str) -> dict[str, Any] | None:
+    try:
+        res = await _db(
+            lambda: db.table("games")
+            .select("id, chat_id, status, is_editing_closed")
+            .eq("id", game_id)
+            .execute()
+        )
+    except Exception as exc:
+        err_text = str(exc).lower()
+        if "is_editing_closed" not in err_text and "42703" not in err_text and "column" not in err_text:
+            raise
+        res = await _db(
+            lambda: db.table("games")
+            .select("id, chat_id, status")
+            .eq("id", game_id)
+            .execute()
+        )
+    if not res.data:
+        return None
+    row = dict(res.data[0])
+    row.setdefault("is_editing_closed", False)
+    return row
+
+
 @router.get("/{game_id}/state")
 async def get_match_state(
     game_id: str,
@@ -63,10 +88,10 @@ async def get_match_state(
 ):
     db = get_db()
     try:
-        game_check = await _db(lambda: db.table("games").select("id, chat_id").eq("id", game_id).execute())
-        if not game_check.data:
+        game_row = await _load_game_meta(db, game_id)
+        if not game_row:
             raise HTTPException(status_code=404, detail="Game not found")
-        chat_id = _game_chat_id(game_check.data[0])
+        chat_id = _game_chat_id(game_row)
 
         teams_res, lineups_res, matches_res, actions_res = await asyncio.gather(
             _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
@@ -74,7 +99,7 @@ async def get_match_state(
             _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
             _db(
                 lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).execute()
-                if chat_id
+                if chat_id is not None
                 else type("obj", (), {"data": []})()
             ),
         )
@@ -112,7 +137,18 @@ async def get_match_state(
             else []
         )
 
+        is_editing_closed = bool(game_row.get("is_editing_closed", False))
+        game_status = game_row.get("status")
+
         return {
+            "game": {
+                "id": game_row.get("id"),
+                "chat_id": chat_id,
+                "status": game_status,
+                "is_editing_closed": is_editing_closed,
+            },
+            "status": game_status,
+            "is_editing_closed": is_editing_closed,
             "teams": teams_res.data or [],
             "lineups": lineups_res.data or [],
             "matches": matches_list,
@@ -315,8 +351,13 @@ async def create_or_update_community_action(
             if not existing_res.data:
                 raise HTTPException(status_code=404, detail="Community action not found")
             existing_chat_id = existing_res.data[0].get("chat_id")
-            if existing_chat_id is not None and not await _check_chat_admin(int(existing_chat_id), user_id):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+            if existing_chat_id is not None:
+                try:
+                    parsed_existing_chat_id = int(existing_chat_id)
+                except (TypeError, ValueError):
+                    parsed_existing_chat_id = None
+                if parsed_existing_chat_id is not None and not await _check_chat_admin(parsed_existing_chat_id, user_id):
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
             res = await _db(
                 lambda: db.table("community_actions").update(data).eq("id", action_id).execute()

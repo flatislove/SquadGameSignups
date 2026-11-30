@@ -1,6 +1,6 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
-import { escapeHtml, openModal } from '../core/ui.js';
+import { escapeHtml } from '../core/ui.js';
 import { CONFIG } from '../core/config.js';
 import {
     safeUrl,
@@ -17,6 +17,24 @@ import {
 } from './signups-modals.js';
 
 const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
+
+function formatTimeHm(rawTime) {
+    const val = String(rawTime ?? '').trim();
+    if (!val || val === '—') return '—';
+    const match = val.match(/^(\d{1,2}):(\d{2})(?::\d{2})?/);
+    if (match) {
+        return `${match[1].padStart(2, '0')}:${match[2]}`;
+    }
+    return val;
+}
+
+function parseNumericAmount(raw) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+    const cleaned = String(raw).replace(/\s+/g, '').replace(',', '.');
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : null;
+}
 
 function getItemSlotStatus(item) {
     const raw = String(item?.signup_status || item?.status || '').trim().toLowerCase();
@@ -176,15 +194,15 @@ export async function initSignups() {
         refs.details.insertAdjacentElement('afterend', depositBalanceBar);
     }
 
-    let adminDepositPayBtn = document.getElementById('admin-pay-from-deposit-btn');
-    if (!adminDepositPayBtn && refs.adminPanel) {
-        adminDepositPayBtn = document.createElement('button');
-        adminDepositPayBtn.type = 'button';
-        adminDepositPayBtn.id = 'admin-pay-from-deposit-btn';
-        adminDepositPayBtn.className = 'btn-primary';
-        adminDepositPayBtn.style.cssText = 'width: 100%; padding: 8px; margin-top: 8px; display: none;';
-        adminDepositPayBtn.textContent = '💰 Оплатить с депозита';
-        refs.adminPanel.appendChild(adminDepositPayBtn);
+    let payFromDepositBtn = document.getElementById('pay-from-deposit-btn');
+    if (!payFromDepositBtn && refs.cancel?.parentElement) {
+        payFromDepositBtn = document.createElement('button');
+        payFromDepositBtn.type = 'button';
+        payFromDepositBtn.id = 'pay-from-deposit-btn';
+        payFromDepositBtn.className = 'btn-primary action-flex-btn';
+        payFromDepositBtn.style.display = 'none';
+        payFromDepositBtn.textContent = '💰 Оплатить с депозита';
+        refs.cancel.insertAdjacentElement('afterend', payFromDepositBtn);
     }
 
     function renderDepositBalanceBar(balanceValue) {
@@ -271,16 +289,21 @@ export async function initSignups() {
             refs.cancel.textContent = 'Отменить запись';
         }
 
+        if (payFromDepositBtn) {
+            const fee = parseNumericAmount(currentGameData?.entry_fee ?? currentGameData?.price ?? currentGameData?.cost);
+            const balance = parseNumericAmount(currentDepositBalance);
+            const hasEnoughBalance = fee === null || fee <= 0 || (balance !== null && balance + 1e-9 >= fee);
+            const shouldShow = effectivelyRegistered && !currentUserState.isPaid;
+
+            payFromDepositBtn.style.display = shouldShow ? 'block' : 'none';
+            payFromDepositBtn.disabled = !shouldShow || !hasEnoughBalance;
+            payFromDepositBtn.title = !hasEnoughBalance && balance !== null && fee !== null
+                ? `Недостаточно средств на депозите (${balance} из ${fee} ₸)`
+                : '';
+        }
+
         if (refs.adminPanel) {
             refs.adminPanel.style.display = data.is_admin ? 'block' : 'none';
-        }
-        if (adminDepositPayBtn) {
-            const hasUnpaidPlayer = [...roster.main, ...roster.reserve].some((p) => !isItemPaid(p));
-            const fee = Number(currentGameData?.price ?? currentGameData?.cost ?? 0);
-            const balance = Number(currentDepositBalance ?? 0);
-            const canPay = Boolean(data.is_admin) && hasUnpaidPlayer && (!Number.isFinite(fee) || fee <= 0 || balance >= fee);
-            adminDepositPayBtn.style.display = data.is_admin ? 'block' : 'none';
-            adminDepositPayBtn.disabled = !canPay;
         }
     }
 
@@ -297,21 +320,24 @@ export async function initSignups() {
         }
     }
 
-    if (adminDepositPayBtn) {
-        adminDepositPayBtn.onclick = async () => {
+    if (payFromDepositBtn) {
+        payFromDepositBtn.onclick = async () => {
             const activeId = resolveAnnouncementGameId() || currentGameId;
-            if (!activeId || adminDepositPayBtn.disabled) return;
-            adminDepositPayBtn.disabled = true;
+            if (!activeId || payFromDepositBtn.disabled) return;
+            payFromDepositBtn.disabled = true;
             try {
                 await runSignupMutation(
-                    () => apiFetch('/api/signups/admin-pay-deposit', {
+                    () => apiFetch('/api/signups/pay-from-deposit', {
                         method: 'POST',
-                        body: JSON.stringify({ game_id: activeId }),
+                        body: JSON.stringify({
+                            game_id: activeId,
+                            signup_id: currentUserState.signupId || undefined,
+                        }),
                     }),
-                    'Не удалось провести оплату с депозита'
+                    'Не удалось оплатить с депозита'
                 );
             } finally {
-                adminDepositPayBtn.disabled = false;
+                payFromDepositBtn.disabled = false;
             }
         };
     }
@@ -495,6 +521,7 @@ export async function initSignups() {
             if (refs.status) refs.status.style.display = 'none';
             if (refs.action) refs.action.style.display = 'none';
             if (refs.cancel) refs.cancel.style.display = 'none';
+            if (payFromDepositBtn) payFromDepositBtn.style.display = 'none';
             if (refs.players) refs.players.innerHTML = '';
             if (refs.totalCount) refs.totalCount.textContent = '0';
             if (refs.maxCount) refs.maxCount.textContent = '0';
@@ -512,8 +539,8 @@ export async function initSignups() {
             const playerLimit = getEffectivePlayerLimit(data);
             const roster = normalizeRoster(data.signups, playerLimit);
 
-            const startTime = game.start_time ?? game.time_start ?? '—';
-            const endTime = game.end_time ?? game.time_end ?? '—';
+            const startTime = formatTimeHm(game.start_time ?? game.time_start);
+            const endTime = formatTimeHm(game.end_time ?? game.time_end);
             const priceLabel = formatPriceLabel(game.price ?? game.cost);
             const organizerName = game.organizer_name ?? game.org_name ?? '—';
 
@@ -543,7 +570,7 @@ export async function initSignups() {
 
                 refs.details.innerHTML = `
                     <div style="margin-bottom: 4px;"><b>📅</b> ${escapeHtml(game.date || '—')} (${escapeHtml(startTime)}–${escapeHtml(endTime)})</div>
-                    <div style="margin-bottom: 4px;"><b>📍 Место:</b> ${locationHtml}</div>
+                    <div style="margin-bottom: 4px;"><b>📍</b> ${locationHtml}</div>
                     <div><b>💰</b> ${escapeHtml(priceLabel)} &nbsp;•&nbsp; <b>👤</b> ${escapeHtml(organizerName)}</div>
                 `;
             }

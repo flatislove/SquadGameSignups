@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -78,6 +79,9 @@ async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict
 
 
 async def _swap_player_in_lineup(db, game_id: str, team_id: str, old_player_id: str, new_player_id: str) -> None:
+    if str(old_player_id) == str(new_player_id):
+        return
+
     existing = await _db(
         lambda: db.table("game_lineups")
         .select("id, team_id")
@@ -223,6 +227,9 @@ async def replace_match_lineup(
     user_id = user.get("id")
     await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
+    if str(payload.old_player_id).strip() == str(payload.new_player_id).strip():
+        raise HTTPException(status_code=422, detail="old_player_id and new_player_id must differ")
+
     try:
         existing = await _db(
             lambda: db.table("game_lineups")
@@ -300,18 +307,21 @@ async def record_match_substitution(
         )
 
     try:
-        match_res, team_res = await _db(
-            lambda: db.table("game_matches")
-            .select("id, game_id, match_status")
-            .eq("id", payload.match_id)
-            .eq("game_id", payload.game_id)
-            .execute()
-        ), await _db(
-            lambda: db.table("game_teams")
-            .select("id")
-            .eq("id", payload.team_id)
-            .eq("game_id", payload.game_id)
-            .execute()
+        match_res, team_res = await asyncio.gather(
+            _db(
+                lambda: db.table("game_matches")
+                .select("id, game_id, match_status")
+                .eq("id", payload.match_id)
+                .eq("game_id", payload.game_id)
+                .execute()
+            ),
+            _db(
+                lambda: db.table("game_teams")
+                .select("id")
+                .eq("id", payload.team_id)
+                .eq("game_id", payload.game_id)
+                .execute()
+            ),
         )
         if not match_res.data:
             raise HTTPException(status_code=404, detail="Match not found in game")

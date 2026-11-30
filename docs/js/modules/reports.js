@@ -1,13 +1,14 @@
 import { apiFetch } from '../core/api.js';
 import { tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
-import { renderDayPlayerRecords } from '../roster/day_activities.js';
+import { loadDayRecords, renderDayPlayerRecords } from '../roster/day_activities.js';
 
 let currentGameId = null;
 let currentGroupId = null;
 let playersList = [];
 let catalogList = [];
 let allDayRecords = [];
+let daySummary = null;
 let dayTeamsStandings = [];
 let playerReportData = null;
 
@@ -98,6 +99,7 @@ async function loadGameReportContext(gameId) {
         playersList = [];
         catalogList = [];
         allDayRecords = [];
+        daySummary = null;
         dayTeamsStandings = [];
         playerReportData = null;
         if (playerSel) playerSel.innerHTML = '<option value="">Выберите игрока</option>';
@@ -106,11 +108,12 @@ async function loadGameReportContext(gameId) {
     }
 
     try {
-        const [signupRes, matchStateRes] = await Promise.all([
+        const [signupRes, matchStateRes, dayRecordsRes] = await Promise.all([
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null),
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async () =>
                 apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null)
             ),
+            loadDayRecords(gameId, null).catch(() => null),
             loadDayTeamsReport(gameId),
         ]);
 
@@ -139,7 +142,8 @@ async function loadGameReportContext(gameId) {
                 const selected = p.id === prevPlayerId ? 'selected' : '';
                 return `<option value="${escapeHtml(p.id)}" ${selected}>${escapeHtml(p.name)}</option>`;
             }).join('');
-            if (!prevPlayerId && playersList.length > 0) {
+            const hasPrev = playersList.some((p) => p.id === prevPlayerId);
+            if (!hasPrev && playersList.length > 0) {
                 playerSel.value = playersList[0].id;
             }
         }
@@ -153,11 +157,17 @@ async function loadGameReportContext(gameId) {
             catalogList = [];
         }
 
-        const rawRecords =
-            matchStateRes?.day_activities ||
-            matchStateRes?.activities_log ||
-            [];
-        allDayRecords = Array.isArray(rawRecords) ? rawRecords : [];
+        if (dayRecordsRes && Array.isArray(dayRecordsRes.records)) {
+            allDayRecords = dayRecordsRes.records;
+            daySummary = dayRecordsRes.summary || null;
+        } else {
+            const rawRecords =
+                matchStateRes?.day_activities ||
+                matchStateRes?.activities_log ||
+                [];
+            allDayRecords = Array.isArray(rawRecords) ? rawRecords : [];
+            daySummary = null;
+        }
 
         await loadPlayerReport();
         renderPanels();
@@ -278,6 +288,7 @@ function renderPanels() {
         playerId: selectedPlayerId,
         catalog: catalogList,
         records: playerRecords,
+        summary: daySummary,
         onUpdated: async () => {
             showStatus('✅ Записи дня обновлены', false);
             await loadGameReportContext(currentGameId);
@@ -300,7 +311,7 @@ function renderPanels() {
         }
         const entry = totalsByPlayer.get(pid);
         entry.count += 1;
-        entry.weight += Number(rec.weight ?? 1);
+        entry.weight += Number(rec.weight ?? rec.details?.weight ?? 1);
     });
 
     const rows = Array.from(totalsByPlayer.entries()).map(([pid, stats]) => `

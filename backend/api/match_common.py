@@ -19,6 +19,13 @@ DEFAULT_ACTION_POINTS = 1.0
 ACTIVE_MATCH_SUBSTITUTIONS: dict[str, list[dict[str, Any]]] = {}
 
 
+def clear_match_substitutions(match_id: str | None = None) -> None:
+    if match_id is None:
+        ACTIVE_MATCH_SUBSTITUTIONS.clear()
+        return
+    ACTIVE_MATCH_SUBSTITUTIONS.pop(str(match_id), None)
+
+
 async def _db(fn):
     return await asyncio.to_thread(fn)
 
@@ -113,7 +120,21 @@ def _resolve_set_credit_player(
     substitute_player_id: str,
     played_full_set: bool,
 ) -> str:
-    return substitute_player_id if played_full_set else starter_player_id
+    sub_id = str(substitute_player_id or "").strip()
+    start_id = str(starter_player_id or "").strip()
+    if played_full_set and sub_id:
+        return sub_id
+    return start_id or sub_id
+
+
+def _parse_action_points(extra_payload: dict[str, Any]) -> float:
+    raw_val = extra_payload.get("points")
+    if raw_val is None:
+        raw_val = extra_payload.get("weight", DEFAULT_ACTION_POINTS)
+    try:
+        return float(raw_val) if raw_val is not None else DEFAULT_ACTION_POINTS
+    except (TypeError, ValueError):
+        return DEFAULT_ACTION_POINTS
 
 
 async def _resolve_action_id(
@@ -141,12 +162,7 @@ async def _resolve_action_id(
             if (row.get("title") or "").strip().lower() == title.lower():
                 return str(row["id"])
 
-        raw_weight = extra_payload.get("weight", DEFAULT_ACTION_POINTS)
-        try:
-            points_val = float(raw_weight) if raw_weight is not None else DEFAULT_ACTION_POINTS
-        except (TypeError, ValueError):
-            points_val = DEFAULT_ACTION_POINTS
-
+        points_val = _parse_action_points(extra_payload)
         created = await _db(
             lambda: db.table("community_actions")
             .insert({"chat_id": chat_id, "title": title, "points": points_val})
@@ -154,5 +170,15 @@ async def _resolve_action_id(
         )
         if created.data and created.data[0].get("id"):
             return str(created.data[0]["id"])
+
+        refetched = await _db(
+            lambda: db.table("community_actions")
+            .select("id, title")
+            .eq("chat_id", chat_id)
+            .execute()
+        )
+        for row in (refetched.data or []):
+            if (row.get("title") or "").strip().lower() == title.lower():
+                return str(row["id"])
 
     raise HTTPException(status_code=422, detail="Unable to resolve action_id")

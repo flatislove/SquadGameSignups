@@ -24,6 +24,15 @@ _RU_WEEKDAYS = {
 }
 
 
+def _safe_int(value, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def _resolve_webapp_base_url(base_url: str | None = None) -> str:
     candidate = base_url or getattr(settings, "WEBAPP_BASE_URL", "")
     return str(candidate).strip().rstrip("/")
@@ -184,8 +193,8 @@ def build_announcement_text(
             else game_data.get("max_players")
         )
     )
-    limit = int(raw_limit or 0)
-    roster_line = escape(f"{main_count}/{limit} Список; {reserve_count} резерв")
+    limit = _safe_int(raw_limit, default=0)
+    roster_line = escape(f"{_safe_int(main_count)}/{limit} Список; {_safe_int(reserve_count)} резерв")
 
     lines = [
         "🏐 Volleyball",
@@ -554,23 +563,24 @@ class TelegramGateway:
                 parse_mode="HTML",
                 disable_web_page_preview=True,
             )
-            updated_markup = self.build_receipt_markup(
-                result.receipt_id,
-                btn_label,
-                bot_username=bot_username,
-                evaluation=result.evaluation,
-                chat_id=chat_id,
-                message_id=msg.message_id,
-            )
-            if updated_markup and updated_markup != reply_markup:
-                try:
-                    await self._bot.edit_message_reply_markup(
-                        chat_id=chat_id,
-                        message_id=msg.message_id,
-                        reply_markup=updated_markup,
-                    )
-                except TelegramError:
-                    pass
+            if reply_markup and _encode_receipt_start_payload(chat_id=chat_id, message_id=msg.message_id):
+                updated_markup = self.build_receipt_markup(
+                    result.receipt_id,
+                    btn_label,
+                    bot_username=bot_username,
+                    evaluation=result.evaluation,
+                    chat_id=chat_id,
+                    message_id=msg.message_id,
+                )
+                if updated_markup:
+                    try:
+                        await self._bot.edit_message_reply_markup(
+                            chat_id=chat_id,
+                            message_id=msg.message_id,
+                            reply_markup=updated_markup,
+                        )
+                    except TelegramError:
+                        pass
             return msg.message_id
         except TelegramError as te:
             logger.error(f"Telegram error sending receipt result to chat {chat_id}: {te}")
@@ -587,6 +597,7 @@ class TelegramGateway:
         evaluation,
         player_name: str,
         paid_amount: int | None = None,
+        parsed=None,
     ) -> bool:
         if not self._bot or not chat_id or not message_id:
             return False
@@ -594,6 +605,7 @@ class TelegramGateway:
         updated_text = build_receipt_message_text(
             tag=tag,
             evaluation=evaluation,
+            parsed=parsed,
             paid_player_name=player_name,
             paid_amount=paid_amount,
         )

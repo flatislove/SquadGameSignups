@@ -106,6 +106,13 @@
             color: var(--hint);
         }
 
+        .errors-list {
+            margin: 10px 0 0 0;
+            padding-left: 18px;
+            font-size: 13px;
+            color: var(--err-text);
+        }
+
         .games-section-title {
             margin-bottom: 8px;
         }
@@ -266,6 +273,7 @@
         <section class="card" id="receiptSummaryCard">
             <h2 class="card-title">Результат проверки</h2>
             <p class="summary-text" id="receiptSummaryText">Выполняется проверка…</p>
+            <ul id="receiptErrorsList" class="errors-list" style="display: none;"></ul>
         </section>
 
         <section class="games-section" id="gamesSection">
@@ -380,9 +388,10 @@
             }, delayMs);
         }
 
-        function renderResultSummary(isValid, message) {
+        function renderResultSummary(isValid, message, errors = []) {
             const pill = document.getElementById('receiptStatusPill');
             const summaryEl = document.getElementById('receiptSummaryText');
+            const errorsList = document.getElementById('receiptErrorsList');
 
             if (pill) {
                 pill.className = `status-pill is-visible ${isValid ? 'is-valid' : 'is-invalid'}`;
@@ -393,6 +402,19 @@
                 summaryEl.textContent = message || (
                     isValid ? 'Чек прошёл проверку.' : 'Чек не прошёл проверку.'
                 );
+            }
+
+            if (errorsList) {
+                const items = Array.isArray(errors)
+                    ? errors.map((e) => (typeof e === 'string' ? e : e?.message || e?.detail || '')).filter(Boolean)
+                    : [];
+                if (!isValid && items.length > 0) {
+                    errorsList.style.display = 'block';
+                    errorsList.innerHTML = items.map((txt) => `<li>${escapeHtml(txt)}</li>`).join('');
+                } else {
+                    errorsList.style.display = 'none';
+                    errorsList.innerHTML = '';
+                }
             }
         }
 
@@ -429,7 +451,10 @@
                 closeMiniAppAfterDelay();
             } catch (err) {
                 console.error('Mark paid error:', err);
-                showToast('err', 'Не удалось отметить оплату');
+                const errMsg = typeof err?.message === 'string' && err.message.trim()
+                    ? err.message.trim()
+                    : 'Не удалось отметить оплату';
+                showToast('err', errMsg);
                 if (buttonEl) buttonEl.disabled = false;
             }
         }
@@ -520,7 +545,7 @@
             hideToast();
 
             if (!baseReceiptId) {
-                renderResultSummary(false, 'Чек не прошёл проверку.');
+                renderResultSummary(false, 'Чек не прошёл проверку.', []);
                 renderEligibleGames([]);
                 return;
             }
@@ -532,7 +557,7 @@
                     isValid ? 'Чек прошёл проверку.' : 'Чек не прошёл проверку.'
                 );
 
-                renderResultSummary(isValid, summaryMessage);
+                renderResultSummary(isValid, summaryMessage, data?.errors || []);
 
                 if (isValid) {
                     const games = Array.isArray(data?.eligible_games) ? data.eligible_games : [];
@@ -542,7 +567,7 @@
                 }
             } catch (err) {
                 console.warn('GET /api/receipts failed:', err);
-                renderResultSummary(false, 'Чек не прошёл проверку.');
+                renderResultSummary(false, 'Чек не прошёл проверку.', []);
                 renderEligibleGames([]);
             }
         }

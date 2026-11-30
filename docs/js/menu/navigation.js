@@ -4,6 +4,16 @@ import { escapeHtml } from '../core/ui.js';
 
 export { escapeHtml };
 
+function formatTimeHm(rawTime) {
+    const val = String(rawTime ?? '').trim();
+    if (!val) return '';
+    const match = val.match(/^(\d{1,2}):(\d{2})(?::\d{2})?/);
+    if (match) {
+        return `${match[1].padStart(2, '0')}:${match[2]}`;
+    }
+    return val;
+}
+
 function toggleSections(activeSectionId = null) {
     document.querySelectorAll('.section-view').forEach((el) => {
         el.classList.toggle('is-open', Boolean(activeSectionId && el.id === activeSectionId));
@@ -62,8 +72,8 @@ function renderSignupCard(item) {
     const paidClass = isPaid ? 'signup-pay--paid' : 'signup-pay--unpaid';
 
     const dateStr = escapeHtml(g.date || 'Уточняется');
-    const rawStartTime = g.start_time ?? g.time_start ?? '';
-    const timeStr = rawStartTime ? ` ${escapeHtml(rawStartTime)}` : '';
+    const formattedStartTime = formatTimeHm(g.start_time ?? g.time_start);
+    const timeStr = formattedStartTime ? ` ${escapeHtml(formattedStartTime)}` : '';
     const rawVenueName = g.venue_name ?? g.venue?.name ?? g.loc_name ?? 'Площадка';
     const locStr = escapeHtml(rawVenueName);
 
@@ -80,7 +90,7 @@ function renderSignupCard(item) {
         return `<div class="game-card">${cardInner}</div>`;
     }
 
-    return `<a href="index.html?game_id=${gameId}" class="game-card">${cardInner}</a>`;
+    return `<a href="signup.html?game_id=${gameId}" class="game-card">${cardInner}</a>`;
 }
 
 function initMySignups() {

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -36,14 +37,28 @@ class GameCreateSchema(BaseModel):
 
 
 def _parse_price(raw_price: float | str) -> float:
+    if isinstance(raw_price, bool):
+        raise HTTPException(status_code=422, detail="Price must be numeric")
     if isinstance(raw_price, (int, float)):
         value = float(raw_price)
     else:
-        cleaned = "".join(ch for ch in raw_price.replace(",", ".") if ch.isdigit() or ch == ".")
+        cleaned = "".join(ch for ch in str(raw_price).replace(",", ".") if ch.isdigit() or ch == ".")
         value = float(cleaned) if cleaned else 0.0
     if value < 0:
         raise HTTPException(status_code=422, detail="Price must be non-negative")
     return round(value, 2)
+
+
+def _parse_positive_limit(raw_limit: Any) -> int:
+    if raw_limit is None or isinstance(raw_limit, bool):
+        raise HTTPException(status_code=422, detail="player_limit must be a positive integer")
+    try:
+        val = int(str(raw_limit).strip())
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="player_limit must be a positive integer")
+    if val <= 0:
+        raise HTTPException(status_code=422, detail="player_limit must be positive")
+    return val
 
 
 @router.post("/create")
@@ -68,11 +83,9 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
     raw_limit = (
         payload.player_limit
         if payload.player_limit is not None
-        else (payload.max_players or settings.DEFAULT_PLAYER_LIMIT)
+        else (payload.max_players if payload.max_players is not None else settings.DEFAULT_PLAYER_LIMIT)
     )
-    resolved_limit = int(raw_limit)
-    if resolved_limit <= 0:
-        raise HTTPException(status_code=422, detail="player_limit must be positive")
+    resolved_limit = _parse_positive_limit(raw_limit)
 
     resolved_organizer = (
         payload.organizer_name if payload.organizer_name is not None else (payload.name or "")
@@ -80,6 +93,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
     resolved_payment = (
         payload.payment_details if payload.payment_details is not None else (payload.org_payment or "")
     ).strip()
+    publish_mode = (payload.publish_time or "now").strip()
 
     db = get_db()
 
@@ -106,7 +120,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
             venue_name = venue.get("name") or ""
             venue_map_link = venue.get("map_link") or ""
 
-        game_insert = {
+        game_insert: dict[str, Any] = {
             "chat_id": payload.chat_id,
             "venue_id": venue_id,
             "date": payload.date,
@@ -125,8 +139,10 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
 
         created_game = res.data[0]
         game_id = created_game["id"]
+        msg_id: int | None = None
+        announcement_sent = False
 
-        if payload.publish_time == "now":
+        if publish_mode.lower() == "now":
             announcement_payload = {
                 **created_game,
                 "venue_name": venue_name,
@@ -139,6 +155,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
                 bot_username=settings.clean_bot_username,
             )
             if msg_id:
+                announcement_sent = True
                 await _run_db(
                     lambda: db.table("games")
                     .update({"announcement_message_id": msg_id})
@@ -148,7 +165,12 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
             else:
                 logger.warning("Announcement message was not sent for game %s", game_id)
 
-        return {"success": True, "game_id": game_id}
+        return {
+            "success": True,
+            "game_id": game_id,
+            "announcement_sent": announcement_sent,
+            "announcement_message_id": msg_id,
+        }
 
     except HTTPException:
         raise

@@ -18,7 +18,7 @@
             --down: #ef4444;
             --flat: #94a3b8;
         }
-        * { box-sizing: border-box; }
+        *, *::before, *::after { box-sizing: border-box; }
         body {
             margin: 0;
             padding: 20px;
@@ -126,6 +126,12 @@
         tbody tr:nth-child(even) {
             background: var(--row-alt);
         }
+        .empty-cell {
+            text-align: center !important;
+            color: var(--muted);
+            font-weight: 500 !important;
+            padding: 14px 12px;
+        }
         .trend-up { color: var(--up); font-weight: 800; }
         .trend-down { color: var(--down); font-weight: 800; }
         .trend-flat { color: var(--flat); font-weight: 800; }
@@ -213,6 +219,8 @@
     </div>
 
     <script>
+        let isFetching = false;
+
         function escapeHtml(val) {
             return String(val ?? '')
                 .replace(/&/g, '&amp;')
@@ -224,10 +232,10 @@
 
         function resolveGameId() {
             const params = new URLSearchParams(window.location.search);
-            if (params.get('game_id')) return params.get('game_id');
+            if (params.get('game_id')) return params.get('game_id').trim();
             const parts = window.location.pathname.split('/').filter(Boolean);
             const idx = parts.indexOf('live');
-            return idx >= 0 && parts[idx + 1] ? parts[idx + 1] : '';
+            return idx >= 0 && parts[idx + 1] ? decodeURIComponent(parts[idx + 1]).trim() : '';
         }
 
         function syncPngLink(gameId) {
@@ -252,6 +260,8 @@
         }
 
         function renderReport(data) {
+            if (!data || typeof data !== 'object') return;
+
             if (data.header_title) {
                 const lines = String(data.header_title).split('|').map(s => s.trim());
                 document.getElementById('brandTitle').innerHTML = lines.length > 1
@@ -263,56 +273,70 @@
             }
 
             const stats = Array.isArray(data.statistics) ? data.statistics : [];
-            document.getElementById('statsBody').innerHTML = stats.map(r => `
-                <tr>
-                    <td>${escapeHtml(r.name)}</td>
-                    <td>${escapeHtml(r.attack_plus ?? 0)} /${escapeHtml(r.attack_minus ?? 0)}</td>
-                    <td>${escapeHtml(r.tip_plus ?? 0)} /${escapeHtml(r.tip_minus ?? 0)}</td>
-                    <td>${escapeHtml(r.serve_plus ?? 0)} /${escapeHtml(r.serve_minus ?? 0)}</td>
-                    <td>${trendBadge(r.trend)}</td>
-                </tr>
-            `).join('');
+            document.getElementById('statsBody').innerHTML = stats.length
+                ? stats.map(r => `
+                    <tr>
+                        <td>${escapeHtml(r.name)}</td>
+                        <td>${escapeHtml(r.attack_plus ?? 0)} /${escapeHtml(r.attack_minus ?? 0)}</td>
+                        <td>${escapeHtml(r.tip_plus ?? 0)} /${escapeHtml(r.tip_minus ?? 0)}</td>
+                        <td>${escapeHtml(r.serve_plus ?? 0)} /${escapeHtml(r.serve_minus ?? 0)}</td>
+                        <td>${trendBadge(r.trend)}</td>
+                    </tr>
+                `).join('')
+                : '<tr><td colspan="5" class="empty-cell">Нет данных по статистике</td></tr>';
 
             const standings = Array.isArray(data.standings) ? data.standings : [];
-            document.getElementById('standingsBody').innerHTML = standings.map(s => {
-                const teamLabel = s.team_name ?? s.name ?? 'Команда';
-                const diffVal = s.diff ?? s.goal_diff ?? 0;
-                return `
-                    <tr>
-                        <td>${escapeHtml(teamLabel)}</td>
-                        <td>${escapeHtml(s.played ?? 0)}</td>
-                        <td>${escapeHtml(s.wins ?? 0)}/${escapeHtml(s.losses ?? 0)}</td>
-                        <td>${escapeHtml(s.attack_plus ?? 0)} /${escapeHtml(s.attack_minus ?? 0)}</td>
-                        <td>${escapeHtml(s.tip_plus ?? 0)} /${escapeHtml(s.tip_minus ?? 0)}</td>
-                        <td>${escapeHtml(s.serve_plus ?? 0)} /${escapeHtml(s.serve_minus ?? 0)}</td>
-                        <td>${escapeHtml(formatDiff(diffVal))}</td>
-                        <td>${escapeHtml(s.points ?? 0)}</td>
-                    </tr>
-                `;
-            }).join('');
+            document.getElementById('standingsBody').innerHTML = standings.length
+                ? standings.map(s => {
+                    const teamLabel = s.team_name ?? s.name ?? 'Команда';
+                    const diffVal = s.diff ?? s.goal_diff ?? 0;
+                    return `
+                        <tr>
+                            <td>${escapeHtml(teamLabel)}</td>
+                            <td>${escapeHtml(s.played ?? 0)}</td>
+                            <td>${escapeHtml(s.wins ?? 0)}/${escapeHtml(s.losses ?? 0)}</td>
+                            <td>${escapeHtml(s.attack_plus ?? 0)} /${escapeHtml(s.attack_minus ?? 0)}</td>
+                            <td>${escapeHtml(s.tip_plus ?? 0)} /${escapeHtml(s.tip_minus ?? 0)}</td>
+                            <td>${escapeHtml(s.serve_plus ?? 0)} /${escapeHtml(s.serve_minus ?? 0)}</td>
+                            <td>${escapeHtml(formatDiff(diffVal))}</td>
+                            <td>${escapeHtml(s.points ?? 0)}</td>
+                        </tr>
+                    `;
+                }).join('')
+                : '<tr><td colspan="8" class="empty-cell">Нет турнирной таблицы</td></tr>';
 
             const teams = Array.isArray(data.teams) ? data.teams : [];
-            document.getElementById('teamsGrid').innerHTML = teams.map(t => {
-                const tName = t.team_name ?? t.name ?? 'Команда';
-                return `
-                    <div class="team-card">
-                        <div class="team-card-title">${escapeHtml(tName)}</div>
-                        ${(t.players || []).map(p => `<div class="team-player">${escapeHtml(p)}</div>`).join('')}
-                    </div>
-                `;
-            }).join('');
+            document.getElementById('teamsGrid').innerHTML = teams.length
+                ? teams.map(t => {
+                    const tName = t.team_name ?? t.name ?? 'Команда';
+                    const players = Array.isArray(t.players) ? t.players : [];
+                    return `
+                        <div class="team-card">
+                            <div class="team-card-title">${escapeHtml(tName)}</div>
+                            ${players.length
+                                ? players.map(p => `<div class="team-player">${escapeHtml(p)}</div>`).join('')
+                                : '<div class="team-player" style="color:var(--muted)">—</div>'}
+                        </div>
+                    `;
+                }).join('')
+                : '<div class="team-card"><div class="team-card-title">Команды</div><div class="team-player" style="color:var(--muted)">Составы не заданы</div></div>';
         }
 
         async function poll() {
             const gameId = resolveGameId();
             syncPngLink(gameId);
-            if (!gameId) return;
+            if (!gameId || isFetching) return;
+
+            isFetching = true;
             try {
                 const res = await fetch(`/api/reports/day/${encodeURIComponent(gameId)}/live`, { cache: 'no-store' });
                 if (!res.ok) return;
                 const data = await res.json();
                 renderReport(data);
-            } catch (_) {}
+            } catch (_) {
+            } finally {
+                isFetching = false;
+            }
         }
 
         poll();

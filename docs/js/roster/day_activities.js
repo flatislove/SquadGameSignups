@@ -37,12 +37,21 @@ export async function initGroupActivityCatalog(container, groupId) {
             st.classList.toggle('lb-error', Boolean(isErr));
         };
 
-        document.getElementById('lbCreateActBtn')?.addEventListener('click', async () => {
-            const title = document.getElementById('lbNewTitle')?.value.trim();
+        const createBtn = document.getElementById('lbCreateActBtn');
+        createBtn?.addEventListener('click', async () => {
+            if (createBtn.disabled) return;
+            const titleInput = document.getElementById('lbNewTitle');
+            const title = titleInput?.value.trim();
             const rawWeight = Number(document.getElementById('lbNewWeight')?.value);
             const defaultWeight = Number.isFinite(rawWeight) ? rawWeight : 1.0;
-            if (!title) return;
+            if (!title) {
+                setCatalogStatus('Введите название активности', true);
+                titleInput?.focus();
+                return;
+            }
 
+            createBtn.disabled = true;
+            setCatalogStatus('');
             try {
                 await apiFetch(`/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities`, {
                     method: 'POST',
@@ -55,17 +64,25 @@ export async function initGroupActivityCatalog(container, groupId) {
                 await initGroupActivityCatalog(container, groupId);
             } catch (err) {
                 setCatalogStatus(err?.message || 'Ошибка добавления в справочник', true);
+            } finally {
+                createBtn.disabled = false;
             }
         });
 
         container.querySelectorAll('.lb-act-save').forEach((btn) => {
             btn.addEventListener('click', async () => {
+                if (btn.disabled) return;
                 const row = btn.closest('[data-act-id]');
                 const actId = row?.getAttribute('data-act-id');
                 const title = row?.querySelector('.lb-act-title')?.value.trim();
                 const defaultWeight = Number(row?.querySelector('.lb-act-weight')?.value);
-                if (!actId || !title) return;
+                if (!actId || !title) {
+                    setCatalogStatus('Название активности не может быть пустым', true);
+                    return;
+                }
 
+                btn.disabled = true;
+                setCatalogStatus('');
                 try {
                     await apiFetch(
                         `/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities/${encodeURIComponent(actId)}`,
@@ -80,6 +97,8 @@ export async function initGroupActivityCatalog(container, groupId) {
                     await initGroupActivityCatalog(container, groupId);
                 } catch (err) {
                     setCatalogStatus(err?.message || 'Ошибка сохранения справочника', true);
+                } finally {
+                    btn.disabled = false;
                 }
             });
         });
@@ -155,7 +174,7 @@ export function renderDayPlayerRecords(container, {
                                 </option>
                             `).join('')}
                         </select>
-                        <input type="number" class="modal-select lb-weight-input lb-rec-weight" step="0.1" value="${escapeHtml(String(rec.weight ?? 1.0))}">
+                        <input type="number" class="modal-select lb-weight-input lb-rec-weight" step="0.1" value="${escapeHtml(String(rec.weight ?? rec.details?.weight ?? 1.0))}">
                         <button type="button" class="btn-secondary lb-rec-save">Ок</button>
                         <button type="button" class="btn-danger lb-rec-delete">✕</button>
                     </div>
@@ -185,11 +204,15 @@ export function renderDayPlayerRecords(container, {
         selectEl.addEventListener('change', applyDefaultWeight);
     }
 
-    document.getElementById('lbDayAddBtn')?.addEventListener('click', async () => {
+    const addBtn = document.getElementById('lbDayAddBtn');
+    addBtn?.addEventListener('click', async () => {
+        if (addBtn.disabled) return;
         const activityId = selectEl?.value;
         if (!activityId || !playerId || !gameId) return;
         const customWeight = weightEl?.value !== '' ? Number(weightEl.value) : null;
 
+        addBtn.disabled = true;
+        setDayStatus('');
         try {
             const res = await apiFetch('/api/lineup-balance/day-records', {
                 method: 'POST',
@@ -204,17 +227,22 @@ export function renderDayPlayerRecords(container, {
             if (typeof onUpdated === 'function') await onUpdated(res);
         } catch (err) {
             setDayStatus(err?.message || 'Ошибка добавления записи', true);
+        } finally {
+            addBtn.disabled = false;
         }
     });
 
     container.querySelectorAll('.lb-rec-save').forEach((btn) => {
         btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
             const row = btn.closest('[data-record-id]');
             const recordId = row?.getAttribute('data-record-id');
             const activityId = row?.querySelector('.lb-rec-activity')?.value;
             const weightVal = Number(row?.querySelector('.lb-rec-weight')?.value);
             if (!recordId) return;
 
+            btn.disabled = true;
+            setDayStatus('');
             try {
                 const res = await apiFetch(`/api/lineup-balance/day-records/${encodeURIComponent(recordId)}`, {
                     method: 'PATCH',
@@ -226,16 +254,21 @@ export function renderDayPlayerRecords(container, {
                 if (typeof onUpdated === 'function') await onUpdated(res);
             } catch (err) {
                 setDayStatus(err?.message || 'Ошибка обновления записи', true);
+            } finally {
+                btn.disabled = false;
             }
         });
     });
 
     container.querySelectorAll('.lb-rec-delete').forEach((btn) => {
         btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
             const row = btn.closest('[data-record-id]');
             const recordId = row?.getAttribute('data-record-id');
             if (!recordId) return;
 
+            btn.disabled = true;
+            setDayStatus('');
             try {
                 const res = await apiFetch(`/api/lineup-balance/day-records/${encodeURIComponent(recordId)}`, {
                     method: 'DELETE',
@@ -243,6 +276,8 @@ export function renderDayPlayerRecords(container, {
                 if (typeof onUpdated === 'function') await onUpdated(res);
             } catch (err) {
                 setDayStatus(err?.message || 'Ошибка удаления записи', true);
+            } finally {
+                btn.disabled = false;
             }
         });
     });

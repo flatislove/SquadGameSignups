@@ -20,12 +20,22 @@
             flex: 1;
             text-align: center;
         }
+        .reports-header-spacer {
+            width: 56px;
+        }
         .reports-card {
             margin-bottom: 14px;
             padding: 12px;
             border-radius: 10px;
             background: rgba(255, 255, 255, 0.04);
             border: 1px solid rgba(128, 128, 128, 0.2);
+        }
+        .reports-card-title {
+            margin: 0 0 10px 0;
+            font-size: 15px;
+        }
+        .reports-form-group-last {
+            margin-bottom: 0;
         }
         .reports-status {
             margin-bottom: 12px;
@@ -50,6 +60,10 @@
             border-bottom: 1px solid rgba(128, 128, 128, 0.18);
             text-align: left;
             vertical-align: top;
+        }
+        .reports-summary-table th:not(:first-child),
+        .reports-summary-table td:not(:first-child) {
+            text-align: right;
         }
         .reports-muted {
             opacity: 0.7;
@@ -83,7 +97,7 @@
         <div class="reports-header">
             <a href="menu.html" id="reportsBackBtn" class="back-btn">← Меню</a>
             <h2 class="reports-title">📊 Отчёты и день</h2>
-            <span style="width: 56px;"></span>
+            <span class="reports-header-spacer"></span>
         </div>
 
         <div id="statusMessage" class="reports-status"></div>
@@ -101,7 +115,7 @@
                     <option value="">Выберите игрока</option>
                 </select>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
+            <div class="form-group reports-form-group-last">
                 <label for="reportPeriodSelect">Период отчёта игрока:</label>
                 <select id="reportPeriodSelect" class="modal-select">
                     <option value="day">За день</option>
@@ -113,34 +127,47 @@
         </div>
 
         <div class="reports-card">
-            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Отчёт за день по командам</h3>
+            <h3 class="reports-card-title">Отчёт за день по командам</h3>
             <div id="dayTeamsReportContainer">
                 <div class="reports-muted">Выберите игру для формирования командного отчёта</div>
             </div>
         </div>
 
         <div class="reports-card">
-            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Личный отчёт игрока</h3>
+            <h3 class="reports-card-title">Личный отчёт игрока</h3>
             <div id="playerMetricsContainer">
                 <div class="reports-muted">Выберите игрока для просмотра метрик</div>
             </div>
         </div>
 
         <div class="reports-card">
-            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Записи активности игрока за день</h3>
+            <h3 class="reports-card-title">Записи активности игрока за день</h3>
             <div id="dayPlayerActivitiesContainer">
                 <div class="reports-muted">Выберите игру и игрока</div>
             </div>
         </div>
 
         <div class="reports-card">
-            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Сводка по игрокам за день</h3>
+            <h3 class="reports-card-title">Сводка по игрокам за день</h3>
             <div id="daySummaryContainer">
                 <div class="reports-muted">Нет данных за день</div>
             </div>
         </div>
     </div>
 
+    <script>
+        (function syncReportsBackLink() {
+            const backBtn = document.getElementById('reportsBackBtn');
+            if (!backBtn) return;
+            const params = new URLSearchParams(window.location.search);
+            const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+            const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            const url = new URL(backBtn.getAttribute('href') || 'menu.html', window.location.href);
+            if (gameId) url.searchParams.set('game_id', gameId);
+            if (chatId) url.searchParams.set('chat_id', chatId);
+            backBtn.href = url.toString();
+        })();
+    </script>
     <script type="module" src="./js/modules/reports.js"></script>
 </body>
 </html>

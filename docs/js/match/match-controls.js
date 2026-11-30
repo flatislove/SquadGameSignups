@@ -17,6 +17,8 @@ const FINISH_MODAL_CLOSE_DELAY_MS = 900;
 
 let swipeAndModalsInitialized = false;
 let currentControlsCallbacks = {};
+let activeMatchCreationPromise = null;
+let isUndoing = false;
 
 function withClosedEditQuery(url) {
     if (!window.ALLOW_CLOSED_EDIT) return url;
@@ -206,8 +208,11 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
     if (undoBtn && !undoBtn.dataset.bound) {
         undoBtn.dataset.bound = 'true';
         undoBtn.addEventListener('click', async () => {
+            if (isUndoing) return;
             const matchState = getMatchState();
             if (!matchState.gameId) return;
+            isUndoing = true;
+            undoBtn.disabled = true;
             try {
                 const matchQuery = matchState.matchId
                     ? `&match_id=${encodeURIComponent(matchState.matchId)}`
@@ -229,6 +234,9 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                 } else {
                     console.error('Undo failed:', err);
                 }
+            } finally {
+                isUndoing = false;
+                undoBtn.disabled = false;
             }
         });
     }
@@ -340,7 +348,9 @@ export function initMatchSwipeAndModals() {
     if (swipeAndModalsInitialized) return;
     swipeAndModalsInitialized = true;
 
-    document.getElementById('replacePlayerConfirm')?.addEventListener('click', async () => {
+    const replaceConfirmBtn = document.getElementById('replacePlayerConfirm');
+    replaceConfirmBtn?.addEventListener('click', async () => {
+        if (replaceConfirmBtn.disabled) return;
         const outSelect = document.getElementById('replaceOutSelect');
         const inSelect = document.getElementById('replaceInSelect');
         const fullSetCheckbox = document.getElementById('replacePlayedFullSet');
@@ -351,42 +361,47 @@ export function initMatchSwipeAndModals() {
         const matchState = getMatchState();
         if (!outId || !inId) return;
 
-        if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
-            matchState.matchLineupOverrides = {};
-        }
-        matchState.matchLineupOverrides[String(outId)] = {
-            player_id: String(inId),
-            player_name: inName,
-            played_full_set: playedFullSet,
-        };
-        persistOverrides(matchState);
-
-        renderMatchUI();
-        closeModal('replacePlayerModal');
-        if (fullSetCheckbox) fullSetCheckbox.checked = false;
-
-        const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
-        const sideIdx = matchState.activeSide === 'Right'
-            ? matchState.rightTeamIndex
-            : matchState.leftTeamIndex;
-        const teamId = matchState.teams?.[sideIdx]?.id;
-
-        if (matchState.gameId && activeMatchId && teamId) {
-            try {
-                await apiFetch(withClosedEditQuery('/api/match/substitutions'), {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        game_id: String(matchState.gameId),
-                        match_id: String(activeMatchId),
-                        team_id: String(teamId),
-                        starter_player_id: String(outId),
-                        substitute_player_id: String(inId),
-                        played_full_set: playedFullSet,
-                    }),
-                });
-            } catch (err) {
-                console.error('Substitution sync failed:', err);
+        replaceConfirmBtn.disabled = true;
+        try {
+            if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
+                matchState.matchLineupOverrides = {};
             }
+            matchState.matchLineupOverrides[String(outId)] = {
+                player_id: String(inId),
+                player_name: inName,
+                played_full_set: playedFullSet,
+            };
+            persistOverrides(matchState);
+
+            renderMatchUI();
+            closeModal('replacePlayerModal');
+            if (fullSetCheckbox) fullSetCheckbox.checked = false;
+
+            const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
+            const sideIdx = matchState.activeSide === 'Right'
+                ? matchState.rightTeamIndex
+                : matchState.leftTeamIndex;
+            const teamId = matchState.teams?.[sideIdx]?.id;
+
+            if (matchState.gameId && activeMatchId && teamId) {
+                try {
+                    await apiFetch(withClosedEditQuery('/api/match/substitutions'), {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            game_id: String(matchState.gameId),
+                            match_id: String(activeMatchId),
+                            team_id: String(teamId),
+                            starter_player_id: String(outId),
+                            substitute_player_id: String(inId),
+                            played_full_set: playedFullSet,
+                        }),
+                    });
+                } catch (err) {
+                    console.error('Substitution sync failed:', err);
+                }
+            }
+        } finally {
+            replaceConfirmBtn.disabled = false;
         }
     });
 
@@ -638,7 +653,14 @@ export function openReplaceModal(side) {
 
 async function ensureActiveMatchId(matchState) {
     if (matchState.matchId) return matchState.matchId;
-    return createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' });
+    if (!activeMatchCreationPromise) {
+        activeMatchCreationPromise = Promise.resolve(
+            createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' })
+        ).finally(() => {
+            activeMatchCreationPromise = null;
+        });
+    }
+    return activeMatchCreationPromise;
 }
 
 async function updateScore(isLeft, delta) {

@@ -24,6 +24,7 @@
 
         <div class="lineups-toolbar">
             <button type="button" id="btnAddTeam" class="btn-add-team">+ Добавить команду</button>
+            <button type="button" id="btnResetLineups" class="btn-secondary" title="Вернуть всех игроков в нераспределённые">↺ Сбросить</button>
             <button type="button" id="btnAutoSplitIcon" class="btn-auto-split-icon" title="Деление по TrueSkill" aria-label="Деление по TrueSkill">⚡</button>
         </div>
 
@@ -43,7 +44,7 @@
         <section class="lineups-activities-section" id="dayActivitiesSection">
             <div class="lineups-activities-header">
                 <h3 class="lineups-activities-title">📋 Активности игрового дня</h3>
-                <span id="selectedActivityPlayerLabel" class="lb-muted">Выберите игрока для записи</span>
+                <span id="selectedActivityPlayerLabel" class="lb-muted">Нажмите на игрока для записи активности</span>
             </div>
             <div class="lineups-activities-grid">
                 <div id="dayPlayerRecordsContainer"></div>

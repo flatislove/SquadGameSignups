@@ -11,13 +11,36 @@ from backend.modules.payments.schemas import ParsedReceipt
 
 logger = logging.getLogger(__name__)
 
+MAX_STORED_RECEIPTS = 1000
 RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
 USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
 FINISHED_GAME_STATUSES = frozenset({"finished", "completed", "closed", "cancelled"})
 ACTIVE_QUERY_STATUSES = ["open", "live"]
 
 
+def _safe_money_float(val: Any, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return float(default)
+    if isinstance(val, (int, float)):
+        num = float(val)
+        return round(num, 2) if num == num and abs(num) != float("inf") else float(default)
+    cleaned = str(val).replace(",", ".").strip()
+    if not cleaned:
+        return float(default)
+    match = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    if not match:
+        return float(default)
+    try:
+        num = float(match.group(0))
+        return round(num, 2) if num == num and abs(num) != float("inf") else float(default)
+    except ValueError:
+        return float(default)
+
+
 def save_parsed_receipt(receipt: ParsedReceipt) -> None:
+    if receipt.receipt_id not in RECEIPTS_STORE and len(RECEIPTS_STORE) >= MAX_STORED_RECEIPTS:
+        oldest_key = next(iter(RECEIPTS_STORE))
+        RECEIPTS_STORE.pop(oldest_key, None)
     RECEIPTS_STORE[receipt.receipt_id] = receipt
 
 
@@ -37,7 +60,7 @@ def get_player_deposit_balance(chat_id: int | str, player_id: str) -> float:
             .execute()
         )
         if res.data:
-            val = round(float(res.data[0].get("balance") or 0.0), 2)
+            val = _safe_money_float(res.data[0].get("balance"), default=0.0)
             return 0.0 if val == 0.0 else val
     except Exception as exc:
         logger.warning(
@@ -67,7 +90,7 @@ def get_player_deposit_summary(chat_id: int | str, player_id: str) -> dict[str, 
         )
         if dep_res.data:
             row = dep_res.data[0]
-            val = round(float(row.get("balance") or 0.0), 2)
+            val = _safe_money_float(row.get("balance"), default=0.0)
             balance = 0.0 if val == 0.0 else val
             updated_at = row.get("updated_at") or row.get("created_at")
     except Exception as exc:
@@ -101,7 +124,7 @@ def get_player_deposit_summary(chat_id: int | str, player_id: str) -> dict[str, 
     writeoffs: list[dict[str, Any]] = []
     for tx in transactions:
         tx_type = str(tx.get("type") or "").strip().lower()
-        amt = float(tx.get("amount") or 0.0)
+        amt = _safe_money_float(tx.get("amount"), default=0.0)
         if not last_topup_at and (tx_type in ("deposit", "topup", "refund") or amt > 0):
             last_topup_at = tx.get("created_at")
         if tx_type in ("game_charge", "writeoff", "debit") or amt < 0:
@@ -131,7 +154,7 @@ def add_deposit_transaction(
     db = get_db()
     c_id = int(chat_id)
     pid = str(player_id)
-    amt = round(float(amount), 2)
+    amt = _safe_money_float(amount, default=0.0)
     clean_tx_type = str(tx_type or "").strip()
     if not clean_tx_type:
         raise ValueError("Transaction type is required")
@@ -148,7 +171,7 @@ def add_deposit_transaction(
         if existing.data:
             row = existing.data[0]
             row_id = row["id"]
-            prev_balance = round(float(row.get("balance") or 0.0), 2)
+            prev_balance = _safe_money_float(row.get("balance"), default=0.0)
             if amt < 0 and prev_balance + amt < -1e-9:
                 raise ValueError("Insufficient deposit balance")
             new_balance = round(max(0.0, prev_balance + amt), 2)
@@ -168,6 +191,8 @@ def add_deposit_transaction(
                     "balance": new_balance,
                 }
             ).execute()
+    except ValueError:
+        raise
     except Exception as exc:
         logger.error(
             "Failed to update player_group_deposits for chat=%s player=%s: %s",
@@ -213,7 +238,7 @@ def process_player_deposit_charge(
     signup_id: str,
     entry_fee: float,
 ) -> tuple[bool, str, float]:
-    fee = round(max(0.0, float(entry_fee or 0.0)), 2)
+    fee = round(max(0.0, _safe_money_float(entry_fee, default=0.0)), 2)
     pid = str(player_id)
     gid = str(game_id)
     sid = str(signup_id)
@@ -250,7 +275,7 @@ def process_receipt_auto_allocation(
     amount: float,
     receipt_verification_id: str | None = None,
 ) -> tuple[float, list[dict[str, Any]]]:
-    amt = round(float(amount or 0.0), 2)
+    amt = _safe_money_float(amount, default=0.0)
     pid = str(player_id)
     if amt <= 0.0:
         return get_player_deposit_balance(chat_id, pid), []
@@ -292,10 +317,10 @@ def process_receipt_auto_allocation(
         for g in active_games:
             gid = str(g["id"])
             ordered_game_ids.append(gid)
-            ef = g.get("entry_fee")
-            if ef is None or float(ef) <= 0:
-                ef = g.get("price") or 0.0
-            game_map[gid] = round(max(0.0, float(ef or 0.0)), 2)
+            ef = _safe_money_float(g.get("entry_fee"), default=0.0)
+            if ef <= 0.0:
+                ef = _safe_money_float(g.get("price"), default=0.0)
+            game_map[gid] = round(max(0.0, ef), 2)
 
         signups_res = (
             db.table("signups")
@@ -313,7 +338,7 @@ def process_receipt_auto_allocation(
             st = str(s.get("signup_status") or "").strip().lower()
             prev = signups_by_game.get(gid)
             prev_st = str(prev.get("signup_status") or "").strip().lower() if prev else ""
-            if prev is None or (prev_st not in ("confirmed", "main") and st in ("confirmed", "main")):
+            if prev is None or (prev_st not in ("confirmed", "main") and st in ("confirmed", "main", "")):
                 signups_by_game[gid] = s
 
         running_balance = current_balance
@@ -323,7 +348,7 @@ def process_receipt_auto_allocation(
                 continue
 
             signup_status = str(s.get("signup_status") or "").strip().lower()
-            if signup_status and signup_status not in ("confirmed", "main"):
+            if signup_status not in ("confirmed", "main", ""):
                 continue
 
             if _is_signup_paid(s):
@@ -392,7 +417,7 @@ def record_receipt_verification(
         data: dict[str, Any] = {
             "chat_id": c_id,
             "receipt_number": clean_num,
-            "amount": round(float(amount or 0.0), 2),
+            "amount": _safe_money_float(amount, default=0.0),
             "status": clean_status,
             "raw_text": raw_text,
         }

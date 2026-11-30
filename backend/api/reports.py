@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageDraw, ImageFont
 
-from backend.api.match_common import DEFAULT_ACTION_POINTS, _db
+from backend.api.match_common import DEFAULT_ACTION_POINTS, _db, _resolve_set_credit_player
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
 
@@ -32,7 +32,7 @@ def _parse_iso_dt(val: Any) -> datetime | None:
     if isinstance(val, datetime):
         return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
     try:
-        dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str(val).strip().replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
@@ -70,6 +70,42 @@ def _classify_action(action_title: str, points: float, payload: dict[str, Any] |
     if "подач" in title_l or "подач" in cat_l or "serve" in title_l or "serve" in cat_l:
         return "serve", is_negative
     return "attack", is_negative
+
+
+def _resolve_match_team_for_player(
+    match_row: dict[str, Any],
+    player_id: str,
+    default_team_by_game: dict[str, str],
+) -> str | None:
+    gid = str(match_row.get("game_id") or "")
+    pid = str(player_id)
+    team_id = default_team_by_game.get(gid)
+
+    snap = match_row.get("rating_snapshot")
+    subs = snap.get("substitutions_credit") if isinstance(snap, dict) else None
+    if isinstance(subs, list):
+        for sub in subs:
+            if not isinstance(sub, dict):
+                continue
+            starter_id = str(sub.get("starter_player_id") or "").strip()
+            sub_id = str(sub.get("substitute_player_id") or "").strip()
+            full_set = bool(sub.get("played_full_set", False))
+            credit_id = str(
+                sub.get("credit_player_id")
+                or _resolve_set_credit_player(starter_id, sub_id, full_set)
+            ).strip()
+            sub_team_id = str(sub.get("team_id") or "").strip() or None
+
+            if pid == starter_id:
+                if full_set:
+                    return None
+                return sub_team_id or team_id
+            if pid == sub_id:
+                if credit_id == sub_id:
+                    return sub_team_id or team_id
+                return None
+
+    return team_id
 
 
 async def _collect_day_report_payload(db, game_id: str, include_live_matches: bool = True) -> dict[str, Any]:
@@ -342,6 +378,7 @@ async def _collect_day_report_payload(db, game_id: str, include_live_matches: bo
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ]
     for path in candidates:
@@ -465,14 +502,14 @@ def _render_report_png(data: dict[str, Any]) -> bytes:
             draw.rectangle([x0, y, x1, y + teams_card_h], fill=(16, 35, 71), outline=(45, 82, 138))
             t_title = str(t.get("name") or "").upper()
             tb = draw.textbbox((0, 0), t_title, font=font_cell_bold)
-            draw.text((x0 + (card_w - (tb[2] - tb[0])) // 2, y + 10), t_title, fill=(74, 163, 255), font=font_cell_bold)
+            draw.text((x0 + max(8, (card_w - (tb[2] - tb[0])) // 2), y + 10), t_title, fill=(74, 163, 255), font=font_cell_bold)
             draw.line([x0 + 12, y + 36, x1 - 12, y + 36], fill=(45, 82, 138), width=1)
 
             py = y + 44
             for p_name in (t.get("players") or []):
                 p_str = str(p_name)
                 pb = draw.textbbox((0, 0), p_str, font=font_cell)
-                draw.text((x0 + (card_w - (pb[2] - pb[0])) // 2, py), p_str, fill=(238, 244, 255), font=font_cell)
+                draw.text((x0 + max(8, (card_w - (pb[2] - pb[0])) // 2), py), p_str, fill=(238, 244, 255), font=font_cell)
                 py += 26
 
     out = BytesIO()
@@ -611,17 +648,16 @@ async def get_player_report(
     wins_count = 0
     decided_count = 0
 
-    if team_by_game:
+    if filtered_game_ids:
         matches_res = await _db(
             lambda: db.table("game_matches")
-            .select("game_id, team_a_id, team_b_id, team_a_score, team_b_score, match_status")
-            .in_("game_id", list(team_by_game.keys()))
+            .select("game_id, team_a_id, team_b_id, team_a_score, team_b_score, match_status, rating_snapshot")
+            .in_("game_id", list(filtered_game_ids))
             .eq("match_status", "finished")
             .execute()
         )
         for m in (matches_res.data or []):
-            gid = str(m.get("game_id") or "")
-            ptid = team_by_game.get(gid)
+            ptid = _resolve_match_team_for_player(m, pid_str, team_by_game)
             if not ptid:
                 continue
             ta = str(m.get("team_a_id") or "")

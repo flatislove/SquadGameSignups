@@ -21,6 +21,11 @@ NEGATIVE_ADMIN_CACHE_TTL_SECONDS = max(5, ADMIN_CACHE_TTL_SECONDS // 4)
 INIT_DATA_MAX_AGE_SECONDS = max(60, int(settings.INIT_DATA_MAX_AGE_SECONDS))
 
 
+def clear_admin_cache() -> None:
+    """Clears cached chat administrator statuses."""
+    _admin_cache.clear()
+
+
 def is_superuser(user_id: int | None) -> bool:
     """Checks if the user is a superuser based on config."""
     if user_id is None:
@@ -40,6 +45,14 @@ def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing Telegram initData header",
+        )
+
+    bot_token = str(getattr(settings, "BOT_TOKEN", "") or "")
+    if not bot_token:
+        logger.error("BOT_TOKEN is not configured; cannot verify initData")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Bot token is not configured",
         )
 
     try:
@@ -75,7 +88,7 @@ def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
 
         secret_key = hmac.new(
             key=b"WebAppData",
-            msg=settings.BOT_TOKEN.encode("utf-8"),
+            msg=bot_token.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).digest()
 
@@ -183,7 +196,6 @@ async def verify_chat_admin(bot: Any, chat_id: int, user_id: int) -> bool:
             chat_id,
             e,
         )
-        _set_admin_cache(cache_key, False, now)
         return False
 
 

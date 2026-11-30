@@ -1,5 +1,6 @@
 import { apiFetch } from '../core/api.js';
 import { CONFIG } from '../core/config.js';
+import { tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 
 let dayGamesCache = [];
@@ -48,6 +49,10 @@ function buildPngReportUrl(gameId) {
 
 function openInNewWindow(url) {
     if (!url) return;
+    if (typeof tg?.openLink === 'function') {
+        tg.openLink(url);
+        return;
+    }
     window.open(url, '_blank', 'noopener,noreferrer');
 }
 
@@ -165,9 +170,9 @@ export async function loadClosedDays(chatId) {
     try {
         const res = await apiFetch('/api/signups/my-games');
         const rawList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
-        const games = rawList
-            .map((item) => item.game || item)
-            .filter((g) => g.chat_id == null || String(g.chat_id) === String(chatId));
+        const allGames = rawList.map((item) => item.game || item);
+        const matched = allGames.filter((g) => g.chat_id != null && String(g.chat_id) === String(chatId));
+        const games = matched.length > 0 ? matched : allGames.filter((g) => g.chat_id == null);
 
         dayGamesCache = games;
         if (!games.length) {
@@ -258,19 +263,21 @@ async function handleOpenClosedDayMatch() {
         return;
     }
 
-    const game = dayGamesCache.find((g) => String(g.id || g.game_id) === String(gameId));
-    if (game && String(game.status || '').toLowerCase() === 'closed' && !game.is_editing_closed) {
-        try {
+    const btn = document.getElementById('btnOpenClosedDayMatch');
+    if (btn) btn.disabled = true;
+
+    try {
+        const game = dayGamesCache.find((g) => String(g.id || g.game_id) === String(gameId));
+        if (game && String(game.status || '').toLowerCase() === 'closed' && !game.is_editing_closed) {
             await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
                 method: 'POST',
             });
-        } catch (err) {
-            hooks.showStatus('Ошибка разблокировки дня: ' + hooks.formatError(err), true);
-            return;
         }
+        window.location.href = `match.html?game_id=${encodeURIComponent(gameId)}&allow_closed_edit=1`;
+    } catch (err) {
+        hooks.showStatus('Ошибка разблокировки дня: ' + hooks.formatError(err), true);
+        if (btn) btn.disabled = false;
     }
-
-    window.location.href = `match.html?game_id=${encodeURIComponent(gameId)}&allow_closed_edit=1`;
 }
 
 async function handleFinishClosedDay() {

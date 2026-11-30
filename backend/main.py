@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import logging
@@ -143,6 +145,11 @@ async def handle_private_receipt(update: Update, context: ContextTypes.DEFAULT_T
             pdf_bytes = data
         elif "image/" in mime_type or file_name.endswith((".png", ".jpg", ".jpeg", ".webp")):
             image_bytes = data
+        else:
+            await message.reply_text(
+                "Неподдерживаемый формат файла. Отправьте чек в виде фото, PDF или текста."
+            )
+            return
     elif message.photo:
         photo = message.photo[-1]
         if not _is_within_upload_limit(photo.file_size):
@@ -217,6 +224,7 @@ async def lifespan(app: FastAPI):
         telegram_application.add_error_handler(bot_error_handler)
 
         max_retries = 3
+        started = False
         for attempt in range(max_retries):
             try:
                 await telegram_application.initialize()
@@ -228,6 +236,7 @@ async def lifespan(app: FastAPI):
                     )
 
                 telegram_gateway.set_bot(telegram_application.bot)
+                started = True
                 logger.info("==> Telegram Bot successfully started via polling in FastAPI lifespan")
                 break
             except (ReadTimeout, ConnectTimeout, PoolTimeout, Exception) as e:
@@ -236,20 +245,34 @@ async def lifespan(app: FastAPI):
                     attempt + 1,
                     e,
                 )
+                with contextlib.suppress(Exception):
+                    if telegram_application.updater and telegram_application.updater.running:
+                        await telegram_application.updater.stop()
+                with contextlib.suppress(Exception):
+                    if telegram_application.running:
+                        await telegram_application.stop()
+                with contextlib.suppress(Exception):
+                    await telegram_application.shutdown()
                 if attempt == max_retries - 1:
                     logger.error("❌ Failed to start Telegram bot after max retries.")
                 else:
                     await asyncio.sleep(5)
+
+        if not started:
+            telegram_application = None
     else:
         logger.warning("⚠️ BOT_TOKEN is not set. Telegram bot will not start.")
 
     yield
 
     logger.info("==> Shutting down FastAPI application & Telegram Bot...")
+    with contextlib.suppress(Exception):
+        telegram_gateway.set_bot(None)
     if telegram_application:
-        if telegram_application.updater:
+        if telegram_application.updater and telegram_application.updater.running:
             await telegram_application.updater.stop()
-        await telegram_application.stop()
+        if telegram_application.running:
+            await telegram_application.stop()
         await telegram_application.shutdown()
     if scheduler.running:
         scheduler.shutdown()
@@ -288,7 +311,9 @@ register_all_routers(app)
 
 @app.get("/receipt.html")
 async def serve_receipt_html():
-    return FileResponse(RECEIPT_HTML_PATH, media_type="text/html; charset=utf-8")
+    if RECEIPT_HTML_PATH.exists():
+        return FileResponse(RECEIPT_HTML_PATH, media_type="text/html; charset=utf-8")
+    return JSONResponse(status_code=404, content={"detail": "receipt.html not found"})
 
 
 @app.get("/live-report.html")

@@ -147,8 +147,16 @@ export function showSignupsNotice(message, isError = false) {
             return;
         } catch (_) {}
     }
+    if (tgApp && typeof tgApp.showAlert === 'function') {
+        try {
+            tgApp.showAlert(text);
+            return;
+        } catch (_) {}
+    }
     if (isError) {
         console.error(text);
+    } else {
+        console.info(text);
     }
 }
 
@@ -233,7 +241,7 @@ function ensurePlayerInfoModal() {
 export function openPlayerInfoPopup(player) {
     const modal = ensurePlayerInfoModal();
     const nameEl = modal.querySelector('#popupPlayerName');
-    const unameEl = modal.querySelector('#popupPlayerUsername');
+    const unameEl = modal.getElementById ? modal.getElementById('popupPlayerUsername') : modal.querySelector('#popupPlayerUsername');
 
     if (nameEl) nameEl.textContent = formatPlayerDisplayName(player.user_name || player.name);
     if (unameEl) unameEl.textContent = formatUsername(player.telegram_username || player.username);

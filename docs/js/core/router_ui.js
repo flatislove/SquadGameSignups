@@ -14,16 +14,48 @@ function escapeHtml(value) {
         .replace(/"/g, '&quot;');
 }
 
+function getStorageItem(key) {
+    try {
+        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function setStorageItem(key, value) {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(key, value);
+        }
+    } catch (_) {
+        // ignore storage quota / privacy errors
+    }
+}
+
+function removeStorageItem(key) {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem(key);
+        }
+    } catch (_) {
+        // ignore storage errors
+    }
+}
+
 function getEffectiveStartParam(urlParams) {
-    return (getStartParam() || urlParams.get('startapp') || '').trim();
+    const rawTgParam = typeof getStartParam === 'function' ? getStartParam() : '';
+    const webAppParam = window?.Telegram?.WebApp?.initDataUnsafe?.start_param || '';
+    const queryParam = urlParams.get('startapp') || urlParams.get('tgWebAppStartParam') || '';
+    return String(rawTgParam || webAppParam || queryParam || '').trim();
 }
 
 function resolveReceiptId(urlParams) {
     const fromQuery = (urlParams.get('receipt_id') || urlParams.get('receiptId') || '').trim();
     if (fromQuery) {
-        return fromQuery.startsWith(RECEIPT_PREFIX)
+        const cleaned = fromQuery.startsWith(RECEIPT_PREFIX)
             ? fromQuery.slice(RECEIPT_PREFIX.length).trim()
             : fromQuery;
+        return cleaned || null;
     }
 
     const startParam = getEffectiveStartParam(urlParams);
@@ -52,17 +84,45 @@ function resolveGameId(urlParams) {
     return null;
 }
 
+function extractChatList(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (payload && typeof payload === 'object') {
+        if (Array.isArray(payload.chats)) return payload.chats;
+        if (Array.isArray(payload.groups)) return payload.groups;
+        if (Array.isArray(payload.items)) return payload.items;
+    }
+    return [];
+}
+
 function normalizeAdminChats(adminChats) {
-    if (!Array.isArray(adminChats)) return [];
-    return adminChats
+    const list = extractChatList(adminChats);
+    return list
         .map((c) => {
-            const id = c?.chat_id ?? c?.group_id ?? c?.id;
+            const rawId = c?.chat_id ?? c?.group_id ?? c?.id;
+            if (rawId === undefined || rawId === null || typeof rawId === 'boolean') {
+                return null;
+            }
+            const idStr = String(rawId).trim();
+            if (!idStr) return null;
             return {
-                id,
-                title: c?.title ?? c?.name ?? `Группа ${id}`
+                id: idStr,
+                title: String(c?.title ?? c?.name ?? `Группа ${idStr}`).trim() || `Группа ${idStr}`
             };
         })
-        .filter((c) => c.id !== undefined && c.id !== null);
+        .filter(Boolean);
+}
+
+function bindChatSelectChange(select) {
+    if (!select || select.dataset.boundChange === '1') return;
+    select.dataset.boundChange = '1';
+    select.addEventListener('change', () => {
+        if (select.value) {
+            setStorageItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
+        } else {
+            removeStorageItem(ACTIVE_CHAT_STORAGE_KEY);
+        }
+        window.dispatchEvent(new CustomEvent('activeChatChanged', { detail: { chatId: select.value } }));
+    });
 }
 
 export async function initRouter(options = {}) {
@@ -71,7 +131,8 @@ export async function initRouter(options = {}) {
     }
 
     const urlParams = new URLSearchParams(window.location.search);
-    const receiptId = options.receiptId || resolveReceiptId(urlParams);
+    const explicitReceipt = typeof options.receiptId === 'string' ? options.receiptId.trim() : '';
+    const receiptId = explicitReceipt || resolveReceiptId(urlParams);
 
     if (receiptId) {
         const targetUrl = new URL('receipt.html', window.location.href);
@@ -80,8 +141,9 @@ export async function initRouter(options = {}) {
         return { mode: 'receipt', receiptId };
     }
 
-    const gameId = options.gameId || resolveGameId(urlParams);
-    const viewParam = options.view || (urlParams.get('view') || '').trim();
+    const explicitGame = typeof options.gameId === 'string' ? options.gameId.trim() : '';
+    const gameId = explicitGame || resolveGameId(urlParams);
+    const viewParam = (options.view || urlParams.get('view') || '').trim();
 
     const tabSwitcher = document.getElementById('tabSwitcher');
     if (tabSwitcher) {
@@ -115,24 +177,17 @@ export async function initRouter(options = {}) {
                         .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`)
                         .join('');
 
-                    const savedChatId = localStorage.getItem(ACTIVE_CHAT_STORAGE_KEY);
+                    const savedChatId = getStorageItem(ACTIVE_CHAT_STORAGE_KEY);
                     if (savedChatId && normalizedChats.some((c) => String(c.id) === String(savedChatId))) {
                         select.value = savedChatId;
                     } else if (select.value) {
-                        localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
+                        setStorageItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
                     }
 
-                    select.onchange = () => {
-                        if (select.value) {
-                            localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
-                        } else {
-                            localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
-                        }
-                        window.dispatchEvent(new CustomEvent('activeChatChanged', { detail: { chatId: select.value } }));
-                    };
+                    bindChatSelectChange(select);
                 } else {
                     select.innerHTML = '<option value="">Нет групп</option>';
-                    localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
+                    removeStorageItem(ACTIVE_CHAT_STORAGE_KEY);
                 }
             }
         } catch (e) {

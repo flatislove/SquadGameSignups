@@ -147,14 +147,14 @@
                 </div>
                 <div class="form-group modal-field">
                     <label for="modalTelegramId">Telegram ID:</label>
-                    <input type="number" id="modalTelegramId" class="modal-input" placeholder="123456789">
+                    <input type="text" inputmode="numeric" id="modalTelegramId" class="modal-input" placeholder="123456789">
                 </div>
                 <div class="form-group modal-field-last">
                     <label for="modalTelegramUsername">Username:</label>
                     <input type="text" id="modalTelegramUsername" class="modal-input" placeholder="@username">
                 </div>
                 <div class="modal-actions">
-                    <button type="submit" class="btn-primary modal-btn">Сохранить</button>
+                    <button type="submit" id="btnSavePlayerSubmit" class="btn-primary modal-btn">Сохранить</button>
                     <button type="button" id="close-player-modal" class="btn-secondary modal-btn">Отмена</button>
                 </div>
             </form>
@@ -167,6 +167,14 @@
         import { escapeHtml, openModal, closeModal } from './js/core/ui.js';
 
         let allPlayers = [];
+        let isSavingPlayer = false;
+
+        function parseTelegramId(rawVal) {
+            const cleaned = String(rawVal || '').trim();
+            if (!cleaned || !/^\d+$/.test(cleaned)) return null;
+            const num = Number(cleaned);
+            return Number.isSafeInteger(num) ? num : cleaned;
+        }
 
         async function init() {
             try {
@@ -187,13 +195,19 @@
                     closeModal('playerModal');
                 });
 
+                document.getElementById('playerModal')?.addEventListener('click', (e) => {
+                    if (e.target === e.currentTarget) {
+                        closeModal('playerModal');
+                    }
+                });
+
                 document.getElementById('playerForm')?.addEventListener('submit', async (e) => {
                     e.preventDefault();
                     await savePlayer();
                 });
             } catch (err) {
                 console.error(err);
-                showStatus('Ошибка инициализации: ' + err.message, true);
+                showStatus('Ошибка инициализации: ' + (err?.message || 'ошибка'), true);
             }
         }
 
@@ -202,10 +216,11 @@
             try {
                 const res = await apiFetch('/api/players').catch(() => apiFetch('/api/signups/players'));
                 allPlayers = Array.isArray(res) ? res : (Array.isArray(res?.players) ? res.players : []);
-                renderPlayers(allPlayers);
+                const currentQuery = document.getElementById('playerSearchInput')?.value || '';
+                filterPlayers(currentQuery);
                 showStatus('', false);
             } catch (e) {
-                showStatus('Не удалось загрузить базу игроков: ' + e.message, true);
+                showStatus('Не удалось загрузить базу игроков: ' + (e?.message || 'ошибка'), true);
                 const container = document.getElementById('playersListContainer');
                 if (container) {
                     container.innerHTML = '<p class="players-empty">Список пуст или эндпоинт недоступен.</p>';
@@ -224,7 +239,7 @@
 
             container.innerHTML = list.map((p) => {
                 const name = escapeHtml(p.name || p.user_name || 'Без имени');
-                const username = p.telegram_username ? escapeHtml('@' + p.telegram_username.replace(/^@/, '')) : '';
+                const username = p.telegram_username ? escapeHtml('@' + String(p.telegram_username).replace(/^@/, '')) : '';
                 const tgId = p.telegram_id || p.user_id || '';
                 const gender = p.gender === 'female' ? 'Женский' : 'Мужской';
 
@@ -242,14 +257,14 @@
         }
 
         function filterPlayers(query) {
-            const q = query.trim().toLowerCase();
+            const q = String(query || '').trim().toLowerCase();
             if (!q) {
                 renderPlayers(allPlayers);
                 return;
             }
             const filtered = allPlayers.filter((p) => {
-                const name = (p.name || p.user_name || '').toLowerCase();
-                const username = (p.telegram_username || '').toLowerCase();
+                const name = String(p.name || p.user_name || '').toLowerCase();
+                const username = String(p.telegram_username || '').toLowerCase();
                 const tgId = String(p.telegram_id || p.user_id || '');
                 return name.includes(q) || username.includes(q) || tgId.includes(q);
             });
@@ -257,25 +272,38 @@
         }
 
         async function savePlayer() {
-            const name = document.getElementById('modalUserName').value.trim();
-            const gender = document.getElementById('modalUserGender').value;
-            const telegramId = Number(document.getElementById('modalTelegramId').value) || null;
-            const telegramUsername = document.getElementById('modalTelegramUsername').value.trim().replace(/^@/, '') || null;
+            if (isSavingPlayer) return;
+            const name = document.getElementById('modalUserName')?.value.trim() || '';
+            const gender = document.getElementById('modalUserGender')?.value || 'male';
+            const telegramId = parseTelegramId(document.getElementById('modalTelegramId')?.value);
+            const telegramUsername = (document.getElementById('modalTelegramUsername')?.value || '').trim().replace(/^@/, '') || null;
 
             if (!name) return;
+
+            const submitBtn = document.getElementById('btnSavePlayerSubmit');
+            isSavingPlayer = true;
+            if (submitBtn) submitBtn.disabled = true;
 
             try {
                 await apiFetch('/api/players', {
                     method: 'POST',
-                    body: JSON.stringify({ name, gender, telegram_id: telegramId, telegram_username: telegramUsername }),
+                    body: JSON.stringify({
+                        name,
+                        gender,
+                        telegram_id: telegramId,
+                        telegram_username: telegramUsername,
+                    }),
                 });
 
                 closeModal('playerModal');
-                document.getElementById('playerForm').reset();
+                document.getElementById('playerForm')?.reset();
                 await loadPlayers();
                 showStatus('✅ Игрок успешно добавлен', false);
             } catch (e) {
-                showStatus('Ошибка сохранения игрока: ' + e.message, true);
+                showStatus('Ошибка сохранения игрока: ' + (e?.message || 'ошибка'), true);
+            } finally {
+                isSavingPlayer = false;
+                if (submitBtn) submitBtn.disabled = false;
             }
         }
 

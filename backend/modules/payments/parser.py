@@ -2,13 +2,27 @@ from __future__ import annotations
 
 from datetime import datetime
 import re
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.core.config import settings
 from backend.modules.payments.schemas import ParsedReceipt
 
-ALMATY_TZ = ZoneInfo(settings.TIMEZONE)
+
+def _resolve_almaty_tz() -> ZoneInfo:
+    tz_name = (getattr(settings, "TIMEZONE", "") or "").strip() or "Asia/Almaty"
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("UTC")
+
+
+ALMATY_TZ: ZoneInfo = _resolve_almaty_tz()
 DEFAULT_CURRENCY = "KZT"
+
+_NON_RECEIPT_NUM_PREFIX_RE = re.compile(
+    r"(?:иин|бин|иик|бик|кбе|счет|счёт|карта|card|iban)\s*[:#№\s-]*$",
+    flags=re.IGNORECASE,
+)
 
 
 def to_almaty(dt: datetime) -> datetime:
@@ -34,6 +48,16 @@ def _parse_person_parts(name: str | None) -> tuple[str, list[str]]:
     return tokens[0], tokens[1:]
 
 
+def _tokens_match(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if (len(a) == 1 or len(b) == 1) and a[0] == b[0]:
+        return True
+    return False
+
+
 def is_recipient_match(receipt_recipient: str | None, organizer_name: str | None) -> bool:
     r_norm = normalize_text(receipt_recipient)
     o_norm = normalize_text(organizer_name)
@@ -44,18 +68,21 @@ def is_recipient_match(receipt_recipient: str | None, organizer_name: str | None
 
     r_first, r_rest = _parse_person_parts(receipt_recipient)
     o_first, o_rest = _parse_person_parts(organizer_name)
-    if not r_first or r_first != o_first:
-        return False
+    if r_first and r_first == o_first:
+        if not r_rest or not o_rest:
+            return True
+        for rr in r_rest:
+            for or_part in o_rest:
+                if _tokens_match(rr, or_part):
+                    return True
 
-    if not r_rest or not o_rest:
-        return True
+    r_all = [t.rstrip(".") for t in r_norm.split(" ") if t.rstrip(".")]
+    o_all = [t.rstrip(".") for t in o_norm.split(" ") if t.rstrip(".")]
+    if len(r_all) >= 2 and len(o_all) >= 2:
+        matched = sum(1 for rt in r_all if any(_tokens_match(rt, ot) for ot in o_all))
+        if matched >= 2:
+            return True
 
-    for rr in r_rest:
-        for or_part in o_rest:
-            if rr == or_part:
-                return True
-            if (len(rr) == 1 or len(or_part) == 1) and rr[0] == or_part[0]:
-                return True
     return False
 
 
@@ -72,6 +99,11 @@ def _parse_amount_value(raw_num: str) -> int | float | None:
     if val.is_integer():
         return int(val)
     return round(val, 2)
+
+
+def _is_non_receipt_number_context(text: str, start_idx: int) -> bool:
+    prefix = text[max(0, start_idx - 24) : start_idx]
+    return bool(_NON_RECEIPT_NUM_PREFIX_RE.search(prefix))
 
 
 def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
@@ -107,8 +139,11 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
             receipt_number = kaspi_num_match.group(1).strip()
 
     if not receipt_number:
-        for candidate in re.findall(r"\b(\d{10,25})\b", text):
+        for num_match in re.finditer(r"\b(\d{10,25})\b", text):
+            candidate = num_match.group(1)
             if amount is not None and candidate == str(int(amount)):
+                continue
+            if _is_non_receipt_number_context(text, num_match.start(1)):
                 continue
             receipt_number = candidate
             break
@@ -132,7 +167,7 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
     if rec_labeled:
         recipient = rec_labeled.group(1).strip().splitlines()[0].strip(" |\t\r")
     elif amount_match:
-        tail = text[amount_match.end():]
+        tail = text[amount_match.end() :]
         for line in tail.splitlines():
             candidate = line.strip(" |\t\r")
             if not candidate:
@@ -153,7 +188,7 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
         if first_line:
             sender = first_line
         else:
-            for line in text[sender_match.end():].splitlines():
+            for line in text[sender_match.end() :].splitlines():
                 cand = line.strip(" |\t\r")
                 if cand:
                     sender = cand

@@ -50,6 +50,11 @@
         menu: "menu.html",
       };
 
+      function showFallback() {
+        const fallbackEl = document.getElementById("fallback");
+        if (fallbackEl) fallbackEl.classList.add("is-visible");
+      }
+
       function decodeBase64UrlToJson(encoded) {
         if (!encoded || typeof encoded !== "string") return null;
         try {
@@ -111,7 +116,9 @@
 
       const rawStartParam = (
         queryParams.get("startapp") ||
+        queryParams.get("start_param") ||
         hashParams.get("tgWebAppStartParam") ||
+        hashParams.get("start_param") ||
         (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
         ""
       ).trim();
@@ -165,7 +172,8 @@
       const targetUrl = new URL(targetPage, window.location.href);
       if (forwardReceiptId) {
         targetUrl.searchParams.set("receipt_id", forwardReceiptId);
-      } else if (gameId) {
+      }
+      if (gameId) {
         targetUrl.searchParams.set("game_id", gameId);
       }
 
@@ -179,12 +187,14 @@
       if (chatId) targetUrl.searchParams.set("chat_id", chatId);
       if (messageId) targetUrl.searchParams.set("message_id", messageId);
 
+      if (targetUrl.href === window.location.href) {
+        showFallback();
+        return;
+      }
+
       window.location.replace(targetUrl.toString());
 
-      setTimeout(() => {
-        const fallbackEl = document.getElementById("fallback");
-        if (fallbackEl) fallbackEl.classList.add("is-visible");
-      }, FALLBACK_DELAY_MS);
+      setTimeout(showFallback, FALLBACK_DELAY_MS);
     })();
   </script>
 </body>

@@ -7,7 +7,15 @@ from backend.api.match_matches import router as matches_router
 from backend.api.match_rating import router as rating_router
 from backend.api.match_teams import router as teams_router
 
-router = APIRouter(prefix="/api/match", tags=["match"])
+router = APIRouter(
+    prefix="/api/match",
+    tags=["match"],
+    responses={
+        403: {"description": "Недостаточно прав администратора"},
+        404: {"description": "Игра или матч не найдены"},
+        409: {"description": "Конфликт состояния игры или матча"},
+    },
+)
 
 router.include_router(teams_router)
 router.include_router(matches_router)

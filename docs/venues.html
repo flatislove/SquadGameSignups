@@ -116,8 +116,8 @@
         <div class="venues-header">
             <h2>📍 Площадки</h2>
             <div class="venues-nav">
-                <a href="menu.html" class="btn-secondary venues-nav-link">← Меню</a>
-                <a href="announce.html" class="btn-secondary venues-nav-link">Анонс</a>
+                <a href="menu.html" id="venuesMenuLink" class="btn-secondary venues-nav-link">← Меню</a>
+                <a href="announce.html" id="venuesAnnounceLink" class="btn-secondary venues-nav-link">Анонс</a>
             </div>
         </div>
 
@@ -143,7 +143,7 @@
                     <input type="url" id="venueMapLink" class="modal-input" placeholder="https://maps.google.com/..." required>
                 </div>
                 <div class="modal-actions">
-                    <button type="submit" class="btn-primary modal-btn">Добавить</button>
+                    <button type="submit" id="btnSaveVenueSubmit" class="btn-primary modal-btn">Добавить</button>
                     <button type="button" id="close-venue-modal" class="btn-secondary modal-btn">Отмена</button>
                 </div>
             </form>
@@ -157,10 +157,42 @@
         import { CONFIG } from './js/core/config.js';
 
         const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
+        let isSavingVenue = false;
 
         function safeHttpUrl(rawUrl) {
             const trimmed = String(rawUrl ?? '').trim();
             return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+        }
+
+        function normalizeChatId(rawId) {
+            const trimmed = String(rawId ?? '').trim();
+            if (!trimmed) return null;
+            if (/^-?\d+$/.test(trimmed)) {
+                const parsed = Number.parseInt(trimmed, 10);
+                return Number.isSafeInteger(parsed) ? parsed : trimmed;
+            }
+            return trimmed;
+        }
+
+        function syncNavLinks() {
+            const params = new URLSearchParams(window.location.search);
+            const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+            const chatId = (
+                params.get('chat_id') ||
+                params.get('chatId') ||
+                localStorage.getItem(GROUP_STORAGE_KEY) ||
+                sessionStorage.getItem(GROUP_STORAGE_KEY) ||
+                ''
+            ).trim();
+
+            ['venuesMenuLink', 'venuesAnnounceLink'].forEach((id) => {
+                const link = document.getElementById(id);
+                if (!link) return;
+                const url = new URL(link.getAttribute('href'), window.location.href);
+                if (gameId) url.searchParams.set('game_id', gameId);
+                if (chatId) url.searchParams.set('chat_id', chatId);
+                link.href = url.toString();
+            });
         }
 
         async function init() {
@@ -168,6 +200,7 @@
                 tg?.ready?.();
                 tg?.expand?.();
 
+                syncNavLinks();
                 await loadVenues();
 
                 document.getElementById('btnAddVenueModal')?.addEventListener('click', () => {
@@ -178,13 +211,19 @@
                     closeModal('venueModal');
                 });
 
+                document.getElementById('venueModal')?.addEventListener('click', (e) => {
+                    if (e.target === e.currentTarget) {
+                        closeModal('venueModal');
+                    }
+                });
+
                 document.getElementById('venueForm')?.addEventListener('submit', async (e) => {
                     e.preventDefault();
                     await saveVenue();
                 });
             } catch (err) {
                 console.error(err);
-                showStatus('Ошибка инициализации: ' + err.message, true);
+                showStatus('Ошибка инициализации: ' + (err?.message || 'ошибка'), true);
             }
         }
 
@@ -218,7 +257,7 @@
 
                 showStatus('', false);
             } catch (e) {
-                showStatus('Не удалось загрузить площадки: ' + e.message, true);
+                showStatus('Не удалось загрузить площадки: ' + (e?.message || 'ошибка'), true);
                 if (container) {
                     container.innerHTML = '<p class="venues-empty">Список пуст или эндпоинт недоступен.</p>';
                 }
@@ -226,19 +265,32 @@
         }
 
         async function saveVenue() {
-            const name = document.getElementById('venueName').value.trim();
-            const mapLink = document.getElementById('venueMapLink').value.trim();
+            if (isSavingVenue) return;
+            const name = document.getElementById('venueName')?.value.trim() || '';
+            const mapLink = document.getElementById('venueMapLink')?.value.trim() || '';
 
             if (!name || !mapLink) return;
 
-            const savedGroupId = localStorage.getItem(GROUP_STORAGE_KEY) || sessionStorage.getItem(GROUP_STORAGE_KEY) || '';
+            const params = new URLSearchParams(window.location.search);
+            const rawGroupId =
+                params.get('chat_id') ||
+                params.get('chatId') ||
+                localStorage.getItem(GROUP_STORAGE_KEY) ||
+                sessionStorage.getItem(GROUP_STORAGE_KEY) ||
+                '';
+            const normalizedChatId = normalizeChatId(rawGroupId);
+
             const payload = {
                 name,
                 map_link: mapLink,
             };
-            if (savedGroupId) {
-                payload.chat_id = Number(savedGroupId);
+            if (normalizedChatId !== null) {
+                payload.chat_id = normalizedChatId;
             }
+
+            const submitBtn = document.getElementById('btnSaveVenueSubmit');
+            isSavingVenue = true;
+            if (submitBtn) submitBtn.disabled = true;
 
             try {
                 await apiFetch('/api/venues', {
@@ -247,11 +299,14 @@
                 });
 
                 closeModal('venueModal');
-                document.getElementById('venueForm').reset();
+                document.getElementById('venueForm')?.reset();
                 await loadVenues();
                 showStatus('✅ Площадка успешно добавлена', false);
             } catch (e) {
-                showStatus('Ошибка сохранения площадки: ' + e.message, true);
+                showStatus('Ошибка сохранения площадки: ' + (e?.message || 'ошибка'), true);
+            } finally {
+                isSavingVenue = false;
+                if (submitBtn) submitBtn.disabled = false;
             }
         }
 

@@ -262,17 +262,17 @@ function mergeRecentLogs(serverLogs, prevLogs, activeMatchId) {
 
 function formatTimeOnly(rawDate) {
     if (!rawDate) {
-        return new Date().toTimeString().slice(0, 8);
+        return new Date().toTimeString().slice(0, 5);
     }
 
     const str = String(rawDate).trim();
     const parsed = new Date(str);
     if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toTimeString().slice(0, 8);
+        return parsed.toTimeString().slice(0, 5);
     }
 
-    const timeMatch = str.match(/(?:T|\s|^)(\d{2}:\d{2}(?::\d{2})?)/);
-    return timeMatch ? timeMatch[1] : '';
+    const timeMatch = str.match(/(?:T|\s|^)(\d{1,2}:\d{2})(?::\d{2})?/);
+    return timeMatch ? timeMatch[1].padStart(5, '0') : '';
 }
 
 function applyTeamIdsToIndices(teamAId, teamBId) {

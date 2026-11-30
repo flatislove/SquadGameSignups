@@ -7,6 +7,16 @@ let selectedGameId = null;
 let currentSettingsGameId = null;
 let isSavingTeams = false;
 
+function formatTimeHm(rawTime) {
+    const val = String(rawTime ?? '').trim();
+    if (!val) return '';
+    const match = val.match(/^(\d{1,2}):(\d{2})(?::\d{2})?/);
+    if (match) {
+        return `${match[1].padStart(2, '0')}:${match[2]}`;
+    }
+    return val;
+}
+
 function getPlayerDisplayName(player) {
     const nested = player?.user || {};
     return (
@@ -71,7 +81,7 @@ export function initGameSection() {
 
     btnGameStart?.addEventListener('click', () => {
         if (!selectedGameId) return;
-        window.location.href = `index.html?game_id=${encodeURIComponent(selectedGameId)}`;
+        window.location.href = `signup.html?game_id=${encodeURIComponent(selectedGameId)}`;
     });
 
     btnGameSettings?.addEventListener('click', () => {
@@ -103,8 +113,8 @@ async function loadGamesForDropdown() {
         games.forEach((item) => {
             const g = item.game || {};
             const dateStr = g.date || 'Уточняется';
-            const rawStartTime = g.start_time ?? g.time_start ?? '';
-            const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
+            const formattedStartTime = formatTimeHm(g.start_time ?? g.time_start);
+            const timeStr = formattedStartTime ? ` ${formattedStartTime}` : '';
             const locStr = g.venue_name || g.venue?.name || g.loc_name || 'Площадка';
             const option = document.createElement('option');
             option.value = String(g.id ?? item.game_id ?? '');

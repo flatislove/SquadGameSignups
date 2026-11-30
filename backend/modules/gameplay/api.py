@@ -38,7 +38,12 @@ async def _db(fn, retries: int = DB_MAX_RETRIES):
 
 def _game_chat_id(game: dict) -> int | None:
     raw = game.get("chat_id")
-    return int(raw) if raw is not None else None
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _normalize_signup_status(raw_status: str | None) -> str:
@@ -132,8 +137,8 @@ class MatchCreateSchema(BaseModel):
 
 
 class MatchScoreUpdateSchema(BaseModel):
-    team_a_score: int
-    team_b_score: int
+    team_a_score: int = Field(ge=0)
+    team_b_score: int = Field(ge=0)
     match_status: str | None = None
     show_score_on_screen: bool | None = None
 
@@ -159,6 +164,10 @@ async def get_gameplay_state(
 ):
     db = get_db()
     try:
+        game_row = await _get_game_record(db, game_id)
+        if not game_row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
+
         teams_res, lineups_res, signups_res = await asyncio.gather(
             _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
             _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
@@ -168,7 +177,11 @@ async def get_gameplay_state(
         lineups = lineups_res.data or []
         signups = signups_res.data or []
 
-        player_ids = [str(s["player_id"]) for s in signups if s.get("player_id")]
+        player_ids = list({
+            str(s["player_id"])
+            for s in signups
+            if s.get("player_id")
+        })
         players_map: dict[str, dict[str, Any]] = {}
         if player_ids:
             players_res = await _db(lambda: db.table("players").select("*").in_("id", player_ids).execute())
@@ -200,6 +213,8 @@ async def get_gameplay_state(
 
         return {
             "game_id": game_id,
+            "status": game_row.get("status"),
+            "is_editing_closed": bool(game_row.get("is_editing_closed", False)),
             "teams": teams,
             "lineups": lineups,
             "players": players,
@@ -266,6 +281,17 @@ async def assign_lineup(
     await _ensure_game_writable(db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
     try:
+        if payload.team_id:
+            team_check = await _db(
+                lambda: db.table("game_teams")
+                .select("id")
+                .eq("id", payload.team_id)
+                .eq("game_id", payload.game_id)
+                .execute()
+            )
+            if not team_check.data:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Команда не найдена в игре")
+
         await _db(
             lambda: db.table("game_lineups")
             .delete()

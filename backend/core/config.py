@@ -1,5 +1,9 @@
+import re
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INT_RE = re.compile(r"^-?\d+$")
 
 
 class Settings(BaseSettings):
@@ -35,17 +39,41 @@ class Settings(BaseSettings):
     )
     @classmethod
     def _ensure_positive_int(cls, value: int) -> int:
-        if int(value) <= 0:
+        if isinstance(value, bool):
+            raise ValueError("Configuration value must be an integer, not boolean")
+        int_val = int(value)
+        if int_val <= 0:
             raise ValueError("Configuration value must be positive")
-        return int(value)
+        return int_val
+
+    @field_validator("BOT_TOKEN", "SUPABASE_URL", "SUPABASE_SERVICE_KEY")
+    @classmethod
+    def _ensure_non_empty_secret(cls, value: str) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise ValueError("Required configuration value must not be empty")
+        return cleaned
+
+    @field_validator("WEBAPP_BASE_URL")
+    @classmethod
+    def _ensure_valid_webapp_url(cls, value: str) -> str:
+        cleaned = str(value or "").strip().rstrip("/")
+        if not cleaned or not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
+            raise ValueError("WEBAPP_BASE_URL must start with http:// or https://")
+        return cleaned
 
     @property
     def superuser_ids(self) -> list[int]:
-        return [
-            int(uid.strip())
-            for uid in self.SUPERUSER_TELEGRAM_IDS.split(",")
-            if uid.strip().isdigit()
-        ]
+        ids: list[int] = []
+        seen: set[int] = set()
+        for raw in self.SUPERUSER_TELEGRAM_IDS.split(","):
+            token = raw.strip()
+            if _INT_RE.match(token):
+                uid = int(token)
+                if uid not in seen:
+                    seen.add(uid)
+                    ids.append(uid)
+        return ids
 
     @property
     def clean_bot_username(self) -> str:

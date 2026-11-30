@@ -1,19 +1,21 @@
-const tg = window.Telegram?.WebApp ?? null;
+import { CONFIG } from './config.js';
 
-const GAME_PREFIX = 'game_';
-const RECEIPT_PREFIX = 'receipt_';
+const webApp = typeof window !== 'undefined' ? window.Telegram?.WebApp ?? null : null;
 
-if (tg) {
+const GAME_PREFIX = CONFIG?.PREFIXES?.GAME || 'game_';
+const RECEIPT_PREFIX = CONFIG?.PREFIXES?.RECEIPT || 'receipt_';
+
+if (webApp) {
     try {
-        tg.ready?.();
-        tg.expand?.();
+        webApp.ready?.();
+        webApp.expand?.();
     } catch (_) {
         // Ignore Telegram WebApp environment errors outside client
     }
 }
 
 export function getStartParam() {
-    const value = tg?.initDataUnsafe?.start_param;
+    const value = webApp?.initDataUnsafe?.start_param;
     return typeof value === 'string' ? value.trim() : '';
 }
 
@@ -33,4 +35,4 @@ export function getStartReceiptId() {
     return parsePrefixedStartParam(RECEIPT_PREFIX);
 }
 
-export { tg };
+export const tg = webApp;

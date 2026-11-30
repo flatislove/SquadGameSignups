@@ -8,7 +8,7 @@ const SECTION_TITLES = {
 
 const DEFAULT_TITLE = '⚙️ Настройки';
 
-export function openSettingsSection(sectionName) {
+export function openSettingsSection(sectionName, onOpenSection = null) {
     const menuCard = document.getElementById('settingsMenuCard');
     const titleEl = document.getElementById('settingsTitle');
     const panels = Array.from(document.querySelectorAll('.settings-section-panel[data-panel]'));
@@ -17,6 +17,8 @@ export function openSettingsSection(sectionName) {
         panels.forEach((p) => p.classList.remove('is-open'));
         menuCard?.classList.remove('is-hidden');
         if (titleEl) titleEl.textContent = DEFAULT_TITLE;
+        window.scrollTo?.({ top: 0, behavior: 'instant' });
+        if (typeof onOpenSection === 'function') onOpenSection(null);
         return;
     }
 
@@ -28,23 +30,26 @@ export function openSettingsSection(sectionName) {
     if (titleEl) {
         titleEl.textContent = SECTION_TITLES[sectionName] || DEFAULT_TITLE;
     }
+
+    window.scrollTo?.({ top: 0, behavior: 'instant' });
+    if (typeof onOpenSection === 'function') onOpenSection(sectionName);
 }
 
-export function bindMenuNavigation() {
+export function bindMenuNavigation(onOpenSection = null) {
     const menuList = document.getElementById('settingsMenuList');
     if (menuList && !menuList.dataset.navBound) {
         menuList.dataset.navBound = 'true';
         menuList.addEventListener('click', (e) => {
             const btn = e.target.closest('.settings-menu-btn[data-section]');
             if (!btn) return;
-            openSettingsSection(btn.dataset.section);
+            openSettingsSection(btn.dataset.section, onOpenSection);
         });
     }
 
     document.querySelectorAll('[data-back-to-menu]').forEach((btn) => {
         if (btn.dataset.navBound) return;
         btn.dataset.navBound = 'true';
-        btn.addEventListener('click', () => openSettingsSection(null));
+        btn.addEventListener('click', () => openSettingsSection(null, onOpenSection));
     });
 }
 

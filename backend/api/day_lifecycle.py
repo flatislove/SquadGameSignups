@@ -24,6 +24,25 @@ class ClosedDayFinishEditSchema(BaseModel):
     recalculate_subsequent_days: bool = True
 
 
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(raw)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
 async def _collect_day_player_ids(
     lineups: list[dict[str, Any]],
     matches: list[dict[str, Any]],
@@ -106,7 +125,9 @@ async def _restore_day_snapshot(db, game_id: str, chat_id: int | None) -> None:
         .execute()
     )
     for row in (snap_res.data or []):
-        pid = str(row["player_id"])
+        pid = str(row.get("player_id") or "").strip()
+        if not pid:
+            continue
         mu_val = float(row.get("mu") if row.get("mu") is not None else DEFAULT_MU)
         sigma_val = float(row.get("sigma") if row.get("sigma") is not None else DEFAULT_SIGMA)
         gp_val = int(row.get("games_played") or 0)
@@ -350,7 +371,7 @@ async def finish_closed_day_edit(
 
     recalculated_later_days: list[str] = []
     if (payload.recalculate_subsequent_days if payload else True) and chat_id is not None:
-        closed_at_val = game.get("closed_at")
+        base_closed_dt = _parse_iso_dt(game.get("closed_at"))
         later_res = await _db(
             lambda: db.table("games")
             .select("*")
@@ -361,9 +382,9 @@ async def finish_closed_day_edit(
             .execute()
         )
         for later_game in (later_res.data or []):
-            if closed_at_val and later_game.get("closed_at") and str(later_game["closed_at"]) <= str(closed_at_val):
+            later_closed_dt = _parse_iso_dt(later_game.get("closed_at"))
+            if base_closed_dt and later_closed_dt and later_closed_dt <= base_closed_dt:
                 continue
-            await _restore_day_snapshot(db, str(later_game["id"]), chat_id)
             await _run_batch_trueskill_for_day(db, later_game, force=True)
             recalculated_later_days.append(str(later_game["id"]))
 

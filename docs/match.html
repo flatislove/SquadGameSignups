@@ -170,6 +170,7 @@
         import { tg, getStartParam } from './js/core/tg.js';
 
         const GAME_PREFIX = 'game_';
+        let controlsInitialized = false;
 
         function readStartParam() {
             return typeof getStartParam === 'function'
@@ -355,16 +356,20 @@
             document.getElementById('matchMainWrapper')?.classList.add('is-open');
 
             const activeMatch = await loadAndSyncMatchLifecycle(gameId);
-            initMatchControls({
-                getMatchId: () => getActiveMatchId(),
-                onMatchFinished: async (nextMatch) => {
-                    const nextId = nextMatch?.id || null;
-                    setActiveMatchId(nextId);
-                    await loadAndSyncMatchLifecycle(gameId, nextId);
-                    await initMatchView(gameId, nextId);
-                    syncTeamTitlesFromSelectors();
-                },
-            });
+            if (!controlsInitialized) {
+                controlsInitialized = true;
+                initMatchControls({
+                    getMatchId: () => getActiveMatchId(),
+                    onMatchFinished: async (nextMatch) => {
+                        const activeGameId = window.CURRENT_GAME_ID || gameId;
+                        const nextId = nextMatch?.id || null;
+                        setActiveMatchId(nextId);
+                        await loadAndSyncMatchLifecycle(activeGameId, nextId);
+                        await initMatchView(activeGameId, nextId);
+                        syncTeamTitlesFromSelectors();
+                    },
+                });
+            }
             await initMatchView(gameId, activeMatch?.id || null);
             syncTeamTitlesFromSelectors();
         }

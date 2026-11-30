@@ -46,6 +46,10 @@
     margin-bottom: 14px;
 }
 
+.settings-card.is-hidden {
+    display: none;
+}
+
 .settings-group-field {
     margin-bottom: 0;
 }

@@ -3,7 +3,7 @@ import { getStartParam, tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 import { initGroupActivityCatalog } from '../roster/day_activities.js';
 import { CONFIG } from '../core/config.js';
-import { bindMenuNavigation } from './settings-nav.js';
+import { bindMenuNavigation, ensureDepositMenuButton } from './settings-nav.js';
 import {
     clearCloseDayFeedback,
     initClosedDaysModule,
@@ -395,6 +395,7 @@ export async function initSettings() {
         tg?.ready?.();
         tg?.expand?.();
 
+        ensureDepositMenuButton();
         bindMenuNavigation();
         initClosedDaysModule({
             getChatId: () => currentChatId,

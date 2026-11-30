@@ -1,15 +1,33 @@
+const SECTION_TITLES = {
+    'closed-days': '🔒 Закрытие и правка дней',
+    'community-actions': '⚡ Активности матча',
+    venues: '📍 Площадки',
+    players: '👥 Игроки',
+    deposit: '💰 Депозит группы',
+};
+
+const DEFAULT_TITLE = '⚙️ Настройки';
+
 export function openSettingsSection(sectionName) {
     const menuCard = document.getElementById('settingsMenuCard');
+    const titleEl = document.getElementById('settingsTitle');
     const panels = Array.from(document.querySelectorAll('.settings-section-panel[data-panel]'));
+
     if (!sectionName) {
         panels.forEach((p) => p.classList.remove('is-open'));
         menuCard?.classList.remove('is-hidden');
+        if (titleEl) titleEl.textContent = DEFAULT_TITLE;
         return;
     }
+
     menuCard?.classList.add('is-hidden');
     panels.forEach((p) => {
         p.classList.toggle('is-open', p.dataset.panel === sectionName);
     });
+
+    if (titleEl) {
+        titleEl.textContent = SECTION_TITLES[sectionName] || DEFAULT_TITLE;
+    }
 }
 
 export function bindMenuNavigation() {

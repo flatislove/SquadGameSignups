@@ -179,31 +179,6 @@
         </div>
     </div>
 
-    <script type="module">
-        const menuCard = document.getElementById('settingsMenuCard');
-        const panels = Array.from(document.querySelectorAll('.settings-section-panel[data-panel]'));
-        const menuButtons = Array.from(document.querySelectorAll('.settings-menu-btn[data-section]'));
-        const backButtons = Array.from(document.querySelectorAll('[data-back-to-menu]'));
-
-        function openSettingsSection(sectionName) {
-            if (!sectionName) {
-                panels.forEach((p) => p.classList.remove('is-open'));
-                menuCard?.classList.remove('is-hidden');
-                return;
-            }
-            menuCard?.classList.add('is-hidden');
-            panels.forEach((p) => {
-                p.classList.toggle('is-open', p.dataset.panel === sectionName);
-            });
-        }
-
-        menuButtons.forEach((btn) => {
-            btn.addEventListener('click', () => openSettingsSection(btn.dataset.section));
-        });
-        backButtons.forEach((btn) => {
-            btn.addEventListener('click', () => openSettingsSection(null));
-        });
-    </script>
     <script type="module" src="./js/modules/settings.js"></script>
 </body>
 </html>

@@ -41,7 +41,10 @@ async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
             .eq("id", game_id)
             .execute()
         )
-    except Exception:
+    except Exception as exc:
+        err_text = str(exc).lower()
+        if "is_editing_closed" not in err_text and "42703" not in err_text and "column" not in err_text:
+            raise
         game_res = await _db(
             lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
         )

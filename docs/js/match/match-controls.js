@@ -18,6 +18,12 @@ const FINISH_MODAL_CLOSE_DELAY_MS = 900;
 let swipeAndModalsInitialized = false;
 let currentControlsCallbacks = {};
 
+function withClosedEditQuery(url) {
+    if (!window.ALLOW_CLOSED_EDIT) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}allow_closed_edit=true`;
+}
+
 function extractSignupPlayerId(signup) {
     const candidates = [
         signup?.player_id,
@@ -154,7 +160,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
             if (matchState.matchId && leftTeam?.id && rightTeam?.id && String(leftTeam.id) !== String(rightTeam.id)) {
                 try {
                     const updated = await apiFetch(
-                        `/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`,
+                        withClosedEditQuery(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`),
                         {
                             method: 'PATCH',
                             body: JSON.stringify({
@@ -207,7 +213,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                     ? `&match_id=${encodeURIComponent(matchState.matchId)}`
                     : '';
                 await apiFetch(
-                    `/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}${matchQuery}`,
+                    withClosedEditQuery(`/api/match/logs/undo?game_id=${encodeURIComponent(matchState.gameId)}${matchQuery}`),
                     { method: 'POST' }
                 );
                 matchState.logs = (matchState.logs || []).slice(1);
@@ -265,7 +271,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
 
                 if (activeMatchId) {
                     const finishRes = await apiFetch(
-                        `/api/match/matches/${encodeURIComponent(activeMatchId)}/finish`,
+                        withClosedEditQuery(`/api/match/matches/${encodeURIComponent(activeMatchId)}/finish`),
                         {
                             method: 'POST',
                             body: JSON.stringify({
@@ -367,7 +373,7 @@ export function initMatchSwipeAndModals() {
 
         if (matchState.gameId && activeMatchId && teamId) {
             try {
-                await apiFetch('/api/match/substitutions', {
+                await apiFetch(withClosedEditQuery('/api/match/substitutions'), {
                     method: 'POST',
                     body: JSON.stringify({
                         game_id: String(matchState.gameId),
@@ -529,7 +535,7 @@ async function logAction(playerId, playerName, actionType, weight) {
     };
 
     try {
-        const res = await apiFetch('/api/match/logs', {
+        const res = await apiFetch(withClosedEditQuery('/api/match/logs'), {
             method: 'POST',
             body: JSON.stringify({
                 game_id: String(matchState.gameId),
@@ -648,7 +654,7 @@ async function updateScore(isLeft, delta) {
     try {
         const matchId = await ensureActiveMatchId(matchState);
         if (!matchId) return;
-        await apiFetch(`/api/match/matches/${encodeURIComponent(matchId)}/score`, {
+        await apiFetch(withClosedEditQuery(`/api/match/matches/${encodeURIComponent(matchId)}/score`), {
             method: 'PATCH',
             body: JSON.stringify({
                 team_a_score: matchState.scoreLeft,

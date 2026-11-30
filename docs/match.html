@@ -28,6 +28,11 @@
             border: 1px solid rgba(74, 222, 128, 0.45);
             color: #4ade80;
         }
+        .close-day-alert.is-info {
+            background: rgba(96, 165, 250, 0.14);
+            border: 1px solid rgba(96, 165, 250, 0.45);
+            color: #93c5fd;
+        }
         .match-day-actions {
             margin-top: 8px;
             display: flex;
@@ -211,15 +216,18 @@
             window.CURRENT_MATCH_ID = matchId ? String(matchId) : null;
         }
 
-        function showCloseDayAlert(text, isError = false) {
+        function showCloseDayAlert(text, mode = 'info') {
             const box = document.getElementById('closeDayAlert');
             if (!box) return;
-            box.classList.remove('is-error', 'is-success', 'is-visible');
+            box.classList.remove('is-error', 'is-success', 'is-info', 'is-visible');
             if (!text) {
                 box.textContent = '';
                 return;
             }
-            box.classList.add('is-visible', isError ? 'is-error' : 'is-success');
+            const cls = mode === true || mode === 'error'
+                ? 'is-error'
+                : (mode === 'success' ? 'is-success' : 'is-info');
+            box.classList.add('is-visible', cls);
             box.textContent = text;
         }
 
@@ -283,6 +291,24 @@
             if (window.ALLOW_CLOSED_EDIT) qParts.push('allow_closed_edit=true');
             const stateQuery = qParts.length ? `?${qParts.join('&')}` : '';
             const stateData = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${stateQuery}`);
+
+            const isEditingClosed = Boolean(
+                stateData?.is_editing_closed ??
+                stateData?.game?.is_editing_closed ??
+                ensured?.is_editing_closed ??
+                false
+            );
+            if (isEditingClosed && !window.ALLOW_CLOSED_EDIT) {
+                window.ALLOW_CLOSED_EDIT = true;
+                syncLinks(gameId, Boolean(window.HAS_STARTAPP));
+            }
+
+            if (window.ALLOW_CLOSED_EDIT || isEditingClosed) {
+                showCloseDayAlert(
+                    'Режим правки закрытого дня: после изменений завершите правку в Настройках для пересчёта TrueSkill',
+                    'info'
+                );
+            }
 
             const liveMatches = Array.isArray(stateData?.live_matches) && stateData.live_matches.length > 0
                 ? stateData.live_matches
@@ -356,30 +382,30 @@
         async function handleCloseDay() {
             const gameId = window.CURRENT_GAME_ID;
             if (!gameId) {
-                showCloseDayAlert('Выберите игру для закрытия дня', true);
+                showCloseDayAlert('Выберите игру для закрытия дня', 'error');
                 return;
             }
             const btn = document.getElementById('btnCloseDay');
             if (btn) btn.disabled = true;
-            showCloseDayAlert('', false);
+            showCloseDayAlert('', 'info');
 
             try {
                 await apiFetch(`/api/games/${encodeURIComponent(gameId)}/close`, {
                     method: 'POST',
                 });
-                showCloseDayAlert('✅ Игровой день закрыт, рейтинги TrueSkill пересчитаны', false);
+                showCloseDayAlert('✅ Игровой день закрыт, рейтинги TrueSkill пересчитаны', 'success');
             } catch (err) {
                 const detail = err?.data?.detail || err?.detail;
                 if (detail && typeof detail === 'object' && Array.isArray(detail.unfinished_matches)) {
                     const listText = detail.unfinished_matches
                         .map((m) => `матч #${m.match_order ?? m.id} (${m.match_status})`)
                         .join(', ');
-                    showCloseDayAlert(`${detail.message || 'Есть незавершённые матчи'}: ${listText}`, true);
+                    showCloseDayAlert(`${detail.message || 'Есть незавершённые матчи'}: ${listText}`, 'error');
                 } else {
                     const msg = typeof detail === 'string'
                         ? detail
                         : (err?.message || 'Не удалось закрыть игровой день');
-                    showCloseDayAlert(msg, true);
+                    showCloseDayAlert(msg, 'error');
                 }
             } finally {
                 if (btn) btn.disabled = false;
@@ -389,7 +415,7 @@
         async function activateGameMatch(gameId, hasStartapp) {
             window.CURRENT_GAME_ID = gameId;
             setActiveMatchId(null);
-            showCloseDayAlert('', false);
+            showCloseDayAlert('', 'info');
             syncLinks(gameId, hasStartapp);
             document.getElementById('gameSelectorContainer')?.classList.remove('is-open');
             document.getElementById('matchMainWrapper')?.classList.add('is-open');

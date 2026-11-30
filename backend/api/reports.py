@@ -91,6 +91,7 @@ async def get_day_teams_report(
             players_name_map[pid] = p.get("name") or f"Игрок #{p.get('telegram_id') or pid[:6]}"
 
     stats_by_team: dict[str, dict[str, Any]] = {}
+    seen_players_by_team: dict[str, set[str]] = {}
     for t in teams:
         tid = str(t["id"])
         stats_by_team[tid] = {
@@ -108,6 +109,7 @@ async def get_day_teams_report(
             "activities_count": 0,
             "activities_weight": 0.0,
         }
+        seen_players_by_team[tid] = set()
 
     for m in finished_matches:
         ta = str(m.get("team_a_id") or "")
@@ -144,10 +146,12 @@ async def get_day_teams_report(
         tid = str(row.get("team_id") or "")
         if pid and tid in stats_by_team:
             player_to_team[pid] = tid
-            stats_by_team[tid]["players"].append({
-                "player_id": pid,
-                "name": players_name_map.get(pid, pid),
-            })
+            if pid not in seen_players_by_team[tid]:
+                seen_players_by_team[tid].add(pid)
+                stats_by_team[tid]["players"].append({
+                    "player_id": pid,
+                    "name": players_name_map.get(pid, pid),
+                })
 
     for lg in logs:
         details = lg.get("details") if isinstance(lg.get("details"), dict) else {}
@@ -213,9 +217,6 @@ async def get_player_report(
         str(lg["game_id"]) for lg in logs if lg.get("game_id")
     })
 
-    if period_norm == "day" and game_id:
-        candidate_game_ids = [str(game_id)]
-
     if not candidate_game_ids:
         return {
             "success": True,
@@ -233,20 +234,42 @@ async def get_player_report(
     )
     games_map = {str(g["id"]): g for g in (games_res.data or [])}
 
-    cutoff = _period_cutoff(period_norm)
-    filtered_game_ids: set[str] = set()
-    last_visit_dt: datetime | None = None
+    if period_norm == "day":
+        if game_id:
+            target_ids = [str(game_id)] if str(game_id) in games_map else []
+        else:
+            latest_gid: str | None = None
+            latest_dt: datetime | None = None
+            for gid in candidate_game_ids:
+                g = games_map.get(gid)
+                if not g:
+                    continue
+                g_dt = _parse_iso_dt(g.get("date")) or _parse_iso_dt(g.get("created_at"))
+                if latest_dt is None or (g_dt and g_dt > latest_dt):
+                    latest_dt = g_dt
+                    latest_gid = gid
+            target_ids = [latest_gid] if latest_gid else candidate_game_ids[:1]
 
-    for gid in candidate_game_ids:
-        g = games_map.get(gid)
-        if not g:
-            continue
-        g_dt = _parse_iso_dt(g.get("date")) or _parse_iso_dt(g.get("created_at"))
-        if cutoff and g_dt and g_dt < cutoff:
-            continue
-        filtered_game_ids.add(gid)
-        if g_dt and (last_visit_dt is None or g_dt > last_visit_dt):
-            last_visit_dt = g_dt
+        filtered_game_ids = set(target_ids)
+        last_visit_dt = (
+            _parse_iso_dt(games_map[target_ids[0]].get("date"))
+            or _parse_iso_dt(games_map[target_ids[0]].get("created_at"))
+        ) if target_ids else None
+    else:
+        cutoff = _period_cutoff(period_norm)
+        filtered_game_ids = set()
+        last_visit_dt = None
+
+        for gid in candidate_game_ids:
+            g = games_map.get(gid)
+            if not g:
+                continue
+            g_dt = _parse_iso_dt(g.get("date")) or _parse_iso_dt(g.get("created_at"))
+            if cutoff and g_dt and g_dt < cutoff:
+                continue
+            filtered_game_ids.add(gid)
+            if g_dt and (last_visit_dt is None or g_dt > last_visit_dt):
+                last_visit_dt = g_dt
 
     filtered_logs = [lg for lg in logs if str(lg.get("game_id") or "") in filtered_game_ids]
     total_activities = len(filtered_logs)

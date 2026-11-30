@@ -28,6 +28,12 @@ let matchState = {
     activeSide: null,
 };
 
+function withClosedEdit(url) {
+    if (!window.ALLOW_CLOSED_EDIT) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}allow_closed_edit=true`;
+}
+
 function getOverridesStorageKey(gameId, matchId) {
     return `${STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
 }
@@ -87,7 +93,7 @@ export async function syncMatchTeamsToBackend(state = matchState) {
     saveTeamSidesOverride(state.gameId, state.matchId, finalLeft.id, finalRight.id);
 
     const updated = await apiFetch(
-        `/api/match/matches/${encodeURIComponent(String(state.matchId))}/score`,
+        withClosedEdit(`/api/match/matches/${encodeURIComponent(String(state.matchId))}/score`),
         {
             method: 'PATCH',
             body: JSON.stringify({
@@ -323,7 +329,7 @@ export async function createNewMatchForCurrentTeams(
         ? Boolean(options.showScoreOnScreen)
         : Boolean(state.showScoreOnScreen);
 
-    const created = await apiFetch('/api/match/matches', {
+    const created = await apiFetch(withClosedEdit('/api/match/matches'), {
         method: 'POST',
         body: JSON.stringify({
             game_id: String(state.gameId),
@@ -364,7 +370,7 @@ export async function setActiveMatchId(matchId) {
     if (matchState.gameId && matchState.matchId) {
         try {
             const stateRes = await apiFetch(
-                `/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`
+                withClosedEdit(`/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`)
             );
             const rawLogs = Array.isArray(stateRes?.logs) ? stateRes.logs : [];
             matchState.logs = mergeRecentLogs(rawLogs, [], matchState.matchId);
@@ -387,7 +393,11 @@ export async function initMatchView(gameId, preferredMatchId = null) {
     if (titleEl) titleEl.textContent = 'Загрузка...';
 
     try {
-        const query = preferredMatchId ? `?match_id=${encodeURIComponent(preferredMatchId)}` : '';
+        const qParts = [];
+        if (preferredMatchId) qParts.push(`match_id=${encodeURIComponent(preferredMatchId)}`);
+        if (window.ALLOW_CLOSED_EDIT) qParts.push('allow_closed_edit=true');
+        const query = qParts.length ? `?${qParts.join('&')}` : '';
+
         const [stateRes, statusRes] = await Promise.all([
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${query}`),
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => ({})),
@@ -435,7 +445,8 @@ export async function initMatchView(gameId, preferredMatchId = null) {
             matchState.scoreLeft = 0;
             matchState.scoreRight = 0;
             matchState.status = 'idle';
-            if (matchState.teams.length >= 2) {
+            const canAutoCreate = matchState.gameStatus !== 'closed' || Boolean(window.ALLOW_CLOSED_EDIT);
+            if (canAutoCreate && matchState.teams.length >= 2) {
                 try {
                     await createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' });
                 } catch (createErr) {

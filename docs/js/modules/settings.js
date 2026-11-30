@@ -214,7 +214,7 @@ function renderClosedDayMeta() {
     const metaEl = document.getElementById('closedDayMeta');
     if (!sel || !metaEl) return;
 
-    const game = closedDaysCache.find((g) => String(g.id) === String(sel.value));
+    const game = closedDaysCache.find((g) => String(g.id || g.game_id) === String(sel.value));
     if (!game) {
         metaEl.textContent = '';
         return;
@@ -291,12 +291,25 @@ async function handleUnlockClosedDay() {
     }
 }
 
-function handleOpenClosedDayMatch() {
+async function handleOpenClosedDayMatch() {
     const gameId = document.getElementById('closedDaySelect')?.value;
     if (!gameId) {
         showStatus('Выберите закрытый день', true);
         return;
     }
+
+    const game = closedDaysCache.find((g) => String(g.id || g.game_id) === String(gameId));
+    if (game && !game.is_editing_closed) {
+        try {
+            await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
+                method: 'POST',
+            });
+        } catch (err) {
+            showStatus('Ошибка разблокировки дня: ' + formatError(err), true);
+            return;
+        }
+    }
+
     window.location.href = `match.html?game_id=${encodeURIComponent(gameId)}&allow_closed_edit=1`;
 }
 
@@ -310,11 +323,15 @@ async function handleFinishClosedDay() {
     const btn = document.getElementById('btnFinishClosedDay');
     if (btn) btn.disabled = true;
     try {
-        await apiFetch(`/api/games/${encodeURIComponent(gameId)}/finish-closed-edit`, {
+        const res = await apiFetch(`/api/games/${encodeURIComponent(gameId)}/finish-closed-edit`, {
             method: 'POST',
             body: JSON.stringify({ recalculate_subsequent_days: true }),
         });
-        showStatus('✅ Правка завершена, снапшот и TrueSkill пересчитаны', false);
+        const laterCount = Array.isArray(res?.recalculated_subsequent_days)
+            ? res.recalculated_subsequent_days.length
+            : 0;
+        const suffix = laterCount > 0 ? ` (пересчитано последующих дней: ${laterCount})` : '';
+        showStatus(`✅ Правка завершена, снапшот и TrueSkill пересчитаны${suffix}`, false);
         await loadClosedDays(currentChatId);
     } catch (err) {
         showStatus('Ошибка завершения правки: ' + formatError(err), true);

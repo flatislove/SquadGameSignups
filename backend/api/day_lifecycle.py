@@ -255,13 +255,20 @@ async def close_game_day(
 
     batch_summary = await _run_batch_trueskill_for_day(db, game, force=True)
     now_iso = datetime.now(timezone.utc).isoformat()
+    update_payload: dict[str, Any] = {
+        "status": "closed",
+        "closed_at": now_iso,
+        "is_editing_closed": False,
+    }
+    if user.get("id") is not None:
+        try:
+            update_payload["closed_by"] = int(user["id"])
+        except (TypeError, ValueError):
+            pass
+
     await _db(
-        lambda: db.table("games")
-        .update({
-            "status": "closed",
-            "closed_at": now_iso,
-            "is_editing_closed": False,
-        })
+        lambda update_payload=update_payload: db.table("games")
+        .update(update_payload)
         .eq("id", game_id)
         .execute()
     )

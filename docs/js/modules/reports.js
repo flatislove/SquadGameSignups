@@ -8,6 +8,8 @@ let currentGroupId = null;
 let playersList = [];
 let catalogList = [];
 let allDayRecords = [];
+let dayTeamsStandings = [];
+let playerReportData = null;
 
 function showStatus(msg, isError = false) {
     const el = document.getElementById('statusMessage');
@@ -17,6 +19,17 @@ function showStatus(msg, isError = false) {
         el.classList.add(isError ? 'is-error' : 'is-success');
     }
     el.textContent = msg;
+}
+
+function formatLastVisited(val) {
+    if (!val) return '—';
+    const dt = new Date(val);
+    if (Number.isNaN(dt.getTime())) return String(val);
+    return dt.toLocaleDateString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    });
 }
 
 async function loadGames() {
@@ -47,6 +60,37 @@ async function loadGames() {
     }
 }
 
+async function loadDayTeamsReport(gameId) {
+    if (!gameId) {
+        dayTeamsStandings = [];
+        return;
+    }
+    const res = await apiFetch(`/api/reports/day/${encodeURIComponent(gameId)}/teams`).catch(() => null);
+    dayTeamsStandings = Array.isArray(res?.standings) ? res.standings : [];
+}
+
+async function loadPlayerReport() {
+    const playerSel = document.getElementById('reportPlayerSelect');
+    const periodSel = document.getElementById('reportPeriodSelect');
+    const selectedPlayerId = playerSel?.value || '';
+    const period = periodSel?.value || 'all';
+
+    if (!selectedPlayerId) {
+        playerReportData = null;
+        return;
+    }
+
+    const params = new URLSearchParams({
+        player_id: selectedPlayerId,
+        period,
+    });
+    if (period === 'day' && currentGameId) {
+        params.set('game_id', currentGameId);
+    }
+
+    playerReportData = await apiFetch(`/api/reports/player?${params.toString()}`).catch(() => null);
+}
+
 async function loadGameReportContext(gameId) {
     const playerSel = document.getElementById('reportPlayerSelect');
     if (!gameId) {
@@ -54,6 +98,8 @@ async function loadGameReportContext(gameId) {
         playersList = [];
         catalogList = [];
         allDayRecords = [];
+        dayTeamsStandings = [];
+        playerReportData = null;
         if (playerSel) playerSel.innerHTML = '<option value="">Выберите игрока</option>';
         renderPanels();
         return;
@@ -65,6 +111,7 @@ async function loadGameReportContext(gameId) {
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async () =>
                 apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null)
             ),
+            loadDayTeamsReport(gameId),
         ]);
 
         currentGroupId =
@@ -112,10 +159,104 @@ async function loadGameReportContext(gameId) {
             [];
         allDayRecords = Array.isArray(rawRecords) ? rawRecords : [];
 
+        await loadPlayerReport();
         renderPanels();
     } catch (err) {
         showStatus('Ошибка загрузки отчёта: ' + (err?.message || 'ошибка'), true);
     }
+}
+
+function renderDayTeamsPanel() {
+    const container = document.getElementById('dayTeamsReportContainer');
+    if (!container) return;
+
+    if (!currentGameId) {
+        container.innerHTML = '<div class="reports-muted">Выберите игру для формирования командного отчёта</div>';
+        return;
+    }
+
+    if (!dayTeamsStandings.length) {
+        container.innerHTML = '<div class="reports-muted">Нет завершённых матчей или команд за день</div>';
+        return;
+    }
+
+    const rows = dayTeamsStandings.map((team, idx) => {
+        const diff = Number(team.goal_diff ?? 0);
+        const diffLabel = diff > 0 ? `+${diff}` : String(diff);
+        const rosterText = Array.isArray(team.players) && team.players.length
+            ? team.players.map((pl) => escapeHtml(pl.name)).join(', ')
+            : '—';
+        return `
+            <tr>
+                <td><strong>${idx + 1}. ${escapeHtml(team.name || 'Команда')}</strong></td>
+                <td><strong>${Number(team.points ?? 0)}</strong></td>
+                <td>${Number(team.wins ?? 0)} / ${Number(team.draws ?? 0)} / ${Number(team.losses ?? 0)}</td>
+                <td>${escapeHtml(diffLabel)} (${Number(team.goals_for ?? 0)}:${Number(team.goals_against ?? 0)})</td>
+                <td>${Number(team.activities_count ?? 0)} (${Number(team.activities_weight ?? 0).toFixed(1)})</td>
+            </tr>
+            <tr>
+                <td colspan="5" class="reports-muted">Состав: ${rosterText}</td>
+            </tr>
+        `;
+    }).join('');
+
+    container.innerHTML = `
+        <table class="reports-summary-table">
+            <thead>
+                <tr>
+                    <th>Команда</th>
+                    <th>Очки</th>
+                    <th>В/Н/П</th>
+                    <th>Разница</th>
+                    <th>Активности</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+}
+
+function renderPlayerMetricsPanel(selectedPlayerId) {
+    const container = document.getElementById('playerMetricsContainer');
+    if (!container) return;
+
+    if (!selectedPlayerId) {
+        container.innerHTML = '<div class="reports-muted">Выберите игрока для просмотра метрик</div>';
+        return;
+    }
+
+    if (!playerReportData) {
+        container.innerHTML = '<div class="reports-muted">Нет данных по выбранному игроку</div>';
+        return;
+    }
+
+    const gamesCount = Number(playerReportData.games_count ?? 0);
+    const totalActivities = Number(playerReportData.total_activities ?? 0);
+    const avgActivities = Number(playerReportData.avg_activities_per_game ?? 0).toFixed(2);
+    const winrate = Number(playerReportData.winrate ?? 0).toFixed(1);
+    const lastVisited = formatLastVisited(playerReportData.last_visited_at);
+
+    container.innerHTML = `
+        <div class="player-metrics-grid">
+            <div class="player-metric-box">
+                <div class="player-metric-label">Игр / дней</div>
+                <div class="player-metric-value">${gamesCount}</div>
+            </div>
+            <div class="player-metric-box">
+                <div class="player-metric-label">Активностей</div>
+                <div class="player-metric-value">${totalActivities}</div>
+            </div>
+            <div class="player-metric-box">
+                <div class="player-metric-label">Среднее за игру</div>
+                <div class="player-metric-value">${avgActivities}</div>
+            </div>
+            <div class="player-metric-box">
+                <div class="player-metric-label">Винрейт</div>
+                <div class="player-metric-value">${winrate}%</div>
+            </div>
+        </div>
+        <div class="reports-muted">Последнее посещение: <strong>${escapeHtml(lastVisited)}</strong></div>
+    `;
 }
 
 function renderPanels() {
@@ -123,6 +264,9 @@ function renderPanels() {
     const selectedPlayerId = playerSel?.value || '';
     const recordsContainer = document.getElementById('dayPlayerActivitiesContainer');
     const summaryContainer = document.getElementById('daySummaryContainer');
+
+    renderDayTeamsPanel();
+    renderPlayerMetricsPanel(selectedPlayerId);
 
     const playerRecords = allDayRecords.filter(
         (r) => String(r.player_id) === String(selectedPlayerId)
@@ -197,7 +341,13 @@ async function init() {
         await loadGameReportContext(currentGameId);
     });
 
-    document.getElementById('reportPlayerSelect')?.addEventListener('change', () => {
+    document.getElementById('reportPlayerSelect')?.addEventListener('change', async () => {
+        await loadPlayerReport();
+        renderPanels();
+    });
+
+    document.getElementById('reportPeriodSelect')?.addEventListener('change', async () => {
+        await loadPlayerReport();
         renderPanels();
     });
 

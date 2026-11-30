@@ -198,6 +198,35 @@ def build_signup_deep_link(game_id: str, bot_username: str | None = None) -> str
     return f"https://t.me/{clean_username}?startapp=game_{clean_game_id}"
 
 
+def build_deposit_topup_url(
+    receipt_id: str,
+    base_url: str | None = None,
+    bot_username: str | None = None,
+    chat_id: int | str | None = None,
+    message_id: int | str | None = None,
+) -> str | None:
+    clean_receipt_id = str(receipt_id or "").strip()
+    if not clean_receipt_id:
+        return None
+
+    clean_base = _resolve_webapp_base_url(base_url)
+    if clean_base.startswith(("http://", "https://")):
+        query = f"receipt_id={quote(clean_receipt_id, safe='')}"
+        if chat_id is not None:
+            query += f"&chat_id={quote(str(chat_id), safe='')}"
+        if message_id is not None:
+            query += f"&message_id={quote(str(message_id), safe='')}"
+        return f"{clean_base}/deposit-topup.html?{query}"
+
+    return build_receipt_page_url(
+        receipt_id=clean_receipt_id,
+        base_url=base_url,
+        bot_username=bot_username,
+        chat_id=chat_id,
+        message_id=message_id,
+    )
+
+
 def build_receipt_page_url(
     receipt_id: str,
     base_url: str | None = None,
@@ -242,9 +271,18 @@ def _build_signup_button(signup_url: str) -> InlineKeyboardButton:
         )
 
 
+def _format_parsed_field_value(val) -> str:
+    if val is None or val == "":
+        return "—"
+    if isinstance(val, datetime):
+        return val.strftime("%d.%m.%Y %H:%M")
+    return str(val)
+
+
 def build_receipt_message_text(
     tag: str,
     evaluation=None,
+    parsed=None,
     paid_player_name: str | None = None,
     paid_amount: int | None = None,
 ) -> str:
@@ -252,7 +290,34 @@ def build_receipt_message_text(
     if evaluation is not None:
         summary_text = getattr(evaluation, "summary_message", None) or tag
 
-    lines = [escape(str(summary_text or ""))]
+    lines = [f"<b>{escape(str(summary_text or ''))}</b>"]
+
+    if parsed is not None:
+        amount_raw = getattr(parsed, "amount", None)
+        currency = getattr(parsed, "currency", None) or "KZT"
+        amount_str = (
+            f"{escape(_format_parsed_field_value(amount_raw))} {escape(str(currency))}"
+            if amount_raw is not None
+            else "—"
+        )
+        lines.extend([
+            "",
+            "<b>Распознанные поля:</b>",
+            f"• Сумма: {amount_str}",
+            f"• Номер чека: {escape(_format_parsed_field_value(getattr(parsed, 'receipt_number', None)))}",
+            f"• Получатель: {escape(_format_parsed_field_value(getattr(parsed, 'recipient', None)))}",
+            f"• Отправитель: {escape(_format_parsed_field_value(getattr(parsed, 'sender', None)))}",
+            f"• Дата и время: {escape(_format_parsed_field_value(getattr(parsed, 'paid_at', None)))}",
+        ])
+
+    is_valid = bool(getattr(evaluation, "is_valid", False)) if evaluation is not None else False
+    errors = list(getattr(evaluation, "errors", None) or []) if evaluation is not None else []
+    if not is_valid and errors:
+        lines.append("")
+        lines.append("<b>Причины отклонения:</b>")
+        for err in errors:
+            msg = getattr(err, "message", None) if not isinstance(err, dict) else err.get("message")
+            lines.append(f"• {escape(str(msg or err))}")
 
     if paid_player_name:
         amount_suffix = f" ({escape(str(paid_amount))} ₸)" if paid_amount is not None else ""
@@ -286,19 +351,23 @@ class TelegramGateway:
         chat_id: int | str | None = None,
         message_id: int | str | None = None,
     ) -> InlineKeyboardMarkup | None:
-        receipt_url = build_receipt_page_url(
+        is_valid = bool(getattr(evaluation, "is_valid", False)) if evaluation is not None else False
+        if not is_valid:
+            return None
+
+        topup_url = build_deposit_topup_url(
             receipt_id=receipt_id,
             base_url=self._webapp_base_url,
             bot_username=bot_username,
-            evaluation=evaluation,
             chat_id=chat_id,
             message_id=message_id,
         )
-        if not receipt_url:
+        if not topup_url:
             return None
-        label = str(button_text or "Открыть").strip() or "Открыть"
+
+        label = str(button_text or "Зачислить депозит").strip() or "Зачислить депозит"
         return InlineKeyboardMarkup([
-            [InlineKeyboardButton(text=label, url=receipt_url)]
+            [InlineKeyboardButton(text=label, url=topup_url)]
         ])
 
     async def send_game_announcement(
@@ -439,10 +508,16 @@ class TelegramGateway:
             image_bytes=image_bytes,
             webapp_base_url=self._webapp_base_url,
         )
-        text = build_receipt_message_text(result.tag, result.evaluation)
+        parsed = getattr(result, "parsed", None)
+        text = build_receipt_message_text(
+            tag=result.tag,
+            evaluation=result.evaluation,
+            parsed=parsed,
+        )
+        btn_label = "Зачислить депозит" if getattr(result.evaluation, "is_valid", False) else result.button_text
         reply_markup = self.build_receipt_markup(
             result.receipt_id,
-            result.button_text,
+            btn_label,
             bot_username=bot_username,
             evaluation=result.evaluation,
             chat_id=chat_id,
@@ -458,7 +533,7 @@ class TelegramGateway:
             )
             updated_markup = self.build_receipt_markup(
                 result.receipt_id,
-                result.button_text,
+                btn_label,
                 bot_username=bot_username,
                 evaluation=result.evaluation,
                 chat_id=chat_id,

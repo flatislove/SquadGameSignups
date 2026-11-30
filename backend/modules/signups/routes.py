@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 from types import SimpleNamespace
@@ -33,6 +35,15 @@ logger = logging.getLogger(__name__)
 
 VALID_PAYMENT_STATUSES = ("unpaid", "pending", "approved", "rejected")
 LOCKED_GAME_STATUSES = ("closed", "cancelled")
+
+
+def _to_int_or_none(raw: object) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _ensure_game_open_for_signup(game: dict, allow_closed_edit: bool = False) -> None:
@@ -91,10 +102,19 @@ async def _try_charge_deposit_for_signup(
         )
     )
 
-    charged = bool(
-        isinstance(charge_res, dict)
-        and (charge_res.get("charged") or charge_res.get("is_paid") or charge_res.get("payment_status") == "approved")
-    )
+    charged = False
+    reported_status: str | None = None
+    if isinstance(charge_res, tuple) and len(charge_res) >= 2:
+        charged = bool(charge_res[0])
+        reported_status = str(charge_res[1] or "").strip().lower() or None
+    elif isinstance(charge_res, dict):
+        charged = bool(
+            charge_res.get("charged")
+            or charge_res.get("is_paid")
+            or str(charge_res.get("payment_status") or "").strip().lower() == "approved"
+        )
+        reported_status = str(charge_res.get("payment_status") or "").strip().lower() or None
+
     if charged:
         await run_db(
             lambda: db.table("signups")
@@ -109,20 +129,22 @@ async def _try_charge_deposit_for_signup(
     )
     if refreshed.data and refreshed.data[0].get("payment_status"):
         return str(refreshed.data[0]["payment_status"]).strip().lower()
+    if reported_status in VALID_PAYMENT_STATUSES:
+        return reported_status
     return normalized_payment
 
 
 @router.get("/my-games")
 async def get_my_games(user: dict = Depends(get_current_user)):
     """Returns all games where the current user is signed up, along with their signup status."""
-    user_id = user.get("id")
-    if not user_id:
+    user_id = _to_int_or_none(user.get("id"))
+    if user_id is None:
         return {"games": []}
 
     db = get_db()
     try:
         p_res = await run_db(
-            lambda: db.table("players").select("id").eq("telegram_id", int(user_id)).execute()
+            lambda: db.table("players").select("id").eq("telegram_id", user_id).execute()
         )
         player_ids = [str(p["id"]) for p in (p_res.data or []) if p.get("id")]
         if not player_ids:
@@ -183,7 +205,7 @@ async def get_my_games(user: dict = Depends(get_current_user)):
 
 @router.get("/status")
 async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:
@@ -264,7 +286,7 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
 
 @router.delete("/")
 async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:
@@ -279,7 +301,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
         chat_id = game_chat_id(game)
         player_limit = game_player_limit(game)
 
-        player_rec = await find_player_by_telegram(db, int(user_id), chat_id) if user_id is not None else None
+        player_rec = await find_player_by_telegram(db, user_id, chat_id) if user_id is not None else None
         if player_rec:
             await run_db(
                 lambda: db.table("signups")
@@ -332,7 +354,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
 
 @router.post("/")
 async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     game_id = payload.game_id
     db = get_db()
 
@@ -362,8 +384,8 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
         player_id = None
         if user_id is not None:
-            cache_tg_name(int(user_id), tg_name)
-            player_rec = await find_player_by_telegram(db, int(user_id), chat_id)
+            cache_tg_name(user_id, tg_name)
+            player_rec = await find_player_by_telegram(db, user_id, chat_id)
             if player_rec:
                 player_id = player_rec["id"]
             else:
@@ -374,7 +396,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
                             "chat_id": chat_id,
                             "name": tg_name,
                             "gender": "unknown",
-                            "telegram_id": int(user_id),
+                            "telegram_id": user_id,
                             "telegram_username": tg_username,
                         }
                     )
@@ -470,7 +492,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
 @router.post("/admin-add")
 async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:
@@ -599,7 +621,7 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
 
 @router.patch("/{signup_id}/pay")
 async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:
@@ -648,7 +670,7 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
 
 @router.delete("/{signup_id}/admin-remove")
 async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:

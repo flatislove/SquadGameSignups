@@ -89,11 +89,38 @@
     font-size: 12px;
 }
 
+.lb-team-row {
+    line-height: 1.35;
+}
+
+.lb-catalog-panel,
+.lb-day-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.lb-day-summary {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--match-border, rgba(128, 128, 128, 0.25));
+    background: rgba(51, 144, 236, 0.1);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.lb-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
 .lb-row {
     display: flex;
     gap: 8px;
     align-items: center;
-    margin-bottom: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
 }
 
 .lb-weight-input {
@@ -103,15 +130,25 @@
 
 .lb-catalog-title {
     font-weight: 700;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
 }
 
 .lb-muted {
-    opacity: 0.7;
+    opacity: 0.75;
     font-size: 13px;
 }
 
 .lb-error {
     color: #f87171;
     font-size: 13px;
+}
+
+@media (max-width: 480px) {
+    .lb-two-col {
+        grid-template-columns: 1fr;
+    }
+
+    .lb-weight-input {
+        max-width: 76px;
+    }
 }

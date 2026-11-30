@@ -6,6 +6,9 @@ export function mountBalanceModal({
     getGameId,
     getGroupId,
     getPlayers,
+    getTeamNames,
+    getUnassignedPlayerIds,
+    getInitialConfig,
     onSelectVariant,
 }) {
     let modal = document.getElementById('lineupBalanceModal');
@@ -61,20 +64,40 @@ export function mountBalanceModal({
         const loadingEl = document.getElementById('lbLoading');
         if (variantsEl) variantsEl.innerHTML = '';
         if (loadingEl) loadingEl.classList.remove('is-visible');
+
+        if (typeof getInitialConfig === 'function') {
+            const cfg = getInitialConfig() || {};
+            const teamsInput = document.getElementById('lbTeamsCount');
+            const sizeInput = document.getElementById('lbTeamSize');
+            if (teamsInput && Number.isFinite(Number(cfg.teamsCount))) {
+                teamsInput.value = String(Math.min(8, Math.max(2, Number(cfg.teamsCount))));
+            }
+            if (sizeInput && Number.isFinite(Number(cfg.teamSize))) {
+                sizeInput.value = String(Math.min(12, Math.max(1, Number(cfg.teamSize))));
+            }
+        }
+
         modal.classList.add('is-open');
     };
 
     if (triggerBtnId) {
         const triggerBtn = document.getElementById(triggerBtnId);
-        if (triggerBtn) triggerBtn.addEventListener('click', open);
+        if (triggerBtn && !triggerBtn.dataset.lbBound) {
+            triggerBtn.dataset.lbBound = 'true';
+            triggerBtn.addEventListener('click', open);
+        }
     }
 
-    document.getElementById('lbCloseBtn')?.addEventListener('click', close);
+    const closeBtn = document.getElementById('lbCloseBtn');
+    if (closeBtn && !closeBtn.dataset.lbBound) {
+        closeBtn.dataset.lbBound = 'true';
+        closeBtn.addEventListener('click', close);
+    }
 
     const parseGroups = (raw, playersList) => {
         const lookup = new Map();
         (playersList || []).forEach((p) => {
-            if (p.player_id != null) lookup.set(String(p.player_id).toLowerCase(), String(p.player_id));
+            if (p.player_id != null) lookup.set(String(p.player_id).trim().toLowerCase(), String(p.player_id));
             if (p.name) lookup.set(String(p.name).trim().toLowerCase(), String(p.player_id));
         });
 
@@ -90,92 +113,115 @@ export function mountBalanceModal({
             .filter((group) => group.length >= 2);
     };
 
-    document.getElementById('lbCalculateBtn')?.addEventListener('click', async () => {
-        const calcBtn = document.getElementById('lbCalculateBtn');
-        const loadingEl = document.getElementById('lbLoading');
-        const variantsEl = document.getElementById('lbVariants');
+    const calcBtn = document.getElementById('lbCalculateBtn');
+    if (calcBtn && !calcBtn.dataset.lbBound) {
+        calcBtn.dataset.lbBound = 'true';
+        calcBtn.addEventListener('click', async () => {
+            const loadingEl = document.getElementById('lbLoading');
+            const variantsEl = document.getElementById('lbVariants');
 
-        const players = typeof getPlayers === 'function' ? getPlayers() : [];
-        const teamsCount = Math.max(2, Number(document.getElementById('lbTeamsCount')?.value) || 3);
-        const teamSize = Math.max(1, Number(document.getElementById('lbTeamSize')?.value) || 6);
-        const balancedGender = Boolean(document.getElementById('lbBalancedGender')?.checked);
-        const togetherGroups = parseGroups(document.getElementById('lbTogether')?.value, players);
-        const apartPairs = parseGroups(document.getElementById('lbApart')?.value, players);
+            const players = typeof getPlayers === 'function' ? getPlayers() : [];
+            const teamNames = typeof getTeamNames === 'function' ? getTeamNames() : [];
+            const unassignedIds = typeof getUnassignedPlayerIds === 'function' ? getUnassignedPlayerIds() : [];
+            const teamsCount = Math.min(8, Math.max(2, Number(document.getElementById('lbTeamsCount')?.value) || 3));
+            const teamSize = Math.min(12, Math.max(1, Number(document.getElementById('lbTeamSize')?.value) || 6));
+            const balancedGender = Boolean(document.getElementById('lbBalancedGender')?.checked);
+            const togetherGroups = parseGroups(document.getElementById('lbTogether')?.value, players);
+            const apartPairs = parseGroups(document.getElementById('lbApart')?.value, players);
 
-        if (calcBtn) calcBtn.disabled = true;
-        loadingEl?.classList.add('is-visible');
-        if (variantsEl) variantsEl.innerHTML = '';
+            calcBtn.disabled = true;
+            loadingEl?.classList.add('is-visible');
+            if (variantsEl) variantsEl.innerHTML = '';
 
-        try {
-            const response = await apiFetch('/api/lineup-balance/split', {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: String(getGameId ? getGameId() || '' : ''),
-                    group_id: getGroupId ? (getGroupId() ? String(getGroupId()) : null) : null,
-                    teams_count: teamsCount,
-                    team_size: teamSize,
-                    balanced_gender: balancedGender,
-                    together_groups: togetherGroups,
-                    apart_pairs: apartPairs,
-                    players,
-                    variants_count: 5,
-                }),
-            });
-
-            const variants = Array.isArray(response?.variants) ? response.variants : [];
-            const namesById = new Map((players || []).map((p) => [String(p.player_id), p.name || p.player_id]));
-
-            if (variantsEl) {
-                variantsEl.innerHTML = variants
-                    .map((variant) => {
-                        const m = variant.metrics || {};
-                        const teamLines = (variant.teams || [])
-                            .map((team) => {
-                                const memberNames = (team.player_ids || [])
-                                    .map((id) => escapeHtml(namesById.get(String(id)) || id))
-                                    .join(', ');
-                                return `<div class="lb-team-row"><strong>${escapeHtml(team.name)}</strong> (μ≈${team.avg_mu}, σ≈${team.avg_sigma}): ${memberNames || '—'}</div>`;
-                            })
-                            .join('');
-
-                        return `
-                            <div class="lb-variant-card">
-                                <div class="lb-variant-top">
-                                    <span class="lb-variant-title">#${variant.variant_id} ${escapeHtml(variant.label)}</span>
-                                    <button type="button" class="btn-primary lb-pick-btn" data-variant-id="${variant.variant_id}">Применить</button>
-                                </div>
-                                <div class="lb-variant-metrics">
-                                    Δμ: <strong>${m.mu_spread}</strong> · σ: <strong>${m.avg_sigma}</strong> ·
-                                    Вместе: <strong>${m.together_satisfied}/${m.together_total}</strong> ·
-                                    Порозь: <strong>${m.apart_satisfied}/${m.apart_total}</strong> ·
-                                    Пол: <strong>${m.gender_balanced ? 'баланс' : 'частично'}</strong>
-                                </div>
-                                <div class="lb-variant-teams">${teamLines}</div>
-                            </div>
-                        `;
-                    })
-                    .join('');
-
-                variantsEl.querySelectorAll('.lb-pick-btn').forEach((btn) => {
-                    btn.addEventListener('click', () => {
-                        const vid = Number(btn.getAttribute('data-variant-id'));
-                        const picked = variants.find((item) => Number(item.variant_id) === vid);
-                        if (picked && typeof onSelectVariant === 'function') {
-                            onSelectVariant(picked);
-                        }
-                        close();
-                    });
+            try {
+                const response = await apiFetch('/api/lineup-balance/split', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        game_id: String(getGameId ? getGameId() || '' : ''),
+                        group_id: getGroupId ? (getGroupId() ? String(getGroupId()) : null) : null,
+                        teams_count: teamsCount,
+                        team_size: teamSize,
+                        balanced_gender: balancedGender,
+                        together_groups: togetherGroups,
+                        apart_pairs: apartPairs,
+                        team_names: teamNames,
+                        unassigned_player_ids: unassignedIds,
+                        players,
+                        variants_count: 5,
+                    }),
                 });
+
+                const variants = Array.isArray(response?.variants) ? response.variants : [];
+                const namesById = new Map((players || []).map((p) => [String(p.player_id), p.name || p.player_id]));
+
+                if (variantsEl) {
+                    variantsEl.innerHTML = variants
+                        .map((variant) => {
+                            const m = variant.metrics || {};
+                            const assignedIds = new Set();
+
+                            const teamLines = (variant.teams || [])
+                                .map((team) => {
+                                    const ids = Array.isArray(team.player_ids) ? team.player_ids : [];
+                                    ids.forEach((id) => assignedIds.add(String(id)));
+                                    const memberNames = ids
+                                        .map((id) => escapeHtml(namesById.get(String(id)) || id))
+                                        .join(', ');
+                                    const gc = team.gender_counts || {};
+                                    const genderHint = balancedGender
+                                        ? ` · М:${gc.male ?? 0}/Ж:${gc.female ?? 0}`
+                                        : '';
+                                    return `<div class="lb-team-row"><strong>${escapeHtml(team.name)}</strong> (μ≈${team.avg_mu}, σ≈${team.avg_sigma}${genderHint}): ${memberNames || '—'}</div>`;
+                                })
+                                .join('');
+
+                            const benchNames = (players || [])
+                                .filter((p) => !assignedIds.has(String(p.player_id)))
+                                .map((p) => escapeHtml(p.name || p.player_id));
+
+                            const benchLine = benchNames.length > 0
+                                ? `<div class="lb-team-row"><em>Вне слотов (нераспределённые):</em> ${benchNames.join(', ')}</div>`
+                                : '';
+
+                            return `
+                                <div class="lb-variant-card">
+                                    <div class="lb-variant-top">
+                                        <span class="lb-variant-title">#${variant.variant_id} ${escapeHtml(variant.label)}</span>
+                                        <button type="button" class="btn-primary lb-pick-btn" data-variant-id="${variant.variant_id}">Применить</button>
+                                    </div>
+                                    <div class="lb-variant-metrics">
+                                        Δμ: <strong>${m.mu_spread}</strong> · σ: <strong>${m.avg_sigma}</strong> ·
+                                        Вместе: <strong>${m.together_satisfied}/${m.together_total}</strong> ·
+                                        Порозь: <strong>${m.apart_satisfied}/${m.apart_total}</strong> ·
+                                        Пол: <strong>${m.gender_balanced ? 'баланс' : 'частично'}</strong>
+                                    </div>
+                                    <div class="lb-variant-teams">${teamLines}${benchLine}</div>
+                                </div>
+                            `;
+                        })
+                        .join('');
+
+                    variantsEl.querySelectorAll('.lb-pick-btn').forEach((btn) => {
+                        btn.addEventListener('click', () => {
+                            const vid = Number(btn.getAttribute('data-variant-id'));
+                            const picked = variants.find((item) => Number(item.variant_id) === vid);
+                            if (picked && typeof onSelectVariant === 'function') {
+                                onSelectVariant(picked);
+                            }
+                            close();
+                        });
+                    });
+                }
+            } catch (err) {
+                if (variantsEl) {
+                    variantsEl.innerHTML = `<div class="lb-error">Ошибка расчёта: ${escapeHtml(err?.message || 'неизвестная ошибка')}</div>`;
+                }
+            } finally {
+                calcBtn.disabled = false;
+                loadingEl?.classList.remove('is-visible');
             }
-        } catch (err) {
-            if (variantsEl) {
-                variantsEl.innerHTML = `<div class="lb-error">Ошибка расчёта: ${escapeHtml(err?.message || 'неизвестная ошибка')}</div>`;
-            }
-        } finally {
-            if (calcBtn) calcBtn.disabled = false;
-            loadingEl?.classList.remove('is-visible');
-        }
-    });
+        });
+    }
 
     return { open, close };
 }

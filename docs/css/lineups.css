@@ -9,6 +9,7 @@
     --lineups-drop-bg: rgba(51, 144, 236, 0.08);
     --lineups-danger-bg: rgba(229, 83, 83, 0.16);
     --lineups-danger-text: #ff6b6b;
+    --lineups-success-text: #4ade80;
     --lineups-radius-lg: 12px;
     --lineups-radius-md: 10px;
     --lineups-radius-sm: 8px;
@@ -50,10 +51,15 @@
     text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
+    box-sizing: border-box;
 }
 
 .lineups-game-selector {
     margin-bottom: 14px;
+}
+
+.lineups-game-selector.is-hidden {
+    display: none;
 }
 
 .lineups-game-select {
@@ -63,6 +69,7 @@
     border: 1px solid var(--lineups-border-strong);
     background: var(--lineups-card-bg);
     color: var(--lineups-text);
+    box-sizing: border-box;
 }
 
 .lineups-toolbar {
@@ -84,6 +91,7 @@
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
+    box-sizing: border-box;
 }
 
 .btn-auto-split-icon {
@@ -101,12 +109,21 @@
     font-size: 17px;
     cursor: pointer;
     padding: 0;
+    box-sizing: border-box;
 }
 
 .lineups-status {
     margin-bottom: 10px;
     font-size: 13px;
     min-height: 18px;
+}
+
+.lineups-status.is-error {
+    color: var(--lineups-danger-text);
+}
+
+.lineups-status.is-success {
+    color: var(--lineups-success-text);
 }
 
 .teams-grid {
@@ -128,6 +145,7 @@
     border-radius: var(--lineups-radius-lg);
     padding: 10px;
     min-height: 150px;
+    box-sizing: border-box;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -168,6 +186,7 @@
     font-size: 14px;
     cursor: pointer;
     padding: 0;
+    box-sizing: border-box;
 }
 
 .drop-zone {
@@ -202,6 +221,12 @@
     cursor: grab;
     user-select: none;
     touch-action: none;
+    box-sizing: border-box;
+}
+
+.player-item.is-selected {
+    outline: 2px solid var(--lineups-accent);
+    border-color: var(--lineups-accent);
 }
 
 .player-item:active {
@@ -232,6 +257,7 @@
     border: 1px solid var(--lineups-border);
     border-radius: var(--lineups-radius-lg);
     padding: 10px 12px;
+    box-sizing: border-box;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -254,6 +280,42 @@
     padding: 12px;
     border-radius: var(--lineups-radius-md);
     font-weight: 700;
+    box-sizing: border-box;
+}
+
+.lineups-activities-section {
+    margin-top: 18px;
+    padding: 12px;
+    border-radius: var(--lineups-radius-md);
+    border: 1px solid var(--lineups-border);
+    background: var(--lineups-surface);
+    box-sizing: border-box;
+}
+
+.lineups-activities-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+
+.lineups-activities-title {
+    margin: 0;
+    font-size: 15px;
+}
+
+.lineups-activities-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+
+@media (min-width: 720px) {
+    .lineups-activities-grid {
+        grid-template-columns: 1fr 1fr;
+    }
 }
 
 .back-pill-btn:focus-visible,

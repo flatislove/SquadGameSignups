@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import logging
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.ext import ContextTypes
@@ -10,10 +13,28 @@ from backend.core.db import get_db
 logger = logging.getLogger(__name__)
 
 
+def _append_startapp_param(base_url: str, startapp_value: str | None) -> str:
+    clean_val = str(startapp_value or "").strip()
+    if not clean_val or not base_url:
+        return base_url
+
+    parsed = urlparse(base_url)
+    # Для t.me ссылок startapp передаётся query-параметром
+    if parsed.netloc.lower() in ("t.me", "telegram.me", "www.t.me"):
+        params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        params.setdefault("startapp", clean_val)
+        return urlunparse(parsed._replace(query=urlencode(params)))
+
+    # Для прямого URL WebApp прокидываем startapp в query
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    params.setdefault("startapp", clean_val)
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
 async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Tracks bot status in chats via my_chat_member updates."""
     result = update.my_chat_member
-    if not result:
+    if not result or not context.bot:
         return
 
     chat = result.chat
@@ -35,22 +56,33 @@ async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         try:
             existing_res = (
                 db.table("groups")
-                .select("settings")
+                .select("title, settings")
                 .eq("chat_id", chat.id)
                 .limit(1)
                 .execute()
             )
             current_settings: dict[str, Any] = {}
-            if existing_res.data and isinstance(existing_res.data[0].get("settings"), dict):
-                current_settings = dict(existing_res.data[0]["settings"])
+            existing_title: str | None = None
+            if existing_res.data:
+                row0 = existing_res.data[0]
+                if isinstance(row0.get("settings"), dict):
+                    current_settings = dict(row0["settings"])
+                raw_existing_title = str(row0.get("title") or "").strip()
+                if raw_existing_title:
+                    existing_title = raw_existing_title
 
             current_settings["bot_active"] = is_active
             current_settings["bot_status"] = member_status
+            current_settings["chat_type"] = chat.type
+            if chat.username:
+                current_settings["chat_username"] = chat.username
+
+            resolved_title = (chat.title or "").strip() or existing_title or "Волейбольная группа"
 
             db.table("groups").upsert(
                 {
                     "chat_id": chat.id,
-                    "title": chat.title or "Волейбольная группа",
+                    "title": resolved_title,
                     "settings": current_settings,
                 },
                 on_conflict="chat_id",
@@ -60,17 +92,30 @@ async def track_chats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.effective_chat or update.effective_chat.type != "private" or not update.message:
+    if (
+        not update.effective_chat
+        or update.effective_chat.type != "private"
+        or not update.message
+        or not context.bot
+    ):
         return
 
-    bot_username = (context.bot.username or settings.clean_bot_username).strip().lstrip("@")
-    webapp_url = settings.webapp_url or f"https://t.me/{bot_username}"
+    bot_username = (context.bot.username or settings.clean_bot_username or "").strip().lstrip("@")
+    base_webapp_url = (settings.webapp_url or "").strip() or (
+        f"https://t.me/{bot_username}" if bot_username else ""
+    )
+    if not base_webapp_url:
+        logger.warning("start_command: neither settings.webapp_url nor bot username is configured")
+        return
+
+    startapp_arg = context.args[0] if getattr(context, "args", None) else None
+    target_url = _append_startapp_param(base_webapp_url, startapp_arg)
 
     keyboard = [
         [
             InlineKeyboardButton(
                 text="🏐 Управлять записью",
-                web_app=WebAppInfo(url=webapp_url),
+                web_app=WebAppInfo(url=target_url),
             )
         ]
     ]

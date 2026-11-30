@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from fastapi import APIRouter, Depends, FastAPI
 
 from backend.api.match_live import router as match_live_router
@@ -24,6 +26,9 @@ async def get_my_context(user: dict = Depends(get_current_user)):
 
 
 def register_all_routers(app: FastAPI) -> None:
+    if getattr(app.state, "_routers_registered", False):
+        return
+
     app.include_router(router)
     app.include_router(groups_router)
     app.include_router(announcements_router)
@@ -33,3 +38,5 @@ def register_all_routers(app: FastAPI) -> None:
     app.include_router(gameplay_router)
     app.include_router(lineup_balance_router)
     app.include_router(match_live_router)
+
+    app.state._routers_registered = True

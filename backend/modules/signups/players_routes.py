@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -10,6 +13,22 @@ from backend.modules.signups.schemas import PlayerCreateOrUpdateSchema
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _to_int_or_none(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_username(value: Any) -> str | None:
+    if value is None:
+        return None
+    cleaned = str(value).strip().lstrip("@")
+    return cleaned or None
 
 
 async def _ensure_player_admin(
@@ -32,7 +51,9 @@ async def _ensure_player_admin(
         return
 
     bot = getattr(telegram_gateway, "_bot", None)
-    if not user_id or not bot or not await verify_chat_admin(bot, int(chat_id), int(user_id)):
+    chat_int = _to_int_or_none(chat_id)
+    user_int = _to_int_or_none(user_id)
+    if not user_int or not bot or chat_int is None or not await verify_chat_admin(bot, chat_int, user_int):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
 
@@ -87,10 +108,10 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
 
         insert_data = {
             "chat_id": payload.chat_id,
-            "name": payload.name,
+            "name": payload.name.strip() if isinstance(payload.name, str) else payload.name,
             "gender": payload.gender,
             "telegram_id": payload.telegram_id,
-            "telegram_username": payload.telegram_username,
+            "telegram_username": _normalize_username(payload.telegram_username),
         }
         res = await run_db(lambda: db.table("players").insert(insert_data).execute())
         if not res.data:
@@ -123,7 +144,9 @@ async def update_player(
         target_chat_id = payload.chat_id if payload.chat_id is not None else current_chat_id
 
         await _ensure_player_admin(db, user_id, game_id, current_chat_id)
-        if payload.chat_id is not None and int(payload.chat_id) != int(current_chat_id or 0):
+        cur_chat_int = _to_int_or_none(current_chat_id)
+        tgt_chat_int = _to_int_or_none(target_chat_id)
+        if payload.chat_id is not None and tgt_chat_int != cur_chat_int:
             await _ensure_player_admin(db, user_id, None, target_chat_id)
 
         if payload.telegram_id is not None and target_chat_id is not None:
@@ -141,14 +164,21 @@ async def update_player(
                     detail="Другой игрок в этом чате уже использует этот Telegram ID",
                 )
 
-        update_data = {
-            "chat_id": payload.chat_id,
-            "name": payload.name,
-            "gender": payload.gender,
-            "telegram_id": payload.telegram_id,
-            "telegram_username": payload.telegram_username,
-        }
-        update_data = {k: v for k, v in update_data.items() if v is not None}
+        update_data: dict[str, Any] = {}
+        if payload.chat_id is not None:
+            update_data["chat_id"] = payload.chat_id
+        if payload.name is not None:
+            update_data["name"] = payload.name.strip() if isinstance(payload.name, str) else payload.name
+        if payload.gender is not None:
+            update_data["gender"] = payload.gender
+        if payload.telegram_id is not None:
+            update_data["telegram_id"] = payload.telegram_id
+        if payload.telegram_username is not None:
+            update_data["telegram_username"] = _normalize_username(payload.telegram_username)
+
+        if not update_data:
+            raise HTTPException(status_code=400, detail="Нет данных для обновления")
+
         res = await run_db(lambda: db.table("players").update(update_data).eq("id", player_id).execute())
         if not res.data:
             raise HTTPException(status_code=404, detail="Игрок не найден")

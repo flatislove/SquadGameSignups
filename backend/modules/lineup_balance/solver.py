@@ -15,6 +15,7 @@ def _score_buckets(
     together_groups: list[list[str]],
     apart_pairs: list[list[str]],
     balanced_gender: bool,
+    team_names: list[str] | None = None,
 ) -> tuple[LineupVariantMetrics, list[BalancedTeamOut]]:
     player_team: dict[str, int] = {}
     for team_idx, members in enumerate(buckets):
@@ -49,6 +50,7 @@ def _score_buckets(
     team_mus: list[float] = []
     team_sigmas: list[float] = []
     gender_balanced = True
+    gender_imbalance_penalty = 0.0
 
     for idx, members in enumerate(buckets):
         cnt = len(members)
@@ -60,13 +62,19 @@ def _score_buckets(
 
         if balanced_gender and abs(males - females) > 1:
             gender_balanced = False
+            gender_imbalance_penalty += abs(males - females) - 1
 
         team_mus.append(avg_mu)
         team_sigmas.append(avg_sigma)
+        custom_name = (
+            team_names[idx].strip()
+            if team_names and idx < len(team_names) and str(team_names[idx]).strip()
+            else f"Команда {idx + 1}"
+        )
         teams_out.append(
             BalancedTeamOut(
                 slot_index=idx,
-                name=f"Команда {idx + 1}",
+                name=custom_name,
                 player_ids=[p.player_id for p in members],
                 avg_mu=avg_mu,
                 sum_mu=sum_mu,
@@ -79,9 +87,9 @@ def _score_buckets(
     avg_sigma = round((sum(team_sigmas) / len(team_sigmas)) if team_sigmas else 0.0, 2)
 
     penalty = (
-        (together_total - together_satisfied) * 25.0
-        + (apart_total - apart_satisfied) * 25.0
-        + (0.0 if (not balanced_gender or gender_balanced) else 15.0)
+        (together_total - together_satisfied) * 30.0
+        + (apart_total - apart_satisfied) * 30.0
+        + (gender_imbalance_penalty * 15.0 if balanced_gender else 0.0)
     )
     score = round(mu_spread * 10.0 + penalty, 2)
 
@@ -98,6 +106,51 @@ def _score_buckets(
     return metrics, teams_out
 
 
+def _improve_buckets_with_swaps(
+    buckets: list[list[BalancerPlayerIn]],
+    together_groups: list[list[str]],
+    apart_pairs: list[list[str]],
+    balanced_gender: bool,
+    team_names: list[str] | None,
+    rng: random.Random,
+    steps: int = 25,
+) -> tuple[LineupVariantMetrics, list[BalancedTeamOut]]:
+    best_metrics, best_teams = _score_buckets(
+        buckets=buckets,
+        together_groups=together_groups,
+        apart_pairs=apart_pairs,
+        balanced_gender=balanced_gender,
+        team_names=team_names,
+    )
+    best_score = best_metrics.score
+    num_teams = len(buckets)
+    if num_teams < 2:
+        return best_metrics, best_teams
+
+    for _ in range(steps):
+        t1, t2 = rng.sample(range(num_teams), 2)
+        if not buckets[t1] or not buckets[t2]:
+            continue
+        i1 = rng.randrange(len(buckets[t1]))
+        i2 = rng.randrange(len(buckets[t2]))
+
+        buckets[t1][i1], buckets[t2][i2] = buckets[t2][i2], buckets[t1][i1]
+        cand_metrics, cand_teams = _score_buckets(
+            buckets=buckets,
+            together_groups=together_groups,
+            apart_pairs=apart_pairs,
+            balanced_gender=balanced_gender,
+            team_names=team_names,
+        )
+        if cand_metrics.score <= best_score:
+            best_score = cand_metrics.score
+            best_metrics, best_teams = cand_metrics, cand_teams
+        else:
+            buckets[t1][i1], buckets[t2][i2] = buckets[t2][i2], buckets[t1][i1]
+
+    return best_metrics, best_teams
+
+
 def build_balanced_variants(
     players: list[BalancerPlayerIn],
     teams_count: int,
@@ -106,17 +159,25 @@ def build_balanced_variants(
     together_groups: list[list[str]],
     apart_pairs: list[list[str]],
     variants_count: int = 5,
+    team_names: list[str] | None = None,
 ) -> list[LineupVariantOut]:
     rng = random.Random(42)
     max_slots = teams_count * team_size
-    pool = list(players[:max_slots])
+    if len(players) > max_slots:
+        ranked = sorted(players, key=lambda p: (p.mu, -p.sigma), reverse=True)
+        pool = ranked[:max_slots]
+    else:
+        pool = list(players)
 
     scored: list[tuple[float, LineupVariantMetrics, list[BalancedTeamOut]]] = []
 
-    for attempt in range(90):
+    for attempt in range(110):
         ordered = list(pool)
-        ordered.sort(key=lambda p: p.mu + rng.uniform(-2.5, 2.5), reverse=True)
-        if attempt % 2 == 1:
+        ordered.sort(
+            key=lambda p: (p.mu - 0.15 * p.sigma) + rng.uniform(-2.5, 2.5),
+            reverse=True,
+        )
+        if attempt % 3 == 2:
             rng.shuffle(ordered)
 
         buckets: list[list[BalancerPlayerIn]] = [[] for _ in range(teams_count)]
@@ -130,17 +191,21 @@ def build_balanced_variants(
                 available,
                 key=lambda i: (
                     sum(item.mu for item in buckets[i]),
+                    sum(item.sigma for item in buckets[i]) * 0.25,
                     len(buckets[i]),
                     rng.random() * 0.35,
                 ),
             )
             buckets[target_idx].append(player)
 
-        metrics, teams_out = _score_buckets(
+        metrics, teams_out = _improve_buckets_with_swaps(
             buckets=buckets,
             together_groups=together_groups,
             apart_pairs=apart_pairs,
             balanced_gender=balanced_gender,
+            team_names=team_names,
+            rng=rng,
+            steps=20,
         )
         scored.append((metrics.score, metrics, teams_out))
 
@@ -162,7 +227,7 @@ def build_balanced_variants(
         unique_variants.append((metrics, teams_out))
 
     titles = [
-        "Ровный баланс по μ",
+        "Ровный баланс по μ и σ",
         "Учёт связок и состава",
         "Вариант с ротацией №1",
         "Вариант с ротацией №2",

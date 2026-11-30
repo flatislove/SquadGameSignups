@@ -33,7 +33,6 @@ from backend.modules.payments.repository import (
     save_parsed_receipt,
 )
 from backend.modules.payments.schemas import (
-    MarkPaidRequest,
     MarkPaidResponse,
     ParsedReceipt,
     ReceiptEvaluationResponse,
@@ -45,7 +44,7 @@ from backend.modules.payments.validator import (
     VALID_RECEIPT_MESSAGE,
     evaluate_receipt_against_games,
 )
-from backend.modules.signups.helpers import find_player_by_telegram, run_db
+from backend.modules.signups.helpers import find_player_by_telegram
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +69,10 @@ class EligibleGamesRequest(BaseModel):
     receipt: ReceiptInputPayload | None = None
 
 
-class MarkPaidPayload(MarkPaidRequest):
+class MarkPaidPayload(BaseModel):
+    receipt_id: str | None = None
+    game_id: str
+    signup_id: str
     receipt: ReceiptInputPayload | None = None
     chat_id: int | str | None = None
     message_id: int | str | None = None
@@ -91,9 +93,7 @@ class DepositTopupResponse(BaseModel):
 
 
 def _parse_int_amount(raw: Any) -> int | None:
-    if raw is None or raw == "":
-        return None
-    if isinstance(raw, bool):
+    if raw is None or raw == "" or isinstance(raw, bool):
         return None
     if isinstance(raw, int):
         return raw
@@ -371,7 +371,7 @@ def process_receipt_payload(
 
 
 @router.post("/upload", response_model=ReceiptUploadResponse)
-def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
+async def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
     pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
     image_bytes = _decode_base64_field(payload.image_base64, "image_base64")
 
@@ -382,7 +382,8 @@ def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
             detail="Не переданы данные чека (текст, PDF или изображение)",
         )
 
-    return process_receipt_payload(
+    return await asyncio.to_thread(
+        process_receipt_payload,
         raw_text=clean_text,
         pdf_bytes=pdf_bytes,
         image_bytes=image_bytes,
@@ -395,9 +396,13 @@ async def topup_group_deposit_by_receipt(
     payload: DepositTopupRequest,
     user: dict = Depends(get_current_user),
 ) -> DepositTopupResponse:
-    user_id = user.get("id")
-    if not user_id:
+    raw_user_id = user.get("id")
+    if not raw_user_id:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        tg_user_id = int(raw_user_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid user identifier") from exc
 
     norm_chat_id = _normalize_chat_id(payload.chat_id)
     if norm_chat_id is None:
@@ -408,7 +413,7 @@ async def topup_group_deposit_by_receipt(
         raise HTTPException(status_code=400, detail="Не переданы данные чека")
 
     db = get_db()
-    player_rec = await find_player_by_telegram(db, int(user_id), norm_chat_id)
+    player_rec = await find_player_by_telegram(db, tg_user_id, norm_chat_id)
     if not player_rec or not player_rec.get("id"):
         raise HTTPException(status_code=404, detail="Профиль игрока в группе не найден")
     player_id = str(player_rec["id"])
@@ -468,12 +473,12 @@ async def topup_group_deposit_by_receipt(
 
 
 @router.post("/eligible-games", response_model=ReceiptEvaluationResponse)
-def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEvaluationResponse:
+async def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEvaluationResponse:
     receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=400, detail="Не переданы данные чека")
 
-    games, used_by_game = load_active_games_with_signups()
+    games, used_by_game = await asyncio.to_thread(load_active_games_with_signups)
     return _sanitize_evaluation_response(
         evaluate_receipt_against_games(
             receipt=receipt,
@@ -484,13 +489,13 @@ def get_eligible_games_for_receipt(payload: EligibleGamesRequest) -> ReceiptEval
 
 
 @router.get("/{receipt_id}", response_model=ReceiptEvaluationResponse)
-def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
+async def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
     base_id = str(receipt_id).split("__", 1)[0]
     receipt = get_parsed_receipt(receipt_id) or get_parsed_receipt(base_id)
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
-    games, used_by_game = load_active_games_with_signups()
+    games, used_by_game = await asyncio.to_thread(load_active_games_with_signups)
     return _sanitize_evaluation_response(
         evaluate_receipt_against_games(
             receipt=receipt,
@@ -506,7 +511,7 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
 
-    games, used_by_game = load_active_games_with_signups()
+    games, used_by_game = await asyncio.to_thread(load_active_games_with_signups)
     game = next((g for g in games if str(g["id"]) == str(payload.game_id)), None)
     if not game:
         raise HTTPException(status_code=404, detail="Игра не найдена")
@@ -530,13 +535,18 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     if target_signup.get("is_paid"):
         raise HTTPException(status_code=400, detail="Оплата этому участнику уже проставлена")
 
-    assert receipt.receipt_number is not None
-    assert receipt.amount is not None
+    if not receipt.receipt_number or receipt.amount is None:
+        raise HTTPException(status_code=400, detail="В чеке отсутствует номер или сумма оплаты")
 
     player_name = str(target_signup.get("name") or f"Участник {payload.signup_id}")
 
-    persist_player_paid(signup_id=str(payload.signup_id), receipt_number=receipt.receipt_number)
-    mark_receipt_number_used(
+    await asyncio.to_thread(
+        persist_player_paid,
+        signup_id=str(payload.signup_id),
+        receipt_number=receipt.receipt_number,
+    )
+    await asyncio.to_thread(
+        mark_receipt_number_used,
         game_id=str(payload.game_id),
         receipt_number=receipt.receipt_number,
         signup_id=str(payload.signup_id),

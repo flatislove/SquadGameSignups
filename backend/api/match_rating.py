@@ -84,12 +84,14 @@ def _resolve_team_participants(
         ).strip()
 
         if full_set:
-            if starter_id and starter_id in participants:
-                participants.remove(starter_id)
+            if starter_id:
+                participants.discard(starter_id)
             if sub_id:
                 participants.add(sub_id)
         else:
-            # Частичная замена: зачёт остаётся за основным игроком, заменяющий не получает полный сет
+            # Частичная замена: зачёт партии получает основной игрок, а не заменяющий
+            if starter_id:
+                participants.add(starter_id)
             if credit_id:
                 participants.add(credit_id)
             if sub_id and sub_id != credit_id:
@@ -115,6 +117,36 @@ def _compute_action_points_for_match(
         weight = actions_by_id.get(aid_str, DEFAULT_ACTION_POINTS)
         points_by_player[pid_str] = round(points_by_player.get(pid_str, 0.0) + float(weight), 4)
     return points_by_player
+
+
+async def _update_player_rating_row(
+    db,
+    pid: str,
+    new_mu: float,
+    new_sigma: float,
+    new_gp: int,
+    new_wins: int | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "mu": new_mu,
+        "sigma": new_sigma,
+        "games_played": new_gp,
+    }
+    if new_wins is not None:
+        payload["wins"] = new_wins
+    try:
+        await _db(
+            lambda: db.table("players").update(payload).eq("id", pid).execute()
+        )
+    except Exception:
+        fallback_payload = {
+            "mu": new_mu,
+            "sigma": new_sigma,
+            "games_played": new_gp,
+        }
+        await _db(
+            lambda: db.table("players").update(fallback_payload).eq("id", pid).execute()
+        )
 
 
 async def recalculate_match_rating(
@@ -163,15 +195,16 @@ async def recalculate_match_rating(
     else:
         winners, losers = team_b_players, team_a_players
 
-    def get_mu_sigma(pid: str) -> tuple[float, float, int]:
+    def get_player_stats(pid: str) -> tuple[float, float, int, int]:
         p_row = players_by_id.get(pid) or {}
         mu = float(p_row.get("mu") if p_row.get("mu") is not None else DEFAULT_MU)
         sigma = float(p_row.get("sigma") if p_row.get("sigma") is not None else DEFAULT_SIGMA)
         games_played = int(p_row.get("games_played") or 0)
-        return mu, sigma, games_played
+        wins = int(p_row.get("wins") or 0)
+        return mu, sigma, games_played, wins
 
-    win_stats = {pid: get_mu_sigma(pid) for pid in winners}
-    lose_stats = {pid: get_mu_sigma(pid) for pid in losers}
+    win_stats = {pid: get_player_stats(pid) for pid in winners}
+    lose_stats = {pid: get_player_stats(pid) for pid in losers}
 
     win_mu_sum = sum(v[0] for v in win_stats.values())
     lose_mu_sum = sum(v[0] for v in lose_stats.values())
@@ -191,11 +224,12 @@ async def recalculate_match_rating(
     updated_players: list[dict[str, Any]] = []
 
     for pid in winners:
-        mu, sigma, gp = win_stats[pid]
+        mu, sigma, gp, wins = win_stats[pid]
         prior_sigma = math.sqrt(sigma ** 2 + DYNAMICS_FACTOR ** 2)
         new_mu = mu + (prior_sigma ** 2 / c) * v_val
         new_sigma = max(0.5, prior_sigma * math.sqrt(max(1.0 - (prior_sigma ** 2 / (c ** 2)) * w_val, 0.05)))
         new_gp = gp + 1
+        new_wins = wins + 1
 
         snapshot = {
             "match_id": match_id,
@@ -209,17 +243,13 @@ async def recalculate_match_rating(
         }
 
         if pid in players_by_id:
-            await _db(
-                lambda pid=pid, new_mu=new_mu, new_sigma=new_sigma, new_gp=new_gp: db.table("players")
-                .update({"mu": new_mu, "sigma": new_sigma, "games_played": new_gp})
-                .eq("id", pid)
-                .execute()
-            )
+            await _update_player_rating_row(db, pid, new_mu, new_sigma, new_gp, new_wins=new_wins)
             players_by_id[pid] = {
                 **players_by_id[pid],
                 "mu": new_mu,
                 "sigma": new_sigma,
                 "games_played": new_gp,
+                "wins": new_wins,
             }
 
         if chat_id is not None:
@@ -241,7 +271,7 @@ async def recalculate_match_rating(
         updated_players.append({"player_id": pid, **snapshot})
 
     for pid in losers:
-        mu, sigma, gp = lose_stats[pid]
+        mu, sigma, gp, wins = lose_stats[pid]
         prior_sigma = math.sqrt(sigma ** 2 + DYNAMICS_FACTOR ** 2)
         new_mu = max(0.0, mu - (prior_sigma ** 2 / c) * v_val)
         new_sigma = max(0.5, prior_sigma * math.sqrt(max(1.0 - (prior_sigma ** 2 / (c ** 2)) * w_val, 0.05)))
@@ -259,12 +289,7 @@ async def recalculate_match_rating(
         }
 
         if pid in players_by_id:
-            await _db(
-                lambda pid=pid, new_mu=new_mu, new_sigma=new_sigma, new_gp=new_gp: db.table("players")
-                .update({"mu": new_mu, "sigma": new_sigma, "games_played": new_gp})
-                .eq("id", pid)
-                .execute()
-            )
+            await _update_player_rating_row(db, pid, new_mu, new_sigma, new_gp, new_wins=wins)
             players_by_id[pid] = {
                 **players_by_id[pid],
                 "mu": new_mu,
@@ -365,7 +390,7 @@ async def recalculate_game_ratings(
         players_by_id: dict[str, dict[str, Any]] = {}
         if player_ids:
             players_res = await _db(
-                lambda: db.table("players").select("id, mu, sigma, games_played").in_("id", player_ids).execute()
+                lambda: db.table("players").select("id, mu, sigma, games_played, wins").in_("id", player_ids).execute()
             )
             for p in (players_res.data or []):
                 if p.get("id") is not None:

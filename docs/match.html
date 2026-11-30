@@ -149,7 +149,7 @@
         import { apiFetch } from './js/core/api.js';
         import { initMatchView } from './js/match/match-view.js';
         import { initMatchControls } from './js/match/match-controls.js';
-        import { closeModal, escapeHtml } from './js/core/ui.js';
+        import { escapeHtml } from './js/core/ui.js';
         import { tg, getStartParam } from './js/core/tg.js';
 
         const GAME_PREFIX = 'game_';
@@ -373,10 +373,6 @@
 
                 document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
-
-                document.getElementById('finishCancel')?.addEventListener('click', () => {
-                    closeModal('finishMatchModal');
-                });
 
                 if (!gameId) {
                     await populateGameSelector();

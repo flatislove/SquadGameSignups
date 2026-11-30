@@ -40,6 +40,21 @@ class CommunityActionSchema(BaseModel):
     points: float | None = DEFAULT_ACTION_POINTS
 
 
+async def _resolve_default_live_match_id(db, game_id: str) -> str | None:
+    res = await _db(
+        lambda: db.table("game_matches")
+        .select("id, match_status, match_order")
+        .eq("game_id", game_id)
+        .eq("match_status", "live")
+        .order("match_order", desc=True)
+        .limit(1)
+        .execute()
+    )
+    if res.data and res.data[0].get("id"):
+        return str(res.data[0]["id"])
+    return None
+
+
 @router.get("/{game_id}/state")
 async def get_match_state(
     game_id: str,
@@ -64,12 +79,18 @@ async def get_match_state(
             ),
         )
 
-        if match_id:
+        matches_list = matches_res.data or []
+        live_matches = [
+            m for m in matches_list if str(m.get("match_status") or "").strip().lower() == "live"
+        ]
+        effective_match_id = match_id or (str(live_matches[-1]["id"]) if live_matches else None)
+
+        if effective_match_id:
             logs_res = await _db(
                 lambda: db.table("game_action_logs")
                 .select("*")
                 .eq("game_id", game_id)
-                .eq("match_id", match_id)
+                .eq("match_id", effective_match_id)
                 .order("created_at", desc=True)
                 .execute()
             )
@@ -82,16 +103,12 @@ async def get_match_state(
                 .execute()
             )
 
-        matches_list = matches_res.data or []
-        live_matches = [
-            m for m in matches_list if str(m.get("match_status") or "").strip().lower() == "live"
-        ]
         logs_list = logs_res.data or []
         last_action = logs_list[0] if logs_list else None
 
         active_subs = (
-            ACTIVE_MATCH_SUBSTITUTIONS.get(str(match_id), [])
-            if match_id
+            ACTIVE_MATCH_SUBSTITUTIONS.get(str(effective_match_id), [])
+            if effective_match_id
             else []
         )
 
@@ -100,6 +117,7 @@ async def get_match_state(
             "lineups": lineups_res.data or [],
             "matches": matches_list,
             "live_matches": live_matches,
+            "active_match_id": effective_match_id,
             "actions": actions_res.data or [],
             "logs": logs_list,
             "last_action": last_action,
@@ -145,6 +163,7 @@ async def create_action_log(
 
     try:
         extra = payload.payload or {}
+        resolved_match_id = payload.match_id or await _resolve_default_live_match_id(db, payload.game_id)
         resolved_action_id = await _resolve_action_id(
             db=db,
             chat_id=chat_id,
@@ -166,7 +185,7 @@ async def create_action_log(
         data = {
             "chat_id": chat_id,
             "game_id": payload.game_id,
-            "match_id": payload.match_id,
+            "match_id": resolved_match_id,
             "action_id": resolved_action_id,
             "player_id": resolved_player_id,
             "details": merged_details,
@@ -222,12 +241,42 @@ async def undo_last_action_log(
         await _db(lambda: db.table("game_action_logs").delete().eq("id", last_log["id"]).execute())
 
         details = last_log.get("details") or {}
-        if details.get("action_type") == "substitution" and last_log.get("match_id"):
-            subs = ACTIVE_MATCH_SUBSTITUTIONS.get(str(last_log["match_id"]))
+        target_match_id = last_log.get("match_id") or match_id
+
+        if details.get("action_type") == "substitution" and target_match_id:
+            subs = ACTIVE_MATCH_SUBSTITUTIONS.get(str(target_match_id))
             if subs:
                 subs.pop()
 
-        return {"success": True, "undone_action": last_log}
+        restored_match = None
+        if target_match_id and (
+            "prev_team_a_score" in details
+            or "prev_team_b_score" in details
+            or "team_a_delta" in details
+            or "team_b_delta" in details
+        ):
+            m_res = await _db(
+                lambda: db.table("game_matches").select("*").eq("id", target_match_id).execute()
+            )
+            if m_res.data:
+                m_row = m_res.data[0]
+                if "prev_team_a_score" in details or "prev_team_b_score" in details:
+                    next_a = max(0, int(details.get("prev_team_a_score", m_row.get("team_a_score") or 0)))
+                    next_b = max(0, int(details.get("prev_team_b_score", m_row.get("team_b_score") or 0)))
+                else:
+                    next_a = max(0, int(m_row.get("team_a_score") or 0) - int(details.get("team_a_delta") or 0))
+                    next_b = max(0, int(m_row.get("team_b_score") or 0) - int(details.get("team_b_delta") or 0))
+
+                upd = await _db(
+                    lambda: db.table("game_matches")
+                    .update({"team_a_score": next_a, "team_b_score": next_b})
+                    .eq("id", target_match_id)
+                    .execute()
+                )
+                if upd.data:
+                    restored_match = upd.data[0]
+
+        return {"success": True, "undone_action": last_log, "match": restored_match}
     except HTTPException:
         raise
     except Exception as e:

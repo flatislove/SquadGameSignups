@@ -76,6 +76,13 @@ function setFinishStatusIndicator(state, text) {
     }
 }
 
+function isConflictError(err) {
+    if (!err) return false;
+    if (err.status === 409 || err.statusCode === 409) return true;
+    const msg = String(err.message || err.detail || '');
+    return msg.includes('409') || /conflict|closed|cancelled/i.test(msg);
+}
+
 export function initMatchControls(callbacksOrViewSetter = {}) {
     if (typeof callbacksOrViewSetter === 'function') {
         currentControlsCallbacks = { setActiveView: callbacksOrViewSetter };
@@ -144,7 +151,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
             renderMatchUI();
             closeModal('teamChangeModal');
 
-            if (matchState.matchId && leftTeam?.id && rightTeam?.id) {
+            if (matchState.matchId && leftTeam?.id && rightTeam?.id && String(leftTeam.id) !== String(rightTeam.id)) {
                 try {
                     const updated = await apiFetch(
                         `/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`,
@@ -156,6 +163,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                                 team_a_score: matchState.scoreLeft ?? 0,
                                 team_b_score: matchState.scoreRight ?? 0,
                                 match_status: matchState.status || 'live',
+                                show_score_on_screen: Boolean(matchState.showScoreOnScreen),
                                 spawn_next_match: false,
                             }),
                         }
@@ -166,7 +174,11 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                         );
                     }
                 } catch (err) {
-                    console.error('Team side sync failed:', err);
+                    if (isConflictError(err)) {
+                        console.warn('Match or game is locked (409 Conflict):', err);
+                    } else {
+                        console.error('Team side sync failed:', err);
+                    }
                 }
             }
         });
@@ -206,7 +218,11 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                     renderMatchUI();
                 }
             } catch (err) {
-                console.error('Undo failed:', err);
+                if (isConflictError(err)) {
+                    console.warn('Undo blocked by game/match state (409 Conflict):', err);
+                } else {
+                    console.error('Undo failed:', err);
+                }
             }
         });
     }
@@ -256,6 +272,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                                 team_a_score: leftScore,
                                 team_b_score: rightScore,
                                 spawn_next_match: true,
+                                show_score_on_screen: Boolean(matchState.showScoreOnScreen),
                             }),
                         }
                     );
@@ -282,9 +299,10 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                     matchState.matches = [...(matchState.matches || []), nextMatch];
                     matchState.matchId = nextMatch.id;
                     matchState.status = nextMatch.match_status || 'live';
+                    matchState.showScoreOnScreen = nextMatch.show_score_on_screen !== false;
                     window.CURRENT_MATCH_ID = String(nextMatch.id);
                 } else {
-                    await createNewMatchForCurrentTeams(matchState);
+                    await createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' });
                 }
 
                 renderMatchUI();
@@ -299,7 +317,10 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                 }, FINISH_MODAL_CLOSE_DELAY_MS);
             } catch (err) {
                 console.error('Finish failed:', err);
-                setFinishStatusIndicator('error', 'Ошибка сохранения. Повторите отправку');
+                const errText = isConflictError(err)
+                    ? 'Игра закрыта или матч уже завершён (409)'
+                    : 'Ошибка сохранения. Повторите отправку';
+                setFinishStatusIndicator('error', errText);
             } finally {
                 finishConfirmBtn.disabled = false;
             }
@@ -611,7 +632,7 @@ export function openReplaceModal(side) {
 
 async function ensureActiveMatchId(matchState) {
     if (matchState.matchId) return matchState.matchId;
-    return createNewMatchForCurrentTeams(matchState);
+    return createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' });
 }
 
 async function updateScore(isLeft, delta) {
@@ -619,6 +640,10 @@ async function updateScore(isLeft, delta) {
     if (isLeft) matchState.scoreLeft = Math.max(0, (matchState.scoreLeft ?? 0) + delta);
     else matchState.scoreRight = Math.max(0, (matchState.scoreRight ?? 0) + delta);
     renderMatchUI();
+
+    if (matchState.showScoreOnScreen === false) {
+        return;
+    }
 
     try {
         const matchId = await ensureActiveMatchId(matchState);
@@ -629,10 +654,15 @@ async function updateScore(isLeft, delta) {
                 team_a_score: matchState.scoreLeft,
                 team_b_score: matchState.scoreRight,
                 match_status: 'live',
+                show_score_on_screen: true,
                 spawn_next_match: false,
             }),
         });
     } catch (err) {
-        console.error('Score update failed:', err);
+        if (isConflictError(err)) {
+            console.warn('Score update blocked (409 Conflict):', err);
+        } else {
+            console.error('Score update failed:', err);
+        }
     }
 }

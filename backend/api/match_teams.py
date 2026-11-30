@@ -46,21 +46,72 @@ class MatchSubstitutionSchema(BaseModel):
     starter_player_id: str
     substitute_player_id: str
     played_full_set: bool = False
+    update_lineup: bool = True
 
 
 async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict[str, Any] | None:
     """Пишет замену в match_substitutions. При несовпадении схемы не роняет запрос."""
+    full_payload = {
+        "match_id": sub_entry["match_id"],
+        "game_id": sub_entry["game_id"],
+        "team_id": sub_entry["team_id"],
+        "starter_player_id": sub_entry["starter_player_id"],
+        "substitute_player_id": sub_entry["substitute_player_id"],
+        "played_full_set": sub_entry["played_full_set"],
+    }
     try:
-        res = await _db(
-            lambda: db.table("match_substitutions")
-            .insert({"match_id": sub_entry["match_id"]})
-            .execute()
-        )
+        res = await _db(lambda: db.table("match_substitutions").insert(full_payload).execute())
         if res.data:
             return res.data[0]
-    except Exception as exc:
-        logger.debug("match_substitutions insert skipped/fallback: %s", exc)
+    except Exception:
+        try:
+            res = await _db(
+                lambda: db.table("match_substitutions")
+                .insert({"match_id": sub_entry["match_id"]})
+                .execute()
+            )
+            if res.data:
+                return res.data[0]
+        except Exception as exc:
+            logger.debug("match_substitutions insert skipped/fallback: %s", exc)
     return None
+
+
+async def _swap_player_in_lineup(db, game_id: str, team_id: str, old_player_id: str, new_player_id: str) -> None:
+    existing = await _db(
+        lambda: db.table("game_lineups")
+        .select("id, team_id")
+        .eq("game_id", game_id)
+        .eq("player_id", old_player_id)
+        .execute()
+    )
+    if not existing.data:
+        return
+
+    old_row = existing.data[0]
+    target_team = str(team_id or old_row.get("team_id") or "")
+    new_existing = await _db(
+        lambda: db.table("game_lineups")
+        .select("id")
+        .eq("game_id", game_id)
+        .eq("player_id", new_player_id)
+        .execute()
+    )
+    if new_existing.data:
+        await _db(
+            lambda: db.table("game_lineups")
+            .update({"team_id": target_team})
+            .eq("id", new_existing.data[0]["id"])
+            .execute()
+        )
+        await _db(lambda: db.table("game_lineups").delete().eq("id", old_row["id"]).execute())
+    else:
+        await _db(
+            lambda: db.table("game_lineups")
+            .update({"player_id": new_player_id, "team_id": target_team})
+            .eq("id", old_row["id"])
+            .execute()
+        )
 
 
 @router.post("/teams")
@@ -118,6 +169,16 @@ async def assign_match_lineup(
     await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
 
     try:
+        team_check = await _db(
+            lambda: db.table("game_teams")
+            .select("id")
+            .eq("id", payload.team_id)
+            .eq("game_id", payload.game_id)
+            .execute()
+        )
+        if not team_check.data:
+            raise HTTPException(status_code=404, detail="Team not found in game")
+
         data = {
             "game_id": payload.game_id,
             "team_id": payload.team_id,
@@ -264,6 +325,7 @@ async def record_match_substitution(
         )
 
         sub_entry = {
+            "game_id": str(payload.game_id),
             "match_id": str(payload.match_id),
             "team_id": str(payload.team_id),
             "starter_player_id": starter_id,
@@ -276,6 +338,9 @@ async def record_match_substitution(
             sub_entry["substitution_id"] = str(sub_row["id"])
 
         ACTIVE_MATCH_SUBSTITUTIONS.setdefault(str(payload.match_id), []).append(sub_entry)
+
+        if payload.update_lineup:
+            await _swap_player_in_lineup(db, str(payload.game_id), str(payload.team_id), starter_id, sub_id)
 
         action_id = await _resolve_action_id(
             db=db,

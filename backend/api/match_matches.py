@@ -28,6 +28,7 @@ class MatchCreateSchema(BaseModel):
     match_order: int = 1
     set_number: int = 1
     show_score_on_screen: bool = True
+    match_status: str = "live"
 
 
 class EnsureLiveMatchSchema(BaseModel):
@@ -108,7 +109,7 @@ async def _finalize_match_substitutions(
     return {**finished_match, "rating_snapshot": snapshot_dict}
 
 
-async def _create_live_match_row(
+async def _create_match_row(
     db,
     game_id: str,
     team_a_id: str,
@@ -116,8 +117,13 @@ async def _create_live_match_row(
     match_order: int = 1,
     set_number: int = 1,
     show_score_on_screen: bool = True,
+    match_status: str = "live",
 ) -> dict[str, Any]:
-    data = {
+    normalized_status = str(match_status or "live").strip().lower()
+    if normalized_status not in VALID_MATCH_STATUSES:
+        raise HTTPException(status_code=422, detail=f"Invalid match_status: {match_status}")
+
+    data: dict[str, Any] = {
         "game_id": game_id,
         "team_a_id": team_a_id,
         "team_b_id": team_b_id,
@@ -126,7 +132,8 @@ async def _create_live_match_row(
         "team_a_score": 0,
         "team_b_score": 0,
         "show_score_on_screen": show_score_on_screen,
-        "match_status": "live",
+        "match_status": normalized_status,
+        "finished_at": datetime.now(timezone.utc).isoformat() if normalized_status == "finished" else None,
     }
     res = await _db(lambda: db.table("game_matches").insert(data).execute())
     if not res.data:
@@ -170,7 +177,7 @@ async def _spawn_next_live_match(
         else bool(finished_match.get("show_score_on_screen", True))
     )
 
-    return await _create_live_match_row(
+    return await _create_match_row(
         db=db,
         game_id=game_id,
         team_a_id=team_a,
@@ -178,7 +185,34 @@ async def _spawn_next_live_match(
         match_order=max_order + 1,
         set_number=max_set + 1,
         show_score_on_screen=screen_flag,
+        match_status="live",
     )
+
+
+@router.get("/{game_id}/matches")
+async def list_game_matches(
+    game_id: str,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    await _db(lambda: db.table("games").select("id").eq("id", game_id).execute())
+    matches_res = await _db(
+        lambda: db.table("game_matches")
+        .select("*")
+        .eq("game_id", game_id)
+        .order("match_order")
+        .execute()
+    )
+    matches = matches_res.data or []
+    live_matches = [
+        m for m in matches if str(m.get("match_status") or "").strip().lower() == "live"
+    ]
+    return {
+        "success": True,
+        "matches": matches,
+        "live_matches": live_matches,
+        "active_match_id": live_matches[-1]["id"] if live_matches else (matches[-1]["id"] if matches else None),
+    }
 
 
 @router.post("/{game_id}/ensure-live")
@@ -196,14 +230,19 @@ async def ensure_live_match(
             lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()
         )
         all_matches = matches_res.data or []
-        live_matches = [
-            m for m in all_matches if str(m.get("match_status") or "").strip().lower() == "live"
+        open_matches = [
+            m for m in all_matches
+            if str(m.get("match_status") or "").strip().lower() in ("live", "scheduled")
         ]
-        if live_matches:
+        live_matches = [
+            m for m in open_matches if str(m.get("match_status") or "").strip().lower() == "live"
+        ]
+        if open_matches:
+            active = live_matches[-1] if live_matches else open_matches[-1]
             return {
                 "success": True,
                 "created": False,
-                "match": live_matches[-1],
+                "match": active,
                 "live_matches": live_matches,
             }
 
@@ -216,7 +255,7 @@ async def ensure_live_match(
         team_a = str(req.team_a_id or (team_ids[0] if len(team_ids) >= 1 else ""))
         team_b = str(req.team_b_id or (team_ids[1] if len(team_ids) >= 2 else ""))
 
-        if not team_a or not team_b or team_a == team_b:
+        if len(team_ids) < 2 or not team_a or not team_b or team_a == team_b:
             return {
                 "success": True,
                 "created": False,
@@ -228,7 +267,7 @@ async def ensure_live_match(
         max_order = max([int(m.get("match_order") or 0) for m in all_matches] or [0])
         max_set = max([int(m.get("set_number") or 0) for m in all_matches] or [0])
 
-        created_match = await _create_live_match_row(
+        created_match = await _create_match_row(
             db=db,
             game_id=game_id,
             team_a_id=team_a,
@@ -236,6 +275,7 @@ async def ensure_live_match(
             match_order=max_order + 1,
             set_number=max_set + 1,
             show_score_on_screen=bool(req.show_score_on_screen),
+            match_status="live",
         )
         return {
             "success": True,
@@ -277,7 +317,7 @@ async def create_match(
         if str(payload.team_a_id) not in found_ids or str(payload.team_b_id) not in found_ids:
             raise HTTPException(status_code=400, detail="Одна или обе команды не найдены в этой игре")
 
-        created = await _create_live_match_row(
+        created = await _create_match_row(
             db=db,
             game_id=payload.game_id,
             team_a_id=payload.team_a_id,
@@ -285,6 +325,7 @@ async def create_match(
             match_order=payload.match_order,
             set_number=payload.set_number,
             show_score_on_screen=payload.show_score_on_screen,
+            match_status=payload.match_status,
         )
         return {"success": True, "match": created}
     except HTTPException:
@@ -313,6 +354,13 @@ async def update_match_score(
         game_id = match_obj.get("game_id")
 
         await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
+
+        current_status = str(match_obj.get("match_status") or "").strip().lower()
+        if current_status == "finished":
+            raise HTTPException(
+                status_code=409,
+                detail="Завершённый матч нельзя перезаписать; создайте новый матч",
+            )
 
         update_data: dict[str, Any] = {
             "team_a_score": max(0, payload.team_a_score),
@@ -350,7 +398,7 @@ async def update_match_score(
                 became_finished = True
                 if not match_obj.get("finished_at"):
                     update_data["finished_at"] = datetime.now(timezone.utc).isoformat()
-            elif status_val != "finished":
+            else:
                 update_data["finished_at"] = None
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
@@ -394,6 +442,13 @@ async def finish_match(
         game_id = str(match_obj["game_id"])
 
         await _ensure_game_writable(db, game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
+
+        current_status = str(match_obj.get("match_status") or "").strip().lower()
+        if current_status == "finished":
+            raise HTTPException(
+                status_code=409,
+                detail="Матч уже завершён; создайте новый матч",
+            )
 
         update_data: dict[str, Any] = {
             "team_a_score": max(0, payload.team_a_score),

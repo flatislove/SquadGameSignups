@@ -11,11 +11,11 @@ from backend.core.telegram_gateway import telegram_gateway
 
 logger = logging.getLogger(__name__)
 
-VALID_MATCH_STATUSES = ("pending", "live", "finished")
+VALID_MATCH_STATUSES = ("pending", "scheduled", "live", "finished")
 LOCKED_GAME_STATUSES = ("closed", "cancelled")
 DEFAULT_ACTION_POINTS = 1.0
 
-# Локальный реестр активных замен в рамках партии: match_id -> list[dict]
+# Реестр активных замен в рамках партии: match_id -> list[dict]
 ACTIVE_MATCH_SUBSTITUTIONS: dict[str, list[dict[str, Any]]] = {}
 
 
@@ -25,7 +25,12 @@ async def _db(fn):
 
 def _game_chat_id(game: dict) -> int | None:
     raw = game.get("chat_id")
-    return int(raw) if raw is not None else None
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:

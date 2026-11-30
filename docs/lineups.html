@@ -64,6 +64,7 @@
         let currentGameId = null;
         let currentGroupId = null;
         let hasStartapp = false;
+        let allowClosedEdit = false;
         let teams = [
             { id: null, localKey: 'local_1', name: 'Команда 1' },
             { id: null, localKey: 'local_2', name: 'Команда 2' }
@@ -103,6 +104,9 @@
 
         function formatErrorMessage(err) {
             if (!err) return 'Неизвестная ошибка';
+            if (err.status === 409 || err.statusCode === 409) {
+                return 'Игра закрыта или отменена (409 Conflict). Изменения заблокированы';
+            }
             if (typeof err === 'string') return err;
             if (typeof err.message === 'string' && err.message && err.message !== '[object Object]') {
                 return err.message;
@@ -133,6 +137,17 @@
                 return startParam.slice(GAME_PREFIX.length).trim();
             }
             return null;
+        }
+
+        function detectAllowClosedEdit() {
+            const params = new URLSearchParams(window.location.search);
+            return params.get('allow_closed_edit') === 'true' || params.get('allow_closed_edit') === '1';
+        }
+
+        function withClosedQuery(url) {
+            if (!allowClosedEdit) return url;
+            const sep = url.includes('?') ? '&' : '?';
+            return `${url}${sep}allow_closed_edit=true`;
         }
 
         function detectFromGroup() {
@@ -169,11 +184,11 @@
 
         async function postWithFallback(primaryUrl, fallbackUrl, options) {
             try {
-                return await apiFetch(primaryUrl, options);
+                return await apiFetch(withClosedQuery(primaryUrl), options);
             } catch (err) {
                 const statusCode = err?.status || err?.statusCode || 0;
                 if (statusCode === 404 || statusCode === 405) {
-                    return await apiFetch(fallbackUrl, options);
+                    return await apiFetch(withClosedQuery(fallbackUrl), options);
                 }
                 throw err;
             }
@@ -216,6 +231,7 @@
                 tg?.expand?.();
 
                 hasStartapp = detectFromGroup();
+                allowClosedEdit = detectAllowClosedEdit();
                 currentGameId = resolveGameId();
 
                 setupBackButton();

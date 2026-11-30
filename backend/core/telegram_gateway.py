@@ -30,7 +30,11 @@ def _resolve_webapp_base_url(base_url: str | None = None) -> str:
 
 
 def _resolve_bot_username(bot_username: str | None = None) -> str:
-    candidate = bot_username or getattr(settings, "BOT_USERNAME", "")
+    candidate = (
+        bot_username
+        or getattr(settings, "clean_bot_username", "")
+        or getattr(settings, "BOT_USERNAME", "")
+    )
     return str(candidate).strip().lstrip("@")
 
 
@@ -208,23 +212,23 @@ def build_deposit_topup_url(
     clean_receipt_id = str(receipt_id or "").strip()
     if not clean_receipt_id:
         return None
+    clean_username = _resolve_bot_username(bot_username)
+    if not clean_username:
+        logger.warning("Cannot build deposit deep link: BOT_USERNAME is empty.")
+        return None
 
-    clean_base = _resolve_webapp_base_url(base_url)
-    if clean_base.startswith(("http://", "https://")):
-        query = f"receipt_id={quote(clean_receipt_id, safe='')}"
-        if chat_id is not None:
-            query += f"&chat_id={quote(str(chat_id), safe='')}"
-        if message_id is not None:
-            query += f"&message_id={quote(str(message_id), safe='')}"
-        return f"{clean_base}/deposit-topup.html?{query}"
-
-    return build_receipt_page_url(
-        receipt_id=clean_receipt_id,
-        base_url=base_url,
-        bot_username=bot_username,
+    max_startapp_len = int(getattr(settings, "MAX_STARTAPP_LEN", 480) or 480)
+    base_param = f"deposit_{clean_receipt_id}"
+    encoded_payload = _encode_receipt_start_payload(
         chat_id=chat_id,
         message_id=message_id,
     )
+    if encoded_payload:
+        candidate_param = f"{base_param}__{encoded_payload}"
+        if len(candidate_param) <= max_startapp_len:
+            return f"https://t.me/{clean_username}?startapp={quote(candidate_param, safe='_-')}"
+
+    return f"https://t.me/{clean_username}?startapp={quote(base_param, safe='_-')}"
 
 
 def build_receipt_page_url(

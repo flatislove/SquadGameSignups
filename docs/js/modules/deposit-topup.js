@@ -17,6 +17,54 @@ function setResultMessage(text, isSuccess) {
     el.textContent = text;
 }
 
+function decodeBase64UrlToJson(encoded) {
+    if (!encoded) return null;
+    try {
+        let b64 = String(encoded).replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4 !== 0) {
+            b64 += '=';
+        }
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        const jsonStr = new TextDecoder('utf-8').decode(bytes);
+        return JSON.parse(jsonStr);
+    } catch (_) {
+        return null;
+    }
+}
+
+function resolveTopupParams() {
+    const params = new URLSearchParams(window.location.search);
+    let resolvedReceiptId = (params.get('receipt_id') || '').trim();
+    let initialChatId = (params.get('chat_id') || '').trim() || null;
+
+    const rawStartParam = String(
+        tg?.initDataUnsafe?.start_param ||
+        params.get('tgWebAppStartParam') ||
+        ''
+    ).trim();
+
+    if (rawStartParam.startsWith('deposit_')) {
+        const body = rawStartParam.slice('deposit_'.length);
+        const [idPart, payloadPart] = body.split('__', 2);
+        if (!resolvedReceiptId && idPart) {
+            resolvedReceiptId = idPart.trim();
+        }
+        const meta = decodeBase64UrlToJson(payloadPart);
+        if (!initialChatId && meta && meta.c != null && String(meta.c).trim() !== '') {
+            initialChatId = String(meta.c).trim();
+        }
+    }
+
+    return {
+        receiptId: resolvedReceiptId,
+        initialChatId,
+    };
+}
+
 async function fetchCandidateGroups() {
     try {
         const res = await apiFetch('/api/groups');
@@ -65,8 +113,8 @@ async function loadMemberGroups() {
     selectedChatId = null;
     if (confirmBtn) confirmBtn.disabled = true;
 
-    const params = new URLSearchParams(window.location.search);
-    receiptId = (params.get('receipt_id') || '').trim();
+    const { receiptId: resolvedReceiptId, initialChatId } = resolveTopupParams();
+    receiptId = resolvedReceiptId;
     const tgUserId = tg?.initDataUnsafe?.user?.id || null;
 
     if (!receiptId) {
@@ -92,6 +140,7 @@ async function loadMemberGroups() {
             const chatId = String(g.chat_id ?? g.group_id ?? g.id);
             const title = g.title || g.group_title || g.name || `Группа ${chatId}`;
             const radioId = `depositGroup_${idx}`;
+            const isPreselected = initialChatId !== null && String(initialChatId) === chatId;
 
             const row = document.createElement('label');
             row.className = 'entity-row';
@@ -101,14 +150,20 @@ async function loadMemberGroups() {
                     <span class="entity-title">${escapeHtml(title)}</span>
                     <span class="entity-sub">ID группы: ${escapeHtml(chatId)}</span>
                 </div>
-                <input type="radio" name="depositTargetGroup" id="${escapeHtml(radioId)}" value="${escapeHtml(chatId)}">
+                <input type="radio" name="depositTargetGroup" id="${escapeHtml(radioId)}" value="${escapeHtml(chatId)}"${isPreselected ? ' checked' : ''}>
             `;
 
-            row.querySelector('input')?.addEventListener('change', (e) => {
+            const input = row.querySelector('input');
+            input?.addEventListener('change', (e) => {
                 selectedChatId = e.target.value || null;
                 if (confirmBtn) confirmBtn.disabled = !selectedChatId;
                 setResultMessage('', false);
             });
+
+            if (isPreselected) {
+                selectedChatId = chatId;
+                if (confirmBtn) confirmBtn.disabled = false;
+            }
 
             listEl.appendChild(row);
         });

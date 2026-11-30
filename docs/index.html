@@ -20,9 +20,11 @@
     <a href="menu.html">Меню</a>
     <a href="signup.html">Запись</a>
     <a href="receipt.html">Чек</a>
+    <a href="deposit-topup.html">Зачисление депозита</a>
   </div>
   <script>
     (function () {
+      const DEPOSIT_PREFIX = "deposit_";
       const RECEIPT_PREFIX = "receipt_";
       const GAME_PREFIX = "game_";
       const FALLBACK_DELAY_MS = 1500;
@@ -31,6 +33,8 @@
         signup: "signup.html",
         registration: "signup.html",
         receipt: "receipt.html",
+        deposit: "deposit-topup.html",
+        "deposit-topup": "deposit-topup.html",
         match: "match.html",
         game: "match.html",
         announce: "announce.html",
@@ -46,17 +50,51 @@
         menu: "menu.html",
       };
 
-      function extractPrefixedId(rawValue, prefix) {
-        if (!rawValue || typeof rawValue !== "string") return "";
+      function decodeBase64UrlToJson(encoded) {
+        if (!encoded || typeof encoded !== "string") return null;
+        try {
+          let b64 = encoded.trim().replace(/-/g, "+").replace(/_/g, "/");
+          while (b64.length % 4 !== 0) {
+            b64 += "=";
+          }
+          const binary = atob(b64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          const jsonStr = new TextDecoder("utf-8").decode(bytes);
+          return JSON.parse(jsonStr);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function parsePrefixedPayload(rawValue, prefix) {
+        if (!rawValue || typeof rawValue !== "string") {
+          return { id: "", meta: null };
+        }
         const trimmed = rawValue.trim();
-        if (!trimmed.startsWith(prefix)) return "";
-        return trimmed.slice(prefix.length).trim();
+        if (!trimmed.startsWith(prefix)) {
+          return { id: "", meta: null };
+        }
+        const body = trimmed.slice(prefix.length).trim();
+        const [idPart, payloadPart] = body.split("__", 2);
+        return {
+          id: (idPart || "").trim(),
+          meta: decodeBase64UrlToJson(payloadPart),
+        };
       }
 
       function cleanGameId(rawValue) {
         if (!rawValue || typeof rawValue !== "string") return "";
         const trimmed = rawValue.trim();
-        if (!trimmed || trimmed.startsWith(RECEIPT_PREFIX)) return "";
+        if (
+          !trimmed ||
+          trimmed.startsWith(RECEIPT_PREFIX) ||
+          trimmed.startsWith(DEPOSIT_PREFIX)
+        ) {
+          return "";
+        }
         return trimmed.startsWith(GAME_PREFIX)
           ? trimmed.slice(GAME_PREFIX.length).trim()
           : trimmed;
@@ -78,10 +116,20 @@
         ""
       ).trim();
 
+      const depositParsed = parsePrefixedPayload(rawStartParam, DEPOSIT_PREFIX);
+      const receiptParsed = parsePrefixedPayload(rawStartParam, RECEIPT_PREFIX);
+
+      const depositReceiptId = (
+        queryParams.get("deposit_receipt_id") ||
+        depositParsed.id ||
+        ""
+      ).trim();
+
       const receiptId = (
         queryParams.get("receipt_id") ||
         hashParams.get("receipt_id") ||
-        extractPrefixedId(rawStartParam, RECEIPT_PREFIX)
+        receiptParsed.id ||
+        ""
       ).trim();
 
       const gameId = cleanGameId(
@@ -97,8 +145,17 @@
         .toLowerCase();
 
       let targetPage = "menu.html";
-      if (receiptId) {
+      let forwardReceiptId = "";
+      let forwardMeta = null;
+
+      if (depositReceiptId || page === "deposit" || page === "deposit-topup") {
+        targetPage = "deposit-topup.html";
+        forwardReceiptId = depositReceiptId || receiptId;
+        forwardMeta = depositParsed.meta;
+      } else if (receiptId) {
         targetPage = "receipt.html";
+        forwardReceiptId = receiptId;
+        forwardMeta = receiptParsed.meta;
       } else if (page && PAGE_ROUTE_MAP[page]) {
         targetPage = PAGE_ROUTE_MAP[page];
       } else if (gameId) {
@@ -106,11 +163,22 @@
       }
 
       const targetUrl = new URL(targetPage, window.location.href);
-      if (receiptId) {
-        targetUrl.searchParams.set("receipt_id", receiptId);
+      if (forwardReceiptId) {
+        targetUrl.searchParams.set("receipt_id", forwardReceiptId);
       } else if (gameId) {
         targetUrl.searchParams.set("game_id", gameId);
       }
+
+      const chatId =
+        queryParams.get("chat_id") ||
+        (forwardMeta && forwardMeta.c != null ? String(forwardMeta.c) : "");
+      const messageId =
+        queryParams.get("message_id") ||
+        (forwardMeta && forwardMeta.m != null ? String(forwardMeta.m) : "");
+
+      if (chatId) targetUrl.searchParams.set("chat_id", chatId);
+      if (messageId) targetUrl.searchParams.set("message_id", messageId);
+
       window.location.replace(targetUrl.toString());
 
       setTimeout(() => {

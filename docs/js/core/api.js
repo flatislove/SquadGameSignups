@@ -1,11 +1,10 @@
 import { tg } from './tg.js';
+import { CONFIG } from './config.js';
 
-export const API_BASE_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-    ? 'http://localhost:10000'
-    : 'https://volleyballrender.onrender.com';
+export const API_BASE_URL = CONFIG.API_BASE_URL;
 
-const DEFAULT_TIMEOUT_MS = 20000;
-const MAX_ERROR_TEXT_LENGTH = 300;
+const DEFAULT_TIMEOUT_MS = CONFIG.TIMEOUT_MS;
+const MAX_ERROR_TEXT_LENGTH = CONFIG.MAX_ERROR_TEXT_LENGTH;
 
 function extractPlainErrorText(rawText, status) {
     const trimmed = String(rawText || '').trim();

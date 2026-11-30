@@ -1,8 +1,9 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
+import { CONFIG } from '../core/config.js';
 
-const DEFAULT_PLAYER_LIMIT = 18;
-const DEFAULT_BOT_USERNAME = 'squad_game_signups_bot';
+const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
+const DEFAULT_BOT_USERNAME = CONFIG.BOT_USERNAME;
 
 let loadSeq = 0;
 

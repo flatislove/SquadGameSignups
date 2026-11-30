@@ -1,9 +1,11 @@
 import { apiFetch } from '../core/api.js';
 import { escapeHtml } from '../core/ui.js';
+import { CONFIG } from '../core/config.js';
 
-const STORAGE_PREFIX = 'match_lineup_overrides_v1';
-const TEAM_SIDES_STORAGE_PREFIX = 'match_team_sides_v1';
+const STORAGE_PREFIX = CONFIG.STORAGE_KEYS.MATCH_OVERRIDES;
+const TEAM_SIDES_STORAGE_PREFIX = CONFIG.STORAGE_KEYS.TEAM_SIDES;
 const MAX_VISIBLE_LOGS = 3;
+
 
 let matchState = {
     gameId: null,

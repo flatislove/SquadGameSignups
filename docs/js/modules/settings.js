@@ -2,9 +2,10 @@ import { apiFetch } from '../core/api.js';
 import { getStartParam, tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 import { initGroupActivityCatalog } from '../roster/day_activities.js';
+import { CONFIG } from '../core/config.js';
 
 const STATUS_TIMEOUT_MS = 3000;
-const GROUP_STORAGE_KEY = 'squad_selected_group_id';
+const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
 
 let currentChatId = null;
 let venuesCache = [];

@@ -1,9 +1,10 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
 import { escapeHtml, openModal, closeModal } from '../core/ui.js';
+import { CONFIG } from '../core/config.js';
 
-const DEFAULT_PLAYER_LIMIT = 18;
-const GAME_PREFIX = 'game_';
+const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
+const GAME_PREFIX = CONFIG.PREFIXES.GAME;
 
 function safeUrl(url) {
     const raw = String(url ?? '').trim();

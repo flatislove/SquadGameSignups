@@ -1,8 +1,9 @@
 import { apiFetch } from './js/core/api.js';
 import { escapeHtml } from './js/core/ui.js';
+import { CONFIG } from './js/core/config.js';
 
-const RECEIPT_PREFIX = 'receipt_';
-const DEFAULT_PLAYER_LIMIT = 18;
+const RECEIPT_PREFIX = CONFIG.PREFIXES.RECEIPT;
+const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
 
 const tg = window.Telegram?.WebApp;
 if (tg) {

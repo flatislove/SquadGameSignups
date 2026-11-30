@@ -1,9 +1,10 @@
 import { tg, getStartParam } from './tg.js';
 import { apiFetch } from './api.js';
+import { CONFIG } from './config.js';
 
-const RECEIPT_PREFIX = 'receipt_';
-const GAME_PREFIX = 'game_';
-const ACTIVE_CHAT_STORAGE_KEY = 'activeChatId';
+const RECEIPT_PREFIX = CONFIG.PREFIXES.RECEIPT;
+const GAME_PREFIX = CONFIG.PREFIXES.GAME;
+const ACTIVE_CHAT_STORAGE_KEY = CONFIG.STORAGE_KEYS.ACTIVE_CHAT_ID;
 
 function escapeHtml(value) {
     return String(value ?? '')

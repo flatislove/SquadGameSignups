@@ -154,8 +154,9 @@
         import { apiFetch } from './js/core/api.js';
         import { tg } from './js/core/tg.js';
         import { escapeHtml, openModal, closeModal } from './js/core/ui.js';
+        import { CONFIG } from './js/core/config.js';
 
-        const GROUP_STORAGE_KEY = 'squad_selected_group_id';
+        const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
 
         function safeHttpUrl(rawUrl) {
             const trimmed = String(rawUrl ?? '').trim();

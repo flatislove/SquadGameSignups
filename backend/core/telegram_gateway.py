@@ -306,7 +306,6 @@ def build_receipt_message_text(
             f"• Сумма: {amount_str}",
             f"• Номер чека: {escape(_format_parsed_field_value(getattr(parsed, 'receipt_number', None)))}",
             f"• Получатель: {escape(_format_parsed_field_value(getattr(parsed, 'recipient', None)))}",
-            f"• Отправитель: {escape(_format_parsed_field_value(getattr(parsed, 'sender', None)))}",
             f"• Дата и время: {escape(_format_parsed_field_value(getattr(parsed, 'paid_at', None)))}",
         ])
 

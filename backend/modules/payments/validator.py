@@ -88,14 +88,14 @@ def evaluate_receipt_against_games(
         reasons.append("Не распознан номер чека (receipt_number)")
     if not clean_recipient:
         reasons.append("Не распознан получатель (recipient)")
-    if receipt.paid_at is None:
-        reasons.append("Не распознана дата/время оплаты (paid_at)")
+    # if receipt.paid_at is None:
+    #     reasons.append("Не распознана дата/время оплаты (paid_at)")
 
-    receipt_dt = to_almaty(receipt.paid_at) if receipt.paid_at is not None else None
-    if receipt_dt is not None and receipt_dt.date() != now_almaty.date():
-        reasons.append(
-            f"Дата чека ({receipt_dt.date().isoformat()}) не совпадает с сегодняшней в Алматы ({now_almaty.date().isoformat()})"
-        )
+    # receipt_dt = to_almaty(receipt.paid_at) if receipt.paid_at is not None else None
+    # if receipt_dt is not None and receipt_dt.date() != now_almaty.date():
+    #     reasons.append(
+    #         f"Дата чека ({receipt_dt.date().isoformat()}) не совпадает с сегодняшней в Алматы ({now_almaty.date().isoformat()})"
+    #     )
 
     used_in_group = _collect_all_used_receipt_numbers(used_numbers_by_game)
     if clean_receipt_number and clean_receipt_number in used_in_group:

@@ -1,5 +1,6 @@
 -- =========================================================================
--- MIGRATION STAGE 1: Data Architecture, Security, Group Deposits, and Validation Shield
+-- MIGRATION STAGE 1 + STAGE 4: Data Architecture, Security, Group Deposits,
+-- Validation Shield, Day Closing & Batch TrueSkill Snapshots
 -- =========================================================================
 
 BEGIN;
@@ -15,15 +16,30 @@ $$;
 
 ALTER TABLE public.games
   ADD COLUMN IF NOT EXISTS entry_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (entry_fee >= 0),
-  ADD COLUMN IF NOT EXISTS rating_recalculated boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS rating_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
   ADD COLUMN IF NOT EXISTS closed_at timestamptz,
-  ADD COLUMN IF NOT EXISTS closed_by bigint;
+  ADD COLUMN IF NOT EXISTS closed_by bigint,
+  ADD COLUMN IF NOT EXISTS is_editing_closed boolean NOT NULL DEFAULT false;
 
--- Synchronize legacy price column if entry_fee is 0 and price > 0
-UPDATE public.games SET entry_fee = price WHERE entry_fee = 0 AND price > 0;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'games'
+          AND column_name = 'price'
+    ) THEN
+        UPDATE public.games
+        SET entry_fee = price
+        WHERE entry_fee = 0 AND price IS NOT NULL AND price > 0;
+    END IF;
+END
+$$;
 
--- 2. Ensure Match statuses & fields
+CREATE INDEX IF NOT EXISTS idx_games_chat_status_closed_at
+  ON public.games (chat_id, status, closed_at);
+
+-- 2. Ensure Match statuses & batch rating fields
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'match_status') THEN
@@ -34,9 +50,32 @@ $$;
 
 ALTER TABLE public.game_matches
   ADD COLUMN IF NOT EXISTS match_status public.match_status NOT NULL DEFAULT 'scheduled',
-  ADD COLUMN IF NOT EXISTS finished_at timestamptz;
+  ADD COLUMN IF NOT EXISTS finished_at timestamptz,
+  ADD COLUMN IF NOT EXISTS rating_recalculated boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS rating_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb;
 
--- 3. Ensure Announcement fields & publish modes
+-- 3. Pre-close rating snapshots for safe rollback & cascading recalculation
+CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  chat_id bigint REFERENCES public.groups(chat_id) ON DELETE CASCADE,
+  player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
+  mu double precision NOT NULL DEFAULT 25.0,
+  sigma double precision NOT NULL DEFAULT 8.333333333333334,
+  games_played integer NOT NULL DEFAULT 0,
+  wins integer NOT NULL DEFAULT 0,
+  player_rating_row jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT uq_game_day_rating_snapshots_game_player UNIQUE (game_id, player_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_day_rating_snapshots_game
+  ON public.game_day_rating_snapshots (game_id);
+
+CREATE INDEX IF NOT EXISTS idx_game_day_rating_snapshots_chat_player
+  ON public.game_day_rating_snapshots (chat_id, player_id);
+
+-- 4. Ensure Announcement fields & publish modes
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'announcement_status') THEN
@@ -57,7 +96,7 @@ ALTER TABLE public.announcements
   ADD COLUMN IF NOT EXISTS payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS created_by bigint;
 
--- 4. Group Deposits (Player Balance per Group)
+-- 5. Group Deposits (Player Balance per Group)
 CREATE TABLE IF NOT EXISTS public.player_group_deposits (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -84,7 +123,7 @@ BEGIN
 END
 $$;
 
--- 5. Receipt Verifications & Anti-fraud (must exist before deposit_transactions FK)
+-- 6. Receipt Verifications & Anti-fraud (must exist before deposit_transactions FK)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'receipt_verify_status') THEN
@@ -111,7 +150,7 @@ CREATE TABLE IF NOT EXISTS public.receipt_verifications (
 CREATE INDEX IF NOT EXISTS idx_receipt_verifications_chat_player
   ON public.receipt_verifications (chat_id, player_id, created_at DESC);
 
--- 6. Deposit Transactions Ledger
+-- 7. Deposit Transactions Ledger
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'deposit_txn_type') THEN

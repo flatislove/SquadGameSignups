@@ -65,6 +65,17 @@
             margin: 0 0 12px 0;
             font-size: 16px;
         }
+        .closed-day-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .closed-day-meta {
+            margin-top: 8px;
+            font-size: 12px;
+            opacity: 0.8;
+        }
     </style>
 </head>
 <body>
@@ -84,6 +95,29 @@
         </div>
 
         <div id="statusMessage" class="settings-status"></div>
+
+        <!-- Закрытые игровые дни -->
+        <div class="settings-card" id="closedDaysSection">
+            <h3 class="section-title">Закрытые игровые дни</h3>
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="closedDaySelect" class="settings-group-label">Закрытый день:</label>
+                <select id="closedDaySelect" class="field-select settings-group-select">
+                    <option value="">Выберите группу</option>
+                </select>
+            </div>
+            <div id="closedDayMeta" class="closed-day-meta"></div>
+            <div class="closed-day-actions">
+                <button type="button" id="btnUnlockClosedDay" class="btn-secondary settings-submit-btn">
+                    🔓 Разблокировать для правки
+                </button>
+                <button type="button" id="btnOpenClosedDayMatch" class="btn-secondary settings-submit-btn">
+                    ✏️ Открыть матчи / составы дня
+                </button>
+                <button type="button" id="btnFinishClosedDay" class="btn-primary settings-submit-btn">
+                    ✅ Завершить правку и пересчитать TrueSkill
+                </button>
+            </div>
+        </div>
 
         <!-- Справочник активностей группы -->
         <div class="settings-card" id="communityActionsSection">

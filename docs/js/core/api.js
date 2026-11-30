@@ -58,7 +58,11 @@ export async function apiFetch(url, options = {}) {
                 hasInitData: Boolean(initData),
                 detail: message
             });
-            throw new Error(message);
+            const error = new Error(message);
+            error.status = response.status;
+            error.data = parsed;
+            error.detail = parsed?.detail;
+            throw error;
         }
 
         return parsed ?? {};

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, FastAPI
 
+from backend.api.day_lifecycle import router as day_lifecycle_router
 from backend.api.match_live import router as match_live_router
+from backend.api.reports import router as reports_router
 from backend.core.auth import get_current_user
 from backend.modules.announcements.api import router as announcements_router
 from backend.modules.gameplay.api import router as gameplay_router
@@ -32,11 +34,13 @@ def register_all_routers(app: FastAPI) -> None:
     app.include_router(router)
     app.include_router(groups_router)
     app.include_router(announcements_router)
+    app.include_router(day_lifecycle_router)
     app.include_router(signups_router)
     app.include_router(payments_router)
     app.include_router(venues_router)
     app.include_router(gameplay_router)
     app.include_router(lineup_balance_router)
     app.include_router(match_live_router)
+    app.include_router(reports_router)
 
     app.state._routers_registered = True

@@ -7,6 +7,43 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/match.css">
+    <style>
+        .close-day-alert {
+            margin: 8px 0;
+            padding: 10px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            display: none;
+        }
+        .close-day-alert.is-visible {
+            display: block;
+        }
+        .close-day-alert.is-error {
+            background: rgba(255, 107, 107, 0.14);
+            border: 1px solid rgba(255, 107, 107, 0.45);
+            color: #ff8787;
+        }
+        .close-day-alert.is-success {
+            background: rgba(74, 222, 128, 0.14);
+            border: 1px solid rgba(74, 222, 128, 0.45);
+            color: #4ade80;
+        }
+        .match-day-actions {
+            margin-top: 8px;
+            display: flex;
+            gap: 8px;
+        }
+        .btn-close-day {
+            width: 100%;
+            padding: 10px 14px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(255, 255, 255, 0.08);
+            color: inherit;
+            font-size: 14px;
+            cursor: pointer;
+        }
+    </style>
 </head>
 <body>
     <div class="container match-viewport">
@@ -71,9 +108,15 @@
                 <div id="matchLogList">Нет действий</div>
             </div>
 
+            <div id="closeDayAlert" class="close-day-alert" role="status"></div>
+
             <div class="match-bottom-bar">
                 <button type="button" id="btnUndoAction" class="btn-secondary btn-undo-full">↩ Отменить</button>
                 <button type="button" id="btnFinishMatch" class="btn-danger btn-finish-full">🏁 Завершить</button>
+            </div>
+
+            <div class="match-day-actions">
+                <button type="button" id="btnCloseDay" class="btn-close-day">🔒 Закрыть день</button>
             </div>
         </div>
     </div>
@@ -168,6 +211,18 @@
             window.CURRENT_MATCH_ID = matchId ? String(matchId) : null;
         }
 
+        function showCloseDayAlert(text, isError = false) {
+            const box = document.getElementById('closeDayAlert');
+            if (!box) return;
+            box.classList.remove('is-error', 'is-success', 'is-visible');
+            if (!text) {
+                box.textContent = '';
+                return;
+            }
+            box.classList.add('is-visible', isError ? 'is-error' : 'is-success');
+            box.textContent = text;
+        }
+
         function applyScoreboardMode(matchObj) {
             const showScore = matchObj ? Boolean(matchObj.show_score_on_screen ?? true) : true;
             const scoreCenter = document.getElementById('matchScoreCenter');
@@ -217,14 +272,16 @@
         async function loadAndSyncMatchLifecycle(gameId, preferredMatchId = null) {
             if (!gameId) return null;
 
-            const ensured = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/ensure-live`, {
+            const allowClosed = window.ALLOW_CLOSED_EDIT ? '?allow_closed_edit=true' : '';
+            const ensured = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/ensure-live${allowClosed}`, {
                 method: 'POST',
                 body: JSON.stringify({ show_score_on_screen: true }),
             });
 
-            const stateQuery = preferredMatchId
-                ? `?match_id=${encodeURIComponent(preferredMatchId)}`
-                : '';
+            const qParts = [];
+            if (preferredMatchId) qParts.push(`match_id=${encodeURIComponent(preferredMatchId)}`);
+            if (window.ALLOW_CLOSED_EDIT) qParts.push('allow_closed_edit=true');
+            const stateQuery = qParts.length ? `?${qParts.join('&')}` : '';
             const stateData = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${stateQuery}`);
 
             const liveMatches = Array.isArray(stateData?.live_matches) && stateData.live_matches.length > 0
@@ -271,7 +328,8 @@
             const spacer = document.getElementById('matchHeaderSpacer');
             if (lineupsBtn) {
                 if (gameId) {
-                    lineupsBtn.href = `lineups.html${qs}${hasStartapp ? '&from=group' : ''}`;
+                    const editFlag = window.ALLOW_CLOSED_EDIT ? '&allow_closed_edit=1' : '';
+                    lineupsBtn.href = `lineups.html${qs}${hasStartapp ? '&from=group' : ''}${editFlag}`;
                     lineupsBtn.classList.add('is-visible');
                     spacer?.classList.remove('is-visible');
                 } else {
@@ -295,9 +353,43 @@
             }
         }
 
+        async function handleCloseDay() {
+            const gameId = window.CURRENT_GAME_ID;
+            if (!gameId) {
+                showCloseDayAlert('Выберите игру для закрытия дня', true);
+                return;
+            }
+            const btn = document.getElementById('btnCloseDay');
+            if (btn) btn.disabled = true;
+            showCloseDayAlert('', false);
+
+            try {
+                await apiFetch(`/api/games/${encodeURIComponent(gameId)}/close`, {
+                    method: 'POST',
+                });
+                showCloseDayAlert('✅ Игровой день закрыт, рейтинги TrueSkill пересчитаны', false);
+            } catch (err) {
+                const detail = err?.data?.detail || err?.detail;
+                if (detail && typeof detail === 'object' && Array.isArray(detail.unfinished_matches)) {
+                    const listText = detail.unfinished_matches
+                        .map((m) => `матч #${m.match_order ?? m.id} (${m.match_status})`)
+                        .join(', ');
+                    showCloseDayAlert(`${detail.message || 'Есть незавершённые матчи'}: ${listText}`, true);
+                } else {
+                    const msg = typeof detail === 'string'
+                        ? detail
+                        : (err?.message || 'Не удалось закрыть игровой день');
+                    showCloseDayAlert(msg, true);
+                }
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
         async function activateGameMatch(gameId, hasStartapp) {
             window.CURRENT_GAME_ID = gameId;
             setActiveMatchId(null);
+            showCloseDayAlert('', false);
             syncLinks(gameId, hasStartapp);
             document.getElementById('gameSelectorContainer')?.classList.remove('is-open');
             document.getElementById('matchMainWrapper')?.classList.add('is-open');
@@ -356,6 +448,10 @@
                 tg?.expand?.();
 
                 const params = new URLSearchParams(window.location.search);
+                window.ALLOW_CLOSED_EDIT = ['1', 'true', 'yes'].includes(
+                    String(params.get('allow_closed_edit') || '').toLowerCase()
+                );
+
                 const startParam = readStartParam();
                 const hasStartapp = Boolean(
                     (startParam && startParam.startsWith(GAME_PREFIX)) ||
@@ -373,6 +469,7 @@
 
                 document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
+                document.getElementById('btnCloseDay')?.addEventListener('click', handleCloseDay);
 
                 if (!gameId) {
                     await populateGameSelector();

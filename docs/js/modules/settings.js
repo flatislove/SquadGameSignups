@@ -10,6 +10,7 @@ const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
 let currentChatId = null;
 let venuesCache = [];
 let playersCache = [];
+let closedDaysCache = [];
 let editContext = null;
 let isInitialized = false;
 
@@ -206,6 +207,120 @@ async function loadGroupDepositSection(chatId) {
     `;
 
     document.getElementById('groupDepositReceiptForm')?.addEventListener('submit', handleDepositReceiptSubmit);
+}
+
+function renderClosedDayMeta() {
+    const sel = document.getElementById('closedDaySelect');
+    const metaEl = document.getElementById('closedDayMeta');
+    if (!sel || !metaEl) return;
+
+    const game = closedDaysCache.find((g) => String(g.id) === String(sel.value));
+    if (!game) {
+        metaEl.textContent = '';
+        return;
+    }
+
+    const modeText = game.is_editing_closed ? 'Режим правки активен' : 'Закрыт';
+    const closedDate = game.closed_at ? ` · Закрыт: ${new Date(game.closed_at).toLocaleString('ru-RU')}` : '';
+    metaEl.textContent = `Статус: ${modeText}${closedDate}`;
+}
+
+async function loadClosedDays(chatId) {
+    const sel = document.getElementById('closedDaySelect');
+    if (!sel) return;
+
+    if (!chatId) {
+        closedDaysCache = [];
+        sel.innerHTML = '<option value="">Выберите группу</option>';
+        renderClosedDayMeta();
+        return;
+    }
+
+    try {
+        const res = await apiFetch('/api/signups/my-games');
+        const rawList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+        const games = rawList
+            .map((item) => item.game || item)
+            .filter((g) => {
+                const sameChat = g.chat_id == null || String(g.chat_id) === String(chatId);
+                const st = String(g.status || '').toLowerCase();
+                return sameChat && (st === 'closed' || Boolean(g.is_editing_closed));
+            });
+
+        closedDaysCache = games;
+        if (!games.length) {
+            sel.innerHTML = '<option value="">Нет закрытых дней</option>';
+            renderClosedDayMeta();
+            return;
+        }
+
+        const prevId = sel.value;
+        sel.innerHTML = games.map((g) => {
+            const id = String(g.id || g.game_id || '');
+            const dateStr = g.date || 'Без даты';
+            const title = g.venue_name || g.venue?.name || g.title || `Игра #${id}`;
+            const selected = id === String(prevId) ? 'selected' : '';
+            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(`${dateStr} — ${title}`)}</option>`;
+        }).join('');
+        renderClosedDayMeta();
+    } catch (_) {
+        sel.innerHTML = '<option value="">Не удалось загрузить закрытые дни</option>';
+        renderClosedDayMeta();
+    }
+}
+
+async function handleUnlockClosedDay() {
+    const gameId = document.getElementById('closedDaySelect')?.value;
+    if (!gameId) {
+        showStatus('Выберите закрытый день', true);
+        return;
+    }
+
+    const btn = document.getElementById('btnUnlockClosedDay');
+    if (btn) btn.disabled = true;
+    try {
+        await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
+            method: 'POST',
+        });
+        showStatus('✅ День разблокирован для правки', false);
+        await loadClosedDays(currentChatId);
+    } catch (err) {
+        showStatus('Ошибка разблокировки дня: ' + formatError(err), true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+function handleOpenClosedDayMatch() {
+    const gameId = document.getElementById('closedDaySelect')?.value;
+    if (!gameId) {
+        showStatus('Выберите закрытый день', true);
+        return;
+    }
+    window.location.href = `match.html?game_id=${encodeURIComponent(gameId)}&allow_closed_edit=1`;
+}
+
+async function handleFinishClosedDay() {
+    const gameId = document.getElementById('closedDaySelect')?.value;
+    if (!gameId) {
+        showStatus('Выберите закрытый день', true);
+        return;
+    }
+
+    const btn = document.getElementById('btnFinishClosedDay');
+    if (btn) btn.disabled = true;
+    try {
+        await apiFetch(`/api/games/${encodeURIComponent(gameId)}/finish-closed-edit`, {
+            method: 'POST',
+            body: JSON.stringify({ recalculate_subsequent_days: true }),
+        });
+        showStatus('✅ Правка завершена, снапшот и TrueSkill пересчитаны', false);
+        await loadClosedDays(currentChatId);
+    } catch (err) {
+        showStatus('Ошибка завершения правки: ' + formatError(err), true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 function openEditModal(ctx) {
@@ -539,6 +654,7 @@ async function handleEditModalSubmit(e) {
 async function refreshGroupDependentLists() {
     await Promise.all([
         loadGroupDepositSection(currentChatId),
+        loadClosedDays(currentChatId),
         loadGroupActivityCatalogSection(currentChatId),
         loadPlayers(currentChatId),
         loadVenues(),
@@ -576,6 +692,10 @@ export async function initSettings() {
 
         document.getElementById('btnAddVenue')?.addEventListener('click', handleAddVenue);
         document.getElementById('btnAddPlayer')?.addEventListener('click', handleAddPlayer);
+        document.getElementById('closedDaySelect')?.addEventListener('change', renderClosedDayMeta);
+        document.getElementById('btnUnlockClosedDay')?.addEventListener('click', handleUnlockClosedDay);
+        document.getElementById('btnOpenClosedDayMatch')?.addEventListener('click', handleOpenClosedDayMatch);
+        document.getElementById('btnFinishClosedDay')?.addEventListener('click', handleFinishClosedDay);
         document.getElementById('editModalCancelBtn')?.addEventListener('click', closeEditModal);
         document.getElementById('editModalForm')?.addEventListener('submit', handleEditModalSubmit);
 

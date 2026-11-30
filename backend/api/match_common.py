@@ -34,9 +34,17 @@ def _game_chat_id(game: dict) -> int | None:
 
 
 async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
-    game_res = await _db(
-        lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
-    )
+    try:
+        game_res = await _db(
+            lambda: db.table("games")
+            .select("id, chat_id, status, is_editing_closed")
+            .eq("id", game_id)
+            .execute()
+        )
+    except Exception:
+        game_res = await _db(
+            lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
+        )
     if not game_res.data:
         return None
     return game_res.data[0]
@@ -88,7 +96,8 @@ async def _ensure_game_writable(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cancelled game cannot be modified",
         )
-    if game_status == "closed" and not allow_closed_edit:
+    can_edit_closed = bool(allow_closed_edit or game.get("is_editing_closed"))
+    if game_status == "closed" and not can_edit_closed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Game is closed; use closed-day edit mode to modify records",

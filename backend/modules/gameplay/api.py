@@ -56,9 +56,17 @@ def _to_legacy_status(signup_status: str | None) -> str:
 
 
 async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
-    res = await _db(
-        lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
-    )
+    try:
+        res = await _db(
+            lambda: db.table("games")
+            .select("id, chat_id, status, is_editing_closed")
+            .eq("id", game_id)
+            .execute()
+        )
+    except Exception:
+        res = await _db(
+            lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
+        )
     return res.data[0] if res.data else None
 
 
@@ -94,7 +102,8 @@ async def _ensure_game_writable(
             status_code=status.HTTP_409_CONFLICT,
             detail="Отменённая игра недоступна для изменения",
         )
-    if game_status == "closed" and not allow_closed_edit:
+    can_edit_closed = bool(allow_closed_edit or game.get("is_editing_closed"))
+    if game_status == "closed" and not can_edit_closed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Игровой день закрыт; изменение данных доступно только через режим правки закрытых дней",

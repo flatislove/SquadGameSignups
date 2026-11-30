@@ -49,10 +49,32 @@
             padding: 8px 6px;
             border-bottom: 1px solid rgba(128, 128, 128, 0.18);
             text-align: left;
+            vertical-align: top;
         }
         .reports-muted {
             opacity: 0.7;
             font-size: 13px;
+        }
+        .player-metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .player-metric-box {
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(128, 128, 128, 0.15);
+        }
+        .player-metric-label {
+            font-size: 11px;
+            opacity: 0.75;
+        }
+        .player-metric-value {
+            font-size: 15px;
+            font-weight: 600;
+            margin-top: 2px;
         }
     </style>
 </head>
@@ -73,11 +95,34 @@
                     <option value="">Загрузка игр...</option>
                 </select>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
+            <div class="form-group">
                 <label for="reportPlayerSelect">Игрок:</label>
                 <select id="reportPlayerSelect" class="modal-select">
                     <option value="">Выберите игрока</option>
                 </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="reportPeriodSelect">Период отчёта игрока:</label>
+                <select id="reportPeriodSelect" class="modal-select">
+                    <option value="day">За день</option>
+                    <option value="month">За месяц</option>
+                    <option value="half_year">За полгода</option>
+                    <option value="all" selected>За всё время</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="reports-card">
+            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Отчёт за день по командам</h3>
+            <div id="dayTeamsReportContainer">
+                <div class="reports-muted">Выберите игру для формирования командного отчёта</div>
+            </div>
+        </div>
+
+        <div class="reports-card">
+            <h3 style="margin: 0 0 10px 0; font-size: 15px;">Личный отчёт игрока</h3>
+            <div id="playerMetricsContainer">
+                <div class="reports-muted">Выберите игрока для просмотра метрик</div>
             </div>
         </div>
 

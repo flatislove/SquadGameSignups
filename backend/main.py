@@ -37,16 +37,21 @@ logger = logging.getLogger(__name__)
 telegram_application: Application | None = None
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-for candidate in (
-    PROJECT_ROOT / "docs" / "receipt.html",
-    Path("docs/receipt.html"),
-    Path("receipt.html"),
-):
-    if candidate.exists():
-        RECEIPT_HTML_PATH = candidate
-        break
-else:
-    RECEIPT_HTML_PATH = PROJECT_ROOT / "docs" / "receipt.html"
+
+
+def _resolve_doc_file(filename: str) -> Path:
+    for candidate in (
+        PROJECT_ROOT / "docs" / filename,
+        Path("docs") / filename,
+        Path(filename),
+    ):
+        if candidate.exists():
+            return candidate
+    return PROJECT_ROOT / "docs" / filename
+
+
+RECEIPT_HTML_PATH = _resolve_doc_file("receipt.html")
+LIVE_REPORT_HTML_PATH = _resolve_doc_file("live-report.html")
 
 
 def _is_within_upload_limit(size_bytes: int | None) -> bool:
@@ -284,6 +289,14 @@ register_all_routers(app)
 @app.get("/receipt.html")
 async def serve_receipt_html():
     return FileResponse(RECEIPT_HTML_PATH, media_type="text/html; charset=utf-8")
+
+
+@app.get("/live-report.html")
+@app.get("/live/{game_id}")
+async def serve_live_report_html(game_id: str | None = None):
+    if LIVE_REPORT_HTML_PATH.exists():
+        return FileResponse(LIVE_REPORT_HTML_PATH, media_type="text/html; charset=utf-8")
+    return JSONResponse(status_code=404, content={"detail": "live-report.html not found"})
 
 
 @app.get("/ping")

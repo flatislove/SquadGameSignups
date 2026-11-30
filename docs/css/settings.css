@@ -8,9 +8,35 @@
     --settings-danger-bg: rgba(239, 68, 68, 0.16);
     --settings-danger-border: rgba(248, 113, 113, 0.45);
     --settings-danger-text: #f87171;
+    --settings-success-bg: rgba(74, 222, 128, 0.14);
+    --settings-success-border: rgba(74, 222, 128, 0.45);
+    --settings-success-text: #4ade80;
     --settings-radius-lg: 12px;
     --settings-radius-md: 8px;
     --settings-radius-sm: 6px;
+}
+
+.settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 15px;
+}
+
+.settings-back-btn {
+    display: none;
+    text-decoration: none;
+}
+
+.settings-back-btn.is-visible {
+    display: inline-block;
+}
+
+.settings-title {
+    margin: 0;
+    font-size: 18px;
+    flex: 1;
+    text-align: center;
 }
 
 .settings-card {
@@ -18,6 +44,92 @@
     border-radius: var(--settings-radius-lg);
     padding: 14px;
     margin-bottom: 14px;
+}
+
+.settings-group-field {
+    margin-bottom: 0;
+}
+
+.settings-group-label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.settings-group-select {
+    width: 100%;
+}
+
+.settings-status {
+    margin-bottom: 12px;
+    font-size: 14px;
+    text-align: center;
+    min-height: 20px;
+}
+
+.settings-status.is-error {
+    color: var(--settings-danger-text);
+}
+
+.settings-status.is-success {
+    color: var(--settings-success-text);
+}
+
+.settings-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.settings-menu-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: var(--settings-radius-md);
+    border: 1px solid var(--settings-border-input);
+    background: var(--settings-card-bg);
+    color: var(--settings-text);
+    font-size: 15px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.settings-menu-btn.is-hidden {
+    display: none;
+}
+
+.settings-menu-arrow {
+    opacity: 0.7;
+    font-size: 16px;
+}
+
+.settings-section-panel {
+    display: none;
+}
+
+.settings-section-panel.is-open {
+    display: block;
+}
+
+.settings-section-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.settings-section-top .section-title {
+    margin: 0;
+}
+
+.btn-back-to-menu {
+    padding: 6px 10px;
+    border-radius: var(--settings-radius-md);
+    font-size: 13px;
+    white-space: nowrap;
 }
 
 .section-title {
@@ -52,6 +164,55 @@
 .field-sm {
     flex: 1;
     min-width: 84px;
+}
+
+.settings-submit-btn {
+    width: 100%;
+    padding: 10px;
+    border-radius: var(--settings-radius-md);
+    font-weight: 600;
+}
+
+.settings-placeholder {
+    opacity: 0.7;
+    font-size: 13px;
+}
+
+.closed-day-meta {
+    margin-top: 8px;
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.closed-day-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.close-day-feedback {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--settings-radius-md);
+    font-size: 13px;
+    display: none;
+}
+
+.close-day-feedback.is-visible {
+    display: block;
+}
+
+.close-day-feedback.is-error {
+    background: var(--settings-danger-bg);
+    border: 1px solid var(--settings-danger-border);
+    color: var(--settings-danger-text);
+}
+
+.close-day-feedback.is-success {
+    background: var(--settings-success-bg);
+    border: 1px solid var(--settings-success-border);
+    color: var(--settings-success-text);
 }
 
 .items-list {
@@ -137,6 +298,11 @@
     border-radius: var(--settings-radius-lg);
     padding: 16px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.edit-modal-title {
+    margin: 0 0 12px 0;
+    font-size: 16px;
 }
 
 .modal-field {

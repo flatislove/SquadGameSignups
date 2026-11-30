@@ -8,45 +8,18 @@
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/match.css">
     <style>
-        .close-day-alert {
+        .closed-edit-banner {
             margin: 8px 0;
             padding: 10px 12px;
             border-radius: 8px;
             font-size: 13px;
             display: none;
-        }
-        .close-day-alert.is-visible {
-            display: block;
-        }
-        .close-day-alert.is-error {
-            background: rgba(255, 107, 107, 0.14);
-            border: 1px solid rgba(255, 107, 107, 0.45);
-            color: #ff8787;
-        }
-        .close-day-alert.is-success {
-            background: rgba(74, 222, 128, 0.14);
-            border: 1px solid rgba(74, 222, 128, 0.45);
-            color: #4ade80;
-        }
-        .close-day-alert.is-info {
             background: rgba(96, 165, 250, 0.14);
             border: 1px solid rgba(96, 165, 250, 0.45);
             color: #93c5fd;
         }
-        .match-day-actions {
-            margin-top: 8px;
-            display: flex;
-            gap: 8px;
-        }
-        .btn-close-day {
-            width: 100%;
-            padding: 10px 14px;
-            border-radius: 10px;
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            background: rgba(255, 255, 255, 0.08);
-            color: inherit;
-            font-size: 14px;
-            cursor: pointer;
+        .closed-edit-banner.is-visible {
+            display: block;
         }
     </style>
 </head>
@@ -113,15 +86,11 @@
                 <div id="matchLogList">Нет действий</div>
             </div>
 
-            <div id="closeDayAlert" class="close-day-alert" role="status"></div>
+            <div id="closedEditBanner" class="closed-edit-banner" role="status"></div>
 
             <div class="match-bottom-bar">
                 <button type="button" id="btnUndoAction" class="btn-secondary btn-undo-full">↩ Отменить</button>
                 <button type="button" id="btnFinishMatch" class="btn-danger btn-finish-full">🏁 Завершить</button>
-            </div>
-
-            <div class="match-day-actions">
-                <button type="button" id="btnCloseDay" class="btn-close-day">🔒 Закрыть день</button>
             </div>
         </div>
     </div>
@@ -216,18 +185,15 @@
             window.CURRENT_MATCH_ID = matchId ? String(matchId) : null;
         }
 
-        function showCloseDayAlert(text, mode = 'info') {
-            const box = document.getElementById('closeDayAlert');
+        function setClosedEditBanner(text) {
+            const box = document.getElementById('closedEditBanner');
             if (!box) return;
-            box.classList.remove('is-error', 'is-success', 'is-info', 'is-visible');
             if (!text) {
+                box.classList.remove('is-visible');
                 box.textContent = '';
                 return;
             }
-            const cls = mode === true || mode === 'error'
-                ? 'is-error'
-                : (mode === 'success' ? 'is-success' : 'is-info');
-            box.classList.add('is-visible', cls);
+            box.classList.add('is-visible');
             box.textContent = text;
         }
 
@@ -304,10 +270,11 @@
             }
 
             if (window.ALLOW_CLOSED_EDIT || isEditingClosed) {
-                showCloseDayAlert(
-                    'Режим правки закрытого дня: после изменений завершите правку в Настройках для пересчёта TrueSkill',
-                    'info'
+                setClosedEditBanner(
+                    'Режим правки закрытого дня: после изменений завершите правку в Настройках для пересчёта TrueSkill'
                 );
+            } else {
+                setClosedEditBanner('');
             }
 
             const liveMatches = Array.isArray(stateData?.live_matches) && stateData.live_matches.length > 0
@@ -379,43 +346,10 @@
             }
         }
 
-        async function handleCloseDay() {
-            const gameId = window.CURRENT_GAME_ID;
-            if (!gameId) {
-                showCloseDayAlert('Выберите игру для закрытия дня', 'error');
-                return;
-            }
-            const btn = document.getElementById('btnCloseDay');
-            if (btn) btn.disabled = true;
-            showCloseDayAlert('', 'info');
-
-            try {
-                await apiFetch(`/api/games/${encodeURIComponent(gameId)}/close`, {
-                    method: 'POST',
-                });
-                showCloseDayAlert('✅ Игровой день закрыт, рейтинги TrueSkill пересчитаны', 'success');
-            } catch (err) {
-                const detail = err?.data?.detail || err?.detail;
-                if (detail && typeof detail === 'object' && Array.isArray(detail.unfinished_matches)) {
-                    const listText = detail.unfinished_matches
-                        .map((m) => `матч #${m.match_order ?? m.id} (${m.match_status})`)
-                        .join(', ');
-                    showCloseDayAlert(`${detail.message || 'Есть незавершённые матчи'}: ${listText}`, 'error');
-                } else {
-                    const msg = typeof detail === 'string'
-                        ? detail
-                        : (err?.message || 'Не удалось закрыть игровой день');
-                    showCloseDayAlert(msg, 'error');
-                }
-            } finally {
-                if (btn) btn.disabled = false;
-            }
-        }
-
         async function activateGameMatch(gameId, hasStartapp) {
             window.CURRENT_GAME_ID = gameId;
             setActiveMatchId(null);
-            showCloseDayAlert('', 'info');
+            setClosedEditBanner('');
             syncLinks(gameId, hasStartapp);
             document.getElementById('gameSelectorContainer')?.classList.remove('is-open');
             document.getElementById('matchMainWrapper')?.classList.add('is-open');
@@ -495,7 +429,6 @@
 
                 document.getElementById('selectTeamLeft')?.addEventListener('change', syncTeamTitlesFromSelectors);
                 document.getElementById('selectTeamRight')?.addEventListener('change', syncTeamTitlesFromSelectors);
-                document.getElementById('btnCloseDay')?.addEventListener('click', handleCloseDay);
 
                 if (!gameId) {
                     await populateGameSelector();

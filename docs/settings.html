@@ -8,75 +8,6 @@
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/settings.css">
     <link rel="stylesheet" href="css/lineup_balance.css">
-    <style>
-        .settings-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 15px;
-        }
-        .settings-back-btn {
-            display: none;
-            text-decoration: none;
-        }
-        .settings-back-btn.is-visible {
-            display: inline-block;
-        }
-        .settings-title {
-            margin: 0;
-            font-size: 18px;
-            flex: 1;
-            text-align: center;
-        }
-        .settings-group-field {
-            margin-bottom: 0;
-        }
-        .settings-group-label {
-            display: block;
-            font-weight: bold;
-            margin-bottom: 8px;
-        }
-        .settings-group-select {
-            width: 100%;
-        }
-        .settings-status {
-            margin-bottom: 12px;
-            font-size: 14px;
-            text-align: center;
-            min-height: 20px;
-        }
-        .settings-status.is-error {
-            color: #ff6b6b;
-        }
-        .settings-status.is-success {
-            color: #4ade80;
-        }
-        .settings-submit-btn {
-            width: 100%;
-            padding: 10px;
-            border-radius: 8px;
-            font-weight: 600;
-        }
-        .settings-placeholder {
-            opacity: 0.7;
-            font-size: 13px;
-        }
-        .edit-modal-title {
-            margin: 0 0 12px 0;
-            font-size: 16px;
-        }
-        .closed-day-actions {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            margin-top: 10px;
-        }
-        .closed-day-meta {
-            margin-top: 8px;
-            font-size: 12px;
-            opacity: 0.8;
-        }
-    </style>
 </head>
 <body>
     <div class="container">
@@ -96,17 +27,46 @@
 
         <div id="statusMessage" class="settings-status"></div>
 
-        <!-- Закрытые игровые дни -->
-        <div class="settings-card" id="closedDaysSection">
-            <h3 class="section-title">Закрытые игровые дни</h3>
-            <div class="form-group" style="margin-bottom: 0;">
-                <label for="closedDaySelect" class="settings-group-label">Закрытый день:</label>
+        <!-- Пункты меню настроек -->
+        <div class="settings-card" id="settingsMenuCard">
+            <div class="settings-menu-list" id="settingsMenuList">
+                <button type="button" class="settings-menu-btn" data-section="closed-days">
+                    <span>🔒 Закрытие и правка дней</span>
+                    <span class="settings-menu-arrow">›</span>
+                </button>
+                <button type="button" class="settings-menu-btn" data-section="community-actions">
+                    <span>⚡ Активности матча</span>
+                    <span class="settings-menu-arrow">›</span>
+                </button>
+                <button type="button" class="settings-menu-btn" data-section="venues">
+                    <span>📍 Площадки</span>
+                    <span class="settings-menu-arrow">›</span>
+                </button>
+                <button type="button" class="settings-menu-btn" data-section="players">
+                    <span>👥 Игроки</span>
+                    <span class="settings-menu-arrow">›</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Раздел: Закрытие и правка игровых дней -->
+        <div class="settings-card settings-section-panel" id="closedDaysSection" data-panel="closed-days">
+            <div class="settings-section-top">
+                <button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>
+                <h3 class="section-title">Закрытие и правка дней</h3>
+            </div>
+            <div class="form-group settings-group-field">
+                <label for="closedDaySelect" class="settings-group-label">Игровой день:</label>
                 <select id="closedDaySelect" class="field-select settings-group-select">
                     <option value="">Выберите группу</option>
                 </select>
             </div>
             <div id="closedDayMeta" class="closed-day-meta"></div>
+            <div id="closeDayFeedback" class="close-day-feedback" role="status"></div>
             <div class="closed-day-actions">
+                <button type="button" id="btnCloseDay" class="btn-primary settings-submit-btn">
+                    🔒 Закрыть день и пересчитать TrueSkill
+                </button>
                 <button type="button" id="btnUnlockClosedDay" class="btn-secondary settings-submit-btn">
                     🔓 Разблокировать для правки
                 </button>
@@ -119,17 +79,23 @@
             </div>
         </div>
 
-        <!-- Справочник активностей группы -->
-        <div class="settings-card" id="communityActionsSection">
-            <h3 class="section-title">Активности матча (справочник группы)</h3>
+        <!-- Раздел: Справочник активностей группы -->
+        <div class="settings-card settings-section-panel" id="communityActionsSection" data-panel="community-actions">
+            <div class="settings-section-top">
+                <button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>
+                <h3 class="section-title">Активности матча</h3>
+            </div>
             <div id="groupActivityCatalogContainer">
                 <div class="settings-placeholder">Выберите группу, чтобы просмотреть или настроить справочник активностей</div>
             </div>
         </div>
 
-        <!-- Площадки -->
-        <div class="settings-card" id="venuesSection">
-            <h3 class="section-title">Площадки</h3>
+        <!-- Раздел: Площадки -->
+        <div class="settings-card settings-section-panel" id="venuesSection" data-panel="venues">
+            <div class="settings-section-top">
+                <button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>
+                <h3 class="section-title">Площадки</h3>
+            </div>
             <div class="form-row">
                 <input
                     type="text"
@@ -159,9 +125,12 @@
             </div>
         </div>
 
-        <!-- Игроки -->
-        <div class="settings-card" id="playersSection">
-            <h3 class="section-title">Игроки</h3>
+        <!-- Раздел: Игроки -->
+        <div class="settings-card settings-section-panel" id="playersSection" data-panel="players">
+            <div class="settings-section-top">
+                <button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>
+                <h3 class="section-title">Игроки</h3>
+            </div>
             <div class="form-row">
                 <input
                     type="text"
@@ -210,6 +179,31 @@
         </div>
     </div>
 
+    <script type="module">
+        const menuCard = document.getElementById('settingsMenuCard');
+        const panels = Array.from(document.querySelectorAll('.settings-section-panel[data-panel]'));
+        const menuButtons = Array.from(document.querySelectorAll('.settings-menu-btn[data-section]'));
+        const backButtons = Array.from(document.querySelectorAll('[data-back-to-menu]'));
+
+        function openSettingsSection(sectionName) {
+            if (!sectionName) {
+                panels.forEach((p) => p.classList.remove('is-open'));
+                menuCard?.classList.remove('is-hidden');
+                return;
+            }
+            menuCard?.classList.add('is-hidden');
+            panels.forEach((p) => {
+                p.classList.toggle('is-open', p.dataset.panel === sectionName);
+            });
+        }
+
+        menuButtons.forEach((btn) => {
+            btn.addEventListener('click', () => openSettingsSection(btn.dataset.section));
+        });
+        backButtons.forEach((btn) => {
+            btn.addEventListener('click', () => openSettingsSection(null));
+        });
+    </script>
     <script type="module" src="./js/modules/settings.js"></script>
 </body>
 </html>

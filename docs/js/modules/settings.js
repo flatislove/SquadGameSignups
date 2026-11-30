@@ -3,6 +3,16 @@ import { getStartParam, tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 import { initGroupActivityCatalog } from '../roster/day_activities.js';
 import { CONFIG } from '../core/config.js';
+import { bindMenuNavigation } from './settings-nav.js';
+import {
+    clearCloseDayFeedback,
+    initClosedDaysModule,
+    loadClosedDays,
+} from './settings-closed-days.js';
+import {
+    initDepositModule,
+    loadGroupDepositSection,
+} from './settings-deposit.js';
 
 const STATUS_TIMEOUT_MS = 3000;
 const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
@@ -10,7 +20,6 @@ const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
 let currentChatId = null;
 let venuesCache = [];
 let playersCache = [];
-let closedDaysCache = [];
 let editContext = null;
 let isInitialized = false;
 
@@ -37,307 +46,6 @@ function showStatus(msg, isError) {
             el.classList.remove('is-error', 'is-success');
         }
     }, STATUS_TIMEOUT_MS);
-}
-
-function setDepositReceiptStatus(text, isError = false) {
-    const statusEl = document.getElementById('groupDepositReceiptStatus');
-    if (!statusEl) return;
-    statusEl.classList.remove('is-error', 'is-success');
-    if (text) {
-        statusEl.classList.add(isError ? 'is-error' : 'is-success');
-    }
-    statusEl.textContent = text || '';
-}
-
-function ensureDepositSectionContainer() {
-    let container = document.getElementById('groupDepositSection');
-    if (container) return container;
-
-    const anchor =
-        document.getElementById('groupActivityCatalogContainer')?.closest('.settings-card, .card, section') ||
-        document.getElementById('groupActivityCatalogContainer')?.parentElement;
-
-    container = document.createElement('section');
-    container.id = 'groupDepositSection';
-    container.className = 'settings-card card';
-
-    if (anchor && anchor.parentElement) {
-        anchor.parentElement.insertBefore(container, anchor);
-    } else {
-        document.body.appendChild(container);
-    }
-    return container;
-}
-
-async function fetchGroupDepositBalance(chatId) {
-    try {
-        const res = await apiFetch(`/api/payments/deposit?chat_id=${encodeURIComponent(chatId)}`);
-        if (typeof res?.balance === 'number') return res.balance;
-        if (typeof res?.deposit_balance === 'number') return res.deposit_balance;
-        if (res?.balance != null) return Number(res.balance) || 0;
-        if (res?.deposit_balance != null) return Number(res.deposit_balance) || 0;
-    } catch (_) {
-        // Fallback if dedicated endpoint path differs
-    }
-    return 0;
-}
-
-function readFileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-            const result = String(reader.result || '');
-            const idx = result.indexOf(',');
-            resolve(idx >= 0 ? result.slice(idx + 1) : result);
-        };
-        reader.onerror = () => reject(reader.error || new Error('Ошибка чтения файла'));
-        reader.readAsDataURL(file);
-    });
-}
-
-async function handleDepositReceiptSubmit(e) {
-    e.preventDefault();
-    if (!currentChatId) {
-        setDepositReceiptStatus('Чек отклонён', true);
-        return;
-    }
-
-    const textEl = document.getElementById('groupDepositReceiptText');
-    const fileEl = document.getElementById('groupDepositReceiptFile');
-    const submitBtn = document.getElementById('groupDepositReceiptSubmit');
-
-    const rawText = (textEl?.value || '').trim();
-    const file = fileEl?.files?.[0] || null;
-
-    if (!rawText && !file) {
-        setDepositReceiptStatus('Чек отклонён', true);
-        return;
-    }
-
-    if (submitBtn) submitBtn.disabled = true;
-    setDepositReceiptStatus('', false);
-
-    try {
-        let pdfBase64 = null;
-        let imageBase64 = null;
-
-        if (file) {
-            const b64 = await readFileAsBase64(file);
-            if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-                pdfBase64 = b64;
-            } else {
-                imageBase64 = b64;
-            }
-        }
-
-        const uploadRes = await apiFetch('/api/receipts/upload', {
-            method: 'POST',
-            body: JSON.stringify({
-                raw_text: rawText || null,
-                pdf_base64: pdfBase64,
-                image_base64: imageBase64,
-            }),
-        });
-
-        const receiptId = uploadRes?.receipt_id || null;
-        if (!receiptId && !rawText) {
-            setDepositReceiptStatus('Чек отклонён', true);
-            return;
-        }
-
-        const topupRes = await apiFetch('/api/receipts/deposit-topup', {
-            method: 'POST',
-            body: JSON.stringify({
-                chat_id: Number.isNaN(Number(currentChatId)) ? currentChatId : Number(currentChatId),
-                receipt_id: receiptId,
-            }),
-        });
-
-        const accepted = Boolean(topupRes?.ok && topupRes?.is_valid);
-        setDepositReceiptStatus(accepted ? 'Чек принят' : 'Чек отклонён', !accepted);
-
-        if (accepted) {
-            if (textEl) textEl.value = '';
-            if (fileEl) fileEl.value = '';
-            await loadGroupDepositSection(currentChatId);
-            await loadPlayers(currentChatId);
-        }
-    } catch (_) {
-        setDepositReceiptStatus('Чек отклонён', true);
-    } finally {
-        if (submitBtn) submitBtn.disabled = false;
-    }
-}
-
-async function loadGroupDepositSection(chatId) {
-    const container = ensureDepositSectionContainer();
-    if (!chatId) {
-        container.innerHTML = `
-            <h3 class="settings-title">Депозит группы</h3>
-            <div class="settings-placeholder">Выберите группу, чтобы посмотреть баланс депозита и отправить чек</div>
-        `;
-        return;
-    }
-
-    container.innerHTML = `
-        <h3 class="settings-title">Депозит группы</h3>
-        <div class="empty-placeholder">Загрузка баланса депозита...</div>
-    `;
-
-    const balance = await fetchGroupDepositBalance(chatId);
-    const formattedBalance = Number(balance || 0).toLocaleString('ru-RU');
-
-    container.innerHTML = `
-        <div class="deposit-summary-row">
-            <h3 class="settings-title">Депозит группы</h3>
-            <div class="deposit-balance-badge" id="groupDepositBalanceValue">${escapeHtml(formattedBalance)}</div>
-        </div>
-        <form id="groupDepositReceiptForm" class="deposit-receipt-form">
-            <div class="modal-field">
-                <label for="groupDepositReceiptText">Текст чека</label>
-                <textarea id="groupDepositReceiptText" class="field-input" rows="2" placeholder="Вставьте текст чека"></textarea>
-            </div>
-            <div class="modal-field">
-                <label for="groupDepositReceiptFile">Файл чека (PDF или изображение)</label>
-                <input id="groupDepositReceiptFile" class="field-input" type="file" accept="application/pdf,image/*">
-            </div>
-            <button type="submit" id="groupDepositReceiptSubmit" class="btn-mini">Отправить чек</button>
-            <div id="groupDepositReceiptStatus" class="deposit-receipt-status" role="status"></div>
-        </form>
-    `;
-
-    document.getElementById('groupDepositReceiptForm')?.addEventListener('submit', handleDepositReceiptSubmit);
-}
-
-function renderClosedDayMeta() {
-    const sel = document.getElementById('closedDaySelect');
-    const metaEl = document.getElementById('closedDayMeta');
-    if (!sel || !metaEl) return;
-
-    const game = closedDaysCache.find((g) => String(g.id || g.game_id) === String(sel.value));
-    if (!game) {
-        metaEl.textContent = '';
-        return;
-    }
-
-    const modeText = game.is_editing_closed ? 'Режим правки активен' : 'Закрыт';
-    const closedDate = game.closed_at ? ` · Закрыт: ${new Date(game.closed_at).toLocaleString('ru-RU')}` : '';
-    metaEl.textContent = `Статус: ${modeText}${closedDate}`;
-}
-
-async function loadClosedDays(chatId) {
-    const sel = document.getElementById('closedDaySelect');
-    if (!sel) return;
-
-    if (!chatId) {
-        closedDaysCache = [];
-        sel.innerHTML = '<option value="">Выберите группу</option>';
-        renderClosedDayMeta();
-        return;
-    }
-
-    try {
-        const res = await apiFetch('/api/signups/my-games');
-        const rawList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
-        const games = rawList
-            .map((item) => item.game || item)
-            .filter((g) => {
-                const sameChat = g.chat_id == null || String(g.chat_id) === String(chatId);
-                const st = String(g.status || '').toLowerCase();
-                return sameChat && (st === 'closed' || Boolean(g.is_editing_closed));
-            });
-
-        closedDaysCache = games;
-        if (!games.length) {
-            sel.innerHTML = '<option value="">Нет закрытых дней</option>';
-            renderClosedDayMeta();
-            return;
-        }
-
-        const prevId = sel.value;
-        sel.innerHTML = games.map((g) => {
-            const id = String(g.id || g.game_id || '');
-            const dateStr = g.date || 'Без даты';
-            const title = g.venue_name || g.venue?.name || g.title || `Игра #${id}`;
-            const selected = id === String(prevId) ? 'selected' : '';
-            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(`${dateStr} — ${title}`)}</option>`;
-        }).join('');
-        renderClosedDayMeta();
-    } catch (_) {
-        sel.innerHTML = '<option value="">Не удалось загрузить закрытые дни</option>';
-        renderClosedDayMeta();
-    }
-}
-
-async function handleUnlockClosedDay() {
-    const gameId = document.getElementById('closedDaySelect')?.value;
-    if (!gameId) {
-        showStatus('Выберите закрытый день', true);
-        return;
-    }
-
-    const btn = document.getElementById('btnUnlockClosedDay');
-    if (btn) btn.disabled = true;
-    try {
-        await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
-            method: 'POST',
-        });
-        showStatus('✅ День разблокирован для правки', false);
-        await loadClosedDays(currentChatId);
-    } catch (err) {
-        showStatus('Ошибка разблокировки дня: ' + formatError(err), true);
-    } finally {
-        if (btn) btn.disabled = false;
-    }
-}
-
-async function handleOpenClosedDayMatch() {
-    const gameId = document.getElementById('closedDaySelect')?.value;
-    if (!gameId) {
-        showStatus('Выберите закрытый день', true);
-        return;
-    }
-
-    const game = closedDaysCache.find((g) => String(g.id || g.game_id) === String(gameId));
-    if (game && !game.is_editing_closed) {
-        try {
-            await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
-                method: 'POST',
-            });
-        } catch (err) {
-            showStatus('Ошибка разблокировки дня: ' + formatError(err), true);
-            return;
-        }
-    }
-
-    window.location.href = `match.html?game_id=${encodeURIComponent(gameId)}&allow_closed_edit=1`;
-}
-
-async function handleFinishClosedDay() {
-    const gameId = document.getElementById('closedDaySelect')?.value;
-    if (!gameId) {
-        showStatus('Выберите закрытый день', true);
-        return;
-    }
-
-    const btn = document.getElementById('btnFinishClosedDay');
-    if (btn) btn.disabled = true;
-    try {
-        const res = await apiFetch(`/api/games/${encodeURIComponent(gameId)}/finish-closed-edit`, {
-            method: 'POST',
-            body: JSON.stringify({ recalculate_subsequent_days: true }),
-        });
-        const laterCount = Array.isArray(res?.recalculated_subsequent_days)
-            ? res.recalculated_subsequent_days.length
-            : 0;
-        const suffix = laterCount > 0 ? ` (пересчитано последующих дней: ${laterCount})` : '';
-        showStatus(`✅ Правка завершена, снапшот и TrueSkill пересчитаны${suffix}`, false);
-        await loadClosedDays(currentChatId);
-    } catch (err) {
-        showStatus('Ошибка завершения правки: ' + formatError(err), true);
-    } finally {
-        if (btn) btn.disabled = false;
-    }
 }
 
 function openEditModal(ctx) {
@@ -669,6 +377,7 @@ async function handleEditModalSubmit(e) {
 }
 
 async function refreshGroupDependentLists() {
+    clearCloseDayFeedback();
     await Promise.all([
         loadGroupDepositSection(currentChatId),
         loadClosedDays(currentChatId),
@@ -685,6 +394,19 @@ export async function initSettings() {
     try {
         tg?.ready?.();
         tg?.expand?.();
+
+        bindMenuNavigation();
+        initClosedDaysModule({
+            getChatId: () => currentChatId,
+            showStatus,
+            formatError,
+        });
+        initDepositModule({
+            getChatId: () => currentChatId,
+            onTopupSuccess: async (chatId) => {
+                await loadPlayers(chatId);
+            },
+        });
 
         const params = new URLSearchParams(window.location.search);
         const startParam = typeof getStartParam === 'function' ? getStartParam() : '';
@@ -709,10 +431,6 @@ export async function initSettings() {
 
         document.getElementById('btnAddVenue')?.addEventListener('click', handleAddVenue);
         document.getElementById('btnAddPlayer')?.addEventListener('click', handleAddPlayer);
-        document.getElementById('closedDaySelect')?.addEventListener('change', renderClosedDayMeta);
-        document.getElementById('btnUnlockClosedDay')?.addEventListener('click', handleUnlockClosedDay);
-        document.getElementById('btnOpenClosedDayMatch')?.addEventListener('click', handleOpenClosedDayMatch);
-        document.getElementById('btnFinishClosedDay')?.addEventListener('click', handleFinishClosedDay);
         document.getElementById('editModalCancelBtn')?.addEventListener('click', closeEditModal);
         document.getElementById('editModalForm')?.addEventListener('submit', handleEditModalSubmit);
 

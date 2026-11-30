@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live-отчёт игрового дня</title>
+    <style>
+        :root {
+            --bg-top: #071329;
+            --bg-bottom: #0b1f44;
+            --panel-bg: rgba(16, 35, 71, 0.72);
+            --row-alt: rgba(255, 255, 255, 0.03);
+            --border: rgba(120, 165, 235, 0.22);
+            --accent: #4aa3ff;
+            --text: #eef4ff;
+            --muted: #8ea8d6;
+            --up: #22c55e;
+            --down: #ef4444;
+            --flat: #94a3b8;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Inter, system-ui, -apple-system, sans-serif;
+            background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+            color: var(--text);
+            min-height: 100vh;
+        }
+        .sheet {
+            max-width: 820px;
+            margin: 0 auto;
+        }
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            margin-bottom: 22px;
+        }
+        .brand-title {
+            margin: 0;
+            font-size: 28px;
+            line-height: 1.08;
+            font-weight: 900;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+        .top-right {
+            text-align: right;
+        }
+        .game-date {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--muted);
+        }
+        .live-pill {
+            margin-top: 6px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: var(--accent);
+        }
+        .live-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--up);
+        }
+        .actions-row {
+            margin-top: 8px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .btn-png {
+            display: inline-block;
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--panel-bg);
+            color: var(--text);
+            font-size: 12px;
+            font-weight: 700;
+            text-decoration: none;
+        }
+        .btn-png:hover {
+            border-color: var(--accent);
+        }
+        h2.block-title {
+            margin: 24px 0 10px;
+            font-size: 15px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: var(--accent);
+        }
+        .table-wrap {
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            overflow-x: auto;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+        th, td {
+            padding: 8px 12px;
+            text-align: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            white-space: nowrap;
+        }
+        th {
+            font-size: 12px;
+            color: var(--muted);
+            font-weight: 700;
+            background: rgba(8, 20, 44, 0.65);
+        }
+        th:first-child, td:first-child {
+            text-align: left;
+            font-weight: 600;
+        }
+        tbody tr:nth-child(even) {
+            background: var(--row-alt);
+        }
+        .trend-up { color: var(--up); font-weight: 800; }
+        .trend-down { color: var(--down); font-weight: 800; }
+        .trend-flat { color: var(--flat); font-weight: 800; }
+        .teams-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 12px;
+        }
+        @media (max-width: 640px) {
+            .teams-grid { grid-template-columns: 1fr; }
+            .brand-title { font-size: 22px; }
+        }
+        .team-card {
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+            text-align: center;
+        }
+        .team-card-title {
+            font-size: 13px;
+            font-weight: 800;
+            text-transform: uppercase;
+            color: var(--accent);
+            padding-bottom: 8px;
+            margin-bottom: 8px;
+            border-bottom: 1px solid var(--border);
+        }
+        .team-player {
+            padding: 3px 0;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <div class="sheet">
+        <div class="top-bar">
+            <h1 id="brandTitle" class="brand-title">VOLLEYBALL ALMATY |<br>S+</h1>
+            <div class="top-right">
+                <div id="gameDate" class="game-date"></div>
+                <div class="live-pill"><span class="live-dot"></span><span>LIVE · автообновление 4с</span></div>
+                <div class="actions-row">
+                    <a id="pngReportLink" class="btn-png" href="#" target="_blank" rel="noopener">🖼 Открыть PNG</a>
+                </div>
+            </div>
+        </div>
+
+        <h2 class="block-title">STATISTICS</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Игрок</th>
+                        <th>Атака (+/-)</th>
+                        <th>Скидка (+/-)</th>
+                        <th>Подача (+/-)</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="statsBody"></tbody>
+            </table>
+        </div>
+
+        <h2 class="block-title">STANDINGS</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Команда</th>
+                        <th>И</th>
+                        <th>В/П</th>
+                        <th>Атака</th>
+                        <th>Скидка</th>
+                        <th>Подача</th>
+                        <th>+/-</th>
+                        <th>О</th>
+                    </tr>
+                </thead>
+                <tbody id="standingsBody"></tbody>
+            </table>
+        </div>
+
+        <h2 class="block-title">TEAMS</h2>
+        <div id="teamsGrid" class="teams-grid"></div>
+    </div>
+
+    <script>
+        function escapeHtml(val) {
+            return String(val ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function resolveGameId() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('game_id')) return params.get('game_id');
+            const parts = window.location.pathname.split('/').filter(Boolean);
+            const idx = parts.indexOf('live');
+            return idx >= 0 && parts[idx + 1] ? parts[idx + 1] : '';
+        }
+
+        function syncPngLink(gameId) {
+            const link = document.getElementById('pngReportLink');
+            if (!link) return;
+            if (!gameId) {
+                link.href = '#';
+                return;
+            }
+            link.href = `/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+        }
+
+        function trendBadge(trend) {
+            if (trend === 'up') return '<span class="trend-up">▲</span>';
+            if (trend === 'down') return '<span class="trend-down">▼</span>';
+            return '<span class="trend-flat">•</span>';
+        }
+
+        function formatDiff(val) {
+            const n = Number(val || 0);
+            return n > 0 ? `+${n}` : String(n);
+        }
+
+        function renderReport(data) {
+            if (data.header_title) {
+                const lines = String(data.header_title).split('|').map(s => s.trim());
+                document.getElementById('brandTitle').innerHTML = lines.length > 1
+                    ? `${escapeHtml(lines[0])} |<br>${escapeHtml(lines.slice(1).join(' | '))}`
+                    : escapeHtml(lines[0]);
+            }
+            if (data.date) {
+                document.getElementById('gameDate').textContent = data.date;
+            }
+
+            const stats = Array.isArray(data.statistics) ? data.statistics : [];
+            document.getElementById('statsBody').innerHTML = stats.map(r => `
+                <tr>
+                    <td>${escapeHtml(r.name)}</td>
+                    <td>${escapeHtml(r.attack_plus ?? 0)} /${escapeHtml(r.attack_minus ?? 0)}</td>
+                    <td>${escapeHtml(r.tip_plus ?? 0)} /${escapeHtml(r.tip_minus ?? 0)}</td>
+                    <td>${escapeHtml(r.serve_plus ?? 0)} /${escapeHtml(r.serve_minus ?? 0)}</td>
+                    <td>${trendBadge(r.trend)}</td>
+                </tr>
+            `).join('');
+
+            const standings = Array.isArray(data.standings) ? data.standings : [];
+            document.getElementById('standingsBody').innerHTML = standings.map(s => {
+                const teamLabel = s.team_name ?? s.name ?? 'Команда';
+                const diffVal = s.diff ?? s.goal_diff ?? 0;
+                return `
+                    <tr>
+                        <td>${escapeHtml(teamLabel)}</td>
+                        <td>${escapeHtml(s.played ?? 0)}</td>
+                        <td>${escapeHtml(s.wins ?? 0)}/${escapeHtml(s.losses ?? 0)}</td>
+                        <td>${escapeHtml(s.attack_plus ?? 0)} /${escapeHtml(s.attack_minus ?? 0)}</td>
+                        <td>${escapeHtml(s.tip_plus ?? 0)} /${escapeHtml(s.tip_minus ?? 0)}</td>
+                        <td>${escapeHtml(s.serve_plus ?? 0)} /${escapeHtml(s.serve_minus ?? 0)}</td>
+                        <td>${escapeHtml(formatDiff(diffVal))}</td>
+                        <td>${escapeHtml(s.points ?? 0)}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            const teams = Array.isArray(data.teams) ? data.teams : [];
+            document.getElementById('teamsGrid').innerHTML = teams.map(t => {
+                const tName = t.team_name ?? t.name ?? 'Команда';
+                return `
+                    <div class="team-card">
+                        <div class="team-card-title">${escapeHtml(tName)}</div>
+                        ${(t.players || []).map(p => `<div class="team-player">${escapeHtml(p)}</div>`).join('')}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function poll() {
+            const gameId = resolveGameId();
+            syncPngLink(gameId);
+            if (!gameId) return;
+            try {
+                const res = await fetch(`/api/reports/day/${encodeURIComponent(gameId)}/live`, { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                renderReport(data);
+            } catch (_) {}
+        }
+
+        poll();
+        setInterval(poll, 4000);
+    </script>
+</body>
+</html>

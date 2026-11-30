@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, FastAPI
 
 from backend.api.day_lifecycle import router as day_lifecycle_router
+from backend.api.day_report import router as day_report_router
 from backend.api.match_live import router as match_live_router
 from backend.api.reports import router as reports_router
 from backend.core.auth import get_current_user
@@ -35,6 +36,7 @@ def register_all_routers(app: FastAPI) -> None:
     app.include_router(groups_router)
     app.include_router(announcements_router)
     app.include_router(day_lifecycle_router)
+    app.include_router(day_report_router)
     app.include_router(signups_router)
     app.include_router(payments_router)
     app.include_router(venues_router)

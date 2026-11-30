@@ -65,6 +65,41 @@ function resolveTopupParams() {
     };
 }
 
+async function fetchReceiptSummary(id) {
+    if (!id) return null;
+    try {
+        const data = await apiFetch(`/api/receipts/${encodeURIComponent(id)}`);
+        const parsed = data?.parsed || data?.receipt || data || {};
+        const amount = parsed.amount ?? data?.amount ?? null;
+        const currency = parsed.currency || data?.currency || '₸';
+        const number = parsed.receipt_number || parsed.number || data?.receipt_number || null;
+        const recipient = parsed.recipient || data?.recipient || null;
+        return { amount, currency, number, recipient };
+    } catch (_) {
+        return null;
+    }
+}
+
+function formatReceiptSummary(summary) {
+    if (!summary) {
+        return 'Выберите группу, на счёт которой нужно зачислить депозит по проверенному чеку:';
+    }
+    const parts = [];
+    if (summary.amount != null && summary.amount !== '') {
+        parts.push(`Сумма: ${summary.amount} ${summary.currency || '₸'}`);
+    }
+    if (summary.number) {
+        parts.push(`Чек № ${summary.number}`);
+    }
+    if (summary.recipient) {
+        parts.push(`Получатель: ${summary.recipient}`);
+    }
+    if (!parts.length) {
+        return 'Выберите группу, на счёт которой нужно зачислить депозит по проверенному чеку:';
+    }
+    return `${parts.join(' · ')}. Выберите группу для зачисления:`;
+}
+
 async function fetchCandidateGroups() {
     try {
         const res = await apiFetch('/api/groups');
@@ -118,11 +153,12 @@ async function loadMemberGroups() {
     const tgUserId = tg?.initDataUnsafe?.user?.id || null;
 
     if (!receiptId) {
-        if (infoEl) infoEl.textContent = 'Не передан receipt_id принятого чека. Вернитесь в настройки и проверьте чек.';
+        if (infoEl) infoEl.textContent = 'Не найден проверенный чек. Отправьте чек в диалог с ботом и нажмите кнопку зачисления.';
         return;
     }
 
-    if (infoEl) infoEl.textContent = `Чек: ${receiptId}. Выберите группу, на счёт которой нужно зачислить депозит:`;
+    const summary = await fetchReceiptSummary(receiptId);
+    if (infoEl) infoEl.textContent = formatReceiptSummary(summary);
 
     const allGroups = await fetchCandidateGroups();
     const memberGroups = await filterMemberGroups(allGroups, tgUserId);
@@ -136,29 +172,43 @@ async function loadMemberGroups() {
 
     if (listEl) {
         listEl.innerHTML = '';
+        const inputs = [];
+
         memberGroups.forEach((g, idx) => {
             const chatId = String(g.chat_id ?? g.group_id ?? g.id);
-            const title = g.title || g.group_title || g.name || `Группа ${chatId}`;
-            const radioId = `depositGroup_${idx}`;
+            const title = g.title || g.group_title || g.name || `Группа ${idx + 1}`;
+            const switchId = `depositGroupSwitch_${idx}`;
             const isPreselected = initialChatId !== null && String(initialChatId) === chatId;
 
             const row = document.createElement('label');
-            row.className = 'entity-row';
-            row.htmlFor = radioId;
+            row.className = 'entity-row deposit-group-row';
+            row.htmlFor = switchId;
             row.innerHTML = `
                 <div class="entity-main">
                     <span class="entity-title">${escapeHtml(title)}</span>
-                    <span class="entity-sub">ID группы: ${escapeHtml(chatId)}</span>
                 </div>
-                <input type="radio" name="depositTargetGroup" id="${escapeHtml(radioId)}" value="${escapeHtml(chatId)}"${isPreselected ? ' checked' : ''}>
+                <span class="deposit-switch">
+                    <input type="checkbox" id="${escapeHtml(switchId)}" value="${escapeHtml(chatId)}"${isPreselected ? ' checked' : ''}>
+                    <span class="deposit-switch-slider"></span>
+                </span>
             `;
 
             const input = row.querySelector('input');
-            input?.addEventListener('change', (e) => {
-                selectedChatId = e.target.value || null;
-                if (confirmBtn) confirmBtn.disabled = !selectedChatId;
-                setResultMessage('', false);
-            });
+            if (input) {
+                inputs.push(input);
+                input.addEventListener('change', (e) => {
+                    if (e.target.checked) {
+                        inputs.forEach((other) => {
+                            if (other !== e.target) other.checked = false;
+                        });
+                        selectedChatId = e.target.value || null;
+                    } else if (selectedChatId === e.target.value) {
+                        selectedChatId = null;
+                    }
+                    if (confirmBtn) confirmBtn.disabled = !selectedChatId;
+                    setResultMessage('', false);
+                });
+            }
 
             if (isPreselected) {
                 selectedChatId = chatId;

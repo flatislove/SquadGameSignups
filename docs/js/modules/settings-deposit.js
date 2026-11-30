@@ -1,4 +1,5 @@
 import { apiFetch } from '../core/api.js';
+import { tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 import { bindMenuNavigation, ensureDepositMenuButton } from './settings-nav.js';
 
@@ -51,14 +52,70 @@ function formatDateLabel(raw) {
     });
 }
 
+function unwrapDepositPayload(res) {
+    if (!res || typeof res !== 'object') return {};
+    if (res.deposit && typeof res.deposit === 'object') {
+        return { ...res, ...res.deposit };
+    }
+    if (res.data && typeof res.data === 'object') {
+        return { ...res, ...res.data };
+    }
+    return res;
+}
+
 function normalizeTransactions(data) {
     const rawList =
         data?.transactions ||
         data?.history ||
         data?.entries ||
+        data?.operations ||
+        data?.logs ||
         data?.items ||
         [];
     return Array.isArray(rawList) ? rawList : [];
+}
+
+function isWriteoffTx(t) {
+    const type = String(
+        t?.type || t?.kind || t?.direction || t?.operation_type || t?.reason || ''
+    ).toLowerCase();
+    if (
+        type.includes('writeoff') ||
+        type.includes('write_off') ||
+        type.includes('debit') ||
+        type.includes('spend') ||
+        type.includes('game') ||
+        type.includes('payment') ||
+        type.includes('signup')
+    ) {
+        return true;
+    }
+    if (
+        type.includes('topup') ||
+        type.includes('top_up') ||
+        type.includes('deposit') ||
+        type.includes('credit') ||
+        type.includes('refund')
+    ) {
+        return false;
+    }
+    const amt = Number(t?.amount ?? t?.delta ?? 0);
+    return Number.isFinite(amt) && amt < 0;
+}
+
+function extractBalance(data) {
+    const candidates = [
+        data?.balance,
+        data?.deposit_balance,
+        data?.current_balance,
+        data?.amount,
+    ];
+    for (const val of candidates) {
+        if (val !== undefined && val !== null && val !== '') {
+            return val;
+        }
+    }
+    return 0;
 }
 
 function extractTopupDate(data, txList) {
@@ -66,48 +123,46 @@ function extractTopupDate(data, txList) {
         data?.last_topup_at ||
         data?.last_credited_at ||
         data?.credited_at ||
+        data?.topup_at ||
         data?.topup_date ||
+        data?.created_at ||
         data?.updated_at;
     if (direct) return direct;
 
-    const topupTx = txList.find((t) => {
-        const type = String(t?.type || t?.kind || t?.direction || '').toLowerCase();
-        const amt = Number(t?.amount ?? t?.delta ?? 0);
-        return type.includes('topup') || type.includes('deposit') || type.includes('credit') || amt > 0;
-    });
-    return topupTx?.created_at || topupTx?.date || topupTx?.paid_at || null;
+    const topupTx = txList.find((t) => !isWriteoffTx(t));
+    return topupTx?.created_at || topupTx?.date || topupTx?.paid_at || topupTx?.at || null;
 }
 
 function extractWriteoffs(data, txList) {
-    const directList = data?.writeoffs || data?.deductions || data?.game_payments;
+    const directList = data?.writeoffs || data?.deductions || data?.game_payments || data?.spends;
     if (Array.isArray(directList)) {
         return directList;
     }
-    return txList.filter((t) => {
-        const type = String(t?.type || t?.kind || t?.direction || '').toLowerCase();
-        const amt = Number(t?.amount ?? t?.delta ?? 0);
-        return (
-            type.includes('writeoff') ||
-            type.includes('debit') ||
-            type.includes('game') ||
-            type.includes('payment') ||
-            amt < 0
-        );
-    });
+    return txList.filter((t) => isWriteoffTx(t));
 }
 
 async function fetchGroupDepositData(chatId) {
-    try {
-        const res = await apiFetch(`/api/payments/deposit?chat_id=${encodeURIComponent(chatId)}`);
-        return res || {};
-    } catch (_) {
+    const tgUserId = tg?.initDataUnsafe?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
+    const baseQuery = `chat_id=${encodeURIComponent(chatId)}${tgUserId ? `&tg_user_id=${encodeURIComponent(tgUserId)}` : ''}`;
+
+    const endpoints = [
+        `/api/payments/deposit?${baseQuery}`,
+        `/api/deposits?${baseQuery}`,
+        `/api/payments/deposit?chat_id=${encodeURIComponent(chatId)}`,
+        `/api/deposits?chat_id=${encodeURIComponent(chatId)}`,
+    ];
+
+    for (const url of endpoints) {
         try {
-            const res = await apiFetch(`/api/deposits?chat_id=${encodeURIComponent(chatId)}`);
-            return res || {};
-        } catch (__) {
-            return {};
+            const res = await apiFetch(url);
+            if (res && typeof res === 'object') {
+                return unwrapDepositPayload(res);
+            }
+        } catch (_) {
+            // Try next endpoint candidate
         }
     }
+    return {};
 }
 
 export async function loadGroupDepositSection(chatId) {
@@ -126,9 +181,18 @@ export async function loadGroupDepositSection(chatId) {
         return;
     }
 
+    container.innerHTML = `
+        <div class="settings-section-top">
+            ${backBtnHtml}
+            <h3 class="section-title">Депозит группы</h3>
+        </div>
+        <div class="settings-placeholder">Загрузка депозита...</div>
+    `;
+    bindMenuNavigation();
+
     const data = await fetchGroupDepositData(chatId);
     const txList = normalizeTransactions(data);
-    const balance = data?.balance ?? data?.deposit_balance ?? 0;
+    const balance = extractBalance(data);
     const topupDate = extractTopupDate(data, txList);
     const writeoffs = extractWriteoffs(data, txList);
 

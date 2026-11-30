@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,7 @@ class ReceiptEvaluationResponse(BaseModel):
     summary_message: str  # "Чек принят" or "Чек отклонён"
     errors: list[ValidationIssue] = Field(default_factory=list)
     eligible_games: list[EligibleGameCard] = Field(default_factory=list)
+    parsed: ParsedReceipt | None = None
 
 
 class ReceiptUploadRequest(BaseModel):
@@ -94,6 +96,14 @@ class DepositTopupRequest(BaseModel):
     amount: int | float
     receipt_id: str | None = None
     note: str | None = None
+
+
+class DepositTopupResponse(BaseModel):
+    ok: bool
+    is_valid: bool
+    message: str
+    deposit_balance: float = 0.0
+    charged_signups: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class MarkPaidRequest(BaseModel):

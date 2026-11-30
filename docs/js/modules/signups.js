@@ -42,7 +42,9 @@ function extractDepositBalance(data) {
     const candidates = [
         data?.deposit_balance,
         data?.group_deposit_balance,
+        data?.balance,
         data?.deposit?.balance,
+        data?.deposit?.deposit_balance,
         data?.game?.deposit_balance,
         data?.game?.group_deposit_balance,
     ];
@@ -52,6 +54,37 @@ function extractDepositBalance(data) {
         }
     }
     return null;
+}
+
+function extractVenueName(game, data) {
+    const candidates = [
+        game?.venue_name,
+        game?.venue_title,
+        game?.venue?.name,
+        game?.venue?.title,
+        game?.location_name,
+        game?.location_title,
+        game?.location?.name,
+        game?.location?.title,
+        game?.place_name,
+        game?.place_title,
+        game?.place?.name,
+        game?.place?.title,
+        game?.loc_name,
+        data?.venue_name,
+        data?.location_name,
+    ];
+    for (const val of candidates) {
+        const cleaned = String(val ?? '').trim();
+        if (cleaned && cleaned.toLowerCase() !== 'место' && cleaned.toLowerCase() !== 'площадка') {
+            return cleaned;
+        }
+    }
+    for (const val of candidates) {
+        const cleaned = String(val ?? '').trim();
+        if (cleaned) return cleaned;
+    }
+    return 'Место';
 }
 
 function normalizeRoster(signupsList, playerLimit) {
@@ -136,7 +169,6 @@ export async function initSignups() {
             'border-radius: 10px',
             'background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.06))',
             'font-size: 13px',
-            'display: flex',
             'align-items: center',
             'justify-content: space-between',
             'gap: 8px',
@@ -155,27 +187,6 @@ export async function initSignups() {
         refs.adminPanel.appendChild(adminDepositPayBtn);
     }
 
-    let paymentIconBtn = document.getElementById('header-payment-icon-btn');
-    if (!paymentIconBtn && refs.cancel?.parentElement) {
-        paymentIconBtn = document.createElement('button');
-        paymentIconBtn.type = 'button';
-        paymentIconBtn.id = 'header-payment-icon-btn';
-        paymentIconBtn.title = 'Статус оплаты';
-        paymentIconBtn.style.cssText = [
-            'flex: 0 0 46px',
-            'width: 46px',
-            'height: 42px',
-            'padding: 0',
-            'margin-top: 0',
-            'display: inline-flex',
-            'align-items: center',
-            'justify-content: center',
-            'font-size: 18px',
-            'border-radius: 8px',
-        ].join(';');
-        refs.cancel.parentElement.appendChild(paymentIconBtn);
-    }
-
     function renderDepositBalanceBar(balanceValue) {
         if (!depositBalanceBar) return;
         if (balanceValue === null || balanceValue === undefined) {
@@ -187,42 +198,6 @@ export async function initSignups() {
             <span>💰 Остаток на депозите</span>
             <b>${escapeHtml(formatDepositBalanceLabel(balanceValue))}</b>
         `;
-    }
-
-    function syncPaymentIcon() {
-        if (!paymentIconBtn) return;
-
-        const isRegistered = currentUserState.status !== 'not_registered';
-        const isPaid = Boolean(currentUserState.isPaid);
-
-        paymentIconBtn.style.display = 'inline-flex';
-        paymentIconBtn.textContent = '💳';
-
-        if (!isRegistered) {
-            paymentIconBtn.disabled = true;
-            paymentIconBtn.style.backgroundColor = '#555b64';
-            paymentIconBtn.style.color = '#d0d5dd';
-            paymentIconBtn.style.opacity = '0.55';
-            paymentIconBtn.style.cursor = 'not-allowed';
-            paymentIconBtn.title = 'Сначала запишитесь на матч';
-            return;
-        }
-
-        if (isPaid) {
-            paymentIconBtn.disabled = true;
-            paymentIconBtn.style.backgroundColor = '#2e9e5b';
-            paymentIconBtn.style.color = '#ffffff';
-            paymentIconBtn.style.opacity = '1';
-            paymentIconBtn.style.cursor = 'default';
-            paymentIconBtn.title = 'Оплачено';
-        } else {
-            paymentIconBtn.disabled = false;
-            paymentIconBtn.style.backgroundColor = '#e68a1e';
-            paymentIconBtn.style.color = '#ffffff';
-            paymentIconBtn.style.opacity = '1';
-            paymentIconBtn.style.cursor = 'pointer';
-            paymentIconBtn.title = 'Загрузить чек для подтверждения оплаты';
-        }
     }
 
     function syncUserStatusAndActions(data) {
@@ -307,8 +282,6 @@ export async function initSignups() {
             adminDepositPayBtn.style.display = data.is_admin ? 'block' : 'none';
             adminDepositPayBtn.disabled = !canPay;
         }
-
-        syncPaymentIcon();
     }
 
     async function runSignupMutation(requestFn, errorFallback) {
@@ -340,15 +313,6 @@ export async function initSignups() {
             } finally {
                 adminDepositPayBtn.disabled = false;
             }
-        };
-    }
-
-    if (paymentIconBtn) {
-        paymentIconBtn.onclick = () => {
-            if (paymentIconBtn.disabled || currentUserState.status === 'not_registered' || currentUserState.isPaid) {
-                return;
-            }
-            openModal(refs.receiptModal);
         };
     }
 
@@ -531,7 +495,6 @@ export async function initSignups() {
             if (refs.status) refs.status.style.display = 'none';
             if (refs.action) refs.action.style.display = 'none';
             if (refs.cancel) refs.cancel.style.display = 'none';
-            if (paymentIconBtn) paymentIconBtn.style.display = 'none';
             if (refs.players) refs.players.innerHTML = '';
             if (refs.totalCount) refs.totalCount.textContent = '0';
             if (refs.maxCount) refs.maxCount.textContent = '0';
@@ -543,10 +506,9 @@ export async function initSignups() {
             const game = data.game || {};
             currentGameData = game;
 
-            const rawMapLink = game.map_link ?? game.venue?.map_link ?? game.loc_link;
+            const rawMapLink = game.map_link ?? game.venue?.map_link ?? game.location?.map_link ?? game.loc_link;
             const link = safeUrl(rawMapLink);
-            const rawVenueName = game.venue_name ?? game.venue?.name ?? game.loc_name;
-            const venueName = escapeHtml(rawVenueName || 'Место');
+            const venueName = escapeHtml(extractVenueName(game, data));
             const playerLimit = getEffectivePlayerLimit(data);
             const roster = normalizeRoster(data.signups, playerLimit);
 
@@ -558,10 +520,19 @@ export async function initSignups() {
             let depositBalance = extractDepositBalance(data);
             const chatId = game.chat_id ?? game.group_id ?? data?.chat_id ?? null;
             if (depositBalance === null && chatId) {
-                try {
-                    const depRes = await apiFetch(`/api/deposits?chat_id=${encodeURIComponent(chatId)}`);
-                    depositBalance = depRes?.balance ?? depRes?.deposit_balance ?? null;
-                } catch (_) {}
+                for (const path of [
+                    `/api/payments/deposit?chat_id=${encodeURIComponent(chatId)}`,
+                    `/api/deposits?chat_id=${encodeURIComponent(chatId)}`,
+                ]) {
+                    try {
+                        const depRes = await apiFetch(path);
+                        const val = depRes?.balance ?? depRes?.deposit_balance ?? null;
+                        if (val !== null && val !== undefined && val !== '') {
+                            depositBalance = val;
+                            break;
+                        }
+                    } catch (_) {}
+                }
             }
             currentDepositBalance = depositBalance;
 
@@ -595,7 +566,6 @@ export async function initSignups() {
             }
             renderDepositBalanceBar(null);
             if (refs.players) refs.players.innerHTML = '';
-            syncPaymentIcon();
         }
     }
 

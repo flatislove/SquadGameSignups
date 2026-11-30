@@ -49,6 +49,75 @@ def get_player_deposit_balance(chat_id: int | str, player_id: str) -> float:
     return 0.0
 
 
+def get_player_deposit_summary(chat_id: int | str, player_id: str) -> dict[str, Any]:
+    db = get_db()
+    c_id = int(chat_id)
+    pid = str(player_id)
+
+    balance = 0.0
+    updated_at: str | None = None
+    try:
+        dep_res = (
+            db.table("player_group_deposits")
+            .select("balance, updated_at, created_at")
+            .eq("chat_id", c_id)
+            .eq("player_id", pid)
+            .limit(1)
+            .execute()
+        )
+        if dep_res.data:
+            row = dep_res.data[0]
+            val = round(float(row.get("balance") or 0.0), 2)
+            balance = 0.0 if val == 0.0 else val
+            updated_at = row.get("updated_at") or row.get("created_at")
+    except Exception as exc:
+        logger.warning(
+            "Failed to load player_group_deposits summary for chat=%s player=%s: %s",
+            c_id,
+            pid,
+            exc,
+        )
+
+    transactions: list[dict[str, Any]] = []
+    try:
+        tx_res = (
+            db.table("deposit_transactions")
+            .select("id, amount, balance_after, type, game_id, signup_id, notes, created_at")
+            .eq("chat_id", c_id)
+            .eq("player_id", pid)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        transactions = list(tx_res.data or [])
+    except Exception as exc:
+        logger.warning(
+            "Failed to load deposit_transactions for chat=%s player=%s: %s",
+            c_id,
+            pid,
+            exc,
+        )
+
+    last_topup_at: str | None = None
+    writeoffs: list[dict[str, Any]] = []
+    for tx in transactions:
+        tx_type = str(tx.get("type") or "").strip().lower()
+        amt = float(tx.get("amount") or 0.0)
+        if not last_topup_at and (tx_type in ("deposit", "topup", "refund") or amt > 0):
+            last_topup_at = tx.get("created_at")
+        if tx_type in ("game_charge", "writeoff", "debit") or amt < 0:
+            writeoffs.append(tx)
+
+    return {
+        "chat_id": c_id,
+        "player_id": pid,
+        "balance": balance,
+        "deposit_balance": balance,
+        "last_topup_at": last_topup_at or updated_at,
+        "writeoffs": writeoffs,
+        "transactions": transactions,
+    }
+
+
 def add_deposit_transaction(
     chat_id: int | str,
     player_id: str,
@@ -131,6 +200,7 @@ def add_deposit_transaction(
             c_id,
             pid,
             exc,
+            exc_info=True,
         )
 
     return new_balance
@@ -200,7 +270,7 @@ def process_receipt_auto_allocation(
     try:
         games_res = (
             db.table("games")
-            .select("id, entry_fee, price, status, date, start_time, created_at")
+            .select("id, chat_id, entry_fee, price, status, date, start_time, created_at")
             .eq("chat_id", int(chat_id))
             .in_("status", ACTIVE_QUERY_STATUSES)
             .execute()
@@ -263,7 +333,6 @@ def process_receipt_auto_allocation(
             sid = str(s["id"])
             if fee <= 0.0:
                 persist_player_paid(sid, "")
-                charged_signups.append({"signup_id": sid, "game_id": gid, "fee": 0.0})
                 continue
 
             if running_balance + 1e-9 >= fee:
@@ -274,6 +343,7 @@ def process_receipt_auto_allocation(
                     tx_type="game_charge",
                     game_id=gid,
                     signup_id=sid,
+                    receipt_verification_id=receipt_verification_id,
                     notes=f"Автосписание за игру {gid} после пополнения депозита",
                 )
                 persist_player_paid(sid, "")
@@ -302,12 +372,28 @@ def record_receipt_verification(
     raw_text: str = "",
 ) -> str | None:
     db = get_db()
+    c_id = int(chat_id)
+    clean_num = str(receipt_number or "").strip()
+    clean_status = str(status or "").strip()
+
     try:
+        if clean_num:
+            existing = (
+                db.table("receipt_verifications")
+                .select("id")
+                .eq("chat_id", c_id)
+                .eq("receipt_number", clean_num)
+                .limit(1)
+                .execute()
+            )
+            if existing.data:
+                return str(existing.data[0]["id"])
+
         data: dict[str, Any] = {
-            "chat_id": int(chat_id),
-            "receipt_number": str(receipt_number or "").strip(),
+            "chat_id": c_id,
+            "receipt_number": clean_num,
             "amount": round(float(amount or 0.0), 2),
-            "status": str(status or "").strip(),
+            "status": clean_status,
             "raw_text": raw_text,
         }
         if player_id:
@@ -316,6 +402,21 @@ def record_receipt_verification(
         if res.data:
             return str(res.data[0]["id"])
     except Exception as exc:
+        err_str = str(exc)
+        if "23505" in err_str or "uq_receipt_verifications_chat_number" in err_str:
+            try:
+                existing = (
+                    db.table("receipt_verifications")
+                    .select("id")
+                    .eq("chat_id", c_id)
+                    .eq("receipt_number", clean_num)
+                    .limit(1)
+                    .execute()
+                )
+                if existing.data:
+                    return str(existing.data[0]["id"])
+            except Exception:
+                pass
         logger.warning("Failed to record receipt verification: %s", exc)
     return None
 
@@ -565,6 +666,7 @@ def load_active_games_with_signups() -> tuple[list[dict[str, Any]], dict[str, se
         normalized_games.append(
             {
                 "id": gid,
+                "chat_id": row.get("chat_id"),
                 "status": status,
                 "title": _build_game_title(row, venues_by_id),
                 "organizer_name": str(raw_organizer or "").strip(),

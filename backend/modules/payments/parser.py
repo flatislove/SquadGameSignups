@@ -52,34 +52,49 @@ def is_recipient_match(receipt_recipient: str | None, organizer_name: str | None
 
     for rr in r_rest:
         for or_part in o_rest:
-            if rr == or_part or (rr and or_part and rr[0] == or_part[0]):
+            if rr == or_part:
+                return True
+            if (len(rr) == 1 or len(or_part) == 1) and rr[0] == or_part[0]:
                 return True
     return False
+
+
+def _parse_amount_value(raw_num: str) -> int | float | None:
+    cleaned = re.sub(r"\s+", "", raw_num).replace(",", ".")
+    if not cleaned:
+        return None
+    try:
+        val = float(cleaned)
+    except ValueError:
+        return None
+    if val <= 0:
+        return None
+    if val.is_integer():
+        return int(val)
+    return round(val, 2)
 
 
 def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
     text = raw_text or ""
 
-    amount: int | None = None
+    amount: int | float | None = None
     amount_match = re.search(
-        r"(?<!\d)(\d[\d\s]{0,9})(?:\s*(?:〒|₸|kzt|тенге|[tт7z]))(?=\s|$|[^а-яa-z0-9])",
+        r"(?<!\d)(\d[\d\s]{0,9}(?:[.,]\d{1,2})?)\s*(?:〒|₸|kzt|тенге|[tт7z])(?=\s|$|[^а-яa-z0-9])",
         text,
         flags=re.IGNORECASE,
     )
     if amount_match:
-        digits_only = re.sub(r"\s+", "", amount_match.group(1))
-        if digits_only.isdigit():
-            amount = int(digits_only)
+        amount = _parse_amount_value(amount_match.group(1))
 
     receipt_number: str | None = None
     num_labeled_match = re.search(
-        r"(?:(?:№|n[°oº]?)\s*(?:квитанции|чека)|(?:квитанция|номер\s*чека|чек)\s*(?:№|n[°oº]?)?)[:|\s]+([A-Za-z0-9_-]{4,40})",
+        r"(?:(?:№|n[°oº]?)\s*(?:квитанции|чека|операции|документа)|(?:квитанция|номер\s*чека|чек)\s*(?:№|n[°oº]?)?)[:|\s]+([A-Za-z0-9_-]{5,40})",
         text,
         flags=re.IGNORECASE,
     )
     if num_labeled_match and num_labeled_match.group(1):
         candidate = num_labeled_match.group(1).strip()
-        if re.fullmatch(r"\d{8,30}", candidate):
+        if re.fullmatch(r"[A-Za-z0-9_-]{5,40}", candidate):
             receipt_number = candidate
 
     if not receipt_number:
@@ -93,7 +108,7 @@ def parse_receipt_text(receipt_id: str, raw_text: str) -> ParsedReceipt:
 
     if not receipt_number:
         for candidate in re.findall(r"\b(\d{10,25})\b", text):
-            if amount is not None and candidate == str(amount):
+            if amount is not None and candidate == str(int(amount)):
                 continue
             receipt_number = candidate
             break

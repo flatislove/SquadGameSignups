@@ -64,11 +64,15 @@ def _invalid_response(reasons: list[str] | None = None) -> ReceiptEvaluationResp
     )
 
 
+def _normalize_receipt_number(raw: Any) -> str:
+    return str(raw or "").strip().upper()
+
+
 def _collect_all_used_receipt_numbers(used_numbers_by_game: dict[str, set[str]]) -> set[str]:
     used_all: set[str] = set()
     for nums in (used_numbers_by_game or {}).values():
         for num in nums or ():
-            clean = str(num or "").strip()
+            clean = _normalize_receipt_number(num)
             if clean:
                 used_all.add(clean)
     return used_all
@@ -80,7 +84,9 @@ def evaluate_receipt_against_games(
     used_numbers_by_game: dict[str, set[str]],
 ) -> ReceiptEvaluationResponse:
     clean_receipt_number = str(receipt.receipt_number or "").strip()
+    norm_receipt_number = _normalize_receipt_number(clean_receipt_number)
     clean_recipient = str(receipt.recipient or "").strip()
+    amount_dec = _to_decimal(receipt.amount)
     now_almaty = datetime.now(ALMATY_TZ)
 
     reasons: list[str] = []
@@ -88,17 +94,11 @@ def evaluate_receipt_against_games(
         reasons.append("Не распознан номер чека (receipt_number)")
     if not clean_recipient:
         reasons.append("Не распознан получатель (recipient)")
-    # if receipt.paid_at is None:
-    #     reasons.append("Не распознана дата/время оплаты (paid_at)")
-
-    # receipt_dt = to_almaty(receipt.paid_at) if receipt.paid_at is not None else None
-    # if receipt_dt is not None and receipt_dt.date() != now_almaty.date():
-    #     reasons.append(
-    #         f"Дата чека ({receipt_dt.date().isoformat()}) не совпадает с сегодняшней в Алматы ({now_almaty.date().isoformat()})"
-    #     )
+    if amount_dec is None or amount_dec <= Decimal("0"):
+        reasons.append("Не распознана или некорректна сумма чека (amount)")
 
     used_in_group = _collect_all_used_receipt_numbers(used_numbers_by_game)
-    if clean_receipt_number and clean_receipt_number in used_in_group:
+    if norm_receipt_number and norm_receipt_number in used_in_group:
         reasons.append(f"Номер чека «{clean_receipt_number}» уже использован")
 
     active_games = [g for g in games if not _is_game_closed_or_finished(g)]
@@ -133,6 +133,7 @@ def evaluate_receipt_against_games(
         created_at = to_almaty(game["created_at"]) if game.get("created_at") else now_almaty
         raw_fee = game.get("entry_fee") if game.get("entry_fee") is not None else game.get("price")
         price_dec = _to_decimal(raw_fee) or Decimal("0")
+        organizer_name = str(game.get("organizer_name") or "").strip()
 
         unpaid = [
             UnpaidPlayerItem(
@@ -143,6 +144,7 @@ def evaluate_receipt_against_games(
             )
             for s in game.get("signups", [])
             if not s.get("is_paid", False)
+            and str(s.get("signup_status") or "").strip().lower() != "cancelled"
         ]
         eligible_cards.append(
             EligibleGameCard(
@@ -150,7 +152,7 @@ def evaluate_receipt_against_games(
                 title=title,
                 announcement_created_at=created_at,
                 price=_normalize_price_value(price_dec),
-                organizer_name="",
+                organizer_name=organizer_name,
                 unpaid_players=unpaid,
             )
         )

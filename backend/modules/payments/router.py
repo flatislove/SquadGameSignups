@@ -189,6 +189,16 @@ def _normalize_message_id(raw_mid: int | str | None) -> int | None:
         return None
 
 
+def _is_unique_violation(exc: Exception) -> bool:
+    err_str = str(exc).lower()
+    return (
+        "23505" in err_str
+        or "409" in err_str
+        or "duplicate key" in err_str
+        or "uq_receipt_verifications_chat_number" in err_str
+    )
+
+
 def _build_receipt_from_payload(
     receipt_id: str | None,
     payload: ReceiptInputPayload | None,
@@ -204,8 +214,9 @@ def _build_receipt_from_payload(
     if amount is None and not receipt_number and not recipient and paid_at is None:
         return None
 
+    clean_id = (receipt_id or payload.receipt_id or uuid4().hex).split("__", 1)[0]
     return ParsedReceipt(
-        receipt_id=(receipt_id or payload.receipt_id or uuid4().hex),
+        receipt_id=clean_id,
         amount=amount,
         currency=(payload.currency or "KZT").strip() or "KZT",
         recipient=recipient,
@@ -272,30 +283,32 @@ def apply_receipt_to_group_deposit(
 ) -> tuple[bool, float, list[dict[str, Any]]]:
     clean_num = str(receipt.receipt_number or "").strip()
     amount = float(receipt.amount or 0.0)
+    current_bal = get_player_deposit_balance(chat_id, player_id)
     if not clean_num or amount <= 0.0:
-        return False, get_player_deposit_balance(chat_id, player_id), []
+        return False, current_bal, []
 
     if is_receipt_number_globally_used(chat_id, clean_num):
-        record_receipt_verification(
+        return False, current_bal, []
+
+    try:
+        verification_id = record_receipt_verification(
             chat_id=chat_id,
             player_id=player_id,
             receipt_id=receipt.receipt_id,
             receipt_number=clean_num,
             amount=amount,
-            status="rejected",
+            status="accepted",
             raw_text=receipt.raw_text or "",
         )
-        return False, get_player_deposit_balance(chat_id, player_id), []
-
-    verification_id = record_receipt_verification(
-        chat_id=chat_id,
-        player_id=player_id,
-        receipt_id=receipt.receipt_id,
-        receipt_number=clean_num,
-        amount=amount,
-        status="accepted",
-        raw_text=receipt.raw_text or "",
-    )
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            logger.info(
+                "Duplicate receipt_number=%s in chat_id=%s ignored (conflict)",
+                clean_num,
+                chat_id,
+            )
+            return False, get_player_deposit_balance(chat_id, player_id), []
+        raise
 
     final_balance, charged_signups = process_receipt_auto_allocation(
         chat_id=chat_id,
@@ -434,7 +447,7 @@ async def topup_group_deposit_by_receipt(
     evaluation = _sanitize_evaluation_response(
         evaluate_receipt_against_games(
             receipt=receipt,
-            games=group_games or games,
+            games=group_games,
             used_numbers_by_game=used_by_game,
         )
     )

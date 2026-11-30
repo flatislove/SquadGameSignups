@@ -100,6 +100,25 @@ def _format_price(raw_price) -> str:
         return cleaned or "Бесплатно"
 
 
+def _extract_venue_name(game_data: dict) -> str:
+    nested_venue = game_data.get("venue") if isinstance(game_data.get("venue"), dict) else {}
+    nested_location = game_data.get("location") if isinstance(game_data.get("location"), dict) else {}
+    candidates = (
+        game_data.get("venue_name"),
+        game_data.get("venue_title"),
+        nested_venue.get("name"),
+        nested_venue.get("title"),
+        game_data.get("location_name"),
+        nested_location.get("name"),
+        game_data.get("loc_name"),
+    )
+    for val in candidates:
+        cleaned = str(val or "").strip()
+        if cleaned:
+            return cleaned
+    return "Уточняется"
+
+
 def build_announcement_text(
     game_data: dict,
     main_count: int = 0,
@@ -129,13 +148,14 @@ def build_announcement_text(
 
     date_line = f"📅 {escape(date_label)}"
 
-    raw_venue_name = (
-        game_data.get("venue_name")
-        if game_data.get("venue_name") is not None
-        else game_data.get("loc_name")
-    )
-    venue_name = escape(str(raw_venue_name or "Уточняется").strip())
-    map_link = str(game_data.get("map_link") or game_data.get("loc_link") or "").strip()
+    venue_name = escape(_extract_venue_name(game_data))
+    nested_venue = game_data.get("venue") if isinstance(game_data.get("venue"), dict) else {}
+    map_link = str(
+        game_data.get("map_link")
+        or nested_venue.get("map_link")
+        or game_data.get("loc_link")
+        or ""
+    ).strip()
     if map_link.startswith(("http://", "https://")):
         location_line = f'📍 <a href="{escape(map_link, quote=True)}">{venue_name}</a>'
     else:

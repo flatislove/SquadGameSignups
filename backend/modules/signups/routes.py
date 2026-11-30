@@ -8,7 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
-from backend.modules.payments.repository import process_player_deposit_charge
+from backend.modules.payments.repository import (
+    get_player_deposit_balance,
+    process_player_deposit_charge,
+)
 from backend.modules.signups.helpers import (
     cache_tg_name,
     check_game_admin,
@@ -68,6 +71,23 @@ def _extract_entry_fee(game: dict) -> float:
         return max(0.0, float(raw_fee))
     except (TypeError, ValueError):
         return 0.0
+
+
+async def _resolve_venue_name(db, game: dict) -> str:
+    existing = str(game.get("venue_name") or game.get("loc_name") or "").strip()
+    venue_id = str(game.get("venue_id") or "").strip()
+    if venue_id:
+        try:
+            v_res = await run_db(
+                lambda: db.table("venues").select("name").eq("id", venue_id).limit(1).execute()
+            )
+            if v_res.data:
+                v_name = str(v_res.data[0].get("name") or "").strip()
+                if v_name:
+                    return v_name
+        except Exception as exc:
+            logger.warning("Failed to resolve venue %s: %s", venue_id, exc)
+    return existing or "Уточняется"
 
 
 async def _try_charge_deposit_for_signup(
@@ -222,13 +242,16 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
 
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
-        game = game_res.data[0]
+        game = dict(game_res.data[0])
         player_limit = game_player_limit(game)
+        chat_id = game_chat_id(game)
 
-        signups, is_admin = await asyncio.gather(
+        signups, is_admin, venue_name = await asyncio.gather(
             enrich_signups(db, game_id, signups_res.data or []),
             check_game_admin(game, user_id),
+            _resolve_venue_name(db, game),
         )
+        game["venue_name"] = venue_name
 
         active_signups = [s for s in signups if s.get("signup_status") != "cancelled"]
         main_list = [s for s in active_signups if s.get("signup_status") == "confirmed"]
@@ -243,6 +266,20 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
             ),
             None,
         )
+
+        player_id: str | None = None
+        if user_signup and user_signup.get("player_id"):
+            player_id = str(user_signup["player_id"])
+        elif user_id is not None and chat_id is not None:
+            player_rec = await find_player_by_telegram(db, user_id, chat_id)
+            if player_rec and player_rec.get("id"):
+                player_id = str(player_rec["id"])
+
+        deposit_balance = 0.0
+        if player_id and chat_id is not None:
+            deposit_balance = await run_db(
+                lambda: get_player_deposit_balance(chat_id, player_id)
+            )
 
         status_val = "not_registered"
         signup_status_val = None
@@ -272,6 +309,8 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
             "reserve_count": len(reserve_list),
             "max_players": player_limit,
             "player_limit": player_limit,
+            "venue_name": venue_name,
+            "deposit_balance": deposit_balance,
             "game": game,
             "signups": active_signups,
             "is_admin": is_admin,

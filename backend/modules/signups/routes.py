@@ -34,12 +34,17 @@ VALID_PAYMENT_STATUSES = ("unpaid", "pending", "approved", "rejected")
 LOCKED_GAME_STATUSES = ("closed", "cancelled")
 
 
-def _ensure_game_open_for_signup(game: dict) -> None:
+def _ensure_game_open_for_signup(game: dict, allow_closed_edit: bool = False) -> None:
     game_status = str(game.get("status") or "").strip().lower()
-    if game_status in LOCKED_GAME_STATUSES:
+    if game_status == "cancelled":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Запись и изменения недоступны для закрытой или отменённой игры",
+            detail="Отменённая игра недоступна для записи",
+        )
+    if game_status == "closed" and not allow_closed_edit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Игровой день закрыт; запись и изменения заблокированы",
         )
 
 
@@ -259,7 +264,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
     try:
         game_res, signups_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
                 .select("id, player_id, signup_status")
@@ -276,6 +281,10 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
         player_limit = game_player_limit(game)
         chat_id = game_chat_id(game)
+        raw_fee = game.get("entry_fee")
+        if raw_fee is None or float(raw_fee) <= 0:
+            raw_fee = game.get("price") or 0.0
+        entry_fee = float(raw_fee)
 
         tg_obj = SimpleNamespace(**user)
         tg_name = format_tg_user_name(tg_obj) or "Участник"
@@ -324,15 +333,17 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
         main_count = sum(1 for s in active_signups if normalize_signup_status(s.get("signup_status")) == "confirmed")
         signup_status = "confirmed" if main_count < player_limit else "reserve"
 
+        signup_id = None
         if existing_rows:
+            signup_id = str(existing_rows[0]["id"])
             await run_db(
                 lambda: db.table("signups")
                 .update({"signup_status": signup_status, "payment_status": "unpaid"})
-                .eq("id", existing_rows[0]["id"])
+                .eq("id", signup_id)
                 .execute()
             )
         else:
-            await run_db(
+            ins_signup = await run_db(
                 lambda: db.table("signups")
                 .insert(
                     {
@@ -343,6 +354,21 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
                     }
                 )
                 .execute()
+            )
+            if ins_signup.data:
+                signup_id = str(ins_signup.data[0]["id"])
+
+        # Try auto-charging from deposit if confirmed and entry_fee > 0
+        if signup_id and signup_status == "confirmed" and entry_fee > 0:
+            from backend.modules.payments.repository import process_player_deposit_charge
+            await run_db(
+                lambda: process_player_deposit_charge(
+                    chat_id=chat_id,
+                    player_id=player_id,
+                    game_id=game_id,
+                    signup_id=signup_id,
+                    entry_fee=entry_fee,
+                )
             )
 
         schedule_background(sync_announcement_message(game_id))

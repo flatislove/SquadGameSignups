@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+
 from pydantic import BaseModel, Field
 
 DEFAULT_CURRENCY = "KZT"
@@ -84,3 +85,28 @@ class ProcessReceiptDepositRequest(BaseModel):
     chat_id: int | str
     player_id: str | None = None
     signup_id: str | None = None
+
+
+class DepositTopupRequest(BaseModel):
+    chat_id: int | str
+    player_id: str
+    amount: int | float
+    receipt_id: str | None = None
+    note: str | None = None
+
+
+class MarkPaidRequest(BaseModel):
+    receipt_id: str
+    game_id: str
+    signup_id: str
+    paid_amount: int | float | None = None
+
+
+class MarkPaidResponse(BaseModel):
+    ok: bool = True
+    receipt_id: str
+    receipt_number: str = ""
+    game_id: str
+    signup_id: str
+    player_name: str = ""
+    paid_amount: int | float = 0

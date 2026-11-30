@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.modules.payments.repository import process_player_deposit_charge
 from backend.modules.signups.helpers import (
     cache_tg_name,
     check_game_admin,
@@ -46,6 +47,69 @@ def _ensure_game_open_for_signup(game: dict, allow_closed_edit: bool = False) ->
             status_code=status.HTTP_409_CONFLICT,
             detail="Игровой день закрыт; запись и изменения заблокированы",
         )
+
+
+def _extract_entry_fee(game: dict) -> float:
+    raw_fee = game.get("entry_fee")
+    if raw_fee is None or float(raw_fee) <= 0:
+        raw_fee = game.get("price") or 0.0
+    try:
+        return max(0.0, float(raw_fee))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def _try_charge_deposit_for_signup(
+    *,
+    db,
+    game: dict,
+    game_id: str,
+    signup_id: str,
+    player_id: str,
+    signup_status: str,
+    current_payment_status: str = "unpaid",
+) -> str:
+    """Attempts to charge game entry_fee from player group deposit when confirmed & unpaid."""
+    normalized_payment = (current_payment_status or "unpaid").strip().lower()
+    if normalize_signup_status(signup_status) != "confirmed":
+        return normalized_payment
+    if normalized_payment == "approved":
+        return "approved"
+
+    entry_fee = _extract_entry_fee(game)
+    if entry_fee <= 0 or not signup_id or not player_id:
+        return normalized_payment
+
+    chat_id = game_chat_id(game)
+    charge_res = await run_db(
+        lambda: process_player_deposit_charge(
+            chat_id=chat_id,
+            player_id=str(player_id),
+            game_id=str(game_id),
+            signup_id=str(signup_id),
+            entry_fee=entry_fee,
+        )
+    )
+
+    charged = bool(
+        isinstance(charge_res, dict)
+        and (charge_res.get("charged") or charge_res.get("is_paid") or charge_res.get("payment_status") == "approved")
+    )
+    if charged:
+        await run_db(
+            lambda: db.table("signups")
+            .update({"payment_status": "approved"})
+            .eq("id", str(signup_id))
+            .execute()
+        )
+        return "approved"
+
+    refreshed = await run_db(
+        lambda: db.table("signups").select("payment_status").eq("id", str(signup_id)).execute()
+    )
+    if refreshed.data and refreshed.data[0].get("payment_status"):
+        return str(refreshed.data[0]["payment_status"]).strip().lower()
+    return normalized_payment
 
 
 @router.get("/my-games")
@@ -205,7 +269,7 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
 
     try:
         game_res = await run_db(
-            lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()
+            lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()
         )
         if not game_res.data:
             raise HTTPException(status_code=404, detail="Game not found")
@@ -240,11 +304,21 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
         reserve_list = [s for s in all_signups if normalize_signup_status(s.get("signup_status")) == "reserve"]
 
         if len(main_list) < player_limit and reserve_list:
+            promoted = reserve_list[0]
             await run_db(
                 lambda: db.table("signups")
                 .update({"signup_status": "confirmed"})
-                .eq("id", reserve_list[0]["id"])
+                .eq("id", promoted["id"])
                 .execute()
+            )
+            await _try_charge_deposit_for_signup(
+                db=db,
+                game=game,
+                game_id=game_id,
+                signup_id=str(promoted["id"]),
+                player_id=str(promoted.get("player_id") or ""),
+                signup_status="confirmed",
+                current_payment_status=str(promoted.get("payment_status") or "unpaid"),
             )
 
         schedule_background(sync_announcement_message(game_id))
@@ -267,7 +341,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
             run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
-                .select("id, player_id, signup_status")
+                .select("id, player_id, signup_status, payment_status")
                 .eq("game_id", game_id)
                 .execute()
             ),
@@ -281,10 +355,6 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
 
         player_limit = game_player_limit(game)
         chat_id = game_chat_id(game)
-        raw_fee = game.get("entry_fee")
-        if raw_fee is None or float(raw_fee) <= 0:
-            raw_fee = game.get("price") or 0.0
-        entry_fee = float(raw_fee)
 
         tg_obj = SimpleNamespace(**user)
         tg_name = format_tg_user_name(tg_obj) or "Участник"
@@ -320,10 +390,22 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
         if existing_rows:
             existing_status = normalize_signup_status(existing_rows[0].get("signup_status"))
             if existing_status != "cancelled":
+                existing_payment = (existing_rows[0].get("payment_status") or "unpaid").strip().lower()
+                existing_payment = await _try_charge_deposit_for_signup(
+                    db=db,
+                    game=game,
+                    game_id=game_id,
+                    signup_id=str(existing_rows[0]["id"]),
+                    player_id=str(player_id),
+                    signup_status=existing_status,
+                    current_payment_status=existing_payment,
+                )
                 return {
                     "success": True,
                     "signup_status": existing_status,
                     "status": to_legacy_signup_status(existing_status),
+                    "payment_status": existing_payment,
+                    "is_paid": existing_payment == "approved",
                 }
 
         active_signups = [
@@ -358,17 +440,16 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
             if ins_signup.data:
                 signup_id = str(ins_signup.data[0]["id"])
 
-        # Try auto-charging from deposit if confirmed and entry_fee > 0
-        if signup_id and signup_status == "confirmed" and entry_fee > 0:
-            from backend.modules.payments.repository import process_player_deposit_charge
-            await run_db(
-                lambda: process_player_deposit_charge(
-                    chat_id=chat_id,
-                    player_id=player_id,
-                    game_id=game_id,
-                    signup_id=signup_id,
-                    entry_fee=entry_fee,
-                )
+        final_payment_status = "unpaid"
+        if signup_id:
+            final_payment_status = await _try_charge_deposit_for_signup(
+                db=db,
+                game=game,
+                game_id=game_id,
+                signup_id=signup_id,
+                player_id=str(player_id),
+                signup_status=signup_status,
+                current_payment_status="unpaid",
             )
 
         schedule_background(sync_announcement_message(game_id))
@@ -376,6 +457,8 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
             "success": True,
             "signup_status": signup_status,
             "status": to_legacy_signup_status(signup_status),
+            "payment_status": final_payment_status,
+            "is_paid": final_payment_status == "approved",
         }
 
     except HTTPException:
@@ -459,15 +542,17 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
         if payment_status not in VALID_PAYMENT_STATUSES:
             raise HTTPException(status_code=422, detail="Некорректный payment_status")
 
+        target_signup_id = None
         if matching:
+            target_signup_id = str(matching[0]["id"])
             await run_db(
                 lambda: db.table("signups")
                 .update({"signup_status": signup_status, "payment_status": payment_status})
-                .eq("id", matching[0]["id"])
+                .eq("id", target_signup_id)
                 .execute()
             )
         else:
-            await run_db(
+            ins_s = await run_db(
                 lambda: db.table("signups")
                 .insert(
                     {
@@ -479,6 +564,19 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
                 )
                 .execute()
             )
+            if ins_s.data:
+                target_signup_id = str(ins_s.data[0]["id"])
+
+        if target_signup_id and payment_status == "unpaid" and signup_status == "confirmed":
+            payment_status = await _try_charge_deposit_for_signup(
+                db=db,
+                game=game,
+                game_id=str(payload.game_id),
+                signup_id=target_signup_id,
+                player_id=str(player_record["id"]),
+                signup_status=signup_status,
+                current_payment_status=payment_status,
+            )
 
         schedule_background(sync_announcement_message(payload.game_id))
         return {
@@ -486,6 +584,7 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
             "signup_status": signup_status,
             "status": to_legacy_signup_status(signup_status),
             "payment_status": payment_status,
+            "is_paid": payment_status == "approved",
             "player": player_record,
         }
 
@@ -559,10 +658,10 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         game_id = s_res.data[0]["game_id"]
 
         game_res, all_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id, status").eq("id", game_id).execute()),
+            run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
-                .select("id, signup_status")
+                .select("id, player_id, signup_status, payment_status")
                 .eq("game_id", game_id)
                 .order("created_at", desc=False)
                 .execute()
@@ -596,7 +695,15 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
                 .eq("id", promoted["id"])
                 .execute()
             )
-            promoted["signup_status"] = "confirmed"
+            await _try_charge_deposit_for_signup(
+                db=db,
+                game=game,
+                game_id=game_id,
+                signup_id=str(promoted["id"]),
+                player_id=str(promoted.get("player_id") or ""),
+                signup_status="confirmed",
+                current_payment_status=str(promoted.get("payment_status") or "unpaid"),
+            )
 
         schedule_background(sync_announcement_message(game_id))
         return {"success": True}

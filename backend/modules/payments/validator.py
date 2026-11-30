@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from backend.modules.payments.parser import is_recipient_match, to_almaty
+from backend.modules.payments.parser import ALMATY_TZ, is_recipient_match, to_almaty
 from backend.modules.payments.schemas import (
     EligibleGameCard,
     ParsedReceipt,
@@ -54,6 +54,16 @@ def _invalid_response() -> ReceiptEvaluationResponse:
     )
 
 
+def _collect_all_used_receipt_numbers(used_numbers_by_game: dict[str, set[str]]) -> set[str]:
+    used_all: set[str] = set()
+    for nums in (used_numbers_by_game or {}).values():
+        for num in nums or ():
+            clean = str(num or "").strip()
+            if clean:
+                used_all.add(clean)
+    return used_all
+
+
 def evaluate_receipt_against_games(
     receipt: ParsedReceipt,
     games: list[dict[str, Any]],
@@ -61,29 +71,32 @@ def evaluate_receipt_against_games(
 ) -> ReceiptEvaluationResponse:
     """
     Evaluates a receipt against active games in the group:
-    - Checks recipient match
-    - Checks receipt number uniqueness in group
-    - Checks receipt date is today (Almaty timezone)
-    - WITHOUT checking sum/amount equality.
+    - Checks recipient match against organizer/group recipient
+    - Checks receipt number uniqueness across the group (without checking sum)
+    - Checks receipt date is today in Almaty timezone
+    - Returns only general status without leaking receipt details or validation rules.
     """
-    has_required_fields = (
-        bool(receipt.receipt_number)
-        and receipt.paid_at is not None
-        and bool(receipt.recipient)
-    )
+    clean_receipt_number = str(receipt.receipt_number or "").strip()
+    clean_recipient = str(receipt.recipient or "").strip()
 
-    if not has_required_fields:
+    if not clean_receipt_number or not clean_recipient or receipt.paid_at is None:
         return _invalid_response()
 
-    # Check date is today (Almaty timezone)
     receipt_dt = to_almaty(receipt.paid_at)
-    now_almaty = datetime.now(receipt_dt.tzinfo or to_almaty(datetime.now()))
+    now_almaty = datetime.now(ALMATY_TZ)
     if receipt_dt.date() != now_almaty.date():
+        return _invalid_response()
+
+    used_in_group = _collect_all_used_receipt_numbers(used_numbers_by_game)
+    if clean_receipt_number in used_in_group:
         return _invalid_response()
 
     active_games = [g for g in games if not _is_game_closed_or_finished(g)]
     matched_by_organizer = [
-        g for g in active_games if is_recipient_match(receipt.recipient, g.get("organizer_name"))
+        g
+        for g in active_games
+        if is_recipient_match(clean_recipient, g.get("organizer_name"))
+        or (g.get("recipient") and is_recipient_match(clean_recipient, g.get("recipient")))
     ]
 
     if not matched_by_organizer:
@@ -94,14 +107,9 @@ def evaluate_receipt_against_games(
     for game in matched_by_organizer:
         game_id = str(game["id"])
         title = str(game.get("title") or f"Игра {game_id}")
-        organizer_name = str(game.get("organizer_name") or "")
-        created_at = to_almaty(game["created_at"])
-        price_dec = _to_decimal(game.get("entry_fee") if game.get("entry_fee") is not None else game.get("price")) or Decimal("0")
-        used_nums = used_numbers_by_game.get(game_id, set())
-
-        # Check receipt number uniqueness in group (without checking sum)
-        if receipt.receipt_number in used_nums:
-            continue
+        created_at = to_almaty(game["created_at"]) if game.get("created_at") else now_almaty
+        raw_fee = game.get("entry_fee") if game.get("entry_fee") is not None else game.get("price")
+        price_dec = _to_decimal(raw_fee) or Decimal("0")
 
         unpaid = [
             UnpaidPlayerItem(
@@ -119,7 +127,7 @@ def evaluate_receipt_against_games(
                 title=title,
                 announcement_created_at=created_at,
                 price=_normalize_price_value(price_dec),
-                organizer_name=organizer_name,
+                organizer_name="",
                 unpaid_players=unpaid,
             )
         )

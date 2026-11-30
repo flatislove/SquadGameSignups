@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 from datetime import datetime
 import json
@@ -9,10 +10,12 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.core.auth import get_current_user
 from backend.core.config import settings
+from backend.core.db import get_db
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,
@@ -20,9 +23,13 @@ from backend.modules.payments.ocr import (
 from backend.modules.payments.parser import parse_receipt_text
 from backend.modules.payments.repository import (
     get_parsed_receipt,
+    get_player_deposit_balance,
+    is_receipt_number_globally_used,
     load_active_games_with_signups,
     mark_receipt_number_used,
     persist_player_paid,
+    process_receipt_auto_allocation,
+    record_receipt_verification,
     save_parsed_receipt,
 )
 from backend.modules.payments.schemas import (
@@ -38,6 +45,7 @@ from backend.modules.payments.validator import (
     VALID_RECEIPT_MESSAGE,
     evaluate_receipt_against_games,
 )
+from backend.modules.signups.helpers import find_player_by_telegram, run_db
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +74,20 @@ class MarkPaidPayload(MarkPaidRequest):
     receipt: ReceiptInputPayload | None = None
     chat_id: int | str | None = None
     message_id: int | str | None = None
+
+
+class DepositTopupRequest(BaseModel):
+    chat_id: int | str
+    receipt_id: str | None = None
+    receipt: ReceiptInputPayload | None = None
+
+
+class DepositTopupResponse(BaseModel):
+    ok: bool
+    is_valid: bool
+    message: str
+    deposit_balance: float = 0.0
+    charged_signups: list[dict[str, Any]] = []
 
 
 def _parse_int_amount(raw: Any) -> int | None:
@@ -242,6 +264,48 @@ def _sanitize_evaluation_response(evaluation: ReceiptEvaluationResponse) -> Rece
     )
 
 
+def apply_receipt_to_group_deposit(
+    *,
+    chat_id: int | str,
+    player_id: str,
+    receipt: ParsedReceipt,
+) -> tuple[bool, float, list[dict[str, Any]]]:
+    clean_num = str(receipt.receipt_number or "").strip()
+    amount = float(receipt.amount or 0.0)
+    if not clean_num or amount <= 0.0:
+        return False, get_player_deposit_balance(chat_id, player_id), []
+
+    if is_receipt_number_globally_used(chat_id, clean_num):
+        record_receipt_verification(
+            chat_id=chat_id,
+            player_id=player_id,
+            receipt_id=receipt.receipt_id,
+            receipt_number=clean_num,
+            amount=amount,
+            status="rejected",
+            raw_text=receipt.raw_text or "",
+        )
+        return False, get_player_deposit_balance(chat_id, player_id), []
+
+    verification_id = record_receipt_verification(
+        chat_id=chat_id,
+        player_id=player_id,
+        receipt_id=receipt.receipt_id,
+        receipt_number=clean_num,
+        amount=amount,
+        status="accepted",
+        raw_text=receipt.raw_text or "",
+    )
+
+    final_balance, charged_signups = process_receipt_auto_allocation(
+        chat_id=chat_id,
+        player_id=player_id,
+        amount=amount,
+        receipt_verification_id=verification_id,
+    )
+    return True, final_balance, charged_signups
+
+
 def process_receipt_payload(
     raw_text: str | None = None,
     pdf_bytes: bytes | None = None,
@@ -270,6 +334,13 @@ def process_receipt_payload(
     save_parsed_receipt(parsed)
 
     games, used_by_game = load_active_games_with_signups()
+    norm_chat_id = _normalize_chat_id(chat_id)
+    if norm_chat_id is not None and parsed.receipt_number:
+        if is_receipt_number_globally_used(norm_chat_id, parsed.receipt_number):
+            for g in games:
+                if g.get("chat_id") is not None and str(g.get("chat_id")) == str(norm_chat_id):
+                    used_by_game.setdefault(str(g["id"]), set()).add(str(parsed.receipt_number).strip())
+
     evaluation = _sanitize_evaluation_response(
         evaluate_receipt_against_games(
             receipt=parsed,
@@ -316,6 +387,83 @@ def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
         pdf_bytes=pdf_bytes,
         image_bytes=image_bytes,
         webapp_base_url=payload.webapp_base_url,
+    )
+
+
+@router.post("/deposit-topup", response_model=DepositTopupResponse)
+async def topup_group_deposit_by_receipt(
+    payload: DepositTopupRequest,
+    user: dict = Depends(get_current_user),
+) -> DepositTopupResponse:
+    user_id = user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    norm_chat_id = _normalize_chat_id(payload.chat_id)
+    if norm_chat_id is None:
+        raise HTTPException(status_code=400, detail="Некорректный chat_id")
+
+    receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
+    if not receipt:
+        raise HTTPException(status_code=400, detail="Не переданы данные чека")
+
+    db = get_db()
+    player_rec = await find_player_by_telegram(db, int(user_id), norm_chat_id)
+    if not player_rec or not player_rec.get("id"):
+        raise HTTPException(status_code=404, detail="Профиль игрока в группе не найден")
+    player_id = str(player_rec["id"])
+
+    games, used_by_game = await asyncio.to_thread(load_active_games_with_signups)
+    group_games = [
+        g for g in games
+        if g.get("chat_id") is not None and str(g.get("chat_id")) == str(norm_chat_id)
+    ]
+
+    if receipt.receipt_number and await asyncio.to_thread(
+        is_receipt_number_globally_used, norm_chat_id, receipt.receipt_number
+    ):
+        for g in group_games:
+            used_by_game.setdefault(str(g["id"]), set()).add(str(receipt.receipt_number).strip())
+
+    evaluation = _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=receipt,
+            games=group_games or games,
+            used_numbers_by_game=used_by_game,
+        )
+    )
+
+    if not evaluation.is_valid:
+        bal = await asyncio.to_thread(get_player_deposit_balance, norm_chat_id, player_id)
+        return DepositTopupResponse(
+            ok=False,
+            is_valid=False,
+            message=INVALID_RECEIPT_MESSAGE,
+            deposit_balance=bal,
+            charged_signups=[],
+        )
+
+    applied, final_balance, charged_signups = await asyncio.to_thread(
+        apply_receipt_to_group_deposit,
+        chat_id=norm_chat_id,
+        player_id=player_id,
+        receipt=receipt,
+    )
+    if not applied:
+        return DepositTopupResponse(
+            ok=False,
+            is_valid=False,
+            message=INVALID_RECEIPT_MESSAGE,
+            deposit_balance=final_balance,
+            charged_signups=[],
+        )
+
+    return DepositTopupResponse(
+        ok=True,
+        is_valid=True,
+        message=VALID_RECEIPT_MESSAGE,
+        deposit_balance=final_balance,
+        charged_signups=charged_signups,
     )
 
 

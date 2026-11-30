@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-
 from pydantic import BaseModel, Field
 
 DEFAULT_CURRENCY = "KZT"
+
+
+class TransactionType(str, Enum):
+    DEPOSIT = "deposit"
+    GAME_CHARGE = "game_charge"
+    REFUND = "refund"
+    ADJUSTMENT = "adjustment"
 
 
 class ValidationCode(str, Enum):
@@ -14,7 +20,7 @@ class ValidationCode(str, Enum):
 
 class ValidationIssue(BaseModel):
     code: ValidationCode = ValidationCode.VALIDATION_FAILED
-    message: str = "Чек не прошёл проверку"
+    message: str = "Чек отклонён"
 
 
 class ParsedReceipt(BaseModel):
@@ -46,7 +52,7 @@ class EligibleGameCard(BaseModel):
 
 class ReceiptEvaluationResponse(BaseModel):
     is_valid: bool
-    summary_message: str
+    summary_message: str  # "Чек принят" or "Чек отклонён"
     errors: list[ValidationIssue] = Field(default_factory=list)
     eligible_games: list[EligibleGameCard] = Field(default_factory=list)
 
@@ -56,6 +62,7 @@ class ReceiptUploadRequest(BaseModel):
     pdf_base64: str | None = None
     image_base64: str | None = None
     webapp_base_url: str = ""
+    chat_id: int | str | None = None
 
 
 class ReceiptUploadResponse(BaseModel):
@@ -66,17 +73,14 @@ class ReceiptUploadResponse(BaseModel):
     evaluation: ReceiptEvaluationResponse
 
 
-class MarkPaidRequest(BaseModel):
-    receipt_id: str
-    game_id: str
-    signup_id: str
+class DepositBalanceResponse(BaseModel):
+    chat_id: int | str
+    player_id: str
+    balance: int | float
 
 
-class MarkPaidResponse(BaseModel):
-    ok: bool
+class ProcessReceiptDepositRequest(BaseModel):
     receipt_id: str
-    receipt_number: str
-    game_id: str
-    signup_id: str
-    player_name: str
-    paid_amount: int | float
+    chat_id: int | str
+    player_id: str | None = None
+    signup_id: str | None = None

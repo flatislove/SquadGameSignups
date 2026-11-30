@@ -24,6 +24,257 @@ def save_parsed_receipt(receipt: ParsedReceipt) -> None:
 def get_parsed_receipt(receipt_id: str) -> ParsedReceipt | None:
     return RECEIPTS_STORE.get(receipt_id)
 
+def get_player_deposit_balance(chat_id: int | str, player_id: str) -> float:
+    db = get_db()
+    try:
+        res = (
+            db.table("player_group_deposits")
+            .select("balance")
+            .eq("chat_id", int(chat_id))
+            .eq("player_id", player_id)
+            .execute()
+        )
+        if res.data and len(res.data) > 0:
+            return float(res.data[0].get("balance") or 0.0)
+    except Exception as exc:
+        logger.warning("Failed to get player deposit balance for chat=%s player=%s: %s", chat_id, player_id, exc)
+    return 0.0
+
+
+def process_player_deposit_charge(
+    chat_id: int | str,
+    player_id: str,
+    game_id: str,
+    signup_id: str,
+    entry_fee: float,
+) -> tuple[bool, str, float]:
+    fee = float(entry_fee or 0.0)
+    if fee <= 0.0:
+        persist_player_paid(signup_id, "")
+        return True, "approved", get_player_deposit_balance(chat_id, player_id)
+
+    current_balance = get_player_deposit_balance(chat_id, player_id)
+    if current_balance >= fee:
+        new_bal = add_deposit_transaction(
+            chat_id=chat_id,
+            player_id=player_id,
+            amount=-fee,
+            tx_type="game_charge",
+            game_id=game_id,
+            signup_id=signup_id,
+            notes=f"Автосписание за игру {game_id}",
+        )
+        persist_player_paid(signup_id, "")
+        return True, "approved", new_bal
+    else:
+        db = get_db()
+        try:
+            db.table("signups").update({"payment_status": "unpaid"}).eq("id", signup_id).execute()
+        except Exception as exc:
+            logger.warning("Failed to set signup %s payment_status to unpaid: %s", signup_id, exc)
+        return False, "unpaid", current_balance
+
+
+def process_receipt_auto_allocation(
+    chat_id: int | str,
+    player_id: str,
+    amount: float,
+    receipt_verification_id: str | None = None,
+) -> tuple[float, list[dict[str, Any]]]:
+    amt = float(amount or 0.0)
+    if amt <= 0.0:
+        return get_player_deposit_balance(chat_id, player_id), []
+
+    current_balance = add_deposit_transaction(
+        chat_id=chat_id,
+        player_id=player_id,
+        amount=amt,
+        tx_type="deposit",
+        receipt_verification_id=receipt_verification_id,
+        notes="Пополнение депозита по чеку",
+    )
+
+    charged_signups: list[dict[str, Any]] = []
+    db = get_db()
+
+    try:
+        games_res = (
+            db.table("games")
+            .select("id, entry_fee, price, status")
+            .eq("chat_id", int(chat_id))
+            .in_("status", ACTIVE_QUERY_STATUSES)
+            .execute()
+        )
+        active_games = games_res.data or []
+        if not active_games:
+            return current_balance, []
+
+        game_map = {}
+        game_ids = []
+        for g in active_games:
+            gid = str(g["id"])
+            game_ids.append(gid)
+            ef = g.get("entry_fee")
+            if ef is None or float(ef) <= 0:
+                ef = g.get("price") or 0.0
+            game_map[gid] = float(ef)
+
+        signups_res = (
+            db.table("signups")
+            .select("*")
+            .eq("player_id", player_id)
+            .in_("game_id", game_ids)
+            .execute()
+        )
+        signups = signups_res.data or []
+
+        for s in signups:
+            p_status = str(s.get("payment_status") or "").strip().lower()
+            is_paid = p_status == "approved" or bool(s.get("is_paid", False))
+            if is_paid:
+                continue
+
+            gid = str(s.get("game_id"))
+            fee = game_map.get(gid, 0.0)
+            if fee <= 0.0:
+                persist_player_paid(str(s["id"]), "")
+                charged_signups.append({"signup_id": str(s["id"]), "game_id": gid, "fee": 0.0})
+                continue
+
+            bal = get_player_deposit_balance(chat_id, player_id)
+            if bal >= fee:
+                add_deposit_transaction(
+                    chat_id=chat_id,
+                    player_id=player_id,
+                    amount=-fee,
+                    tx_type="game_charge",
+                    game_id=gid,
+                    signup_id=str(s["id"]),
+                    notes=f"Автосписание за игру {gid} после пополнения депозита",
+                )
+                persist_player_paid(str(s["id"]), "")
+                charged_signups.append({"signup_id": str(s["id"]), "game_id": gid, "fee": fee})
+
+    except Exception as exc:
+        logger.error("Error in process_receipt_auto_allocation for chat=%s player=%s: %s", chat_id, player_id, exc, exc_info=True)
+
+    final_balance = get_player_deposit_balance(chat_id, player_id)
+    return final_balance, charged_signups
+
+
+def add_deposit_transaction(
+    chat_id: int | str,
+    player_id: str,
+    amount: float,
+    tx_type: str,
+    game_id: str | None = None,
+    signup_id: str | None = None,
+    receipt_verification_id: str | None = None,
+    notes: str | None = None,
+) -> float:
+    db = get_db()
+    c_id = int(chat_id)
+    amt = float(amount)
+    
+    # 1. Update or insert player_group_deposits
+    try:
+        existing = (
+            db.table("player_group_deposits")
+            .select("id, balance")
+            .eq("chat_id", c_id)
+            .eq("player_id", player_id)
+            .execute()
+        )
+        if existing.data and len(existing.data) > 0:
+            row = existing.data[0]
+            row_id = row["id"]
+            new_balance = float(row.get("balance") or 0.0) + amt
+            db.table("player_group_deposits").update({"balance": new_balance}).eq("id", row_id).execute()
+        else:
+            new_balance = amt
+            db.table("player_group_deposits").insert({
+                "chat_id": c_id,
+                "player_id": player_id,
+                "balance": new_balance,
+            }).execute()
+    except Exception as exc:
+        logger.error("Failed to update player_group_deposits for chat=%s player=%s: %s", c_id, player_id, exc)
+        raise exc
+
+    # 2. Insert deposit_transactions record
+    current_balance = get_player_deposit_balance(c_id, player_id)
+    try:
+        tx_data = {
+            "chat_id": c_id,
+            "player_id": player_id,
+            "amount": amt,
+            "balance_after": current_balance,
+            "type": tx_type,
+            "notes": notes or "",
+        }
+        if game_id:
+            tx_data["game_id"] = game_id
+        if signup_id:
+            tx_data["signup_id"] = signup_id
+        if receipt_verification_id:
+            tx_data["receipt_verification_id"] = receipt_verification_id
+
+        db.table("deposit_transactions").insert(tx_data).execute()
+    except Exception as exc:
+        logger.warning("Failed to insert deposit_transaction for chat=%s player=%s: %s", c_id, player_id, exc)
+
+    return current_balance
+
+
+def record_receipt_verification(
+    chat_id: int | str,
+    player_id: str | None,
+    receipt_id: str,
+    receipt_number: str,
+    amount: float,
+    status: str,
+    raw_text: str = "",
+) -> str | None:
+    db = get_db()
+    try:
+        data = {
+            "chat_id": int(chat_id),
+            "receipt_number": receipt_number,
+            "amount": float(amount),
+            "status": status,
+            "raw_text": raw_text,
+        }
+        if player_id:
+            data["player_id"] = player_id
+        res = db.table("receipt_verifications").insert(data).execute()
+        if res.data and len(res.data) > 0:
+            return str(res.data[0]["id"])
+    except Exception as exc:
+        logger.warning("Failed to record receipt verification: %s", exc)
+    return None
+
+
+def is_receipt_number_globally_used(chat_id: int | str, receipt_number: str) -> bool:
+    clean_num = str(receipt_number or "").strip()
+    if not clean_num:
+        return False
+    db = get_db()
+    try:
+        res = (
+            db.table("receipt_verifications")
+            .select("id")
+            .eq("chat_id", int(chat_id))
+            .eq("receipt_number", clean_num)
+            .eq("status", "accepted")
+            .execute()
+        )
+        if res.data and len(res.data) > 0:
+            return True
+    except Exception as exc:
+        logger.warning("Failed to check global receipt number uniqueness: %s", exc)
+    return False
+
+
 
 def _extract_receipt_number_from_link(receipt_link: Any) -> str:
     raw = str(receipt_link or "").strip()

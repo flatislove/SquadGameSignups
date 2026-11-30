@@ -4,7 +4,6 @@ import logging
 from backend.core.auth import is_superuser, verify_chat_admin
 from backend.core.config import settings
 from backend.core.db import get_db
-from backend.core.telegram_gateway import telegram_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +13,12 @@ _background_tasks: set[asyncio.Task] = set()
 MAX_BG_NAME_FETCH = 10
 _TG_NAMES_CACHE_MAX_SIZE = 4096
 _LOCKED_ANNOUNCEMENT_STATUSES = frozenset({"closed", "cancelled"})
+
+
+def _get_telegram_gateway():
+    from backend.core.telegram_gateway import telegram_gateway
+
+    return telegram_gateway
 
 
 async def run_db(fn):
@@ -86,7 +91,8 @@ def cache_tg_name(user_id: int | None, name: str | None) -> None:
 
 
 async def _fetch_missing_tg_names_in_bg(user_ids: list[int]) -> None:
-    bot = getattr(telegram_gateway, "_bot", None)
+    gateway = _get_telegram_gateway()
+    bot = getattr(gateway, "_bot", None)
     if not bot:
         return
     for uid in user_ids:
@@ -179,7 +185,8 @@ async def check_game_admin(game: dict, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
     chat_id = game_chat_id(game)
-    bot = getattr(telegram_gateway, "_bot", None)
+    gateway = _get_telegram_gateway()
+    bot = getattr(gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False
     try:
@@ -212,7 +219,8 @@ async def sync_announcement_message(game_id: str) -> None:
         main_count = sum(1 for r in rows if normalize_signup_status(r.get("signup_status")) == "confirmed")
         reserve_count = sum(1 for r in rows if normalize_signup_status(r.get("signup_status")) == "reserve")
 
-        await telegram_gateway.update_game_announcement(
+        gateway = _get_telegram_gateway()
+        await gateway.update_game_announcement(
             chat_id=int(chat_id),
             message_id=int(message_id),
             game_id=str(game_id),

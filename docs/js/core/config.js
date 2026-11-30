@@ -17,5 +17,3 @@ export const CONFIG = {
         ? 'http://localhost:10000'
         : 'https://volleyballrender.onrender.com'
 };
-
-

@@ -1,4 +1,5 @@
 import { apiFetch } from '../core/api.js';
+import { CONFIG } from '../core/config.js';
 import { escapeHtml } from '../core/ui.js';
 
 let dayGamesCache = [];
@@ -32,12 +33,22 @@ function getGameStatusLabel(game) {
     return 'открыт';
 }
 
+function getBackendOrigin() {
+    const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
+    return base.replace(/\/api$/i, '');
+}
+
 function buildLiveReportUrl(gameId) {
-    return `${window.location.origin}/live/${encodeURIComponent(gameId)}`;
+    return `${getBackendOrigin()}/live/${encodeURIComponent(gameId)}`;
 }
 
 function buildPngReportUrl(gameId) {
-    return `${window.location.origin}/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+    return `${getBackendOrigin()}/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+}
+
+function openInNewWindow(url) {
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function ensureLiveLinkBox() {
@@ -96,12 +107,20 @@ function renderLiveReportLinks() {
                 <span class="entity-sub" id="liveReportUrlText">${escapeHtml(liveUrl)}</span>
             </div>
             <div class="entity-actions">
-                <a class="btn-mini" href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener">Открыть</a>
+                <button type="button" class="btn-mini" id="btnOpenLiveReportUrl">Открыть</button>
                 <button type="button" class="btn-mini" id="btnCopyLiveReportUrl">Копировать</button>
-                <a class="btn-mini" href="${escapeHtml(pngUrl)}" target="_blank" rel="noopener">PNG</a>
+                <button type="button" class="btn-mini" id="btnOpenPngReportUrl">PNG</button>
             </div>
         </div>
     `;
+
+    document.getElementById('btnOpenLiveReportUrl')?.addEventListener('click', () => {
+        openInNewWindow(liveUrl);
+    });
+
+    document.getElementById('btnOpenPngReportUrl')?.addEventListener('click', () => {
+        openInNewWindow(pngUrl);
+    });
 
     document.getElementById('btnCopyLiveReportUrl')?.addEventListener('click', async () => {
         try {

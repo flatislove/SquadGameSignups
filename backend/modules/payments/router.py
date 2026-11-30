@@ -259,7 +259,7 @@ def _sanitize_evaluation_response(evaluation: ReceiptEvaluationResponse) -> Rece
     return ReceiptEvaluationResponse(
         is_valid=is_valid,
         summary_message=VALID_RECEIPT_MESSAGE if is_valid else INVALID_RECEIPT_MESSAGE,
-        errors=[],
+        errors=list(evaluation.errors or []),
         eligible_games=list(evaluation.eligible_games or []),
     )
 
@@ -367,6 +367,7 @@ def process_receipt_payload(
         button_text=button_text,
         button_url=button_url,
         evaluation=evaluation,
+        parsed=parsed,
     )
 
 

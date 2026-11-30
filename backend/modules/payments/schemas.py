@@ -72,6 +72,7 @@ class ReceiptUploadResponse(BaseModel):
     button_text: str
     button_url: str | None = None
     evaluation: ReceiptEvaluationResponse
+    parsed: ParsedReceipt | None = None
 
 
 class DepositBalanceResponse(BaseModel):

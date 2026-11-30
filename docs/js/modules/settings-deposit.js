@@ -7,15 +7,7 @@ let hooks = {
     onTopupSuccess: async () => {},
 };
 
-function setDepositReceiptStatus(text, isError = false) {
-    const statusEl = document.getElementById('groupDepositReceiptStatus');
-    if (!statusEl) return;
-    statusEl.classList.remove('is-error', 'is-success');
-    if (text) {
-        statusEl.classList.add(isError ? 'is-error' : 'is-success');
-    }
-    statusEl.textContent = text || '';
-}
+let lastDebugPayload = null;
 
 function ensureDepositSectionContainer() {
     let container = document.getElementById('groupDepositSection');
@@ -65,14 +57,65 @@ function readFileAsBase64(file) {
     });
 }
 
-async function handleDepositReceiptSubmit(e) {
-    e.preventDefault();
-    const chatId = hooks.getChatId();
-    if (!chatId) {
-        setDepositReceiptStatus('Чек отклонён', true);
+function renderDebugBlock(data) {
+    const box = document.getElementById('groupDepositDebugBox');
+    if (!box) return;
+    if (!data) {
+        box.innerHTML = '';
         return;
     }
 
+    const ev = data.evaluation || {};
+    const isValid = Boolean(ev.is_valid);
+    const receiptId = data.receipt_id || '';
+    const parsed = data.parsed || ev.parsed || null;
+    const errors = Array.isArray(ev.errors) ? ev.errors : [];
+    const eligibleGames = Array.isArray(ev.eligible_games) ? ev.eligible_games : [];
+
+    const parsedRows = parsed
+        ? `
+            <div class="entity-row">
+                <div class="entity-main">
+                    <span class="entity-title">Распознанные поля чека</span>
+                    <span class="entity-sub">Сумма: ${escapeHtml(parsed.amount ?? '—')} ${escapeHtml(parsed.currency || '')} · Номер: ${escapeHtml(parsed.receipt_number || '—')}</span>
+                    <span class="entity-sub">Получатель: ${escapeHtml(parsed.recipient || '—')} · Отправитель: ${escapeHtml(parsed.sender || '—')}</span>
+                    <span class="entity-sub">Дата: ${escapeHtml(parsed.paid_at || '—')}</span>
+                    ${parsed.raw_text ? `<span class="entity-sub">Текст: ${escapeHtml(String(parsed.raw_text).slice(0, 300))}</span>` : ''}
+                </div>
+            </div>
+        `
+        : '';
+
+    const errorsHtml = errors.length
+        ? `<div class="close-day-feedback is-error is-visible">${errors.map((err) => escapeHtml(err?.message || String(err))).join('<br>')}</div>`
+        : '';
+
+    const gamesHtml = eligibleGames.length
+        ? `<div class="entity-sub">Подходящих игр: ${eligibleGames.length} (${eligibleGames.map((g) => escapeHtml(g.title || g.game_id)).join(', ')})</div>`
+        : '';
+
+    const acceptBtnHtml = isValid && receiptId
+        ? `<div class="closed-day-actions"><a class="btn-primary settings-submit-btn" id="btnChooseDepositGroup" href="deposit-topup.html?receipt_id=${encodeURIComponent(receiptId)}">Выбрать группу для зачисления депозита</a></div>`
+        : '';
+
+    box.innerHTML = `
+        <div class="close-day-feedback is-visible ${isValid ? 'is-success' : 'is-error'}" role="status">
+            <strong>${escapeHtml(ev.summary_message || (isValid ? 'Чек принят' : 'Чек отклонён'))}</strong>
+            ${receiptId ? `<div class="entity-sub">receipt_id: ${escapeHtml(receiptId)}</div>` : ''}
+            ${gamesHtml}
+        </div>
+        ${errorsHtml}
+        ${parsedRows}
+        ${acceptBtnHtml}
+        <details class="items-list">
+            <summary class="btn-mini">Сырой ответ /api/receipts/upload</summary>
+            <pre class="entity-sub">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+        </details>
+    `;
+}
+
+async function handleDepositReceiptSubmit(e) {
+    e.preventDefault();
     const textEl = document.getElementById('groupDepositReceiptText');
     const fileEl = document.getElementById('groupDepositReceiptFile');
     const submitBtn = document.getElementById('groupDepositReceiptSubmit');
@@ -81,12 +124,18 @@ async function handleDepositReceiptSubmit(e) {
     const file = fileEl?.files?.[0] || null;
 
     if (!rawText && !file) {
-        setDepositReceiptStatus('Чек отклонён', true);
+        lastDebugPayload = {
+            evaluation: {
+                is_valid: false,
+                summary_message: 'Чек отклонён',
+                errors: [{ message: 'Не передан текст и не выбран файл чека' }],
+            },
+        };
+        renderDebugBlock(lastDebugPayload);
         return;
     }
 
     if (submitBtn) submitBtn.disabled = true;
-    setDepositReceiptStatus('', false);
 
     try {
         let pdfBase64 = null;
@@ -101,40 +150,27 @@ async function handleDepositReceiptSubmit(e) {
             }
         }
 
-        const uploadRes = await apiFetch('/api/receipts/upload', {
+        const res = await apiFetch('/api/receipts/upload', {
             method: 'POST',
             body: JSON.stringify({
                 raw_text: rawText || null,
                 pdf_base64: pdfBase64,
                 image_base64: imageBase64,
+                chat_id: hooks.getChatId() || null,
             }),
         });
 
-        const receiptId = uploadRes?.receipt_id || null;
-        if (!receiptId && !rawText) {
-            setDepositReceiptStatus('Чек отклонён', true);
-            return;
-        }
-
-        const topupRes = await apiFetch('/api/receipts/deposit-topup', {
-            method: 'POST',
-            body: JSON.stringify({
-                chat_id: Number.isNaN(Number(chatId)) ? chatId : Number(chatId),
-                receipt_id: receiptId,
-            }),
-        });
-
-        const accepted = Boolean(topupRes?.ok && topupRes?.is_valid);
-        setDepositReceiptStatus(accepted ? 'Чек принят' : 'Чек отклонён', !accepted);
-
-        if (accepted) {
-            if (textEl) textEl.value = '';
-            if (fileEl) fileEl.value = '';
-            await loadGroupDepositSection(chatId);
-            await hooks.onTopupSuccess(chatId);
-        }
-    } catch (_) {
-        setDepositReceiptStatus('Чек отклонён', true);
+        lastDebugPayload = res;
+        renderDebugBlock(lastDebugPayload);
+    } catch (err) {
+        lastDebugPayload = {
+            evaluation: {
+                is_valid: false,
+                summary_message: 'Чек отклонён',
+                errors: [{ message: err?.data?.detail || err?.message || 'Ошибка проверки чека' }],
+            },
+        };
+        renderDebugBlock(lastDebugPayload);
     } finally {
         if (submitBtn) submitBtn.disabled = false;
     }
@@ -143,29 +179,7 @@ async function handleDepositReceiptSubmit(e) {
 export async function loadGroupDepositSection(chatId) {
     const container = ensureDepositSectionContainer();
     const backBtnHtml = '<button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>';
-
-    if (!chatId) {
-        container.innerHTML = `
-            <div class="settings-section-top">
-                ${backBtnHtml}
-                <h3 class="section-title">Депозит группы</h3>
-            </div>
-            <div class="settings-placeholder">Выберите группу, чтобы посмотреть баланс депозита и отправить чек</div>
-        `;
-        bindMenuNavigation();
-        return;
-    }
-
-    container.innerHTML = `
-        <div class="settings-section-top">
-            ${backBtnHtml}
-            <h3 class="section-title">Депозит группы</h3>
-        </div>
-        <div class="empty-placeholder">Загрузка баланса депозита...</div>
-    `;
-    bindMenuNavigation();
-
-    const balance = await fetchGroupDepositBalance(chatId);
+    const balance = chatId ? await fetchGroupDepositBalance(chatId) : 0;
     const formattedBalance = Number(balance || 0).toLocaleString('ru-RU');
 
     container.innerHTML = `
@@ -174,25 +188,28 @@ export async function loadGroupDepositSection(chatId) {
             <h3 class="section-title">Депозит группы</h3>
         </div>
         <div class="deposit-summary-row">
-            <span class="settings-placeholder">Текущий баланс</span>
+            <span class="settings-placeholder">${chatId ? 'Текущий баланс' : 'Группа не выбрана (баланс по выбранной группе):'}</span>
             <div class="deposit-balance-badge" id="groupDepositBalanceValue">${escapeHtml(formattedBalance)}</div>
         </div>
         <form id="groupDepositReceiptForm" class="deposit-receipt-form">
             <div class="modal-field">
                 <label for="groupDepositReceiptText">Текст чека</label>
-                <textarea id="groupDepositReceiptText" class="field-input" rows="2" placeholder="Вставьте текст чека"></textarea>
+                <textarea id="groupDepositReceiptText" class="field-input" rows="3" placeholder="Вставьте текст чека"></textarea>
             </div>
             <div class="modal-field">
                 <label for="groupDepositReceiptFile">Файл чека (PDF или изображение)</label>
                 <input id="groupDepositReceiptFile" class="field-input" type="file" accept="application/pdf,image/*">
             </div>
-            <button type="submit" id="groupDepositReceiptSubmit" class="btn-mini">Отправить чек</button>
-            <div id="groupDepositReceiptStatus" class="deposit-receipt-status" role="status"></div>
+            <button type="submit" id="groupDepositReceiptSubmit" class="btn-primary settings-submit-btn">Проверить чек</button>
         </form>
+        <div id="groupDepositDebugBox" class="items-list"></div>
     `;
 
     bindMenuNavigation();
     document.getElementById('groupDepositReceiptForm')?.addEventListener('submit', handleDepositReceiptSubmit);
+    if (lastDebugPayload) {
+        renderDebugBlock(lastDebugPayload);
+    }
 }
 
 export function initDepositModule(customHooks) {

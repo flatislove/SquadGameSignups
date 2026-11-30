@@ -40,16 +40,26 @@ def _is_game_closed_or_finished(game: dict[str, Any]) -> bool:
     return bool(game.get("is_finished", False))
 
 
-def _invalid_response() -> ReceiptEvaluationResponse:
-    return ReceiptEvaluationResponse(
-        is_valid=False,
-        summary_message=INVALID_RECEIPT_MESSAGE,
-        errors=[
+def _invalid_response(reasons: list[str] | None = None) -> ReceiptEvaluationResponse:
+    issues = [
+        ValidationIssue(
+            code=ValidationCode.VALIDATION_FAILED,
+            message=reason,
+        )
+        for reason in (reasons or [])
+        if reason
+    ]
+    if not issues:
+        issues = [
             ValidationIssue(
                 code=ValidationCode.VALIDATION_FAILED,
                 message=INVALID_RECEIPT_MESSAGE,
             )
-        ],
+        ]
+    return ReceiptEvaluationResponse(
+        is_valid=False,
+        summary_message=INVALID_RECEIPT_MESSAGE,
+        errors=issues,
         eligible_games=[],
     )
 
@@ -69,38 +79,51 @@ def evaluate_receipt_against_games(
     games: list[dict[str, Any]],
     used_numbers_by_game: dict[str, set[str]],
 ) -> ReceiptEvaluationResponse:
-    """
-    Evaluates a receipt against active games in the group:
-    - Checks recipient match against organizer/group recipient
-    - Checks receipt number uniqueness across the group (without checking sum)
-    - Checks receipt date is today in Almaty timezone
-    - Returns only general status without leaking receipt details or validation rules.
-    """
     clean_receipt_number = str(receipt.receipt_number or "").strip()
     clean_recipient = str(receipt.recipient or "").strip()
-
-    if not clean_receipt_number or not clean_recipient or receipt.paid_at is None:
-        return _invalid_response()
-
-    receipt_dt = to_almaty(receipt.paid_at)
     now_almaty = datetime.now(ALMATY_TZ)
-    if receipt_dt.date() != now_almaty.date():
-        return _invalid_response()
+
+    reasons: list[str] = []
+    if not clean_receipt_number:
+        reasons.append("Не распознан номер чека (receipt_number)")
+    if not clean_recipient:
+        reasons.append("Не распознан получатель (recipient)")
+    if receipt.paid_at is None:
+        reasons.append("Не распознана дата/время оплаты (paid_at)")
+
+    receipt_dt = to_almaty(receipt.paid_at) if receipt.paid_at is not None else None
+    if receipt_dt is not None and receipt_dt.date() != now_almaty.date():
+        reasons.append(
+            f"Дата чека ({receipt_dt.date().isoformat()}) не совпадает с сегодняшней в Алматы ({now_almaty.date().isoformat()})"
+        )
 
     used_in_group = _collect_all_used_receipt_numbers(used_numbers_by_game)
-    if clean_receipt_number in used_in_group:
-        return _invalid_response()
+    if clean_receipt_number and clean_receipt_number in used_in_group:
+        reasons.append(f"Номер чека «{clean_receipt_number}» уже использован")
 
     active_games = [g for g in games if not _is_game_closed_or_finished(g)]
-    matched_by_organizer = [
-        g
-        for g in active_games
-        if is_recipient_match(clean_recipient, g.get("organizer_name"))
-        or (g.get("recipient") and is_recipient_match(clean_recipient, g.get("recipient")))
-    ]
+    matched_by_organizer = (
+        [
+            g
+            for g in active_games
+            if is_recipient_match(clean_recipient, g.get("organizer_name"))
+            or (g.get("recipient") and is_recipient_match(clean_recipient, g.get("recipient")))
+        ]
+        if clean_recipient
+        else []
+    )
 
-    if not matched_by_organizer:
-        return _invalid_response()
+    if clean_recipient and not matched_by_organizer:
+        candidates = [
+            f"{g.get('organizer_name') or ''} / {g.get('recipient') or ''}".strip(" /")
+            for g in active_games
+        ]
+        reasons.append(
+            f"Получатель «{clean_recipient}» не совпал с активными играми (кандидаты: {', '.join(candidates) or 'нет активных игр'})"
+        )
+
+    if reasons:
+        return _invalid_response(reasons)
 
     eligible_cards: list[EligibleGameCard] = []
 
@@ -133,7 +156,7 @@ def evaluate_receipt_against_games(
         )
 
     if not eligible_cards:
-        return _invalid_response()
+        return _invalid_response(["Нет подходящих активных игр для зачисления"])
 
     return ReceiptEvaluationResponse(
         is_valid=True,

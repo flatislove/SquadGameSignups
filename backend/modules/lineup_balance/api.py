@@ -20,6 +20,72 @@ from backend.modules.lineup_balance.solver import build_balanced_variants
 router = APIRouter(prefix="/api/lineup-balance", tags=["lineup-balance"])
 
 
+async def _resolve_chat_id(db: Any, group_id: str) -> int:
+    raw = str(group_id or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Не указан идентификатор группы")
+
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+
+    # Пробуем найти группу по строковому идентификатору/названию в таблице groups
+    res = await _db(lambda: db.table("groups").select("*").limit(200).execute())
+    for row in (res.data or []):
+        candidates = [
+            row.get("slug"),
+            row.get("code"),
+            row.get("username"),
+            row.get("name"),
+            row.get("title"),
+        ]
+        if any(isinstance(c, str) and c.strip() == raw for c in candidates):
+            cid = row.get("chat_id") or row.get("id")
+            if cid is not None:
+                try:
+                    return int(cid)
+                except (ValueError, TypeError):
+                    pass
+
+    raise HTTPException(
+        status_code=400,
+        detail=f"Не удалось определить числовой chat_id для группы '{raw}'",
+    )
+
+
+def _serialize_action(row: dict[str, Any]) -> dict[str, Any]:
+    pts = float(row.get("points") if row.get("points") is not None else 1.0)
+    return {
+        **row,
+        "group_id": str(row.get("chat_id", "")),
+        "points": pts,
+        "default_weight": pts,
+        "is_active": True,
+    }
+
+
+def _serialize_day_record(
+    row: dict[str, Any],
+    action_title: str | None = None,
+    default_points: float = 1.0,
+) -> dict[str, Any]:
+    details = row.get("details") if isinstance(row.get("details"), dict) else {}
+    raw_weight = details.get("weight", default_points)
+    try:
+        weight_val = float(raw_weight)
+    except (ValueError, TypeError):
+        weight_val = float(default_points)
+
+    title_val = action_title or details.get("activity_title") or details.get("title") or ""
+    return {
+        **row,
+        "activity_id": row.get("action_id"),
+        "activity_title": title_val,
+        "weight": weight_val,
+    }
+
+
 @router.post("/split", response_model=LineupSplitResponse)
 async def split_lineups(
     payload: LineupSplitRequest,
@@ -58,17 +124,20 @@ async def split_lineups(
     )
     return LineupSplitResponse(success=True, variants=variants)
 
+
 @router.get("/groups/{group_id}/activities")
 async def get_group_activities(group_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
+    chat_id = await _resolve_chat_id(db, group_id)
     res = await _db(
-        lambda: db.table("group_activities")
+        lambda: db.table("community_actions")
         .select("*")
-        .eq("group_id", group_id)
-        .order("sort_order")
+        .eq("chat_id", chat_id)
+        .order("created_at")
         .execute()
     )
-    return {"success": True, "activities": res.data or []}
+    items = [_serialize_action(r) for r in (res.data or [])]
+    return {"success": True, "activities": items}
 
 
 @router.post("/groups/{group_id}/activities")
@@ -78,17 +147,21 @@ async def add_group_activity(
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
+    chat_id = await _resolve_chat_id(db, group_id)
+    points_val = float(
+        getattr(payload, "points", None)
+        if getattr(payload, "points", None) is not None
+        else payload.default_weight
+    )
     row = {
-        "group_id": group_id,
+        "chat_id": chat_id,
         "title": payload.title.strip(),
-        "default_weight": float(payload.default_weight),
-        "sort_order": int(payload.sort_order),
-        "is_active": True,
+        "points": points_val,
     }
-    res = await _db(lambda: db.table("group_activities").insert(row).execute())
+    res = await _db(lambda: db.table("community_actions").insert(row).execute())
     if not res.data:
         raise HTTPException(status_code=500, detail="Не удалось добавить активность в справочник")
-    return {"success": True, "activity": res.data[0]}
+    return {"success": True, "activity": _serialize_action(res.data[0])}
 
 
 @router.patch("/groups/{group_id}/activities/{activity_id}")
@@ -99,29 +172,30 @@ async def patch_group_activity(
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
+    chat_id = await _resolve_chat_id(db, group_id)
     patch: dict[str, Any] = {}
     if payload.title is not None:
         patch["title"] = payload.title.strip()
-    if payload.default_weight is not None:
-        patch["default_weight"] = float(payload.default_weight)
-    if payload.sort_order is not None:
-        patch["sort_order"] = int(payload.sort_order)
-    if payload.is_active is not None:
-        patch["is_active"] = bool(payload.is_active)
+
+    pts = getattr(payload, "points", None)
+    if pts is not None:
+        patch["points"] = float(pts)
+    elif payload.default_weight is not None:
+        patch["points"] = float(payload.default_weight)
 
     if not patch:
         raise HTTPException(status_code=400, detail="Нет данных для обновления")
 
     res = await _db(
-        lambda: db.table("group_activities")
+        lambda: db.table("community_actions")
         .update(patch)
         .eq("id", activity_id)
-        .eq("group_id", group_id)
+        .eq("chat_id", chat_id)
         .execute()
     )
     if not res.data:
         raise HTTPException(status_code=404, detail="Активность в справочнике группы не найдена")
-    return {"success": True, "activity": res.data[0]}
+    return {"success": True, "activity": _serialize_action(res.data[0])}
 
 
 @router.post("/day-records")
@@ -131,30 +205,44 @@ async def create_day_record(
 ):
     db = get_db()
     act_res = await _db(
-        lambda: db.table("group_activities").select("*").eq("id", payload.activity_id).execute()
+        lambda: db.table("community_actions").select("*").eq("id", payload.activity_id).execute()
     )
     if not act_res.data:
         raise HTTPException(status_code=404, detail="Вид активности не найден")
 
     act = act_res.data[0]
-    weight_val = (
-        float(payload.weight)
-        if payload.weight is not None
-        else float(act.get("default_weight", 1.0))
-    )
+    default_pts = float(act.get("points") if act.get("points") is not None else 1.0)
+    weight_val = float(payload.weight) if payload.weight is not None else default_pts
+
+    chat_id = act.get("chat_id")
+    if chat_id is None and payload.game_id:
+        game_res = await _db(
+            lambda: db.table("games").select("chat_id").eq("id", payload.game_id).limit(1).execute()
+        )
+        if game_res.data:
+            chat_id = game_res.data[0].get("chat_id")
+
+    if chat_id is None:
+        raise HTTPException(status_code=400, detail="Не удалось определить chat_id для записи активности")
 
     row: dict[str, Any] = {
+        "chat_id": int(chat_id),
         "game_id": payload.game_id,
         "match_id": payload.match_id,
         "player_id": payload.player_id,
-        "activity_id": payload.activity_id,
-        "activity_title": act.get("title"),
-        "weight": weight_val,
+        "action_id": payload.activity_id,
+        "details": {
+            "weight": weight_val,
+            "activity_title": act.get("title"),
+        },
     }
-    res = await _db(lambda: db.table("day_player_activities").insert(row).execute())
+    res = await _db(lambda: db.table("game_action_logs").insert(row).execute())
     if not res.data:
         raise HTTPException(status_code=500, detail="Не удалось создать запись активности")
-    return {"success": True, "record": res.data[0]}
+    return {
+        "success": True,
+        "record": _serialize_day_record(res.data[0], action_title=act.get("title"), default_points=default_pts),
+    }
 
 
 @router.patch("/day-records/{record_id}")
@@ -165,34 +253,40 @@ async def update_day_record(
 ):
     db = get_db()
     existing = await _db(
-        lambda: db.table("day_player_activities").select("*").eq("id", record_id).execute()
+        lambda: db.table("game_action_logs").select("*").eq("id", record_id).execute()
     )
     if not existing.data:
         raise HTTPException(status_code=404, detail="Запись активности не найдена")
 
+    current = existing.data[0]
+    current_details = dict(current.get("details") or {}) if isinstance(current.get("details"), dict) else {}
     patch: dict[str, Any] = {}
+
     if payload.activity_id is not None:
         act_res = await _db(
-            lambda: db.table("group_activities").select("*").eq("id", payload.activity_id).execute()
+            lambda: db.table("community_actions").select("*").eq("id", payload.activity_id).execute()
         )
         if not act_res.data:
             raise HTTPException(status_code=404, detail="Вид активности не найден")
         act = act_res.data[0]
-        patch["activity_id"] = payload.activity_id
-        patch["activity_title"] = act.get("title")
+        default_pts = float(act.get("points") if act.get("points") is not None else 1.0)
+        patch["action_id"] = payload.activity_id
+        current_details["activity_title"] = act.get("title")
         if payload.weight is None:
-            patch["weight"] = float(act.get("default_weight", 1.0))
+            current_details["weight"] = default_pts
 
     if payload.weight is not None:
-        patch["weight"] = float(payload.weight)
+        current_details["weight"] = float(payload.weight)
 
-    if not patch:
+    if payload.activity_id is None and payload.weight is None:
         raise HTTPException(status_code=400, detail="Нет изменений")
 
+    patch["details"] = current_details
     res = await _db(
-        lambda: db.table("day_player_activities").update(patch).eq("id", record_id).execute()
+        lambda: db.table("game_action_logs").update(patch).eq("id", record_id).execute()
     )
-    return {"success": True, "record": res.data[0] if res.data else {**existing.data[0], **patch}}
+    saved = res.data[0] if res.data else {**current, **patch}
+    return {"success": True, "record": _serialize_day_record(saved)}
 
 
 @router.delete("/day-records/{record_id}")
@@ -201,5 +295,5 @@ async def delete_day_record(
     user: dict = Depends(get_current_user),
 ):
     db = get_db()
-    await _db(lambda: db.table("day_player_activities").delete().eq("id", record_id).execute())
+    await _db(lambda: db.table("game_action_logs").delete().eq("id", record_id).execute())
     return {"success": True, "deleted_id": record_id}

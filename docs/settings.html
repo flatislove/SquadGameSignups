@@ -177,26 +177,5 @@
     </div>
 
     <script type="module" src="./js/modules/settings.js"></script>
-    <script type="module">
-        import { initGroupActivityCatalog } from './js/roster/day_activities.js';
-
-        const groupSelect = document.getElementById('groupSelect');
-        const catalogContainer = document.getElementById('groupActivityCatalogContainer');
-
-        async function syncGroupCatalog() {
-            const groupId = groupSelect?.value || '';
-            if (!catalogContainer) return;
-            if (!groupId) {
-                catalogContainer.innerHTML = '<div class="settings-placeholder">Выберите группу, чтобы просмотреть или настроить справочник активностей</div>';
-                return;
-            }
-            await initGroupActivityCatalog(catalogContainer, groupId);
-        }
-
-        groupSelect?.addEventListener('change', syncGroupCatalog);
-        if (groupSelect?.value) {
-            syncGroupCatalog();
-        }
-    </script>
 </body>
 </html>

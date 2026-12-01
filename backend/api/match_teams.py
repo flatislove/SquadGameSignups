@@ -1,401 +1,657 @@
-from __future__ import annotations
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Редактор матчей - Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="css/match-and-menu.css">
+    <link rel="stylesheet" href="css/lineup_balance.css">
+    <style>
+        .editor-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .editor-title {
+            margin: 0;
+            font-size: 18px;
+            flex: 1;
+            text-align: center;
+        }
+        .editor-header-spacer {
+            width: 56px;
+        }
+        .editor-card {
+            margin-bottom: 14px;
+            padding: 12px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(128, 128, 128, 0.2);
+        }
+        .editor-card-title {
+            margin: 0 0 10px 0;
+            font-size: 15px;
+        }
+        .editor-status {
+            margin-bottom: 12px;
+            font-size: 14px;
+            text-align: center;
+            min-height: 20px;
+        }
+        .editor-status.is-error {
+            color: #ff6b6b;
+        }
+        .editor-status.is-success {
+            color: #4ade80;
+        }
+        .editor-muted {
+            opacity: 0.72;
+            font-size: 13px;
+        }
+        .editor-teams-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .editor-score-grid {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        .editor-score-sep {
+            text-align: center;
+            font-weight: 700;
+            opacity: 0.8;
+            padding-top: 18px;
+        }
+        .editor-lineup-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+        .editor-team-box {
+            padding: 10px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+        }
+        .editor-team-title {
+            font-size: 13px;
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+        .editor-player-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+        .editor-player-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.04);
+            font-size: 12px;
+        }
+        .editor-player-name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .editor-btn-mini {
+            padding: 4px 8px;
+            border-radius: 6px;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            background: rgba(255, 255, 255, 0.06);
+            color: inherit;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .editor-add-row {
+            display: flex;
+            gap: 6px;
+        }
+        .editor-actions-row {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .editor-actions-row > button {
+            flex: 1;
+        }
+        @media (max-width: 520px) {
+            .editor-teams-grid,
+            .editor-lineup-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="editor-header">
+            <a href="menu.html" id="editorBackBtn" class="back-btn">← Меню</a>
+            <h2 class="editor-title">✏️ Редактор матчей</h2>
+            <span class="editor-header-spacer"></span>
+        </div>
 
-import asyncio
-import logging
-from typing import Any
+        <div id="editorStatus" class="editor-status"></div>
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+        <div class="editor-card">
+            <div class="form-group">
+                <label for="editorGameSelect">Игровой день:</label>
+                <select id="editorGameSelect" class="modal-select">
+                    <option value="">Загрузка игровых дней...</option>
+                </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="editorMatchSelect">Матч дня:</label>
+                <select id="editorMatchSelect" class="modal-select">
+                    <option value="">Выберите матч</option>
+                </select>
+            </div>
+        </div>
 
-from backend.api.match_common import (
-    ACTIVE_MATCH_SUBSTITUTIONS,
-    _db,
-    _ensure_game_writable,
-    _game_chat_id,
-    _resolve_action_id,
-    _resolve_set_credit_player,
-)
-from backend.core.auth import get_current_user
-from backend.core.db import get_db
-from backend.core.permissions import resolve_access_context
+        <div class="editor-card" id="matchScoreCard">
+            <h3 class="editor-card-title">Команды, счёт и статус матча</h3>
+            <div id="matchScoreForm">
+                <div class="editor-teams-grid">
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="selectTeamA">Команда А:</label>
+                        <select id="selectTeamA" class="modal-select"></select>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="selectTeamB">Команда Б:</label>
+                        <select id="selectTeamB" class="modal-select"></select>
+                    </div>
+                </div>
+                <div class="editor-score-grid">
+                    <div>
+                        <label for="scoreTeamA">Счёт А</label>
+                        <input type="number" id="scoreTeamA" class="modal-select" min="0" step="1" value="0">
+                    </div>
+                    <div class="editor-score-sep">:</div>
+                    <div>
+                        <label for="scoreTeamB">Счёт Б</label>
+                        <input type="number" id="scoreTeamB" class="modal-select" min="0" step="1" value="0">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="matchStatusSelect">Статус матча:</label>
+                    <select id="matchStatusSelect" class="modal-select">
+                        <option value="scheduled">Запланирован</option>
+                        <option value="live">Идёт</option>
+                        <option value="finished">Завершён</option>
+                    </select>
+                </div>
+                <div class="editor-actions-row">
+                    <button type="button" id="btnSaveMatchScore" class="btn-primary">Сохранить матч</button>
+                </div>
+            </div>
+        </div>
 
-router = APIRouter(tags=["match-teams"])
-logger = logging.getLogger(__name__)
+        <div class="editor-card" id="matchLineupCard">
+            <h3 class="editor-card-title">Составы и замены</h3>
+            <div id="matchLineupContainer">
+                <div class="editor-muted">Выберите игру для просмотра составов</div>
+            </div>
+        </div>
+    </div>
 
+    <script type="module">
+        import { apiFetch } from './js/core/api.js';
+        import { tg } from './js/core/tg.js';
+        import { escapeHtml } from './js/core/ui.js';
 
-class TeamCreateOrUpdateSchema(BaseModel):
-    game_id: str
-    name: str
+        const params = new URLSearchParams(window.location.search);
+        const initialGameId = (params.get('game_id') || params.get('gameId') || '').trim();
+        const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+        const allowClosedEdit = params.get('allow_closed_edit') === '1';
 
+        let gamesCache = [];
+        let matchesCache = [];
+        let teamsCache = [];
+        let rosterPlayersCache = [];
 
-class LineupAssignSchema(BaseModel):
-    game_id: str
-    team_id: str
-    player_id: str
-
-
-class LineupReplaceSchema(BaseModel):
-    game_id: str
-    old_player_id: str
-    new_player_id: str
-    team_id: str | None = None
-
-
-class MatchSubstitutionSchema(BaseModel):
-    game_id: str
-    match_id: str
-    team_id: str
-    starter_player_id: str
-    substitute_player_id: str
-    played_full_set: bool = False
-    update_lineup: bool = True
-
-
-async def _require_team_stats_access(game_id: str, user: dict[str, Any]) -> None:
-    raw_user_id = user.get("id")
-    if raw_user_id is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
-    ctx = await resolve_access_context(user_id=int(raw_user_id), game_id=str(game_id))
-    if not ctx.is_stats:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Недостаточно прав для управления составами или заменами",
-        )
-
-
-async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict[str, Any] | None:
-    """Пишет замену в match_substitutions. При несовпадении схемы не роняет запрос."""
-    full_payload = {
-        "match_id": sub_entry["match_id"],
-        "game_id": sub_entry["game_id"],
-        "team_id": sub_entry["team_id"],
-        "starter_player_id": sub_entry["starter_player_id"],
-        "substitute_player_id": sub_entry["substitute_player_id"],
-        "played_full_set": sub_entry["played_full_set"],
-    }
-    try:
-        res = await _db(lambda: db.table("match_substitutions").insert(full_payload).execute())
-        if res.data:
-            return res.data[0]
-    except Exception:
-        try:
-            res = await _db(
-                lambda: db.table("match_substitutions")
-                .insert({"match_id": sub_entry["match_id"]})
-                .execute()
-            )
-            if res.data:
-                return res.data[0]
-        except Exception as exc:
-            logger.debug("match_substitutions insert skipped/fallback: %s", exc)
-    return None
-
-
-async def _swap_player_in_lineup(db, game_id: str, team_id: str, old_player_id: str, new_player_id: str) -> None:
-    if str(old_player_id) == str(new_player_id):
-        return
-
-    existing = await _db(
-        lambda: db.table("game_lineups")
-        .select("id, team_id")
-        .eq("game_id", game_id)
-        .eq("player_id", old_player_id)
-        .execute()
-    )
-    if not existing.data:
-        return
-
-    old_row = existing.data[0]
-    target_team = str(team_id or old_row.get("team_id") or "")
-    new_existing = await _db(
-        lambda: db.table("game_lineups")
-        .select("id")
-        .eq("game_id", game_id)
-        .eq("player_id", new_player_id)
-        .execute()
-    )
-    if new_existing.data:
-        await _db(
-            lambda: db.table("game_lineups")
-            .update({"team_id": target_team})
-            .eq("id", new_existing.data[0]["id"])
-            .execute()
-        )
-        await _db(lambda: db.table("game_lineups").delete().eq("id", old_row["id"]).execute())
-    else:
-        await _db(
-            lambda: db.table("game_lineups")
-            .update({"player_id": new_player_id, "team_id": target_team})
-            .eq("id", old_row["id"])
-            .execute()
-        )
-
-
-@router.post("/teams")
-async def create_or_update_match_team(
-    payload: TeamCreateOrUpdateSchema,
-    team_id: str | None = None,
-    allow_closed_edit: bool = Query(default=False),
-    user: dict = Depends(get_current_user),
-):
-    await _require_team_stats_access(payload.game_id, user)
-    db = get_db()
-    user_id = user.get("id")
-    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
-
-    clean_name = payload.name.strip()
-    if not clean_name:
-        raise HTTPException(status_code=422, detail="Team name must not be empty")
-
-    try:
-        data = {
-            "game_id": payload.game_id,
-            "name": clean_name,
+        function getEditQuery() {
+            return allowClosedEdit ? '?allow_closed_edit=1' : '';
         }
 
-        if team_id:
-            res = await _db(
-                lambda: db.table("game_teams")
-                .update(data)
-                .eq("id", team_id)
-                .eq("game_id", payload.game_id)
-                .execute()
-            )
-            if not res.data:
-                raise HTTPException(status_code=404, detail="Team not found")
-        else:
-            res = await _db(lambda: db.table("game_teams").insert(data).execute())
-            if not res.data:
-                raise HTTPException(status_code=500, detail="Failed to save team")
-
-        return {"success": True, "team": res.data[0]}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error saving match team: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.post("/lineups")
-async def assign_match_lineup(
-    payload: LineupAssignSchema,
-    allow_closed_edit: bool = Query(default=False),
-    user: dict = Depends(get_current_user),
-):
-    await _require_team_stats_access(payload.game_id, user)
-    db = get_db()
-    user_id = user.get("id")
-    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
-
-    try:
-        team_check = await _db(
-            lambda: db.table("game_teams")
-            .select("id")
-            .eq("id", payload.team_id)
-            .eq("game_id", payload.game_id)
-            .execute()
-        )
-        if not team_check.data:
-            raise HTTPException(status_code=404, detail="Team not found in game")
-
-        data = {
-            "game_id": payload.game_id,
-            "team_id": payload.team_id,
-            "player_id": payload.player_id,
+        function syncBackLink() {
+            const backBtn = document.getElementById('editorBackBtn');
+            if (!backBtn) return;
+            const url = new URL(backBtn.getAttribute('href') || 'menu.html', window.location.href);
+            const activeGameId = String(document.getElementById('editorGameSelect')?.value || initialGameId || '').trim();
+            if (activeGameId) url.searchParams.set('game_id', activeGameId);
+            if (chatId) url.searchParams.set('chat_id', chatId);
+            backBtn.href = url.toString();
         }
 
-        existing = await _db(
-            lambda: db.table("game_lineups")
-            .select("id")
-            .eq("game_id", payload.game_id)
-            .eq("player_id", payload.player_id)
-            .execute()
-        )
-        if existing.data:
-            lineup_id = existing.data[0]["id"]
-            res = await _db(
-                lambda: db.table("game_lineups")
-                .update({"team_id": payload.team_id})
-                .eq("id", lineup_id)
-                .execute()
-            )
-        else:
-            res = await _db(lambda: db.table("game_lineups").insert(data).execute())
-
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to assign lineup")
-        return {"success": True, "lineup": res.data[0]}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error assigning lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.post("/lineups/replace")
-async def replace_match_lineup(
-    payload: LineupReplaceSchema,
-    allow_closed_edit: bool = Query(default=False),
-    user: dict = Depends(get_current_user),
-):
-    await _require_team_stats_access(payload.game_id, user)
-    db = get_db()
-    user_id = user.get("id")
-    await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
-
-    if str(payload.old_player_id).strip() == str(payload.new_player_id).strip():
-        raise HTTPException(status_code=422, detail="old_player_id and new_player_id must differ")
-
-    try:
-        existing = await _db(
-            lambda: db.table("game_lineups")
-            .select("*")
-            .eq("game_id", payload.game_id)
-            .eq("player_id", payload.old_player_id)
-            .execute()
-        )
-        if not existing.data:
-            raise HTTPException(status_code=404, detail="Old player lineup not found")
-
-        old_lineup = existing.data[0]
-        team_id = payload.team_id or old_lineup.get("team_id")
-
-        new_existing = await _db(
-            lambda: db.table("game_lineups")
-            .select("id")
-            .eq("game_id", payload.game_id)
-            .eq("player_id", payload.new_player_id)
-            .execute()
-        )
-
-        if new_existing.data:
-            new_lineup_id = new_existing.data[0]["id"]
-            res = await _db(
-                lambda: db.table("game_lineups")
-                .update({"team_id": team_id})
-                .eq("id", new_lineup_id)
-                .execute()
-            )
-            await _db(lambda: db.table("game_lineups").delete().eq("id", old_lineup["id"]).execute())
-        else:
-            res = await _db(
-                lambda: db.table("game_lineups")
-                .update({"player_id": payload.new_player_id, "team_id": team_id})
-                .eq("id", old_lineup["id"])
-                .execute()
-            )
-
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to replace lineup")
-        res_updated = await _db(
-            lambda: db.table("game_lineups")
-            .select("*")
-            .eq("game_id", payload.game_id)
-            .eq("player_id", payload.new_player_id)
-            .execute()
-        )
-        return {"success": True, "lineup": res_updated.data[0] if res_updated.data else res.data[0]}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error replacing lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.post("/substitutions")
-async def record_match_substitution(
-    payload: MatchSubstitutionSchema,
-    allow_closed_edit: bool = Query(default=False),
-    user: dict = Depends(get_current_user),
-):
-    await _require_team_stats_access(payload.game_id, user)
-    db = get_db()
-    game = await _ensure_game_writable(
-        db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit
-    )
-    chat_id = _game_chat_id(game)
-
-    starter_id = str(payload.starter_player_id).strip()
-    sub_id = str(payload.substitute_player_id).strip()
-    if not starter_id or not sub_id or starter_id == sub_id:
-        raise HTTPException(
-            status_code=422,
-            detail="starter_player_id and substitute_player_id must be distinct non-empty IDs",
-        )
-
-    try:
-        match_res, team_res = await asyncio.gather(
-            _db(
-                lambda: db.table("game_matches")
-                .select("id, game_id, match_status")
-                .eq("id", payload.match_id)
-                .eq("game_id", payload.game_id)
-                .execute()
-            ),
-            _db(
-                lambda: db.table("game_teams")
-                .select("id")
-                .eq("id", payload.team_id)
-                .eq("game_id", payload.game_id)
-                .execute()
-            ),
-        )
-        if not match_res.data:
-            raise HTTPException(status_code=404, detail="Match not found in game")
-        if not team_res.data:
-            raise HTTPException(status_code=404, detail="Team not found in game")
-
-        credit_player_id = _resolve_set_credit_player(
-            starter_player_id=starter_id,
-            substitute_player_id=sub_id,
-            played_full_set=bool(payload.played_full_set),
-        )
-
-        sub_entry = {
-            "game_id": str(payload.game_id),
-            "match_id": str(payload.match_id),
-            "team_id": str(payload.team_id),
-            "starter_player_id": starter_id,
-            "substitute_player_id": sub_id,
-            "played_full_set": bool(payload.played_full_set),
-            "credit_player_id": credit_player_id,
+        function setStatus(msg, isError = false) {
+            const el = document.getElementById('editorStatus');
+            if (!el) return;
+            el.classList.remove('is-error', 'is-success');
+            if (!msg) {
+                el.textContent = '';
+                return;
+            }
+            el.classList.add(isError ? 'is-error' : 'is-success');
+            el.textContent = msg;
         }
-        sub_row = await _persist_match_substitution_row(db, sub_entry)
-        if sub_row and sub_row.get("id") is not None:
-            sub_entry["substitution_id"] = str(sub_row["id"])
 
-        ACTIVE_MATCH_SUBSTITUTIONS.setdefault(str(payload.match_id), []).append(sub_entry)
-
-        if payload.update_lineup:
-            await _swap_player_in_lineup(db, str(payload.game_id), str(payload.team_id), starter_id, sub_id)
-
-        action_id = await _resolve_action_id(
-            db=db,
-            chat_id=chat_id,
-            action_id=None,
-            action_type="substitution",
-            extra_payload={},
-        )
-        log_row = {
-            "chat_id": chat_id,
-            "game_id": payload.game_id,
-            "match_id": payload.match_id,
-            "action_id": action_id,
-            "player_id": credit_player_id,
-            "details": {
-                "action_type": "substitution",
-                **sub_entry,
-            },
+        function getGameId(game) {
+            for (const field of ['id', 'game_id', 'uuid']) {
+                const v = game?.[field];
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
+                }
+            }
+            return '';
         }
-        log_res = await _db(lambda: db.table("game_action_logs").insert(log_row).execute())
 
-        return {
-            "success": True,
-            "substitution": sub_entry,
-            "log": log_res.data[0] if log_res.data else log_row,
+        function formatGameOption(game) {
+            const dateStr = game?.date || 'Без даты';
+            const title = game?.venue_name || game?.venue?.name || game?.title || `Игра #${getGameId(game)}`;
+            const st = game?.status || 'open';
+            return `${dateStr} — ${title} [${st}]`;
         }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error recording match substitution: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+
+        function getMatchId(match) {
+            for (const field of ['id', 'match_id', 'uuid']) {
+                const v = match?.[field];
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
+                }
+            }
+            return '';
+        }
+
+        function getTeamId(team) {
+            for (const field of ['id', 'team_id', 'uuid']) {
+                const v = team?.[field];
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
+                }
+            }
+            return '';
+        }
+
+        function getTeamName(team, fallbackIdx = 0) {
+            if (!team || typeof team !== 'object') return `Команда ${fallbackIdx + 1}`;
+            return String(team.name || team.title || team.team_name || `Команда ${fallbackIdx + 1}`).trim();
+        }
+
+        function getPlayerKey(player) {
+            for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'id']) {
+                const v = player?.[field];
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
+                }
+            }
+            return '';
+        }
+
+        function getPlayerName(player) {
+            if (!player || typeof player !== 'object') return 'Игрок';
+            return String(
+                player.name ||
+                player.full_name ||
+                player.display_name ||
+                player.username ||
+                `Игрок ${getPlayerKey(player).slice(0, 8)}`
+            ).trim();
+        }
+
+        function populateTeamSelects(selectedA = '', selectedB = '') {
+            const selA = document.getElementById('selectTeamA');
+            const selB = document.getElementById('selectTeamB');
+            if (!selA || !selB) return;
+
+            const optionsHtml = teamsCache.length
+                ? teamsCache.map((t, idx) => {
+                    const id = getTeamId(t);
+                    return `<option value="${escapeHtml(id)}">${escapeHtml(getTeamName(t, idx))}</option>`;
+                }).join('')
+                : '<option value="">Нет команд в игре</option>';
+
+            selA.innerHTML = optionsHtml;
+            selB.innerHTML = optionsHtml;
+
+            if (selectedA) selA.value = String(selectedA);
+            if (selectedB) selB.value = String(selectedB);
+        }
+
+        function fillMatchForm() {
+            const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
+            const match = matchesCache.find((m) => getMatchId(m) === matchId);
+
+            const teamAId = match?.team_a_id ?? getTeamId(teamsCache[0]) ?? '';
+            const teamBId = match?.team_b_id ?? getTeamId(teamsCache[1]) ?? '';
+            populateTeamSelects(teamAId, teamBId);
+
+            document.getElementById('scoreTeamA').value = String(match?.team_a_score ?? 0);
+            document.getElementById('scoreTeamB').value = String(match?.team_b_score ?? 0);
+            document.getElementById('matchStatusSelect').value = String(match?.match_status || 'scheduled');
+        }
+
+        async function handleAssignPlayerToTeam(teamId, playerId) {
+            const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
+            if (!gameId || !teamId || !playerId) return;
+
+            setStatus('', false);
+            try {
+                await apiFetch(`/api/match/lineups${getEditQuery()}`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        game_id: gameId,
+                        team_id: teamId,
+                        player_id: playerId,
+                    }),
+                });
+                setStatus('Игрок добавлен в состав команды', false);
+                await loadGameTeams(gameId);
+            } catch (err) {
+                setStatus(err?.data?.detail || err?.message || 'Ошибка назначения игрока', true);
+            }
+        }
+
+        async function handleReplacePlayerInTeam(teamId, oldPlayerId, newPlayerId) {
+            const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
+            const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
+            if (!gameId || !oldPlayerId || !newPlayerId || oldPlayerId === newPlayerId) return;
+
+            setStatus('', false);
+            try {
+                if (matchId && teamId) {
+                    await apiFetch(`/api/match/substitutions${getEditQuery()}`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            game_id: gameId,
+                            match_id: matchId,
+                            team_id: teamId,
+                            starter_player_id: oldPlayerId,
+                            substitute_player_id: newPlayerId,
+                            played_full_set: false,
+                            update_lineup: true,
+                        }),
+                    });
+                } else {
+                    await apiFetch(`/api/match/lineups/replace${getEditQuery()}`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            game_id: gameId,
+                            old_player_id: oldPlayerId,
+                            new_player_id: newPlayerId,
+                            team_id: teamId || null,
+                        }),
+                    });
+                }
+                setStatus('Замена в составе сохранена', false);
+                await loadGameTeams(gameId);
+            } catch (err) {
+                setStatus(err?.data?.detail || err?.message || 'Ошибка замены игрока', true);
+            }
+        }
+
+        function renderGameTeamsOverview() {
+            const container = document.getElementById('matchLineupContainer');
+            if (!container) return;
+
+            if (!teamsCache.length) {
+                container.innerHTML = '<div class="editor-muted">Команды игры не найдены</div>';
+                return;
+            }
+
+            const playerOptionsHtml = rosterPlayersCache
+                .map((p) => {
+                    const key = getPlayerKey(p);
+                    return `<option value="${escapeHtml(key)}">${escapeHtml(getPlayerName(p))}</option>`;
+                })
+                .join('');
+
+            container.innerHTML = `
+                <div class="editor-lineup-grid">
+                    ${teamsCache.map((team, idx) => {
+                        const teamId = getTeamId(team);
+                        const rawMembers = Array.isArray(team?.players)
+                            ? team.players
+                            : (Array.isArray(team?.members) ? team.members : []);
+                        const membersHtml = rawMembers.length
+                            ? rawMembers.map((p) => {
+                                const key = typeof p === 'string' ? p : getPlayerKey(p);
+                                const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
+                                const label = typeof p === 'object' && p !== null
+                                    ? getPlayerName(p)
+                                    : (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`);
+                                return `
+                                    <div class="editor-player-item">
+                                        <span class="editor-player-name">${escapeHtml(label)}</span>
+                                        <button type="button" class="editor-btn-mini" data-replace-trigger="${escapeHtml(teamId)}" data-old-player="${escapeHtml(key)}">Заменить</button>
+                                    </div>
+                                `;
+                            }).join('')
+                            : '<div class="editor-muted">Состав в ответе не передан</div>';
+
+                        return `
+                            <div class="editor-team-box" data-team-box="${escapeHtml(teamId)}">
+                                <div class="editor-team-title">${escapeHtml(getTeamName(team, idx))}</div>
+                                <div class="editor-player-list">${membersHtml}</div>
+                                <div class="editor-add-row">
+                                    <select class="modal-select" data-assign-select="${escapeHtml(teamId)}">
+                                        <option value="">+ Игрок в состав</option>
+                                        ${playerOptionsHtml}
+                                    </select>
+                                    <button type="button" class="editor-btn-mini" data-assign-btn="${escapeHtml(teamId)}">Назначить</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+
+            container.querySelectorAll('[data-assign-btn]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const tId = btn.getAttribute('data-assign-btn');
+                    const sel = container.querySelector(`[data-assign-select="${tId}"]`);
+                    const pId = String(sel?.value || '').trim();
+                    if (tId && pId) {
+                        await handleAssignPlayerToTeam(tId, pId);
+                    }
+                });
+            });
+
+            container.querySelectorAll('[data-replace-trigger]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const tId = btn.getAttribute('data-replace-trigger');
+                    const oldPId = btn.getAttribute('data-old-player');
+                    const box = container.querySelector(`[data-team-box="${tId}"]`);
+                    const sel = box?.querySelector(`[data-assign-select="${tId}"]`);
+                    const newPId = String(sel?.value || '').trim();
+                    if (!newPId) {
+                        setStatus('Выберите нового игрока в выпадающем списке команды для замены', true);
+                        return;
+                    }
+                    await handleReplacePlayerInTeam(tId, oldPId, newPId);
+                });
+            });
+        }
+
+        async function loadGameTeams(gameId) {
+            teamsCache = [];
+            rosterPlayersCache = [];
+            if (!gameId) {
+                populateTeamSelects();
+                renderGameTeamsOverview();
+                return;
+            }
+
+            const game = gamesCache.find((g) => getGameId(g) === gameId);
+            const targetChatId = game?.chat_id ?? game?.group_id ?? chatId;
+
+            if (targetChatId) {
+                try {
+                    const pRes = await apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(targetChatId)}`);
+                    rosterPlayersCache = Array.isArray(pRes?.players) ? pRes.players : (Array.isArray(pRes) ? pRes : []);
+                } catch (_) {
+                    rosterPlayersCache = [];
+                }
+            }
+
+            try {
+                const tRes = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/teams`);
+                teamsCache = Array.isArray(tRes?.teams) ? tRes.teams : (Array.isArray(tRes) ? tRes : []);
+            } catch (_) {
+                teamsCache = [];
+            }
+
+            renderGameTeamsOverview();
+        }
+
+        async function loadMatchesForGame(gameId) {
+            const sel = document.getElementById('editorMatchSelect');
+            matchesCache = [];
+            if (!gameId) {
+                sel.innerHTML = '<option value="">Выберите игровой день</option>';
+                fillMatchForm();
+                return;
+            }
+
+            sel.innerHTML = '<option value="">Загрузка матчей...</option>';
+            await loadGameTeams(gameId);
+
+            try {
+                const res = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/matches`);
+                matchesCache = Array.isArray(res?.matches) ? res.matches : [];
+                if (!matchesCache.length) {
+                    sel.innerHTML = '<option value="">Матчей за день нет</option>';
+                    fillMatchForm();
+                    return;
+                }
+
+                const teamNameById = new Map(
+                    teamsCache.map((t, idx) => [getTeamId(t), getTeamName(t, idx)])
+                );
+
+                sel.innerHTML = matchesCache.map((m, idx) => {
+                    const id = getMatchId(m);
+                    const order = m?.match_order ?? m?.set_number ?? (idx + 1);
+                    const aName = teamNameById.get(String(m?.team_a_id || '')) || 'Команда А';
+                    const bName = teamNameById.get(String(m?.team_b_id || '')) || 'Команда Б';
+                    const scA = m?.team_a_score ?? 0;
+                    const scB = m?.team_b_score ?? 0;
+                    const st = m?.match_status || 'scheduled';
+                    return `<option value="${escapeHtml(id)}">Матч #${escapeHtml(String(order))}: ${escapeHtml(aName)} ${escapeHtml(String(scA))}:${escapeHtml(String(scB))} ${escapeHtml(bName)} [${escapeHtml(String(st))}]</option>`;
+                }).join('');
+
+                fillMatchForm();
+            } catch (err) {
+                sel.innerHTML = '<option value="">Не удалось загрузить матчи</option>';
+                setStatus(err?.data?.detail || err?.message || 'Ошибка загрузки матчей', true);
+                fillMatchForm();
+            }
+        }
+
+        async function loadGames() {
+            const sel = document.getElementById('editorGameSelect');
+            try {
+                const res = await apiFetch('/api/signups/my-games');
+                const raw = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+                const all = raw.map((item) => item?.game || item).filter(Boolean);
+                const filtered = chatId
+                    ? all.filter((g) => String(g.chat_id ?? g.group_id ?? '') === chatId)
+                    : all;
+                gamesCache = filtered.length ? filtered : all;
+
+                if (!gamesCache.length) {
+                    sel.innerHTML = '<option value="">Нет доступных игр</option>';
+                    return;
+                }
+
+                sel.innerHTML = gamesCache.map((g) => {
+                    const id = getGameId(g);
+                    const selected = initialGameId && id === initialGameId ? 'selected' : '';
+                    return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(formatGameOption(g))}</option>`;
+                }).join('');
+
+                const activeId = String(sel.value || '').trim();
+                syncBackLink();
+                await loadMatchesForGame(activeId);
+            } catch (err) {
+                sel.innerHTML = '<option value="">Ошибка загрузки игр</option>';
+                setStatus(err?.data?.detail || err?.message || 'Не удалось загрузить игры', true);
+            }
+        }
+
+        async function handleSaveMatch() {
+            const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
+            const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
+            if (!gameId || !matchId) {
+                setStatus('Выберите игру и матч', true);
+                return;
+            }
+
+            const teamAId = String(document.getElementById('selectTeamA')?.value || '').trim();
+            const teamBId = String(document.getElementById('selectTeamB')?.value || '').trim();
+            const scoreA = Math.max(0, Number(document.getElementById('scoreTeamA')?.value ?? 0) || 0);
+            const scoreB = Math.max(0, Number(document.getElementById('scoreTeamB')?.value ?? 0) || 0);
+            const matchStatus = String(document.getElementById('matchStatusSelect')?.value || 'scheduled');
+
+            const btn = document.getElementById('btnSaveMatchScore');
+            if (btn) btn.disabled = true;
+            setStatus('', false);
+
+            try {
+                await apiFetch(`/api/match/matches/${encodeURIComponent(matchId)}/score${getEditQuery()}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({
+                        team_a_score: scoreA,
+                        team_b_score: scoreB,
+                        ...(teamAId ? { team_a_id: teamAId } : {}),
+                        ...(teamBId ? { team_b_id: teamBId } : {}),
+                        match_status: matchStatus,
+                        spawn_next_match: false,
+                    }),
+                });
+                setStatus('Изменения матча сохранены', false);
+                await loadMatchesForGame(gameId);
+            } catch (err) {
+                setStatus(err?.data?.detail || err?.message || 'Ошибка сохранения матча', true);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            tg?.ready?.();
+            tg?.expand?.();
+            syncBackLink();
+
+            document.getElementById('editorGameSelect')?.addEventListener('change', async (e) => {
+                syncBackLink();
+                setStatus('', false);
+                await loadMatchesForGame(String(e.target.value || '').trim());
+            });
+
+            document.getElementById('editorMatchSelect')?.addEventListener('change', () => {
+                setStatus('', false);
+                fillMatchForm();
+            });
+
+            document.getElementById('btnSaveMatchScore')?.addEventListener('click', handleSaveMatch);
+            loadGames();
+        });
+    </script>
+</body>
+</html>

@@ -90,6 +90,40 @@
             font-weight: 600;
             margin-top: 2px;
         }
+        .game-links-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .game-links-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+            flex: 1;
+        }
+        .game-links-url {
+            font-size: 12px;
+            opacity: 0.75;
+            word-break: break-all;
+        }
+        .game-links-actions {
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .game-link-btn {
+            padding: 5px 9px;
+            border-radius: 6px;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            background: rgba(255, 255, 255, 0.06);
+            color: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>
@@ -123,6 +157,13 @@
                     <option value="half_year">За полгода</option>
                     <option value="all" selected>За всё время</option>
                 </select>
+            </div>
+        </div>
+
+        <div class="reports-card" id="gameLinksCard">
+            <h3 class="reports-card-title">Ссылки на игру</h3>
+            <div id="gameLinksContainer">
+                <div class="reports-muted">Выберите игру, чтобы получить ссылки на лайв-таблицу и PNG</div>
             </div>
         </div>
 
@@ -167,6 +208,105 @@
             if (chatId) url.searchParams.set('chat_id', chatId);
             backBtn.href = url.toString();
         })();
+    </script>
+    <script type="module">
+        import { CONFIG } from './js/core/config.js';
+        import { tg } from './js/core/tg.js';
+        import { escapeHtml } from './js/core/ui.js';
+
+        function getBackendOrigin() {
+            const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
+            return base.replace(/\/api$/i, '') || window.location.origin;
+        }
+
+        function openExternalLink(url) {
+            if (!url) return;
+            if (typeof tg?.openLink === 'function') {
+                tg.openLink(url);
+                return;
+            }
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+
+        async function copyLink(text) {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(text);
+                return;
+            }
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+
+        function setReportStatus(message, isError = false) {
+            const el = document.getElementById('statusMessage');
+            if (!el) return;
+            el.classList.remove('is-error', 'is-success');
+            if (!message) {
+                el.textContent = '';
+                return;
+            }
+            el.classList.add(isError ? 'is-error' : 'is-success');
+            el.textContent = message;
+        }
+
+        function renderGameLinksBlock() {
+            const container = document.getElementById('gameLinksContainer');
+            const selectEl = document.getElementById('reportGameSelect');
+            if (!container || !selectEl) return;
+
+            const gameId = String(selectEl.value || '').trim();
+            if (!gameId) {
+                container.innerHTML = '<div class="reports-muted">Выберите игру, чтобы получить ссылки на лайв-таблицу и PNG</div>';
+                return;
+            }
+
+            const origin = getBackendOrigin();
+            const liveUrl = `${origin}/live/${encodeURIComponent(gameId)}`;
+            const pngUrl = `${origin}/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+
+            container.innerHTML = `
+                <div class="game-links-row">
+                    <div class="game-links-meta">
+                        <strong>Лайв-таблица</strong>
+                        <span class="game-links-url">${escapeHtml(liveUrl)}</span>
+                    </div>
+                    <div class="game-links-actions">
+                        <button type="button" class="game-link-btn" id="btnReportOpenLive">Открыть</button>
+                        <button type="button" class="game-link-btn" id="btnReportCopyLive">Копировать</button>
+                        <button type="button" class="game-link-btn" id="btnReportOpenPng">PNG</button>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('btnReportOpenLive')?.addEventListener('click', () => openExternalLink(liveUrl));
+            document.getElementById('btnReportOpenPng')?.addEventListener('click', () => openExternalLink(pngUrl));
+            document.getElementById('btnReportCopyLive')?.addEventListener('click', async () => {
+                try {
+                    await copyLink(liveUrl);
+                    setReportStatus('Ссылка на лайв-таблицу скопирована', false);
+                } catch (err) {
+                    setReportStatus(err?.message || 'Не удалось скопировать ссылку', true);
+                }
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const selectEl = document.getElementById('reportGameSelect');
+            selectEl?.addEventListener('change', renderGameLinksBlock);
+
+            const observer = new MutationObserver(renderGameLinksBlock);
+            if (selectEl) {
+                observer.observe(selectEl, { childList: true, subtree: true, attributes: true });
+            }
+            renderGameLinksBlock();
+        });
     </script>
     <script type="module" src="./js/modules/reports.js"></script>
 </body>

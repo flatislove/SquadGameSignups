@@ -290,7 +290,8 @@
         import { CONFIG } from './js/core/config.js';
         import { apiFetch } from './js/core/api.js';
         import { tg } from './js/core/tg.js';
-        import { escapeHtml } from './js/core/ui.js';
+
+        let lastRenderedGameId = null;
 
         function getBackendOrigin() {
             const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -334,20 +335,19 @@
             el.textContent = message;
         }
 
-        function renderGameLinksBlock() {
+        function renderGameLinksBlock(gameId) {
             const container = document.getElementById('gameLinksContainer');
-            const selectEl = document.getElementById('reportGameSelect');
-            if (!container || !selectEl) return;
+            if (!container) return;
 
-            const gameId = String(selectEl.value || '').trim();
-            if (!gameId) {
+            const cleanId = String(gameId || '').trim();
+            if (!cleanId) {
                 container.innerHTML = '<div class="reports-muted">Выберите игру, чтобы получить доступ к лайв-таблице и PNG</div>';
                 return;
             }
 
             const origin = getBackendOrigin();
-            const liveUrl = `${origin}/live/${encodeURIComponent(gameId)}`;
-            const pngUrl = `${origin}/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+            const liveUrl = `${origin}/live/${encodeURIComponent(cleanId)}`;
+            const pngUrl = `${origin}/api/reports/day/${encodeURIComponent(cleanId)}/image.png`;
 
             container.innerHTML = `
                 <div class="game-links-row">
@@ -379,14 +379,15 @@
             const infoEl = document.getElementById('liveBannerInfo');
             if (!banner || !infoEl) return;
 
-            if (!gameId) {
+            const cleanId = String(gameId || '').trim();
+            if (!cleanId) {
                 banner.classList.remove('is-active');
                 infoEl.textContent = '';
                 return;
             }
 
             try {
-                const res = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/matches`);
+                const res = await apiFetch(`/api/match/${encodeURIComponent(cleanId)}/matches`);
                 const matches = Array.isArray(res?.matches) ? res.matches : [];
                 const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
                 if (!liveMatch) {
@@ -403,98 +404,24 @@
             }
         }
 
-        function buildMatrixFromSummaryContainer() {
-            const summaryEl = document.getElementById('daySummaryContainer');
-            if (!summaryEl) return;
-            const rows = Array.from(summaryEl.querySelectorAll('table tr'));
-            if (rows.length <= 1) return;
-
-            const actionSet = new Set();
-            const parsedPlayers = [];
-
-            rows.slice(1).forEach((tr) => {
-                const cells = Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim());
-                if (!cells.length) return;
-                const playerName = cells[0] || 'Игрок';
-                const counts = new Map();
-                const breakdownText = cells[cells.length - 1] || '';
-
-                breakdownText.split(',').forEach((part) => {
-                    const match = part.trim().match(/^(.+?)\s*[:x×-]\s*(\d+)$/i);
-                    if (match) {
-                        const actName = match[1].trim();
-                        const cnt = Number(match[2]) || 0;
-                        if (actName) {
-                            actionSet.add(actName);
-                            counts.set(actName, (counts.get(actName) || 0) + cnt);
-                        }
-                    }
-                });
-
-                parsedPlayers.push({ playerName, counts });
-            });
-
-            if (!parsedPlayers.length || !actionSet.size) return;
-
-            const actions = Array.from(actionSet);
-            const headHtml = `<th>Игрок</th>${actions.map((a) => `<th>${escapeHtml(a)}</th>`).join('')}`;
-            const bodyHtml = parsedPlayers.map((p) => {
-                const cols = actions.map((a) => `<td>${p.counts.get(a) || 0}</td>`).join('');
-                return `<tr><td>${escapeHtml(p.playerName)}</td>${cols}</tr>`;
-            }).join('');
-
-            summaryEl.innerHTML = `
-                <div class="reports-table-wrap">
-                    <table class="reports-summary-table">
-                        <thead><tr>${headHtml}</tr></thead>
-                        <tbody>${bodyHtml}</tbody>
-                    </table>
-                </div>
-            `;
-        }
-
-        function sanitizeMetricCards() {
-            const containers = [
-                document.getElementById('playerMetricsContainer'),
-                document.getElementById('allTimeMetricsContainer'),
-            ];
-            containers.forEach((box) => {
-                if (!box) return;
-                box.querySelectorAll('.player-metric-box').forEach((card) => {
-                    const labelText = (card.querySelector('.player-metric-label')?.textContent || '').toLowerCase();
-                    if (
-                        labelText.includes('количество записей') ||
-                        labelText.includes('записей') ||
-                        labelText.includes('сумма весов') ||
-                        labelText.includes('весов')
-                    ) {
-                        card.remove();
-                    }
-                });
-            });
+        async function syncGameUiIfChanged() {
+            const selectEl = document.getElementById('reportGameSelect');
+            const currentVal = String(selectEl?.value || '').trim();
+            if (currentVal === lastRenderedGameId) return;
+            lastRenderedGameId = currentVal;
+            renderGameLinksBlock(currentVal);
+            await updateLiveBannerForGame(currentVal);
         }
 
         document.addEventListener('DOMContentLoaded', () => {
             const gameSelect = document.getElementById('reportGameSelect');
-            const handleGameChange = () => {
-                renderGameLinksBlock();
-                updateLiveBannerForGame(String(gameSelect?.value || '').trim());
-            };
+            gameSelect?.addEventListener('change', syncGameUiIfChanged);
 
-            gameSelect?.addEventListener('change', handleGameChange);
+            renderGameLinksBlock('');
+            updateLiveBannerForGame('');
 
-            const observer = new MutationObserver(() => {
-                renderGameLinksBlock();
-                buildMatrixFromSummaryContainer();
-                sanitizeMetricCards();
-            });
-
-            document.querySelectorAll('.container').forEach((root) => {
-                observer.observe(root, { childList: true, subtree: true });
-            });
-
-            renderGameLinksBlock();
-            updateLiveBannerForGame(String(gameSelect?.value || '').trim());
+            const pollTimer = setInterval(syncGameUiIfChanged, 400);
+            setTimeout(() => clearInterval(pollTimer), 6000);
         });
     </script>
     <script type="module" src="./js/modules/reports.js"></script>

@@ -14,6 +14,14 @@ logger = logging.getLogger(__name__)
 _publish_lock = asyncio.Lock()
 
 
+def _get_scheduled_status() -> str:
+    configured = getattr(settings, "SCHEDULED_GAME_STATUS", None) or getattr(
+        settings, "scheduled_game_status", None
+    )
+    value = str(configured or "scheduled").strip()
+    return value or "scheduled"
+
+
 def _parse_publish_datetime(raw_value: Any) -> datetime | None:
     if raw_value is None:
         return None
@@ -60,14 +68,14 @@ async def _load_venue_meta(db, venue_id: Any) -> tuple[str, str]:
     return "", ""
 
 
-async def _publish_single_scheduled_game(db, game: dict[str, Any]) -> None:
+async def _publish_single_scheduled_game(db, game: dict[str, Any], scheduled_status: str) -> None:
     game_id = str(game["id"])
     chat_id = game.get("chat_id")
     if chat_id is None:
         logger.warning("Scheduled game %s has no chat_id, skipping", game_id)
         return
 
-    if not telegram_gateway._bot:
+    if not getattr(telegram_gateway, "_bot", None):
         logger.debug("Telegram bot not ready; keeping scheduled game %s in queue", game_id)
         return
 
@@ -96,7 +104,7 @@ async def _publish_single_scheduled_game(db, game: dict[str, Any]) -> None:
         lambda: db.table("games")
         .update(update_payload)
         .eq("id", game_id)
-        .eq("status", "scheduled")
+        .eq("status", scheduled_status)
         .execute()
     )
     logger.info("Published scheduled game %s (message_id=%s)", game_id, msg_id)
@@ -109,18 +117,26 @@ async def publish_scheduled_games() -> None:
         return
 
     async with _publish_lock:
+        scheduled_status = _get_scheduled_status()
         try:
             db = get_db()
             now_utc = datetime.now(timezone.utc)
             res = await asyncio.to_thread(
                 lambda: db.table("games")
                 .select("*")
-                .eq("status", "scheduled")
+                .eq("status", scheduled_status)
                 .execute()
             )
             scheduled_games = res.data or []
             for game in scheduled_games:
                 if _is_due_for_publication(game, now_utc):
-                    await _publish_single_scheduled_game(db, game)
-        except Exception:
+                    await _publish_single_scheduled_game(db, game, scheduled_status)
+        except Exception as exc:
+            if "22P02" in str(exc) and "game_status" in str(exc):
+                logger.warning(
+                    "Invalid game_status '%s' in DB enum; add value to game_status or check schema: %s",
+                    scheduled_status,
+                    exc,
+                )
+                return
             logger.exception("Error while executing scheduled games publisher tick")

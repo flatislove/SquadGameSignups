@@ -9,7 +9,7 @@ BEGIN
         CREATE TYPE public.player_gender AS ENUM ('male', 'female', 'unknown');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'game_status') THEN
-        CREATE TYPE public.game_status AS ENUM ('draft', 'open', 'live', 'closed', 'cancelled');
+        CREATE TYPE public.game_status AS ENUM ('draft', 'scheduled', 'open', 'live', 'closed', 'cancelled');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'signup_status') THEN
         CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'cancelled');
@@ -35,6 +35,27 @@ BEGIN
 END
 $$;
 
+-- ALTER TYPE ... ADD VALUE нельзя выполнять внутри блока транзакции с новым значением до COMMIT в старых версиях PG,
+-- поэтому делаем это в отдельном DO-блоке с проверкой pg_enum.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'game_status'
+    ) AND NOT EXISTS (
+        SELECT 1
+        FROM pg_enum e
+        JOIN pg_type t ON t.oid = e.enumtypid
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'game_status' AND e.enumlabel = 'scheduled'
+    ) THEN
+        ALTER TYPE public.game_status ADD VALUE 'scheduled' BEFORE 'open';
+    END IF;
+END
+$$;
+
 -- =========================================================================
 -- 2. COMMON TRIGGER FUNCTION
 -- =========================================================================
@@ -49,17 +70,19 @@ END;
 $$;
 
 -- =========================================================================
--- 3. GROUPS & USE_SCOREBOARD SETTING
+-- 3. GROUPS, ROLES & USE_SCOREBOARD SETTING
 -- =========================================================================
 CREATE TABLE IF NOT EXISTS public.groups (
   chat_id bigint PRIMARY KEY,
   title text NOT NULL,
+  owner_id bigint,
   settings jsonb NOT NULL DEFAULT '{"use_scoreboard": false}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
 ALTER TABLE public.groups
+  ADD COLUMN IF NOT EXISTS owner_id bigint,
   ALTER COLUMN settings SET DEFAULT '{"use_scoreboard": false}'::jsonb;
 
 UPDATE public.groups
@@ -81,6 +104,21 @@ BEGIN
     END IF;
 END
 $$;
+
+CREATE TABLE IF NOT EXISTS public.chat_user_roles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
+  user_id bigint NOT NULL,
+  role text NOT NULL DEFAULT 'player',
+  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT uq_chat_user_roles_chat_user_role UNIQUE (chat_id, user_id, role)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_user_roles_user
+  ON public.chat_user_roles (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_chat_user_roles_chat
+  ON public.chat_user_roles (chat_id);
 
 -- =========================================================================
 -- 4. VENUES, PLAYERS & RATINGS
@@ -152,6 +190,8 @@ CREATE TABLE IF NOT EXISTS public.games (
   organizer_name text NOT NULL DEFAULT '',
   payment_details text NOT NULL DEFAULT '',
   status public.game_status NOT NULL DEFAULT 'open',
+  publish_at timestamptz,
+  scheduled_at timestamptz,
   announcement_message_id bigint,
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
   finished_at timestamptz,
@@ -164,6 +204,8 @@ CREATE TABLE IF NOT EXISTS public.games (
 
 ALTER TABLE public.games
   ADD COLUMN IF NOT EXISTS entry_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (entry_fee >= 0),
+  ADD COLUMN IF NOT EXISTS publish_at timestamptz,
+  ADD COLUMN IF NOT EXISTS scheduled_at timestamptz,
   ADD COLUMN IF NOT EXISTS closed_at timestamptz,
   ADD COLUMN IF NOT EXISTS closed_by bigint,
   ADD COLUMN IF NOT EXISTS is_editing_closed boolean NOT NULL DEFAULT false,
@@ -592,6 +634,77 @@ CREATE INDEX IF NOT EXISTS idx_deposit_transactions_chat_player
 CREATE INDEX IF NOT EXISTS idx_deposit_transactions_signup
   ON public.deposit_transactions (signup_id)
   WHERE signup_id IS NOT NULL;
+
+-- =========================================================================
+-- 9. GRANTS & RLS FOR SUPABASE / POSTGREST
+-- =========================================================================
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+        GRANT USAGE ON SCHEMA public TO service_role;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO service_role;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO service_role;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO service_role;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        GRANT USAGE ON SCHEMA public TO authenticated;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        GRANT USAGE ON SCHEMA public TO anon;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon;
+    END IF;
+END
+$$;
+
+-- На случай если на какой-то таблице включён RLS без политик:
+-- бэкенд работает через серверный ключ (service_role), но если используется anon/authenticated
+-- или RLS включён по умолчанию в Supabase, приводим политики в предсказуемое состояние.
+DO $$
+DECLARE
+    tbl text;
+    tables_arr text[] := ARRAY[
+        'groups',
+        'chat_user_roles',
+        'venues',
+        'players',
+        'player_ratings',
+        'games',
+        'announcements',
+        'signups',
+        'game_teams',
+        'game_lineups',
+        'game_matches',
+        'match_substitutions',
+        'community_actions',
+        'game_action_logs',
+        'scoreboards',
+        'game_day_rating_snapshots',
+        'player_group_deposits',
+        'receipt_verifications',
+        'deposit_transactions'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tables_arr
+    LOOP
+        IF to_regclass('public.' || tbl) IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
+            EXECUTE format('DROP POLICY IF EXISTS allow_all_backend ON public.%I', tbl);
+            EXECUTE format(
+                'CREATE POLICY allow_all_backend ON public.%I FOR ALL TO public USING (true) WITH CHECK (true)',
+                tbl
+            );
+        END IF;
+    END LOOP;
+END
+$$;
 
 COMMIT;
 

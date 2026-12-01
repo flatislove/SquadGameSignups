@@ -30,6 +30,18 @@ async function runInBatches(items, batchSize, worker) {
     }
 }
 
+function extractSavedTeamId(res, fallbackId) {
+    const raw = res?.team?.id ?? res?.team_id ?? res?.id ?? fallbackId;
+    return raw != null && String(raw).trim() !== '' ? String(raw).trim() : null;
+}
+
+function formatFallbackPlayerName(player, identityKey) {
+    if (player?.telegram_id) return `Игрок #${player.telegram_id}`;
+    const str = String(identityKey || '').trim();
+    if (!str) return 'Игрок';
+    return `Игрок (${str.slice(0, 8)})`;
+}
+
 export async function loadGamesList() {
     const selContainer = document.getElementById('gameSelectorContainer');
     const sel = document.getElementById('gameSelect');
@@ -122,7 +134,7 @@ export async function loadMatchData(gameId, { onRendered } = {}) {
 
         lineupState.allPlayers = (Array.isArray(roster) ? roster : []).map((p, i) => {
             const identityKey = resolvePlayerIdentityKey(p, i);
-            const pname = p.user_name || p.name || `Игрок #${identityKey}`;
+            const pname = p.user_name || p.name || formatFallbackPlayerName(p, identityKey);
             const mappedTeamId = playerToTeamMap.get(identityKey) || null;
             const gRaw = String(p.gender || p.player?.gender || 'unknown').toLowerCase();
             const gender = gRaw === 'male' || gRaw === 'female' ? gRaw : 'unknown';
@@ -185,10 +197,10 @@ export async function saveTeamsAndLineups(onAfterSave) {
                 }
             );
 
-            const savedId = res?.team?.id != null ? String(res.team.id) : (team.id ? String(team.id) : null);
+            const savedId = extractSavedTeamId(res, team.id);
             lineupState.teams[i].id = savedId;
             lineupState.teams[i].name = cleanName;
-            if (savedId) {
+            if (savedId && oldKey) {
                 keyToSavedTeamId.set(oldKey, savedId);
             }
         }

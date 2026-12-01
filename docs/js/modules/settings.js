@@ -258,9 +258,7 @@ async function loadScoreboardSection(chatId) {
         }
     }
 
-    if (enabled) {
-        applyScoreboardUiState(true);
-    }
+    applyScoreboardUiState(enabled);
 }
 
 async function handleToggleUseScoreboard(e) {
@@ -283,7 +281,8 @@ async function handleToggleUseScoreboard(e) {
 async function handleBindScoreboard() {
     const sbId = document.getElementById('scoreboardDeviceSelect')?.value;
     const gameId = document.getElementById('scoreboardGameSelect')?.value;
-    const password = (document.getElementById('scoreboardPasswordInput')?.value || '').trim();
+    const passInput = document.getElementById('scoreboardPasswordInput');
+    const password = (passInput?.value || '').trim();
     const btn = document.getElementById('btnBindScoreboard');
 
     if (!sbId) {
@@ -296,6 +295,7 @@ async function handleBindScoreboard() {
     }
     if (!password) {
         showStatus('Введите пароль табло', true);
+        passInput?.focus();
         return;
     }
 
@@ -309,7 +309,6 @@ async function handleBindScoreboard() {
                 password,
             }),
         });
-        const passInput = document.getElementById('scoreboardPasswordInput');
         if (passInput) passInput.value = '';
         showStatus('✅ Табло привязано к игре', false);
         await loadScoreboardSection(currentChatId);
@@ -575,9 +574,14 @@ async function handleEditModalSubmit(e) {
                 showStatus('Название площадки обязательно', true);
                 return;
             }
+            const resolvedChatId = editContext.item.chat_id ?? (currentChatId ? Number(currentChatId) : null);
             await apiFetch(`/api/venues/${encodeURIComponent(editContext.item.id)}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ name, address }),
+                body: JSON.stringify({
+                    name,
+                    address,
+                    ...(resolvedChatId != null ? { chat_id: resolvedChatId } : {}),
+                }),
             });
             closeEditModal();
             showStatus('✅ Площадка обновлена', false);

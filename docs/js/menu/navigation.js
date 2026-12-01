@@ -57,17 +57,35 @@ export function initNavigation() {
     initMySignups();
 }
 
+function buildSignupHref(rawGameId, itemGame = {}) {
+    const params = new URLSearchParams();
+    params.set('game_id', String(rawGameId));
+
+    const pageParams = new URLSearchParams(window.location.search);
+    const chatId = String(
+        itemGame?.chat_id ??
+        itemGame?.group_id ??
+        pageParams.get('chat_id') ??
+        pageParams.get('chatId') ??
+        ''
+    ).trim();
+    if (chatId) {
+        params.set('chat_id', chatId);
+    }
+
+    return `signup.html?${params.toString()}`;
+}
+
 function renderSignupCard(item) {
-    const g = item.game || {};
-    const rawGameId = g.id ?? item.game_id ?? '';
-    const gameId = encodeURIComponent(String(rawGameId));
-    const isReserve = (item.signup_status || item.status) === 'reserve';
+    const g = item?.game || {};
+    const rawGameId = String(g.id ?? item?.game_id ?? '').trim();
+    const isReserve = (item?.signup_status || item?.status) === 'reserve';
     const statusText = isReserve ? '⚠️ В резерве' : '✅ В основном составе';
     const statusClass = isReserve ? 'signup-status--reserve' : 'signup-status--main';
 
-    const isPaid = item.payment_status
+    const isPaid = item?.payment_status
         ? String(item.payment_status).toLowerCase() === 'approved'
-        : Boolean(item.is_paid);
+        : Boolean(item?.is_paid);
     const paidText = isPaid ? '💳 Оплачено' : '⏳ Не оплачено';
     const paidClass = isPaid ? 'signup-pay--paid' : 'signup-pay--unpaid';
 
@@ -86,11 +104,11 @@ function renderSignupCard(item) {
         </div>
     `;
 
-    if (!String(rawGameId).trim()) {
+    if (!rawGameId) {
         return `<div class="game-card">${cardInner}</div>`;
     }
 
-    return `<a href="signup.html?game_id=${gameId}" class="game-card">${cardInner}</a>`;
+    return `<a href="${escapeHtml(buildSignupHref(rawGameId, g))}" class="game-card">${cardInner}</a>`;
 }
 
 function initMySignups() {
@@ -129,9 +147,12 @@ function initMySignups() {
             console.error('Failed to load my signups:', err);
             if (myList) {
                 myList.className = 'empty-placeholder';
+                const detailHtml = err?.message
+                    ? `<p class="signup-error-detail">${escapeHtml(err.message)}</p>`
+                    : '';
                 myList.innerHTML = `
                     <p class="signup-error-title">Не удалось загрузить ваши записи.</p>
-                    <p class="signup-error-detail">${escapeHtml(err?.message || '')}</p>
+                    ${detailHtml}
                 `;
             }
         } finally {

@@ -54,6 +54,20 @@ function showStatus(msg, isError = false) {
     el.textContent = msg;
 }
 
+function syncBackLink() {
+    const backBtn = document.getElementById('reportsBackBtn');
+    if (!backBtn) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const url = new URL(backBtn.getAttribute('href') || 'menu.html', window.location.href);
+    const gameId = currentGameId || (params.get('game_id') || params.get('gameId') || '').trim();
+    const chatId = currentGroupId || (params.get('chat_id') || params.get('chatId') || '').trim();
+
+    if (gameId) url.searchParams.set('game_id', String(gameId));
+    if (chatId) url.searchParams.set('chat_id', String(chatId));
+    backBtn.href = url.toString();
+}
+
 function formatLastVisited(val) {
     if (!val) return '—';
     const dt = new Date(val);
@@ -106,7 +120,10 @@ async function loadGames() {
 
         if (presetGameId) {
             currentGameId = String(presetGameId);
+            sel.value = currentGameId;
             await loadGameReportContext(currentGameId);
+        } else {
+            syncBackLink();
         }
     } catch (err) {
         showStatus('Не удалось загрузить игры: ' + (err?.message || 'ошибка'), true);
@@ -176,6 +193,7 @@ async function loadGameReportContext(gameId) {
         allDayRecords = [];
         dayTeamsStandings = [];
         if (playerSel) playerSel.innerHTML = '<option value="">Выберите игрока</option>';
+        syncBackLink();
         await loadPlayerReport();
         renderPanels();
         return;
@@ -204,6 +222,8 @@ async function loadGameReportContext(gameId) {
             signupGame?.group_id ||
             signupGame?.chat_id ||
             null;
+
+        syncBackLink();
 
         const rawRoster =
             signupRes?.signups ||
@@ -448,16 +468,11 @@ function renderPanels() {
 async function init() {
     tg?.ready?.();
     tg?.expand?.();
-
-    const params = new URLSearchParams(window.location.search);
-    const gameIdParam = params.get('game_id') || params.get('gameId');
-    const backBtn = document.getElementById('reportsBackBtn');
-    if (backBtn && gameIdParam) {
-        backBtn.href = `menu.html?game_id=${encodeURIComponent(gameIdParam)}`;
-    }
+    syncBackLink();
 
     document.getElementById('reportGameSelect')?.addEventListener('change', async (e) => {
         currentGameId = e.target.value || null;
+        syncBackLink();
         await loadGameReportContext(currentGameId);
     });
 

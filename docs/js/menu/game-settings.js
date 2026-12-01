@@ -7,6 +7,12 @@ let selectedGameId = null;
 let currentSettingsGameId = null;
 let isSavingTeams = false;
 
+function withClosedEdit(url) {
+    if (!window.ALLOW_CLOSED_EDIT) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}allow_closed_edit=true`;
+}
+
 function formatTimeHm(rawTime) {
     const val = String(rawTime ?? '').trim();
     if (!val) return '';
@@ -186,7 +192,7 @@ export async function loadGameSettings(gameId) {
 
     try {
         const [stateRes, statusRes] = await Promise.all([
-            apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`),
+            apiFetch(withClosedEdit(`/api/match/${encodeURIComponent(gameId)}/state`)),
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`),
         ]);
 
@@ -460,7 +466,7 @@ async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
             const newName = (input ? input.value.trim() : '') || team.name || 'Команда';
             const query = !team._new && team.id ? `?team_id=${encodeURIComponent(team.id)}` : '';
 
-            const res = await apiFetch(`/api/match/teams${query}`, {
+            const res = await apiFetch(withClosedEdit(`/api/match/teams${query}`), {
                 method: 'POST',
                 body: JSON.stringify({
                     game_id: String(gameId),
@@ -478,24 +484,28 @@ async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {
             }
         }
 
-        const updatedMap = {};
-        document.querySelectorAll('.game-player-card[data-player-id]').forEach((card) => {
+        const cards = Array.from(document.querySelectorAll('.game-player-card[data-player-id]'));
+        for (const card of cards) {
+            const pid = card.dataset.playerId ? String(card.dataset.playerId) : '';
+            if (!pid) continue;
             const rawTid = card.dataset.teamId ? String(card.dataset.teamId) : '';
-            const pid = card.dataset.playerId ? String(card.playerId) : '';
-            if (pid && rawTid) {
-                updatedMap[pid] = idRemap.get(rawTid) || rawTid;
-            }
-        });
+            const mappedTid = rawTid ? (idRemap.get(rawTid) || rawTid) : '';
 
-        for (const [playerId, teamId] of Object.entries(updatedMap)) {
-            await apiFetch('/api/match/lineups', {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: String(gameId),
-                    team_id: String(teamId),
-                    player_id: String(playerId),
-                }),
-            });
+            if (mappedTid) {
+                await apiFetch(withClosedEdit('/api/match/lineups'), {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        game_id: String(gameId),
+                        team_id: String(mappedTid),
+                        player_id: String(pid),
+                    }),
+                });
+            } else {
+                const delQuery = `?game_id=${encodeURIComponent(String(gameId))}&player_id=${encodeURIComponent(pid)}`;
+                await apiFetch(withClosedEdit(`/api/match/lineups${delQuery}`), {
+                    method: 'DELETE',
+                }).catch(() => null);
+            }
         }
 
         setSettingsBanner(errorEl, '✅ Сохранено успешно', 'success');

@@ -2,6 +2,7 @@ import { apiFetch } from '../core/api.js';
 import { escapeHtml } from '../core/ui.js';
 
 let dayGamesCache = [];
+let listenersBound = false;
 let hooks = {
     getChatId: () => null,
     showStatus: () => {},
@@ -82,21 +83,19 @@ function ensureSimpleDayActionsDom() {
     openMatchBtn?.remove();
     finishBtn?.remove();
 
-    if (!document.getElementById('btnCloseDay')) {
-        const closeBtn = document.createElement('button');
+    let closeBtn = document.getElementById('btnCloseDay');
+    if (!closeBtn) {
+        closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.id = 'btnCloseDay';
-        closeBtn.className = 'btn-primary settings-submit-btn';
-        closeBtn.textContent = '🔒 Закрыть день';
         actionsBox.appendChild(closeBtn);
-    } else {
-        const closeBtn = document.getElementById('btnCloseDay');
-        closeBtn.className = 'btn-primary settings-submit-btn';
-        closeBtn.textContent = '🔒 Закрыть день';
     }
+    closeBtn.className = 'btn-primary settings-submit-btn';
+    closeBtn.textContent = '🔒 Закрыть день';
 
-    if (!document.getElementById('btnRecalculateTrueSkill')) {
-        const recalcBtn = document.createElement('button');
+    let recalcBtn = document.getElementById('btnRecalculateTrueSkill');
+    if (!recalcBtn) {
+        recalcBtn = document.createElement('button');
         recalcBtn.type = 'button';
         recalcBtn.id = 'btnRecalculateTrueSkill';
         recalcBtn.className = 'btn-secondary settings-submit-btn';
@@ -184,6 +183,12 @@ async function handleCloseDay() {
         await apiFetch(`/api/games/${encodeURIComponent(gameId)}/close`, {
             method: 'POST',
         });
+        dayGamesCache = dayGamesCache.map((g) =>
+            getGameKey(g) === gameId
+                ? { ...g, status: 'closed', closed_at: g.closed_at || new Date().toISOString() }
+                : g
+        );
+        renderClosedDayMeta();
         setCloseDayFeedback('Игровой день закрыт', 'success');
         hooks.showStatus('✅ Игровой день закрыт', false);
         await loadClosedDays(chatId);
@@ -241,11 +246,15 @@ export function initClosedDaysModule(customHooks) {
     hooks = { ...hooks, ...customHooks };
     ensureSimpleDayActionsDom();
 
-    document.getElementById('closedDaySelect')?.addEventListener('change', () => {
-        setCloseDayFeedback('', null);
-        renderClosedDayMeta();
-    });
-    document.getElementById('btnCloseDay')?.addEventListener('click', handleCloseDay);
-    document.getElementById('btnRecalculateTrueSkill')?.addEventListener('click', handleRecalculateTrueSkill);
+    if (!listenersBound) {
+        document.getElementById('closedDaySelect')?.addEventListener('change', () => {
+            setCloseDayFeedback('', null);
+            renderClosedDayMeta();
+        });
+        document.getElementById('btnCloseDay')?.addEventListener('click', handleCloseDay);
+        document.getElementById('btnRecalculateTrueSkill')?.addEventListener('click', handleRecalculateTrueSkill);
+        listenersBound = true;
+    }
+
     syncDayActionButtons();
 }

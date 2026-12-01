@@ -66,6 +66,30 @@
             return rawStatus || 'Основной состав';
         }
 
+        function resolvePaidFlag(item, gameObj) {
+            if (item?.payment_status != null) {
+                const st = String(item.payment_status).toLowerCase();
+                return st === 'approved' || st === 'paid';
+            }
+            return Boolean(item?.is_paid ?? gameObj?.is_paid);
+        }
+
+        function buildSignupUrl(gameId, gameObj, pageParams) {
+            const url = new URL('signup.html', window.location.href);
+            url.searchParams.set('game_id', String(gameId));
+            const chatId = String(
+                gameObj?.chat_id ??
+                gameObj?.group_id ??
+                pageParams.get('chat_id') ??
+                pageParams.get('chatId') ??
+                ''
+            ).trim();
+            if (chatId) {
+                url.searchParams.set('chat_id', chatId);
+            }
+            return url.toString();
+        }
+
         function renderPayBadge(isPaid) {
             if (isPaid) {
                 return `
@@ -125,7 +149,7 @@
             }
         }
 
-        function createGameCard(item) {
+        function createGameCard(item, pageParams) {
             const g = item.game || item;
             const gameId = g.id || g.game_id || item.game_id;
             const rawDate = g.date || g.game_date || '';
@@ -135,7 +159,7 @@
             const rawVenue = g.venue_name || g.venue?.name || g.loc_name || g.venue || '';
             const displayTitle = cleanGameTitle(g.title || g.game_title || '', rawVenue, rawDate);
 
-            const paidFlag = Boolean(item.is_paid ?? g.is_paid);
+            const paidFlag = resolvePaidFlag(item, g);
             const signupStatus = item.signup_status || item.status || 'main';
             const statusText = formatSignupStatus(signupStatus);
             const dateTimeText = [rawDate, rawTime].filter(Boolean).join(' ');
@@ -151,11 +175,12 @@
                     ${renderPayBadge(paidFlag)}
                 </div>
             `;
-            card.onclick = () => {
-                if (gameId) {
-                    window.location.href = `signup.html?game_id=${encodeURIComponent(gameId)}`;
-                }
-            };
+            if (gameId) {
+                card.style.cursor = 'pointer';
+                card.onclick = () => {
+                    window.location.href = buildSignupUrl(gameId, g, pageParams);
+                };
+            }
             return card;
         }
 
@@ -167,7 +192,8 @@
                 tg?.ready?.();
                 tg?.expand?.();
 
-                syncBackLink(new URLSearchParams(window.location.search));
+                const pageParams = new URLSearchParams(window.location.search);
+                syncBackLink(pageParams);
 
                 const res = await fetchMyGamesPayload();
                 const gamesList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
@@ -179,7 +205,7 @@
 
                 container.innerHTML = '';
                 for (const item of gamesList) {
-                    container.appendChild(createGameCard(item));
+                    container.appendChild(createGameCard(item, pageParams));
                 }
             } catch (err) {
                 console.error(err);

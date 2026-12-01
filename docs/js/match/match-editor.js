@@ -10,6 +10,7 @@ const allowClosedEdit = params.get('allow_closed_edit') === '1';
 let gamesCache = [];
 let finishedMatchesCache = [];
 let teamsCache = [];
+let lineupsCache = [];
 let rosterPlayersCache = [];
 
 function getEditQuery() {
@@ -109,6 +110,7 @@ function getPlayerKey(player) {
 function getPlayerName(player) {
     if (!player || typeof player !== 'object') return 'Игрок';
     return String(
+        player.player_name ||
         player.name ||
         player.full_name ||
         player.display_name ||
@@ -207,9 +209,41 @@ function closeFinishedMatchesPopup() {
     document.getElementById('finishedMatchesPopup')?.classList.remove('is-open');
 }
 
+function getTeamMembers(team) {
+    const teamId = getTeamId(team);
+    const rawMembers = Array.isArray(team?.players)
+        ? team.players
+        : (Array.isArray(team?.members) ? team.members : []);
+
+    if (rawMembers.length) {
+        return rawMembers.map((p) => {
+            const key = typeof p === 'string' ? p : getPlayerKey(p);
+            const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
+            const label = typeof p === 'object' && p !== null
+                ? getPlayerName(p)
+                : (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`);
+            return { key, label };
+        }).filter((m) => Boolean(m.key));
+    }
+
+    return lineupsCache
+        .filter((l) => String(l?.team_id || '') === teamId)
+        .map((l) => {
+            const key = getPlayerKey(l);
+            const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
+            return {
+                key,
+                label: l?.player_name || (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`),
+            };
+        })
+        .filter((m) => Boolean(m.key));
+}
+
 async function handleAssignPlayerToTeam(teamId, playerId) {
     const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
-    if (!gameId || !teamId || !playerId) return;
+    const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
+    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
+    if (!gameId || !teamId || !playerId || !match || !isFinishedMatch(match)) return;
 
     setStatus('', false);
     try {
@@ -232,7 +266,8 @@ async function handleAssignPlayerToTeam(teamId, playerId) {
 async function handleReplacePlayerInTeam(teamId, oldPlayerId, newPlayerId) {
     const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
     const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    if (!gameId || !oldPlayerId || !newPlayerId || oldPlayerId === newPlayerId) return;
+    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
+    if (!gameId || !oldPlayerId || !newPlayerId || oldPlayerId === newPlayerId || !match || !isFinishedMatch(match)) return;
 
     setStatus('', false);
     try {
@@ -293,24 +328,15 @@ function renderGameTeamsOverview(canEdit = false) {
         <div class="editor-lineup-grid">
             ${teamsCache.map((team, idx) => {
                 const teamId = getTeamId(team);
-                const rawMembers = Array.isArray(team?.players)
-                    ? team.players
-                    : (Array.isArray(team?.members) ? team.members : []);
-                const membersHtml = rawMembers.length
-                    ? rawMembers.map((p) => {
-                        const key = typeof p === 'string' ? p : getPlayerKey(p);
-                        const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
-                        const label = typeof p === 'object' && p !== null
-                            ? getPlayerName(p)
-                            : (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`);
-                        return `
-                            <div class="editor-player-item">
-                                <span class="editor-player-name">${escapeHtml(label)}</span>
-                                <button type="button" class="editor-btn-mini" data-replace-trigger="${escapeHtml(teamId)}" data-old-player="${escapeHtml(key)}">Заменить</button>
-                            </div>
-                        `;
-                    }).join('')
-                    : '<div class="editor-muted">Состав в ответе не передан</div>';
+                const members = getTeamMembers(team);
+                const membersHtml = members.length
+                    ? members.map((m) => `
+                        <div class="editor-player-item">
+                            <span class="editor-player-name">${escapeHtml(m.label)}</span>
+                            <button type="button" class="editor-btn-mini" data-replace-trigger="${escapeHtml(teamId)}" data-old-player="${escapeHtml(m.key)}">Заменить</button>
+                        </div>
+                    `).join('')
+                    : '<div class="editor-muted">Игроки в составе не указаны</div>';
 
                 return `
                     <div class="editor-team-box" data-team-box="${escapeHtml(teamId)}">
@@ -358,31 +384,28 @@ function renderGameTeamsOverview(canEdit = false) {
 
 async function loadGameTeams(gameId) {
     teamsCache = [];
+    lineupsCache = [];
     rosterPlayersCache = [];
-    if (!gameId) {
-        populateTeamSelects();
-        renderGameTeamsOverview(false);
-        return;
-    }
+    if (!gameId) return;
 
     const game = gamesCache.find((g) => getGameId(g) === gameId);
     const targetChatId = game?.chat_id ?? game?.group_id ?? chatId;
 
-    if (targetChatId) {
-        try {
-            const pRes = await apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(targetChatId)}`);
-            rosterPlayersCache = Array.isArray(pRes?.players) ? pRes.players : (Array.isArray(pRes) ? pRes : []);
-        } catch (_) {
-            rosterPlayersCache = [];
-        }
-    }
+    const [playersRes, teamsRes, stateRes] = await Promise.all([
+        targetChatId
+            ? apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(targetChatId)}`).catch(() => null)
+            : Promise.resolve(null),
+        apiFetch(`/api/match/${encodeURIComponent(gameId)}/teams`).catch(() => null),
+        apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${getEditQuery()}`).catch(() => null),
+    ]);
 
-    try {
-        const tRes = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/teams`);
-        teamsCache = Array.isArray(tRes?.teams) ? tRes.teams : (Array.isArray(tRes) ? tRes : []);
-    } catch (_) {
-        teamsCache = [];
-    }
+    rosterPlayersCache = Array.isArray(playersRes?.players)
+        ? playersRes.players
+        : (Array.isArray(playersRes) ? playersRes : []);
+    teamsCache = Array.isArray(teamsRes?.teams)
+        ? teamsRes.teams
+        : (Array.isArray(teamsRes) ? teamsRes : (Array.isArray(stateRes?.teams) ? stateRes.teams : []));
+    lineupsCache = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
 }
 
 async function loadMatchesForGame(gameId, preferredMatchId = '') {

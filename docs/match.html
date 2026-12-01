@@ -24,6 +24,81 @@
         #matchScoreCenter.is-scoreboard-hidden {
             display: none;
         }
+        .sub-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 12px 0 16px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(128, 128, 128, 0.22);
+            cursor: pointer;
+            user-select: none;
+        }
+        .sub-toggle-label {
+            font-size: 13px;
+            line-height: 1.35;
+            flex: 1;
+        }
+        .sub-toggle-input {
+            position: absolute;
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .sub-toggle-switch {
+            position: relative;
+            width: 44px;
+            height: 24px;
+            flex-shrink: 0;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.35);
+            transition: background-color 0.2s ease;
+        }
+        .sub-toggle-switch::after {
+            content: '';
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+            transition: transform 0.2s ease;
+        }
+        .sub-toggle-input:checked + .sub-toggle-switch {
+            background: #22c55e;
+        }
+        .sub-toggle-input:checked + .sub-toggle-switch::after {
+            transform: translateX(20px);
+        }
+        .sub-toggle-input:focus-visible + .sub-toggle-switch {
+            outline: 2px solid #60a5fa;
+            outline-offset: 2px;
+        }
+        @media (max-width: 480px) {
+            .match-viewport {
+                padding: 10px;
+            }
+            .match-header-title {
+                font-size: 16px;
+            }
+            .match-score-digit {
+                font-size: 28px;
+            }
+            .match-players-row {
+                gap: 8px;
+            }
+            .match-bottom-bar {
+                gap: 8px;
+            }
+            .sub-toggle-row {
+                padding: 9px 10px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -108,16 +183,17 @@
         <div class="modal-content">
             <h3 id="replaceModalTitle" class="modal-title">Замена игрока</h3>
             <div class="form-group modal-field">
-                <label for="replaceOutSelect">Кто уходит из команды:</label>
+                <label for="replaceOutSelect">Уходит:</label>
                 <select id="replaceOutSelect" class="modal-select"></select>
             </div>
             <div class="form-group modal-field-lg">
-                <label for="replaceInSelect">Кто заходит из остальных игроков:</label>
+                <label for="replaceInSelect">Заходит:</label>
                 <select id="replaceInSelect" class="modal-select"></select>
             </div>
-            <label class="sub-full-set-row">
-                <input type="checkbox" id="replacePlayedFullSet">
-                <span>Заменяющий проводит всю партию (засчитать партию заменяющему)</span>
+            <label class="sub-toggle-row" for="replacePlayedFullSet">
+                <span class="sub-toggle-label">Засчитать партию заменяющему</span>
+                <input type="checkbox" id="replacePlayedFullSet" class="sub-toggle-input">
+                <span class="sub-toggle-switch" aria-hidden="true"></span>
             </label>
             <div class="modal-actions-row">
                 <button type="button" id="replacePlayerConfirm" class="btn-primary modal-btn-half">Заменить</button>

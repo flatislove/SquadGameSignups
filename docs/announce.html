@@ -90,6 +90,15 @@
             flex: 1;
             padding: 10px;
         }
+        .reminder-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 6px;
+            align-items: center;
+        }
+        .reminder-row input {
+            flex: 1;
+        }
     </style>
 </head>
 <body>
@@ -119,11 +128,18 @@
                 <input type="time" id="endTime" class="field-control" required>
             </div>
             <div class="form-group">
-                <label for="publishTime">Публикация:</label>
-                <select id="publishTime" class="field-control">
-                    <option value="now">Сразу в группу</option>
-                    <option value="draft">Только сохранить</option>
+                <label for="publishMode">Режим публикации:</label>
+                <select id="publishMode" class="field-control">
+                    <option value="now">Сразу</option>
+                    <option value="scheduled">По расписанию</option>
                 </select>
+            </div>
+            <div class="form-group" id="scheduledPublishContainer" style="display: none;">
+                <label>Время публикации:</label>
+                <div style="display: flex; gap: 8px;">
+                    <input type="date" id="publishDate" class="field-control">
+                    <input type="time" id="publishTimeInput" class="field-control">
+                </div>
             </div>
             <div class="form-group">
                 <label for="venueSelect">Площадка:</label>
@@ -148,6 +164,11 @@
             <div class="form-group">
                 <label for="paymentDetails">Реквизиты для оплаты:</label>
                 <input type="text" id="paymentDetails" class="field-control" required>
+            </div>
+            <div class="form-group">
+                <label>Напоминания об оплате:</label>
+                <div id="paymentRemindersList"></div>
+                <button type="button" id="addReminderBtn" class="btn-secondary btn-sm" style="margin-top: 6px;">+ Добавить напоминание</button>
             </div>
             <button type="submit" class="btn-primary submit-announce-btn">Создать анонс</button>
         </form>

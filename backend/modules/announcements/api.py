@@ -39,6 +39,7 @@ class GameCreateSchema(BaseModel):
     org_payment: str | None = None
     payment_details: str | None = None
     reminder_text: str | None = None
+    payment_reminders: list[str] | None = None
 
 
 def _parse_price(raw_price: float | str) -> float:
@@ -159,6 +160,8 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         }
         if payload.reminder_text is not None:
             game_insert["reminder_text"] = payload.reminder_text.strip()
+        if payload.payment_reminders is not None:
+            game_insert["payment_reminders"] = [str(r).strip() for r in payload.payment_reminders if str(r).strip()]
         if scheduled_dt is not None:
             game_insert["publish_at"] = scheduled_dt.isoformat()
 

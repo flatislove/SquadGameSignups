@@ -123,37 +123,99 @@ export async function loadGroupsForForm() {
 }
 
 function resolvePublishTimeValue() {
-    const modeRaw = (getFieldValue('publishMode') || '').trim().toLowerCase();
-    const explicitScheduled = (
-        getFieldValue('publishAt', 'publishDatetime', 'scheduledAt', 'publishTime') || ''
-    ).trim();
-
+    const modeRaw = (getFieldValue('publishMode') || 'now').trim().toLowerCase();
     if (modeRaw === 'now' || modeRaw === 'immediate') {
         return 'now';
     }
 
+    const schedDate = (getFieldValue('publishDate') || '').trim();
+    const schedTime = (getFieldValue('publishTimeInput') || '').trim();
+    if (schedDate && schedTime) {
+        return `${schedDate}T${schedTime}:00`;
+    }
+
+    const explicitScheduled = (
+        getFieldValue('publishAt', 'publishDatetime', 'scheduledAt', 'publishTime') || ''
+    ).trim();
     if (explicitScheduled) {
-        if (explicitScheduled.toLowerCase() === 'now') {
-            return 'now';
-        }
-        const parsed = new Date(explicitScheduled);
-        if (!Number.isNaN(parsed.getTime())) {
-            return parsed.toISOString();
-        }
         return explicitScheduled;
     }
 
-    const schedDate = (getFieldValue('publishDate', 'scheduleDate') || '').trim();
-    const schedTime = (getFieldValue('publishClock', 'scheduleTime') || '').trim();
-    if (schedDate && schedTime) {
-        const parsed = new Date(`${schedDate}T${schedTime}`);
-        if (!Number.isNaN(parsed.getTime())) {
-            return parsed.toISOString();
-        }
-        return `${schedDate}T${schedTime}`;
-    }
-
     return 'now';
+}
+
+function getPaymentRemindersList() {
+    const container = document.getElementById('paymentRemindersList');
+    if (!container) return [];
+    const inputs = container.querySelectorAll('input[type="time"]');
+    const reminders = [];
+    for (const input of inputs) {
+        const val = (input.value || '').trim();
+        if (val && !reminders.includes(val)) {
+            reminders.push(val);
+        }
+    }
+    return reminders.sort();
+}
+
+function addReminderInput(defaultTime = '') {
+    const container = document.getElementById('paymentRemindersList');
+    if (!container) return;
+
+    const row = document.createElement('div');
+    row.className = 'reminder-row';
+
+    const input = document.createElement('input');
+    input.type = 'time';
+    input.className = 'field-control';
+    input.value = defaultTime;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn-secondary btn-sm';
+    removeBtn.textContent = '❌';
+    removeBtn.title = 'Удалить напоминание';
+    removeBtn.addEventListener('click', () => {
+        row.remove();
+    });
+
+    row.appendChild(input);
+    row.appendChild(removeBtn);
+    container.appendChild(row);
+}
+
+function initPaymentRemindersUI() {
+    const addBtn = document.getElementById('addReminderBtn');
+    if (addBtn && !addBtn.dataset.initialized) {
+        addBtn.dataset.initialized = 'true';
+        addBtn.addEventListener('click', () => addReminderInput());
+    }
+}
+
+function initPublishModeUI() {
+    const modeSelect = document.getElementById('publishMode');
+    const container = document.getElementById('scheduledPublishContainer');
+    if (!modeSelect || !container) return;
+
+    const toggle = () => {
+        if (modeSelect.value === 'scheduled') {
+            container.style.display = 'block';
+            const dateInput = document.getElementById('publishDate');
+            const timeInput = document.getElementById('publishTimeInput');
+            if (dateInput && !dateInput.value) {
+                const gameDate = document.getElementById('gameDate');
+                dateInput.value = gameDate ? gameDate.value : new Date().toISOString().slice(0, 10);
+            }
+            if (timeInput && !timeInput.value) {
+                timeInput.value = '10:00';
+            }
+        } else {
+            container.style.display = 'none';
+        }
+    };
+
+    modeSelect.addEventListener('change', toggle);
+    toggle();
 }
 
 function buildGamePayload(chatId, groupTitle = '') {
@@ -177,6 +239,7 @@ function buildGamePayload(chatId, groupTitle = '') {
         organizer_name: getFieldValue('organizerName', 'orgName').trim(),
         payment_details: getFieldValue('paymentDetails', 'orgPayment').trim(),
         reminder_text: reminderText || null,
+        payment_reminders: getPaymentRemindersList(),
     };
 }
 
@@ -185,6 +248,8 @@ export function initAnnouncements() {
     if (!form) return;
 
     loadGroupsForForm();
+    initPublishModeUI();
+    initPaymentRemindersUI();
 
     document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {

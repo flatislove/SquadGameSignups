@@ -49,6 +49,23 @@ _resolve_venue_name = resolve_venue_name
 _try_charge_deposit_for_signup = try_charge_deposit_for_signup
 
 
+async def _collect_user_player_keys(db: Any, user_id: int) -> list[str]:
+    p_res = await run_db(
+        lambda: db.table("players").select("*").eq("telegram_id", user_id).execute()
+    )
+    player_keys: list[str] = []
+    for p in (p_res.data or []):
+        key = resolve_player_identity_key(p)
+        if key and key not in player_keys:
+            player_keys.append(key)
+        raw_id = str(p.get("id") or "").strip()
+        if raw_id and raw_id not in player_keys:
+            player_keys.append(raw_id)
+    if str(user_id) not in player_keys:
+        player_keys.append(str(user_id))
+    return player_keys
+
+
 @router.post("/{signup_id}/pay-from-deposit")
 async def pay_signup_from_deposit(signup_id: str, user: dict = Depends(get_current_user)):
     user_id = to_int_or_none(user.get("id"))
@@ -80,10 +97,12 @@ async def pay_signup_from_deposit(signup_id: str, user: dict = Depends(get_curre
             resolve_player_identity_key(signup) or signup.get("player_id") or ""
         ).strip()
         player_rec = await find_player_by_telegram(db, user_id, chat_id) if chat_id is not None else None
+        user_keys = set(await _collect_user_player_keys(db, user_id))
         player_rec_key = resolve_player_identity_key(player_rec) if player_rec else None
         is_admin = await check_game_admin(game, user_id)
         is_owner_of_signup = bool(
             (player_rec_key and player_rec_key == player_id)
+            or (player_id and player_id in user_keys)
             or (to_int_or_none(signup.get("telegram_id")) == user_id)
         )
         if not is_admin and not is_owner_of_signup:
@@ -127,36 +146,23 @@ async def get_my_games(user: dict = Depends(get_current_user)):
 
     db = get_db()
     try:
-        p_res = await run_db(
-            lambda: db.table("players").select("*").eq("telegram_id", user_id).execute()
-        )
-        player_keys: list[str] = []
-        for p in (p_res.data or []):
-            key = resolve_player_identity_key(p)
-            if key and key not in player_keys:
-                player_keys.append(key)
-        if str(user_id) not in player_keys:
-            player_keys.append(str(user_id))
+        player_keys = await _collect_user_player_keys(db, user_id)
+        if not player_keys:
+            return {"games": []}
 
         signups_res = await run_db(
             lambda: db.table("signups")
-            .select("game_id, signup_status, payment_status, receipt_link, player_id, telegram_id")
+            .select("game_id, signup_status, payment_status, receipt_link, player_id")
             .in_("player_id", player_keys)
-            .execute()
-        )
-        tg_signups_res = await run_db(
-            lambda: db.table("signups")
-            .select("game_id, signup_status, payment_status, receipt_link, player_id, telegram_id")
-            .eq("telegram_id", user_id)
             .execute()
         )
 
         merged_signups: list[dict[str, Any]] = []
         seen_signup_keys: set[str] = set()
-        for row in (signups_res.data or []) + (tg_signups_res.data or []):
+        for row in (signups_res.data or []):
             dedup_key = (
                 f"{row.get('game_id')}:"
-                f"{resolve_player_identity_key(row) or row.get('player_id') or row.get('telegram_id')}"
+                f"{resolve_player_identity_key(row) or row.get('player_id')}"
             )
             if dedup_key not in seen_signup_keys:
                 seen_signup_keys.add(dedup_key)
@@ -244,6 +250,7 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
         main_list = [s for s in active_signups if s.get("signup_status") == "confirmed"]
         reserve_list = [s for s in active_signups if s.get("signup_status") == "reserve"]
 
+        user_keys = set(await _collect_user_player_keys(db, user_id)) if user_id is not None else set()
         user_signup = next(
             (
                 s for s in active_signups
@@ -251,7 +258,8 @@ async def get_signup_status(game_id: str, user: dict = Depends(get_current_user)
                 and (
                     (s.get("telegram_id") is not None and str(s.get("telegram_id")) == str(user_id))
                     or (s.get("user_id") is not None and str(s.get("user_id")) == str(user_id))
-                    or (resolve_player_identity_key(s) == str(user_id))
+                    or (resolve_player_identity_key(s) in user_keys)
+                    or (str(s.get("player_id") or "").strip() in user_keys)
                 )
             ),
             None,
@@ -337,26 +345,33 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
 
         refunded_balance: float | None = None
         player_rec = await find_player_by_telegram(db, user_id, chat_id) if user_id is not None else None
+        user_keys = set(await _collect_user_player_keys(db, user_id)) if user_id is not None else set()
         player_key = resolve_player_identity_key(player_rec) if player_rec else (str(user_id) if user_id is not None else None)
-        if player_key:
+        if user_keys or player_key:
             existing_res = await run_db(
                 lambda: db.table("signups")
-                .select("id, player_id, telegram_id, signup_status, payment_status")
+                .select("id, player_id, signup_status, payment_status")
                 .eq("game_id", game_id)
                 .execute()
             )
             matching_signups = [
                 row for row in (existing_res.data or [])
-                if (resolve_player_identity_key(row) == player_key)
-                or (user_id is not None and to_int_or_none(row.get("telegram_id")) == user_id)
+                if (resolve_player_identity_key(row) in user_keys)
+                or (str(row.get("player_id") or "").strip() in user_keys)
+                or (player_key and resolve_player_identity_key(row) == player_key)
             ]
             target_signup = matching_signups[0] if matching_signups else None
+            refund_pid = (
+                resolve_player_identity_key(target_signup)
+                or str(target_signup.get("player_id") or "").strip()
+                or player_key
+            ) if target_signup else player_key
             refunded_balance = await refund_signup_deposit_if_charged(
                 db=db,
                 game=game,
                 game_id=game_id,
                 signup=target_signup,
-                player_id=player_key,
+                player_id=refund_pid,
                 notes=f"Возврат депозита при отмене записи в игре {game_id}",
             )
             for row in matching_signups:
@@ -422,7 +437,7 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
             run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
-                .select("id, player_id, telegram_id, signup_status, payment_status")
+                .select("id, player_id, signup_status, payment_status")
                 .eq("game_id", game_id)
                 .execute()
             ),
@@ -477,10 +492,13 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
         if not player_id:
             raise HTTPException(status_code=400, detail="Не удалось определить профиль игрока")
 
+        user_keys = set(await _collect_user_player_keys(db, user_id)) if user_id is not None else {str(player_id)}
+        user_keys.add(str(player_id))
+
         existing_rows = [
             s for s in (signups_res.data or [])
-            if (resolve_player_identity_key(s) == str(player_id))
-            or (user_id is not None and to_int_or_none(s.get("telegram_id")) == user_id)
+            if (resolve_player_identity_key(s) in user_keys)
+            or (str(s.get("player_id") or "").strip() in user_keys)
         ]
         if existing_rows:
             existing_status = normalize_signup_status(existing_rows[0].get("signup_status"))
@@ -526,7 +544,6 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
                     {
                         "game_id": game_id,
                         "player_id": player_id,
-                        "telegram_id": user_id,
                         "signup_status": signup_status,
                         "payment_status": "unpaid",
                     }

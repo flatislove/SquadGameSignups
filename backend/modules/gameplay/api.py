@@ -12,6 +12,12 @@ from pydantic import BaseModel, Field
 from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
+from backend.modules.signups.game_context import enrich_game_metadata
+from backend.modules.signups.helpers import (
+    resolve_player_identity_key,
+    schedule_background,
+    sync_announcement_message,
+)
 
 router = APIRouter(prefix="/api/gameplay", tags=["gameplay"])
 logger = logging.getLogger(__name__)
@@ -37,13 +43,20 @@ async def _db(fn, retries: int = DB_MAX_RETRIES):
 
 
 def _game_chat_id(game: dict) -> int | None:
-    raw = game.get("chat_id")
+    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
     if raw is None or isinstance(raw, bool):
         return None
     try:
-        return int(raw)
+        return int(str(raw).strip())
     except (TypeError, ValueError):
         return None
+
+
+def _safe_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    return cleaned if cleaned else None
 
 
 def _normalize_signup_status(raw_status: str | None) -> str:
@@ -61,17 +74,7 @@ def _to_legacy_status(signup_status: str | None) -> str:
 
 
 async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
-    try:
-        res = await _db(
-            lambda: db.table("games")
-            .select("id, chat_id, status, is_editing_closed")
-            .eq("id", game_id)
-            .execute()
-        )
-    except Exception:
-        res = await _db(
-            lambda: db.table("games").select("id, chat_id, status").eq("id", game_id).execute()
-        )
+    res = await _db(lambda: db.table("games").select("*").eq("id", game_id).limit(1).execute())
     return res.data[0] if res.data else None
 
 
@@ -114,6 +117,36 @@ async def _ensure_game_writable(
             detail="Игровой день закрыт; изменение данных доступно только через режим правки закрытых дней",
         )
     return game
+
+
+async def _resolve_player_key_in_game(db, game_id: str, raw_player_ref: str) -> str:
+    ref = _safe_str(raw_player_ref)
+    if not ref:
+        return ""
+
+    p_res = await _db(lambda: db.table("players").select("*").eq("id", ref).limit(1).execute())
+    if p_res.data:
+        return resolve_player_identity_key(p_res.data[0]) or ref
+
+    try:
+        tg_int = int(ref)
+    except (TypeError, ValueError):
+        tg_int = None
+
+    if tg_int is not None:
+        tg_res = await _db(
+            lambda: db.table("players").select("*").eq("telegram_id", tg_int).limit(1).execute()
+        )
+        if tg_res.data:
+            return resolve_player_identity_key(tg_res.data[0]) or ref
+
+    s_res = await _db(lambda: db.table("signups").select("*").eq("game_id", game_id).execute())
+    for s in (s_res.data or []):
+        s_key = resolve_player_identity_key(s)
+        if s_key and (s_key == ref or str(s.get("telegram_id") or "") == ref or str(s.get("user_id") or "") == ref):
+            return s_key
+
+    return ref
 
 
 class TeamCreateOrUpdateSchema(BaseModel):
@@ -168,7 +201,8 @@ async def get_gameplay_state(
         if not game_row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
 
-        teams_res, lineups_res, signups_res = await asyncio.gather(
+        enriched_game, teams_res, lineups_res, signups_res = await asyncio.gather(
+            enrich_game_metadata(db, game_row),
             _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
             _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
             _db(lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at").execute()),
@@ -177,31 +211,87 @@ async def get_gameplay_state(
         lineups = lineups_res.data or []
         signups = signups_res.data or []
 
-        player_ids = list({
-            str(s["player_id"])
-            for s in signups
-            if s.get("player_id")
-        })
-        players_map: dict[str, dict[str, Any]] = {}
+        player_ids: list[str] = []
+        tg_ids: list[int] = []
+        for s in signups:
+            pid = _safe_str(s.get("player_id"))
+            if pid and pid not in player_ids:
+                player_ids.append(pid)
+            raw_tg = s.get("telegram_id") if s.get("telegram_id") is not None else s.get("user_id")
+            if raw_tg is not None and not isinstance(raw_tg, bool):
+                try:
+                    tg_val = int(str(raw_tg).strip())
+                    if tg_val not in tg_ids:
+                        tg_ids.append(tg_val)
+                except (TypeError, ValueError):
+                    pass
+
+        players_by_id: dict[str, dict[str, Any]] = {}
+        players_by_tg: dict[int, dict[str, Any]] = {}
         if player_ids:
             players_res = await _db(lambda: db.table("players").select("*").in_("id", player_ids).execute())
             for p in (players_res.data or []):
-                players_map[str(p["id"])] = p
+                p_key = _safe_str(p.get("id"))
+                if p_key:
+                    players_by_id[p_key] = p
+                if p.get("telegram_id") is not None and not isinstance(p.get("telegram_id"), bool):
+                    try:
+                        players_by_tg[int(str(p["telegram_id"]).strip())] = p
+                    except (TypeError, ValueError):
+                        pass
+
+        unmatched_tg = [uid for uid in tg_ids if uid not in players_by_tg]
+        if unmatched_tg:
+            tg_players_res = await _db(
+                lambda: db.table("players").select("*").in_("telegram_id", unmatched_tg).execute()
+            )
+            for p in (tg_players_res.data or []):
+                p_key = _safe_str(p.get("id"))
+                if p_key:
+                    players_by_id.setdefault(p_key, p)
+                if p.get("telegram_id") is not None and not isinstance(p.get("telegram_id"), bool):
+                    try:
+                        players_by_tg.setdefault(int(str(p["telegram_id"]).strip()), p)
+                    except (TypeError, ValueError):
+                        pass
 
         players: list[dict[str, Any]] = []
         for s in signups:
-            pid = str(s["player_id"]) if s.get("player_id") else None
-            p_info = players_map.get(pid, {}) if pid else {}
-            tg_id = p_info.get("telegram_id")
+            pid = _safe_str(s.get("player_id"))
+            raw_tg = s.get("telegram_id") if s.get("telegram_id") is not None else s.get("user_id")
+            tg_val: int | None = None
+            if raw_tg is not None and not isinstance(raw_tg, bool):
+                try:
+                    tg_val = int(str(raw_tg).strip())
+                except (TypeError, ValueError):
+                    tg_val = None
+
+            p_info: dict[str, Any] = {}
+            if pid and pid in players_by_id:
+                p_info = players_by_id[pid]
+            elif tg_val is not None and tg_val in players_by_tg:
+                p_info = players_by_tg[tg_val]
+
+            tg_id = p_info.get("telegram_id") if p_info.get("telegram_id") is not None else tg_val
+            resolved_key = resolve_player_identity_key(
+                {
+                    "id": pid or p_info.get("id"),
+                    "player_id": pid,
+                    "telegram_id": tg_id,
+                    "user_id": s.get("user_id"),
+                }
+            )
             name = (
-                p_info.get("name")
-                or (f"Игрок #{tg_id}" if tg_id is not None else "Игрок")
+                _safe_str(p_info.get("name"))
+                or _safe_str(s.get("user_name"))
+                or (f"Игрок #{tg_id}" if tg_id is not None else (f"Участник ({resolved_key[:8]})" if resolved_key else "Игрок"))
             )
             signup_status = _normalize_signup_status(s.get("signup_status"))
             payment_status = (s.get("payment_status") or "unpaid").strip().lower()
             players.append({
                 "signup_id": s.get("id"),
-                "player_id": pid,
+                "player_id": resolved_key or pid,
+                "identity_key": resolved_key or pid,
                 "user_id": tg_id,
                 "telegram_id": tg_id,
                 "name": name,
@@ -213,8 +303,13 @@ async def get_gameplay_state(
 
         return {
             "game_id": game_id,
-            "status": game_row.get("status"),
-            "is_editing_closed": bool(game_row.get("is_editing_closed", False)),
+            "status": enriched_game.get("status"),
+            "is_editing_closed": bool(enriched_game.get("is_editing_closed", False)),
+            "venue_name": enriched_game.get("venue_name"),
+            "chat_title": enriched_game.get("chat_title"),
+            "scoreboard": enriched_game.get("scoreboard"),
+            "current_score": enriched_game.get("current_score"),
+            "game": enriched_game,
             "teams": teams,
             "lineups": lineups,
             "players": players,
@@ -281,6 +376,10 @@ async def assign_lineup(
     await _ensure_game_writable(db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
     try:
+        resolved_player_id = await _resolve_player_key_in_game(db, payload.game_id, payload.player_id)
+        if not resolved_player_id:
+            raise HTTPException(status_code=422, detail="Не указан идентификатор игрока")
+
         if payload.team_id:
             team_check = await _db(
                 lambda: db.table("game_teams")
@@ -296,15 +395,23 @@ async def assign_lineup(
             lambda: db.table("game_lineups")
             .delete()
             .eq("game_id", payload.game_id)
-            .eq("player_id", payload.player_id)
+            .eq("player_id", resolved_player_id)
             .execute()
         )
+        if resolved_player_id != payload.player_id:
+            await _db(
+                lambda: db.table("game_lineups")
+                .delete()
+                .eq("game_id", payload.game_id)
+                .eq("player_id", payload.player_id)
+                .execute()
+            )
 
         if payload.team_id:
             row = {
                 "game_id": payload.game_id,
                 "team_id": payload.team_id,
-                "player_id": payload.player_id,
+                "player_id": resolved_player_id,
             }
             res = await _db(lambda: db.table("game_lineups").insert(row).execute())
             lineup = res.data[0] if res.data else row
@@ -401,6 +508,7 @@ async def update_match_score(
                 update_data["finished_at"] = None
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
+        schedule_background(sync_announcement_message(str(game_id)))
         return {"success": True, "match": res.data[0] if res.data else {"id": match_id, **update_data}}
     except HTTPException:
         raise
@@ -452,12 +560,17 @@ async def log_game_action(
 
     try:
         chat_id = _game_chat_id(game)
+        resolved_player_id = (
+            await _resolve_player_key_in_game(db, payload.game_id, payload.player_id)
+            if payload.player_id
+            else None
+        )
         row = {
             "chat_id": chat_id,
             "game_id": payload.game_id,
             "match_id": payload.match_id,
             "action_id": payload.action_id,
-            "player_id": payload.player_id,
+            "player_id": resolved_player_id,
             "details": payload.details or {},
         }
         res = await _db(lambda: db.table("game_action_logs").insert(row).execute())

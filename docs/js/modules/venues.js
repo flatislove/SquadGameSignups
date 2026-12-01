@@ -18,6 +18,28 @@ function normalizeChatIdPayload(chatId) {
     return trimmed;
 }
 
+function resolveVenueKey(venue) {
+    if (!venue || typeof venue !== 'object') return '';
+    for (const field of ['id', 'venue_id', 'uuid', 'slug']) {
+        const val = venue[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function resolveVenueMapLink(venue) {
+    if (!venue || typeof venue !== 'object') return '';
+    for (const field of ['map_link', 'map_url', 'url', 'link']) {
+        const val = venue[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
 export async function initVenues() {
     const venueSelect = document.getElementById('venueSelect');
     const venueModal = document.getElementById('venueModal');
@@ -72,10 +94,12 @@ export async function initVenues() {
 
             venueSelect.innerHTML = '<option value="">-- Выберите площадку --</option>';
             venues.forEach((v) => {
+                const venueKey = resolveVenueKey(v);
+                if (!venueKey) return;
                 const opt = document.createElement('option');
-                opt.value = v.id;
-                opt.textContent = v.name || v.title || 'Площадка';
-                opt.dataset.mapLink = v.map_link || v.map_url || '';
+                opt.value = venueKey;
+                opt.textContent = v.name || v.title || `Площадка #${venueKey}`;
+                opt.dataset.mapLink = resolveVenueMapLink(v);
                 venueSelect.appendChild(opt);
             });
         } catch (e) {
@@ -168,14 +192,15 @@ export async function initVenues() {
                     }),
                 });
 
-                const createdVenue = res?.venue || (res?.id ? res : null);
+                const createdVenue = res?.venue || (res?.id || res?.venue_id ? res : null);
+                const createdKey = resolveVenueKey(createdVenue);
                 if (res?.success || createdVenue) {
                     tg?.showAlert?.('✅ Площадка успешно добавлена!');
                     closeModal(venueModal);
                     venueForm.reset();
                     await loadVenues();
-                    if (createdVenue?.id && venueSelect) {
-                        venueSelect.value = String(createdVenue.id);
+                    if (createdKey && venueSelect) {
+                        venueSelect.value = createdKey;
                     }
                 }
             } catch (err) {

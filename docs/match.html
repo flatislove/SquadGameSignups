@@ -164,7 +164,7 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
-        import { initMatchView } from './js/match/match-view.js';
+        import { getMatchState, initMatchView } from './js/match/match-view.js';
         import { initMatchControls } from './js/match/match-controls.js';
         import { escapeHtml } from './js/core/ui.js';
         import { tg, getStartParam } from './js/core/tg.js';
@@ -198,8 +198,44 @@
             box.textContent = text;
         }
 
-        function applyScoreboardMode(matchObj) {
-            const showScore = matchObj ? Boolean(matchObj.show_score_on_screen ?? true) : true;
+        async function resolveGameScoreboardMode(gameId, chatId) {
+            let groupUseScoreboard = true;
+            if (chatId != null && String(chatId).trim() !== '') {
+                try {
+                    const gSettings = await apiFetch(`/api/groups/${encodeURIComponent(String(chatId))}/settings`);
+                    if (typeof gSettings?.use_scoreboard === 'boolean') {
+                        groupUseScoreboard = gSettings.use_scoreboard;
+                    } else if (typeof gSettings?.settings?.use_scoreboard === 'boolean') {
+                        groupUseScoreboard = gSettings.settings.use_scoreboard;
+                    }
+                } catch (_) {
+                    groupUseScoreboard = true;
+                }
+            }
+
+            if (!groupUseScoreboard) {
+                return { useScoreboard: false, hasBoundDevice: false, enabled: false };
+            }
+
+            let hasBoundDevice = false;
+            try {
+                const devRes = await apiFetch(`/api/scoreboard/devices?active_game_id=${encodeURIComponent(String(gameId))}`);
+                const devices = Array.isArray(devRes?.scoreboards) ? devRes.scoreboards : (Array.isArray(devRes) ? devRes : []);
+                hasBoundDevice = devices.length > 0;
+            } catch (_) {
+                hasBoundDevice = false;
+            }
+
+            return {
+                useScoreboard: true,
+                hasBoundDevice,
+                enabled: hasBoundDevice,
+            };
+        }
+
+        function applyScoreboardMode(matchObj, scoreboardMode = null) {
+            const modeEnabled = scoreboardMode ? Boolean(scoreboardMode.enabled) : true;
+            const showScore = modeEnabled && (matchObj ? Boolean(matchObj.show_score_on_screen ?? true) : true);
             const scoreCenter = document.getElementById('matchScoreCenter');
             const hiddenBanner = document.getElementById('scoreboardHiddenBanner');
             if (scoreCenter) {
@@ -207,6 +243,15 @@
             }
             if (hiddenBanner) {
                 hiddenBanner.classList.toggle('is-visible', !showScore);
+            }
+
+            const matchState = getMatchState();
+            if (matchState) {
+                if (scoreboardMode) {
+                    matchState.useScoreboard = Boolean(scoreboardMode.useScoreboard);
+                    matchState.hasBoundScoreboard = Boolean(scoreboardMode.hasBoundDevice);
+                }
+                matchState.showScoreOnScreen = showScore;
             }
         }
 
@@ -247,17 +292,20 @@
         async function loadAndSyncMatchLifecycle(gameId, preferredMatchId = null) {
             if (!gameId) return null;
 
-            const allowClosed = window.ALLOW_CLOSED_EDIT ? '?allow_closed_edit=true' : '';
-            const ensured = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/ensure-live${allowClosed}`, {
-                method: 'POST',
-                body: JSON.stringify({ show_score_on_screen: true }),
-            });
-
             const qParts = [];
             if (preferredMatchId) qParts.push(`match_id=${encodeURIComponent(preferredMatchId)}`);
             if (window.ALLOW_CLOSED_EDIT) qParts.push('allow_closed_edit=true');
             const stateQuery = qParts.length ? `?${qParts.join('&')}` : '';
             const stateData = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${stateQuery}`);
+
+            const chatId = stateData?.game?.chat_id ?? stateData?.chat_id ?? null;
+            const scoreboardMode = await resolveGameScoreboardMode(gameId, chatId);
+
+            const allowClosed = window.ALLOW_CLOSED_EDIT ? '?allow_closed_edit=true' : '';
+            const ensured = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/ensure-live${allowClosed}`, {
+                method: 'POST',
+                body: JSON.stringify({ show_score_on_screen: scoreboardMode.enabled }),
+            });
 
             const isEditingClosed = Boolean(
                 stateData?.is_editing_closed ??
@@ -294,7 +342,7 @@
             }
 
             setActiveMatchId(selectedMatch ? selectedMatch.id : null);
-            applyScoreboardMode(selectedMatch);
+            applyScoreboardMode(selectedMatch, scoreboardMode);
             renderLiveMatchesBar(liveMatches, stateData?.teams || [], async (nextMatchId) => {
                 setActiveMatchId(nextMatchId);
                 await loadAndSyncMatchLifecycle(gameId, nextMatchId);

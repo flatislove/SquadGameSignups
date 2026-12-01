@@ -3,7 +3,11 @@ import { getStartParam, tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
 import { initGroupActivityCatalog } from '../roster/day_activities.js';
 import { CONFIG } from '../core/config.js';
-import { bindMenuNavigation, ensureDepositMenuButton } from './settings-nav.js';
+import {
+    bindMenuNavigation,
+    ensureDepositMenuButton,
+    ensureScoreboardMenuButton,
+} from './settings-nav.js';
 import {
     clearCloseDayFeedback,
     initClosedDaysModule,
@@ -20,8 +24,20 @@ const GROUP_STORAGE_KEY = CONFIG.STORAGE_KEYS.GROUP_ID;
 let currentChatId = null;
 let venuesCache = [];
 let playersCache = [];
+let scoreboardsCache = [];
 let editContext = null;
 let isInitialized = false;
+
+function resolvePlayerKey(player) {
+    if (!player || typeof player !== 'object') return '';
+    for (const field of ['identity_key', 'id', 'player_id', 'telegram_id', 'user_id']) {
+        const val = player[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
 
 function formatError(err) {
     if (!err) return 'Неизвестная ошибка';
@@ -113,6 +129,222 @@ async function fetchAdminGroups() {
                 return [];
             }
         }
+    }
+}
+
+function applyScoreboardUiState(enabled) {
+    const toggleEl = document.getElementById('useScoreboardToggle');
+    const bodyEl = document.getElementById('scoreboardControlsBody');
+    if (toggleEl) toggleEl.checked = Boolean(enabled);
+    if (bodyEl) {
+        bodyEl.style.opacity = enabled ? '1' : '0.55';
+        bodyEl.querySelectorAll('select, input, button').forEach((ctrl) => {
+            ctrl.disabled = !enabled;
+        });
+    }
+}
+
+async function loadGroupGamesForScoreboard(chatId) {
+    const gameSelect = document.getElementById('scoreboardGameSelect');
+    if (!gameSelect) return;
+
+    if (!chatId) {
+        gameSelect.innerHTML = '<option value="">Выберите группу</option>';
+        return;
+    }
+
+    try {
+        const res = await apiFetch('/api/signups/my-games');
+        const rawGames = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+        const filtered = rawGames
+            .map((item) => item?.game || item)
+            .filter((g) => {
+                if (!g) return false;
+                const gChat = g.chat_id ?? g.group_id;
+                if (gChat != null && String(gChat) !== String(chatId)) return false;
+                const st = String(g.status || '').toLowerCase();
+                return st !== 'closed' && st !== 'cancelled';
+            });
+
+        if (filtered.length === 0) {
+            gameSelect.innerHTML = '<option value="">Нет активных игр для привязки</option>';
+            return;
+        }
+
+        gameSelect.innerHTML = filtered.map((g) => {
+            const id = g.id || g.game_id;
+            const dateStr = g.date || '';
+            const timeStr = g.start_time || g.time_start || '';
+            const groupLabel = g.chat_title || g.group_title || '';
+            const venue = g.venue_name || g.venue?.name || g.title || `Игра #${id}`;
+            const scoreLabel = g.current_score ? `счёт ${g.current_score}` : '';
+            const label = [dateStr, timeStr, groupLabel, venue, scoreLabel].filter(Boolean).join(' · ');
+            return `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`;
+        }).join('');
+    } catch (_) {
+        gameSelect.innerHTML = '<option value="">Не удалось загрузить игры</option>';
+    }
+}
+
+async function loadScoreboardSection(chatId) {
+    const toggleEl = document.getElementById('useScoreboardToggle');
+    const listEl = document.getElementById('scoreboardDevicesList');
+    const deviceSelect = document.getElementById('scoreboardDeviceSelect');
+
+    if (!chatId) {
+        applyScoreboardUiState(false);
+        if (toggleEl) toggleEl.disabled = true;
+        if (deviceSelect) deviceSelect.innerHTML = '<option value="">Выберите группу</option>';
+        if (listEl) listEl.innerHTML = '<div class="settings-placeholder">Выберите группу для настройки табло</div>';
+        return;
+    }
+
+    if (toggleEl) toggleEl.disabled = false;
+
+    let enabled = false;
+    try {
+        const groupSettings = await apiFetch(`/api/groups/${encodeURIComponent(chatId)}/settings`);
+        enabled = Boolean(groupSettings?.use_scoreboard ?? groupSettings?.settings?.use_scoreboard);
+    } catch (_) {
+        enabled = false;
+    }
+
+    applyScoreboardUiState(enabled);
+    await loadGroupGamesForScoreboard(chatId);
+
+    if (listEl) listEl.innerHTML = '<div class="empty-placeholder">Загрузка списка табло...</div>';
+    try {
+        const res = await apiFetch('/api/scoreboard/devices');
+        const devices = Array.isArray(res?.scoreboards) ? res.scoreboards : (Array.isArray(res) ? res : []);
+        scoreboardsCache = devices;
+
+        if (deviceSelect) {
+            if (devices.length === 0) {
+                deviceSelect.innerHTML = '<option value="">Зарегистрированных табло нет</option>';
+            } else {
+                const prevVal = deviceSelect.value;
+                deviceSelect.innerHTML = devices.map((d) => {
+                    const statusBadge = d.online ? 'онлайн' : 'офлайн';
+                    const boundLabel = d.active_game_id ? `игра ${d.active_game_id}` : 'свободно';
+                    return `<option value="${escapeHtml(d.id)}" ${String(d.id) === String(prevVal) ? 'selected' : ''}>${escapeHtml(d.name || d.id)} (${statusBadge}, ${escapeHtml(boundLabel)})</option>`;
+                }).join('');
+            }
+        }
+
+        if (!listEl) return;
+        if (devices.length === 0) {
+            listEl.innerHTML = '<div class="empty-placeholder">Устройства табло ещё не зарегистрированы</div>';
+        } else {
+            listEl.innerHTML = '';
+            devices.forEach((d) => {
+                const row = document.createElement('div');
+                row.className = 'entity-row';
+                const statusText = d.online ? '🟢 Онлайн' : '⚪ Офлайн';
+                const boundText = d.active_game_id
+                    ? `Привязано к игре: ${d.active_game_id}`
+                    : 'Не привязано к игре';
+                row.innerHTML = `
+                    <div class="entity-main">
+                        <span class="entity-title">${escapeHtml(d.name || d.id)}</span>
+                        <span class="entity-sub">${escapeHtml(statusText)} · ${escapeHtml(boundText)}</span>
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+        }
+    } catch (err) {
+        if (listEl) {
+            listEl.innerHTML = `<div class="empty-placeholder is-error">Не удалось загрузить табло: ${escapeHtml(formatError(err))}</div>`;
+        }
+    }
+
+    if (enabled) {
+        applyScoreboardUiState(true);
+    }
+}
+
+async function handleToggleUseScoreboard(e) {
+    if (!currentChatId) return;
+    const nextValue = Boolean(e.target.checked);
+    try {
+        await apiFetch(`/api/groups/${encodeURIComponent(currentChatId)}/settings`, {
+            method: 'PATCH',
+            body: JSON.stringify({ use_scoreboard: nextValue }),
+        });
+        applyScoreboardUiState(nextValue);
+        showStatus(nextValue ? '✅ Использование табло включено' : '✅ Использование табло отключено', false);
+    } catch (err) {
+        e.target.checked = !nextValue;
+        applyScoreboardUiState(!nextValue);
+        showStatus('Ошибка сохранения настройки табло: ' + formatError(err), true);
+    }
+}
+
+async function handleBindScoreboard() {
+    const sbId = document.getElementById('scoreboardDeviceSelect')?.value;
+    const gameId = document.getElementById('scoreboardGameSelect')?.value;
+    const password = (document.getElementById('scoreboardPasswordInput')?.value || '').trim();
+    const btn = document.getElementById('btnBindScoreboard');
+
+    if (!sbId) {
+        showStatus('Выберите табло', true);
+        return;
+    }
+    if (!gameId) {
+        showStatus('Выберите игру для привязки', true);
+        return;
+    }
+    if (!password) {
+        showStatus('Введите пароль табло', true);
+        return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+        await apiFetch('/api/scoreboard/bind', {
+            method: 'POST',
+            body: JSON.stringify({
+                scoreboard_id: sbId,
+                game_id: gameId,
+                password,
+            }),
+        });
+        const passInput = document.getElementById('scoreboardPasswordInput');
+        if (passInput) passInput.value = '';
+        showStatus('✅ Табло привязано к игре', false);
+        await loadScoreboardSection(currentChatId);
+    } catch (err) {
+        showStatus('Ошибка привязки табло: ' + formatError(err), true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function handleUnbindScoreboard() {
+    const sbId = document.getElementById('scoreboardDeviceSelect')?.value;
+    const gameId = document.getElementById('scoreboardGameSelect')?.value || null;
+    const btn = document.getElementById('btnUnbindScoreboard');
+
+    if (!sbId) {
+        showStatus('Выберите табло', true);
+        return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+        await apiFetch('/api/scoreboard/unbind', {
+            method: 'POST',
+            body: JSON.stringify({
+                scoreboard_id: sbId,
+                game_id: gameId,
+            }),
+        });
+        showStatus('✅ Табло отвязано от игры', false);
+        await loadScoreboardSection(currentChatId);
+    } catch (err) {
+        showStatus('Ошибка отвязки табло: ' + formatError(err), true);
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 
@@ -247,8 +479,8 @@ async function loadPlayers(chatId) {
 
         listEl.innerHTML = '';
         players.forEach((p) => {
-            const id = p.id;
-            const name = p.name || 'Игрок';
+            const id = resolvePlayerKey(p);
+            const name = p.name || (p.telegram_id ? `Игрок #${p.telegram_id}` : 'Игрок');
             const genderLabel = (p.gender || 'male').toLowerCase() === 'female' ? 'Ж' : 'М';
             const uname = p.telegram_username ? `@${String(p.telegram_username).replace(/^@/, '')}` : '';
 
@@ -266,10 +498,14 @@ async function loadPlayers(chatId) {
             `;
 
             row.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
-                openEditModal({ type: 'player', title: 'Редактировать игрока', item: p });
+                openEditModal({ type: 'player', title: 'Редактировать игрока', item: { ...p, id } });
             });
 
             row.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
+                if (!id) {
+                    showStatus('Не удалось определить ключ игрока', true);
+                    return;
+                }
                 if (!confirm(`Удалить игрока «${name}»?`)) return;
                 try {
                     await apiFetch(`/api/signups/players/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -351,11 +587,16 @@ async function handleEditModalSubmit(e) {
             const gender = document.getElementById('editPlayerGender')?.value || 'male';
             const rawUname = (document.getElementById('editPlayerUsername')?.value || '').trim().replace(/^@/, '');
             const telegram_username = rawUname || null;
+            const playerKey = resolvePlayerKey(editContext.item);
             if (!name) {
                 showStatus('Имя игрока обязательно', true);
                 return;
             }
-            await apiFetch(`/api/signups/players/${encodeURIComponent(editContext.item.id)}`, {
+            if (!playerKey) {
+                showStatus('Не удалось определить ключ игрока', true);
+                return;
+            }
+            await apiFetch(`/api/signups/players/${encodeURIComponent(playerKey)}`, {
                 method: 'PATCH',
                 body: JSON.stringify({
                     name,
@@ -382,6 +623,7 @@ async function refreshGroupDependentLists() {
         loadGroupDepositSection(currentChatId),
         loadClosedDays(currentChatId),
         loadGroupActivityCatalogSection(currentChatId),
+        loadScoreboardSection(currentChatId),
         loadPlayers(currentChatId),
         loadVenues(),
     ]);
@@ -396,7 +638,12 @@ export async function initSettings() {
         tg?.expand?.();
 
         ensureDepositMenuButton();
-        bindMenuNavigation();
+        ensureScoreboardMenuButton();
+        bindMenuNavigation(async (sectionName) => {
+            if (sectionName === 'scoreboard') {
+                await loadScoreboardSection(currentChatId);
+            }
+        });
         initClosedDaysModule({
             getChatId: () => currentChatId,
             showStatus,
@@ -433,6 +680,9 @@ export async function initSettings() {
             }
         }
 
+        document.getElementById('useScoreboardToggle')?.addEventListener('change', handleToggleUseScoreboard);
+        document.getElementById('btnBindScoreboard')?.addEventListener('click', handleBindScoreboard);
+        document.getElementById('btnUnbindScoreboard')?.addEventListener('click', handleUnbindScoreboard);
         document.getElementById('btnAddVenue')?.addEventListener('click', handleAddVenue);
         document.getElementById('btnAddPlayer')?.addEventListener('click', handleAddPlayer);
         document.getElementById('editModalCancelBtn')?.addEventListener('click', closeEditModal);
@@ -445,6 +695,7 @@ export async function initSettings() {
         if (!Array.isArray(groups) || groups.length === 0) {
             if (sel) sel.innerHTML = '<option value="">Нет доступных групп</option>';
             await loadGroupDepositSection(null);
+            await loadScoreboardSection(null);
             await loadVenues();
             return;
         }

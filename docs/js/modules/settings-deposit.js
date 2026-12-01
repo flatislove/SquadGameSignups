@@ -11,6 +11,17 @@ let hooks = {
 let activeDepositChatId = null;
 let isDepositSectionLoading = false;
 
+function resolvePlayerKey(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'id']) {
+        const val = entry[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
 function ensureDepositSectionContainer() {
     let container = document.getElementById('groupDepositSection');
     if (container) return container;
@@ -260,7 +271,12 @@ export async function loadGroupDepositSection(chatId) {
             ? writeoffs
                 .map((w) => {
                     const dateVal = w?.created_at || w?.date || w?.paid_at || w?.at;
-                    const titleVal = w?.game_title || w?.title || w?.description || w?.player_name || 'Оплата за игру';
+                    const playerKey = resolvePlayerKey(w);
+                    const playerLabel = w?.player_name || (playerKey ? `игрок ${playerKey.slice(0, 8)}` : '');
+                    const baseTitle = w?.game_title || w?.title || w?.description || 'Оплата за игру';
+                    const titleVal = playerLabel && !String(baseTitle).includes(playerLabel)
+                        ? `${baseTitle} · ${playerLabel}`
+                        : baseTitle;
                     const amtVal = w?.amount ?? w?.delta ?? null;
                     const amtNum = amtVal !== null && amtVal !== undefined ? Math.abs(Number(amtVal)) : null;
                     const amtText = amtNum !== null && Number.isFinite(amtNum)

@@ -10,6 +10,27 @@ let hooks = {
     formatError: (err) => String(err?.message || err || 'Ошибка'),
 };
 
+function getGameKey(game) {
+    if (!game || typeof game !== 'object') return '';
+    for (const field of ['id', 'game_id', 'uuid']) {
+        const val = game[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function getGameLabel(game) {
+    if (!game || typeof game !== 'object') return 'Игра';
+    const id = getGameKey(game);
+    const dateStr = game.date || 'Без даты';
+    const groupTitle = game.chat_title || game.group_title || '';
+    const venue = game.venue_name || game.venue?.name || game.title || (id ? `Игра #${id}` : 'Игра');
+    const score = game.current_score ? `счёт ${game.current_score}` : '';
+    return [dateStr, groupTitle, venue, score].filter(Boolean).join(' — ');
+}
+
 function setCloseDayFeedback(text, mode = null) {
     const box = document.getElementById('closeDayFeedback');
     if (!box) return;
@@ -96,7 +117,7 @@ function renderLiveReportLinks() {
     const box = ensureLiveLinkBox();
     if (!box) return;
 
-    const gameId = document.getElementById('closedDaySelect')?.value;
+    const gameId = String(document.getElementById('closedDaySelect')?.value || '').trim();
     if (!gameId) {
         box.innerHTML = '';
         return;
@@ -143,7 +164,8 @@ export function renderClosedDayMeta() {
     const metaEl = document.getElementById('closedDayMeta');
     if (!sel || !metaEl) return;
 
-    const game = dayGamesCache.find((g) => String(g.id || g.game_id) === String(sel.value));
+    const selectedKey = String(sel.value || '').trim();
+    const game = dayGamesCache.find((g) => getGameKey(g) === selectedKey);
     if (!game) {
         metaEl.textContent = '';
         renderLiveReportLinks();
@@ -152,7 +174,9 @@ export function renderClosedDayMeta() {
 
     const statusLabel = getGameStatusLabel(game);
     const closedDate = game.closed_at ? ` · Закрыт: ${new Date(game.closed_at).toLocaleString('ru-RU')}` : '';
-    metaEl.textContent = `Статус: ${statusLabel}${closedDate}`;
+    const scoreboardInfo = game.scoreboard?.name || game.scoreboard?.code || game.scoreboard_code || '';
+    const sbPart = scoreboardInfo ? ` · Табло: ${scoreboardInfo}` : '';
+    metaEl.textContent = `Статус: ${statusLabel}${sbPart}${closedDate}`;
     renderLiveReportLinks();
 }
 
@@ -170,9 +194,12 @@ export async function loadClosedDays(chatId) {
     try {
         const res = await apiFetch('/api/signups/my-games');
         const rawList = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
-        const allGames = rawList.map((item) => item.game || item);
-        const matched = allGames.filter((g) => g.chat_id != null && String(g.chat_id) === String(chatId));
-        const games = matched.length > 0 ? matched : allGames.filter((g) => g.chat_id == null);
+        const allGames = rawList.map((item) => item?.game || item).filter(Boolean);
+        const matched = allGames.filter((g) => {
+            const gChat = g.chat_id ?? g.group_id;
+            return gChat != null && String(gChat) === String(chatId);
+        });
+        const games = matched.length > 0 ? matched : allGames.filter((g) => (g.chat_id ?? g.group_id) == null);
 
         dayGamesCache = games;
         if (!games.length) {
@@ -181,14 +208,13 @@ export async function loadClosedDays(chatId) {
             return;
         }
 
-        const prevId = sel.value;
+        const prevId = String(sel.value || '').trim();
         sel.innerHTML = games.map((g) => {
-            const id = String(g.id || g.game_id || '');
-            const dateStr = g.date || 'Без даты';
-            const title = g.venue_name || g.venue?.name || g.title || `Игра #${id}`;
+            const id = getGameKey(g);
+            const label = getGameLabel(g);
             const statusLabel = getGameStatusLabel(g);
-            const selected = id === String(prevId) ? 'selected' : '';
-            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(`${dateStr} — ${title} [${statusLabel}]`)}</option>`;
+            const selected = id && id === prevId ? 'selected' : '';
+            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(`${label} [${statusLabel}]`)}</option>`;
         }).join('');
         renderClosedDayMeta();
     } catch (_) {
@@ -198,8 +224,8 @@ export async function loadClosedDays(chatId) {
 }
 
 async function handleCloseDay() {
-    const chatId = hooks.getChatId();
-    const gameId = document.getElementById('closedDaySelect')?.value;
+    const chatId = hooks.getChatId?.();
+    const gameId = String(document.getElementById('closedDaySelect')?.value || '').trim();
     if (!gameId) {
         setCloseDayFeedback('Выберите игровой день для закрытия', 'error');
         return;
@@ -233,8 +259,8 @@ async function handleCloseDay() {
 }
 
 async function handleUnlockClosedDay() {
-    const chatId = hooks.getChatId();
-    const gameId = document.getElementById('closedDaySelect')?.value;
+    const chatId = hooks.getChatId?.();
+    const gameId = String(document.getElementById('closedDaySelect')?.value || '').trim();
     if (!gameId) {
         hooks.showStatus('Выберите закрытый день', true);
         return;
@@ -257,7 +283,7 @@ async function handleUnlockClosedDay() {
 }
 
 async function handleOpenClosedDayMatch() {
-    const gameId = document.getElementById('closedDaySelect')?.value;
+    const gameId = String(document.getElementById('closedDaySelect')?.value || '').trim();
     if (!gameId) {
         hooks.showStatus('Выберите закрытый день', true);
         return;
@@ -267,7 +293,7 @@ async function handleOpenClosedDayMatch() {
     if (btn) btn.disabled = true;
 
     try {
-        const game = dayGamesCache.find((g) => String(g.id || g.game_id) === String(gameId));
+        const game = dayGamesCache.find((g) => getGameKey(g) === gameId);
         if (game && String(game.status || '').toLowerCase() === 'closed' && !game.is_editing_closed) {
             await apiFetch(`/api/games/${encodeURIComponent(gameId)}/unlock-closed-edit`, {
                 method: 'POST',
@@ -281,8 +307,8 @@ async function handleOpenClosedDayMatch() {
 }
 
 async function handleFinishClosedDay() {
-    const chatId = hooks.getChatId();
-    const gameId = document.getElementById('closedDaySelect')?.value;
+    const chatId = hooks.getChatId?.();
+    const gameId = String(document.getElementById('closedDaySelect')?.value || '').trim();
     if (!gameId) {
         hooks.showStatus('Выберите закрытый день', true);
         return;

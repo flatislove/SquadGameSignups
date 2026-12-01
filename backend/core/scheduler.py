@@ -4,8 +4,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from backend.core.config import settings
+from backend.modules.publisher.tasks import publish_scheduled_games
 
 logger = logging.getLogger(__name__)
+
+SCHEDULED_GAMES_JOB_ID = "publish_scheduled_games"
 
 
 def _resolve_timezone() -> ZoneInfo | str:
@@ -21,6 +24,17 @@ scheduler = AsyncIOScheduler(timezone=_resolve_timezone())
 
 
 def init_scheduler() -> None:
+    if not scheduler.get_job(SCHEDULED_GAMES_JOB_ID):
+        scheduler.add_job(
+            publish_scheduled_games,
+            trigger="interval",
+            seconds=30,
+            id=SCHEDULED_GAMES_JOB_ID,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+
     if scheduler.running:
         return
     try:

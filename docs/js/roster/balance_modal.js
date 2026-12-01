@@ -1,6 +1,27 @@
 import { apiFetch } from '../core/api.js';
 import { escapeHtml } from '../core/ui.js';
 
+function resolvePlayerKey(player) {
+    if (!player || typeof player !== 'object') return '';
+    for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'id']) {
+        const val = player[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function normalizePlayerEntry(player) {
+    const p = player && typeof player === 'object' ? player : {};
+    const key = resolvePlayerKey(p);
+    return {
+        ...p,
+        player_id: key || (p.player_id != null ? String(p.player_id).trim() : ''),
+        identity_key: key || (p.identity_key != null ? String(p.identity_key).trim() : ''),
+    };
+}
+
 export function mountBalanceModal({
     triggerBtnId = null,
     getGameId,
@@ -116,8 +137,15 @@ export function mountBalanceModal({
     const parseGroups = (raw, playersList) => {
         const lookup = new Map();
         (playersList || []).forEach((p) => {
-            if (p.player_id != null) lookup.set(String(p.player_id).trim().toLowerCase(), String(p.player_id));
-            if (p.name) lookup.set(String(p.name).trim().toLowerCase(), String(p.player_id));
+            const key = resolvePlayerKey(p);
+            if (!key) return;
+            lookup.set(key.toLowerCase(), key);
+            for (const aliasField of ['player_id', 'identity_key', 'id', 'telegram_id', 'user_id', 'name']) {
+                const aliasVal = p?.[aliasField];
+                if (aliasVal !== undefined && aliasVal !== null && String(aliasVal).trim() !== '') {
+                    lookup.set(String(aliasVal).trim().toLowerCase(), key);
+                }
+            }
         });
 
         return String(raw || '')
@@ -139,9 +167,13 @@ export function mountBalanceModal({
             const loadingEl = document.getElementById('lbLoading');
             const variantsEl = document.getElementById('lbVariants');
 
-            const players = typeof getPlayers === 'function' ? getPlayers() : [];
+            const rawPlayers = typeof getPlayers === 'function' ? getPlayers() : [];
+            const players = (Array.isArray(rawPlayers) ? rawPlayers : []).map(normalizePlayerEntry);
             const teamNames = typeof getTeamNames === 'function' ? getTeamNames() : [];
-            const unassignedIds = typeof getUnassignedPlayerIds === 'function' ? getUnassignedPlayerIds() : [];
+            const rawUnassigned = typeof getUnassignedPlayerIds === 'function' ? getUnassignedPlayerIds() : [];
+            const unassignedIds = (Array.isArray(rawUnassigned) ? rawUnassigned : [])
+                .map((id) => String(id ?? '').trim())
+                .filter(Boolean);
             const teamsCount = Math.min(8, Math.max(2, Number(document.getElementById('lbTeamsCount')?.value) || 3));
             const teamSize = Math.min(12, Math.max(1, Number(document.getElementById('lbTeamSize')?.value) || 6));
             const balancedGender = Boolean(document.getElementById('lbBalancedGender')?.checked);
@@ -171,7 +203,18 @@ export function mountBalanceModal({
                 });
 
                 const variants = Array.isArray(response?.variants) ? response.variants : [];
-                const namesById = new Map((players || []).map((p) => [String(p.player_id), p.name || p.player_id]));
+                const namesById = new Map();
+                players.forEach((p) => {
+                    const key = resolvePlayerKey(p);
+                    const label = p.name || (key ? `Игрок (${key.slice(0, 8)})` : 'Игрок');
+                    if (key) namesById.set(key, label);
+                    for (const aliasField of ['player_id', 'identity_key', 'id', 'telegram_id', 'user_id']) {
+                        const aliasVal = p?.[aliasField];
+                        if (aliasVal !== undefined && aliasVal !== null && String(aliasVal).trim() !== '') {
+                            namesById.set(String(aliasVal).trim(), label);
+                        }
+                    }
+                });
 
                 if (variantsEl) {
                     if (variants.length === 0) {
@@ -187,9 +230,12 @@ export function mountBalanceModal({
                             const teamLines = (variant.teams || [])
                                 .map((team) => {
                                     const ids = Array.isArray(team.player_ids) ? team.player_ids : [];
-                                    ids.forEach((id) => assignedIds.add(String(id)));
+                                    ids.forEach((id) => assignedIds.add(String(id).trim()));
                                     const memberNames = ids
-                                        .map((id) => escapeHtml(namesById.get(String(id)) || id))
+                                        .map((id) => {
+                                            const k = String(id ?? '').trim();
+                                            return escapeHtml(namesById.get(k) || k);
+                                        })
                                         .join(', ');
                                     const gc = team.gender_counts || {};
                                     const genderHint = balancedGender
@@ -199,9 +245,15 @@ export function mountBalanceModal({
                                 })
                                 .join('');
 
-                            const benchNames = (players || [])
-                                .filter((p) => !assignedIds.has(String(p.player_id)))
-                                .map((p) => escapeHtml(p.name || p.player_id));
+                            const benchNames = players
+                                .filter((p) => {
+                                    const k = resolvePlayerKey(p);
+                                    return k && !assignedIds.has(k);
+                                })
+                                .map((p) => {
+                                    const k = resolvePlayerKey(p);
+                                    return escapeHtml(p.name || `Игрок (${k.slice(0, 8)})`);
+                                });
 
                             const benchLine = benchNames.length > 0
                                 ? `<div class="lb-team-row"><em>Вне слотов (нераспределённые):</em> ${benchNames.join(', ')}</div>`

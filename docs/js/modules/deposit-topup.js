@@ -5,6 +5,39 @@ import { escapeHtml } from '../core/ui.js';
 let selectedChatId = null;
 let receiptId = null;
 
+function resolveIdentityKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'tg_id', 'id']) {
+        const val = item[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function getGroupChatId(group) {
+    if (!group || typeof group !== 'object') return '';
+    for (const field of ['chat_id', 'group_id', 'id']) {
+        const val = group[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function getGroupTitle(group, fallbackIdx = 0) {
+    if (!group || typeof group !== 'object') return `Группа ${fallbackIdx + 1}`;
+    for (const field of ['title', 'chat_title', 'group_title', 'name']) {
+        const val = group[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return `Группа ${fallbackIdx + 1}`;
+}
+
 function setResultMessage(text, isSuccess) {
     const el = document.getElementById('depositTopupResult');
     if (!el) return;
@@ -128,16 +161,21 @@ async function fetchCandidateGroups() {
 }
 
 async function filterMemberGroups(groups, tgUserId) {
-    if (!tgUserId) return groups;
+    const userKey = tgUserId != null && String(tgUserId).trim() !== '' ? String(tgUserId).trim() : '';
+    if (!userKey) return groups;
     const checks = await Promise.all(
         groups.map(async (g) => {
-            const chatId = g.chat_id ?? g.group_id ?? g.id;
+            const chatId = getGroupChatId(g);
             if (!chatId) return null;
             try {
                 const res = await apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(chatId)}`);
                 const players = Array.isArray(res?.players) ? res.players : (Array.isArray(res) ? res : []);
                 if (!players.length) return g;
-                const isMember = players.some((p) => String(p.telegram_id ?? p.tg_id ?? '') === String(tgUserId));
+                const isMember = players.some((p) => {
+                    const pKey = resolveIdentityKey(p);
+                    return pKey === userKey
+                        || String(p.telegram_id ?? p.tg_id ?? p.user_id ?? '') === userKey;
+                });
                 return isMember ? g : null;
             } catch (_) {
                 return g;
@@ -157,7 +195,8 @@ async function loadMemberGroups() {
 
     const { receiptId: resolvedReceiptId, initialChatId } = resolveTopupParams();
     receiptId = resolvedReceiptId;
-    const tgUserId = tg?.initDataUnsafe?.user?.id || null;
+    const tgUser = tg?.initDataUnsafe?.user || window.Telegram?.WebApp?.initDataUnsafe?.user || null;
+    const tgUserId = resolveIdentityKey(tgUser) || null;
 
     if (!receiptId) {
         if (infoEl) infoEl.textContent = 'Не найден проверенный чек. Отправьте чек в диалог с ботом и нажмите кнопку зачисления.';
@@ -182,8 +221,9 @@ async function loadMemberGroups() {
         const inputs = [];
 
         memberGroups.forEach((g, idx) => {
-            const chatId = String(g.chat_id ?? g.group_id ?? g.id);
-            const title = g.title || g.group_title || g.name || `Группа ${idx + 1}`;
+            const chatId = getGroupChatId(g);
+            if (!chatId) return;
+            const title = getGroupTitle(g, idx);
             const switchId = `depositGroupSwitch_${idx}`;
             const isPreselected = initialChatId !== null && String(initialChatId) === chatId;
 
@@ -238,11 +278,14 @@ async function handleConfirmTopup() {
     setResultMessage('', false);
 
     try {
+        const tgUser = tg?.initDataUnsafe?.user || window.Telegram?.WebApp?.initDataUnsafe?.user || null;
+        const playerKey = resolveIdentityKey(tgUser);
         const res = await apiFetch('/api/receipts/deposit-topup', {
             method: 'POST',
             body: JSON.stringify({
                 receipt_id: receiptId,
                 chat_id: Number.isNaN(Number(selectedChatId)) ? selectedChatId : Number(selectedChatId),
+                ...(playerKey ? { player_id: playerKey } : {}),
             }),
         });
 
@@ -251,7 +294,13 @@ async function handleConfirmTopup() {
             const balText = balanceVal != null && !Number.isNaN(balanceVal)
                 ? ` Баланс: ${balanceVal} ₸.`
                 : '';
-            const chargedCount = Array.isArray(res?.charged_signups) ? res.charged_signups.length : 0;
+            const chargedSignups = Array.isArray(res?.charged_signups)
+                ? res.charged_signups.map((item) => ({
+                    ...item,
+                    identity_key: resolveIdentityKey(item) || item?.identity_key || '',
+                }))
+                : [];
+            const chargedCount = chargedSignups.length;
             const chargedText = chargedCount > 0
                 ? ` Автоматически оплачено записей: ${chargedCount}.`
                 : '';
@@ -260,7 +309,8 @@ async function handleConfirmTopup() {
                 detail: {
                     chatId: selectedChatId,
                     depositBalance: balanceVal,
-                    chargedSignups: res?.charged_signups || [],
+                    chargedSignups,
+                    source: 'deposit-topup',
                 },
             }));
 

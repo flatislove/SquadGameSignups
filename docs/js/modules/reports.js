@@ -12,6 +12,38 @@ let daySummary = null;
 let dayTeamsStandings = [];
 let playerReportData = null;
 
+function resolveIdentityKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'id']) {
+        const val = item[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function getGameKey(game) {
+    if (!game || typeof game !== 'object') return '';
+    for (const field of ['id', 'game_id', 'uuid']) {
+        const val = game[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
+function getGameLabel(game, fallbackId = '') {
+    if (!game || typeof game !== 'object') return fallbackId ? `Игра #${fallbackId}` : 'Игра';
+    const id = getGameKey(game) || fallbackId;
+    const dateStr = game.date || '';
+    const groupTitle = game.chat_title || game.group_title || '';
+    const venue = game.venue_name || game.venue?.name || game.game_title || game.title || (id ? `Игра #${id}` : 'Игра');
+    const score = game.current_score ? `счёт ${game.current_score}` : '';
+    return [dateStr, groupTitle, venue, score].filter(Boolean).join(' · ') || (id ? `Игра #${id}` : 'Игра');
+}
+
 function showStatus(msg, isError = false) {
     const el = document.getElementById('statusMessage');
     if (!el) return;
@@ -45,11 +77,12 @@ async function loadGames() {
         const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
 
         sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
-            const g = item.game || item;
-            const id = String(g.game_id || g.id || '');
-            const title = g.venue_name || g.venue?.name || g.game_title || g.title || `Игра #${id}`;
+            const g = item?.game || item;
+            const id = getGameKey(g);
+            if (!id) return '';
+            const label = getGameLabel(g, id);
             const selected = id === String(presetGameId) ? 'selected' : '';
-            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(title)}</option>`;
+            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(label)}</option>`;
         }).join('');
 
         if (presetGameId) {
@@ -67,7 +100,16 @@ async function loadDayTeamsReport(gameId) {
         return;
     }
     const res = await apiFetch(`/api/reports/day/${encodeURIComponent(gameId)}/teams`).catch(() => null);
-    dayTeamsStandings = Array.isArray(res?.standings) ? res.standings : [];
+    const standings = Array.isArray(res?.standings) ? res.standings : [];
+    dayTeamsStandings = standings.map((team) => ({
+        ...team,
+        players: Array.isArray(team?.players)
+            ? team.players.map((pl) => ({
+                ...pl,
+                id: resolveIdentityKey(pl) || pl?.id || '',
+            }))
+            : [],
+    }));
 }
 
 async function loadPlayerReport() {
@@ -117,11 +159,18 @@ async function loadGameReportContext(gameId) {
             loadDayTeamsReport(gameId),
         ]);
 
+        const signupGame = signupRes?.game && typeof signupRes.game === 'object' ? signupRes.game : {};
+        const matchGame = matchStateRes?.game && typeof matchStateRes.game === 'object' ? matchStateRes.game : {};
+
         currentGroupId =
             matchStateRes?.group_id ||
             matchStateRes?.chat_id ||
+            matchGame?.group_id ||
+            matchGame?.chat_id ||
             signupRes?.group_id ||
             signupRes?.chat_id ||
+            signupGame?.group_id ||
+            signupGame?.chat_id ||
             null;
 
         const rawRoster =
@@ -131,10 +180,22 @@ async function loadGameReportContext(gameId) {
             matchStateRes?.players ||
             [];
 
-        playersList = (Array.isArray(rawRoster) ? rawRoster : []).map((p, idx) => ({
-            id: String(p.player_id || p.user_id || p.id || `player_${idx}`),
-            name: p.user_name || p.name || `Игрок #${idx + 1}`,
-        }));
+        const dedupedPlayers = [];
+        const seenKeys = new Set();
+        (Array.isArray(rawRoster) ? rawRoster : []).forEach((p, idx) => {
+            const key = resolveIdentityKey(p) || `player_${idx}`;
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            const fallbackName = p?.telegram_id
+                ? `Игрок #${p.telegram_id}`
+                : `Игрок (${key.slice(0, 8)})`;
+            dedupedPlayers.push({
+                id: key,
+                identity_key: key,
+                name: p?.user_name || p?.name || fallbackName,
+            });
+        });
+        playersList = dedupedPlayers;
 
         if (playerSel) {
             const prevPlayerId = playerSel.value;
@@ -157,17 +218,18 @@ async function loadGameReportContext(gameId) {
             catalogList = [];
         }
 
-        if (dayRecordsRes && Array.isArray(dayRecordsRes.records)) {
-            allDayRecords = dayRecordsRes.records;
-            daySummary = dayRecordsRes.summary || null;
-        } else {
-            const rawRecords =
-                matchStateRes?.day_activities ||
-                matchStateRes?.activities_log ||
-                [];
-            allDayRecords = Array.isArray(rawRecords) ? rawRecords : [];
-            daySummary = null;
-        }
+        const rawRecordsSource = (dayRecordsRes && Array.isArray(dayRecordsRes.records))
+            ? dayRecordsRes.records
+            : (matchStateRes?.day_activities || matchStateRes?.activities_log || []);
+
+        daySummary = (dayRecordsRes && Array.isArray(dayRecordsRes.records))
+            ? (dayRecordsRes.summary || null)
+            : null;
+
+        allDayRecords = (Array.isArray(rawRecordsSource) ? rawRecordsSource : []).map((rec) => ({
+            ...rec,
+            player_id: resolveIdentityKey(rec) || String(rec?.player_id || ''),
+        }));
 
         await loadPlayerReport();
         renderPanels();
@@ -194,7 +256,7 @@ function renderDayTeamsPanel() {
         const diff = Number(team.goal_diff ?? 0);
         const diffLabel = diff > 0 ? `+${diff}` : String(diff);
         const rosterText = Array.isArray(team.players) && team.players.length
-            ? team.players.map((pl) => escapeHtml(pl.name)).join(', ')
+            ? team.players.map((pl) => escapeHtml(pl.name || (pl.id ? `Игрок (${String(pl.id).slice(0, 8)})` : 'Игрок'))).join(', ')
             : '—';
         return `
             <tr>

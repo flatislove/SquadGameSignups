@@ -128,6 +128,40 @@ def _extract_venue_name(game_data: dict) -> str:
     return "Уточняется"
 
 
+def _build_reminders_block(game_data: dict) -> list[str]:
+    reminders: list[str] = []
+
+    custom_notes = (
+        game_data.get("reminder_text")
+        or game_data.get("reminders")
+        or game_data.get("rules")
+        or game_data.get("notes")
+        or ""
+    )
+    if isinstance(custom_notes, (list, tuple)):
+        for item in custom_notes:
+            cleaned = str(item or "").strip()
+            if cleaned:
+                reminders.append(cleaned)
+    else:
+        for line in str(custom_notes).splitlines():
+            cleaned = line.strip()
+            if cleaned:
+                reminders.append(cleaned)
+
+    payment_details = str(game_data.get("payment_details") or "").strip()
+    if payment_details and payment_details not in reminders:
+        reminders.append(f"Оплата/реквизиты: {payment_details}")
+
+    if not reminders:
+        return []
+
+    block = ["", "<b>Напоминания:</b>"]
+    for item in reminders:
+        block.append(f"• {escape(item)}")
+    return block
+
+
 def build_announcement_text(
     game_data: dict,
     main_count: int = 0,
@@ -213,6 +247,7 @@ def build_announcement_text(
         "",
         roster_line,
     ])
+    lines.extend(_build_reminders_block(game_data))
     return "\n".join(lines)
 
 
@@ -495,6 +530,30 @@ class TelegramGateway:
                 f"Unexpected error editing announcement message {message_id} in chat {chat_id}: {e}"
             )
             return False
+
+    async def sync_announcement_message(
+        self,
+        chat_id: int | str,
+        message_id: int | str | None,
+        game_id: str,
+        game_data: dict,
+        bot_username: str | None = None,
+        main_count: int = 0,
+        reserve_count: int = 0,
+    ) -> bool:
+        clean_chat_id = _safe_int(chat_id, default=0)
+        clean_msg_id = _safe_int(message_id, default=0)
+        if not clean_chat_id or not clean_msg_id:
+            return False
+        return await self.update_game_announcement(
+            chat_id=clean_chat_id,
+            message_id=clean_msg_id,
+            game_id=game_id,
+            game_data=game_data,
+            bot_username=bot_username,
+            main_count=main_count,
+            reserve_count=reserve_count,
+        )
 
     async def delete_message(
         self,

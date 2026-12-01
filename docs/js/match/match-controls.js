@@ -26,6 +26,13 @@ function withClosedEditQuery(url) {
     return `${url}${sep}allow_closed_edit=true`;
 }
 
+function isScoreboardActive(matchState) {
+    if (!matchState) return true;
+    if (matchState.useScoreboard === false) return false;
+    if (matchState.showScoreOnScreen === false) return false;
+    return true;
+}
+
 function extractSignupPlayerId(signup) {
     const candidates = [
         signup?.player_id,
@@ -171,7 +178,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                                 team_a_score: matchState.scoreLeft ?? 0,
                                 team_b_score: matchState.scoreRight ?? 0,
                                 match_status: matchState.status || 'live',
-                                show_score_on_screen: Boolean(matchState.showScoreOnScreen),
+                                show_score_on_screen: isScoreboardActive(matchState),
                                 spawn_next_match: false,
                             }),
                         }
@@ -286,7 +293,7 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
                                 team_a_score: leftScore,
                                 team_b_score: rightScore,
                                 spawn_next_match: true,
-                                show_score_on_screen: Boolean(matchState.showScoreOnScreen),
+                                show_score_on_screen: isScoreboardActive(matchState),
                             }),
                         }
                     );
@@ -669,7 +676,7 @@ async function updateScore(isLeft, delta) {
     else matchState.scoreRight = Math.max(0, (matchState.scoreRight ?? 0) + delta);
     renderMatchUI();
 
-    if (matchState.showScoreOnScreen === false) {
+    if (!isScoreboardActive(matchState)) {
         return;
     }
 

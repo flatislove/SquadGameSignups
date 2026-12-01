@@ -8,7 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
 from backend.core.db import get_db
 from backend.core.telegram_gateway import telegram_gateway
-from backend.modules.signups.helpers import cache_tg_name, check_game_admin, run_db
+from backend.modules.signups.helpers import (
+    cache_tg_name,
+    check_game_admin,
+    resolve_player_identity_key,
+    run_db,
+)
 from backend.modules.signups.schemas import PlayerCreateOrUpdateSchema
 
 router = APIRouter()
@@ -34,6 +39,48 @@ def _normalize_username(value: Any) -> str | None:
 def _is_unique_violation(exc: Exception) -> bool:
     err_str = str(exc).lower()
     return "23505" in err_str or "duplicate key" in err_str or "unique constraint" in err_str
+
+
+def _attach_identity_key(player: dict[str, Any]) -> dict[str, Any]:
+    item = dict(player)
+    key = resolve_player_identity_key(item)
+    if key:
+        item.setdefault("identity_key", key)
+        if item.get("id") is None:
+            item["id"] = key
+    return item
+
+
+async def _find_player_record(db, player_ref: str, chat_id: Any = None) -> dict[str, Any] | None:
+    ref = str(player_ref or "").strip()
+    if not ref:
+        return None
+
+    res = await run_db(lambda: db.table("players").select("*").eq("id", ref).limit(1).execute())
+    if res.data:
+        return res.data[0]
+
+    tg_ref = _to_int_or_none(ref)
+    if tg_ref is not None:
+        chat_int = _to_int_or_none(chat_id)
+        if chat_int is not None:
+            by_chat = await run_db(
+                lambda: db.table("players")
+                .select("*")
+                .eq("telegram_id", tg_ref)
+                .eq("chat_id", chat_int)
+                .limit(1)
+                .execute()
+            )
+            if by_chat.data:
+                return by_chat.data[0]
+        by_tg = await run_db(
+            lambda: db.table("players").select("*").eq("telegram_id", tg_ref).limit(1).execute()
+        )
+        if by_tg.data:
+            return by_tg.data[0]
+
+    return None
 
 
 async def _ensure_player_admin(
@@ -75,7 +122,7 @@ async def list_players(
             query = query.eq("chat_id", chat_id)
 
         res = await run_db(lambda: query.order("name", desc=False).execute())
-        players = res.data or []
+        players = [_attach_identity_key(p) for p in (res.data or [])]
         if search and search.strip():
             q = search.strip().lower()
             players = [
@@ -83,6 +130,7 @@ async def list_players(
                 if q in str(p.get("name") or "").lower()
                 or q in str(p.get("telegram_username") or "").lower()
                 or q in str(p.get("telegram_id") or "")
+                or q in str(p.get("identity_key") or "").lower()
             ]
         return {"players": players}
     except Exception as e:
@@ -126,10 +174,22 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
             "telegram_username": _normalize_username(payload.telegram_username),
         }
         res = await run_db(lambda: db.table("players").insert(insert_data).execute())
-        if not res.data:
+        if res.data:
+            saved = _attach_identity_key(res.data[0])
+        elif tg_id_int is not None:
+            saved = _attach_identity_key(
+                {
+                    "id": str(tg_id_int),
+                    "chat_id": insert_data["chat_id"],
+                    "name": clean_name,
+                    "gender": payload.gender,
+                    "telegram_id": tg_id_int,
+                    "telegram_username": insert_data["telegram_username"],
+                }
+            )
+        else:
             raise HTTPException(status_code=500, detail="Не удалось сохранить игрока в базу")
 
-        saved = res.data[0]
         if tg_id_int is not None:
             cache_tg_name(tg_id_int, clean_name)
 
@@ -156,13 +216,11 @@ async def update_player(
     user_id = user.get("id")
     db = get_db()
     try:
-        existing_res = await run_db(
-            lambda: db.table("players").select("id, chat_id, name, telegram_id").eq("id", player_id).execute()
-        )
-        if not existing_res.data:
+        current_row = await _find_player_record(db, player_id, payload.chat_id)
+        if not current_row:
             raise HTTPException(status_code=404, detail="Игрок не найден")
 
-        current_row = existing_res.data[0]
+        resolved_id = resolve_player_identity_key(current_row) or str(player_id)
         current_chat_id = current_row.get("chat_id")
         target_chat_id = payload.chat_id if payload.chat_id is not None else current_chat_id
 
@@ -176,13 +234,16 @@ async def update_player(
         if tg_id_int is not None and target_chat_id is not None:
             dup = await run_db(
                 lambda: db.table("players")
-                .select("id")
+                .select("id, telegram_id")
                 .eq("telegram_id", tg_id_int)
                 .eq("chat_id", target_chat_id)
-                .neq("id", player_id)
                 .execute()
             )
-            if dup.data:
+            has_other_dup = any(
+                (resolve_player_identity_key(row) or str(row.get("id"))) != resolved_id
+                for row in (dup.data or [])
+            )
+            if has_other_dup:
                 raise HTTPException(
                     status_code=400,
                     detail="Другой игрок в этом чате уже использует этот Telegram ID",
@@ -206,11 +267,23 @@ async def update_player(
         if not update_data:
             raise HTTPException(status_code=400, detail="Нет данных для обновления")
 
-        res = await run_db(lambda: db.table("players").update(update_data).eq("id", player_id).execute())
-        if not res.data:
-            raise HTTPException(status_code=404, detail="Игрок не найден")
+        if current_row.get("id") is not None:
+            res = await run_db(
+                lambda: db.table("players").update(update_data).eq("id", current_row["id"]).execute()
+            )
+        else:
+            existing_tg = _to_int_or_none(current_row.get("telegram_id"))
+            if existing_tg is None:
+                raise HTTPException(status_code=404, detail="Игрок не найден")
+            res = await run_db(
+                lambda: db.table("players").update(update_data).eq("telegram_id", existing_tg).execute()
+            )
 
-        saved = res.data[0]
+        if res.data:
+            saved = _attach_identity_key(res.data[0])
+        else:
+            saved = _attach_identity_key({**current_row, **update_data, "id": resolved_id})
+
         final_tg_id = _to_int_or_none(saved.get("telegram_id"))
         final_name = saved.get("name")
         if final_tg_id is not None and final_name:
@@ -238,14 +311,21 @@ async def delete_player(
     user_id = user.get("id")
     db = get_db()
     try:
-        p_res = await run_db(lambda: db.table("players").select("*").eq("id", player_id).execute())
-        if not p_res.data:
+        current_row = await _find_player_record(db, player_id)
+        if not current_row:
             raise HTTPException(status_code=404, detail="Игрок не найден")
-        chat_id = p_res.data[0].get("chat_id")
+        chat_id = current_row.get("chat_id")
 
         await _ensure_player_admin(db, user_id, game_id, chat_id)
 
-        await run_db(lambda: db.table("players").delete().eq("id", player_id).execute())
+        if current_row.get("id") is not None:
+            await run_db(lambda: db.table("players").delete().eq("id", current_row["id"]).execute())
+        else:
+            existing_tg = _to_int_or_none(current_row.get("telegram_id"))
+            if existing_tg is not None:
+                await run_db(
+                    lambda: db.table("players").delete().eq("telegram_id", existing_tg).execute()
+                )
         return {"success": True}
     except HTTPException:
         raise

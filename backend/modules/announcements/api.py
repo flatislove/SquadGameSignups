@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import logging
 from typing import Any
 
@@ -37,6 +38,7 @@ class GameCreateSchema(BaseModel):
     organizer_name: str | None = None
     org_payment: str | None = None
     payment_details: str | None = None
+    reminder_text: str | None = None
 
 
 def _parse_price(raw_price: float | str) -> float:
@@ -62,6 +64,20 @@ def _parse_positive_limit(raw_limit: Any) -> int:
     if val <= 0:
         raise HTTPException(status_code=422, detail="player_limit must be positive")
     return val
+
+
+def _parse_scheduled_publish_at(raw_publish_time: str | None) -> datetime | None:
+    cleaned = (raw_publish_time or "").strip()
+    if not cleaned or cleaned.lower() in ("now", "immediate", "none", "null"):
+        return None
+    iso_candidate = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
+    try:
+        dt = datetime.fromisoformat(iso_candidate)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 @router.post("/create")
@@ -101,6 +117,8 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         payload.payment_details if payload.payment_details is not None else (payload.org_payment or "")
     ).strip()
     publish_mode = (payload.publish_time or "now").strip()
+    scheduled_dt = _parse_scheduled_publish_at(publish_mode)
+    is_scheduled = scheduled_dt is not None and scheduled_dt > datetime.now(timezone.utc)
 
     db = get_db()
 
@@ -137,8 +155,12 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
             "player_limit": resolved_limit,
             "organizer_name": resolved_organizer,
             "payment_details": resolved_payment,
-            "status": "open",
+            "status": "scheduled" if is_scheduled else "open",
         }
+        if payload.reminder_text is not None:
+            game_insert["reminder_text"] = payload.reminder_text.strip()
+        if scheduled_dt is not None:
+            game_insert["publish_at"] = scheduled_dt.isoformat()
 
         res = await _run_db(lambda: db.table("games").insert(game_insert).execute())
         if not res.data:
@@ -149,7 +171,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         msg_id: int | None = None
         announcement_sent = False
 
-        if publish_mode.lower() == "now":
+        if not is_scheduled:
             announcement_payload = {
                 **created_game,
                 "venue_name": venue_name,
@@ -175,6 +197,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         return {
             "success": True,
             "game_id": game_id,
+            "status": created_game.get("status", "scheduled" if is_scheduled else "open"),
             "announcement_sent": announcement_sent,
             "announcement_message_id": msg_id,
         }

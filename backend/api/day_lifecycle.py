@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,6 +19,7 @@ from backend.core.auth import get_current_user
 from backend.core.db import get_db
 
 router = APIRouter(prefix="/api/games", tags=["game-day-lifecycle"])
+logger = logging.getLogger(__name__)
 
 
 class ClosedDayFinishEditSchema(BaseModel):
@@ -41,6 +43,18 @@ def _parse_iso_dt(value: Any) -> datetime | None:
         except ValueError:
             return None
     return None
+
+
+async def _release_bound_scoreboards(db, game_id: str) -> None:
+    try:
+        await _db(
+            lambda: db.table("scoreboards")
+            .update({"active_game_id": None})
+            .eq("active_game_id", str(game_id))
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning("Failed to release bound scoreboards for game %s: %s", game_id, exc)
 
 
 async def _collect_day_player_ids(
@@ -293,6 +307,7 @@ async def close_game_day(
         .eq("id", game_id)
         .execute()
     )
+    await _release_bound_scoreboards(db, game_id)
 
     return {
         "success": True,

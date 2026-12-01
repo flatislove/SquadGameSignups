@@ -36,6 +36,17 @@ function parseNumericAmount(raw) {
     return Number.isFinite(num) ? num : null;
 }
 
+function resolveIdentityKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    for (const field of ['identity_key', 'id', 'player_id', 'telegram_id', 'user_id']) {
+        const val = item[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
 function getItemSlotStatus(item) {
     const raw = String(item?.signup_status || item?.status || '').trim().toLowerCase();
     if (raw === 'confirmed' || raw === 'main') return 'main';
@@ -105,9 +116,67 @@ function extractVenueName(game, data) {
     return 'Место';
 }
 
+function extractGroupTitle(game, data) {
+    const candidates = [
+        data?.chat_title,
+        game?.chat_title,
+        game?.group_title,
+        game?.group?.title,
+        game?.group?.name,
+        game?.chat?.title,
+        game?.chat?.name,
+    ];
+    for (const val of candidates) {
+        const cleaned = String(val ?? '').trim();
+        if (cleaned) return cleaned;
+    }
+    return '';
+}
+
+function extractScoreboardLabel(game, data) {
+    const sb = data?.scoreboard ?? game?.scoreboard;
+    if (sb && typeof sb === 'object') {
+        const label = sb.title || sb.name || sb.code || sb.pin || sb.slug || sb.id;
+        if (label !== undefined && label !== null && String(label).trim() !== '') {
+            return String(label).trim();
+        }
+    }
+    const direct = data?.scoreboard_code ?? game?.scoreboard_code ?? game?.scoreboard_id;
+    if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
+        return String(direct).trim();
+    }
+    return '';
+}
+
+function extractCurrentScore(game, data) {
+    const candidates = [
+        data?.current_score,
+        game?.current_score,
+        game?.score,
+        data?.scoreboard?.current_score,
+        data?.scoreboard?.score,
+        data?.scoreboard?.sets_score,
+    ];
+    for (const val of candidates) {
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return '';
+}
+
 function normalizeRoster(signupsList, playerLimit) {
     const rawList = Array.isArray(signupsList)
-        ? signupsList.filter((item) => String(item?.signup_status || item?.status || '').toLowerCase() !== 'cancelled')
+        ? signupsList
+            .filter((item) => String(item?.signup_status || item?.status || '').toLowerCase() !== 'cancelled')
+            .map((item) => {
+                const key = resolveIdentityKey(item);
+                return {
+                    ...item,
+                    id: item?.id ?? (key || undefined),
+                    identity_key: key || item?.identity_key || '',
+                };
+            })
         : [];
     const limit = Number.isFinite(Number(playerLimit)) && Number(playerLimit) > 0
         ? Number(playerLimit)
@@ -173,6 +242,7 @@ export async function initSignups() {
         status: 'not_registered',
         isPaid: false,
         signupId: null,
+        identityKey: '',
     };
 
     let depositBalanceBar = document.getElementById('game-deposit-balance-bar');
@@ -248,8 +318,15 @@ export async function initSignups() {
         ).replace(/^@+/, '').toLowerCase();
 
         const matchedPlayer = [...roster.main, ...roster.reserve].find((p) => {
-            if (currentUserId && p.telegram_id && String(p.telegram_id) === String(currentUserId)) {
-                return true;
+            if (currentUserId) {
+                const tgStr = String(currentUserId);
+                if (
+                    (p.telegram_id && String(p.telegram_id) === tgStr)
+                    || (p.user_id && String(p.user_id) === tgStr)
+                    || (p.identity_key && String(p.identity_key) === tgStr)
+                ) {
+                    return true;
+                }
             }
             const pUname = String(p.telegram_username || '').replace(/^@+/, '').toLowerCase();
             if (currentUsername && pUname && pUname === currentUsername) {
@@ -267,6 +344,7 @@ export async function initSignups() {
             status: isRegistered || Boolean(matchedPlayer) ? resolvedStatus : 'not_registered',
             isPaid: (isRegistered || Boolean(matchedPlayer)) ? resolvedIsPaid : false,
             signupId: matchedPlayer?.id || data?.signup_id || null,
+            identityKey: resolveIdentityKey(matchedPlayer) || (currentUserId ? String(currentUserId) : ''),
         };
 
         const effectivelyRegistered = currentUserState.status !== 'not_registered';
@@ -357,6 +435,7 @@ export async function initSignups() {
                         body: JSON.stringify({
                             game_id: activeId,
                             signup_id: currentUserState.signupId || undefined,
+                            player_id: currentUserState.identityKey || undefined,
                         }),
                     }),
                     'Недостаточно средств на депозите',
@@ -411,14 +490,15 @@ export async function initSignups() {
         const item = document.createElement('div');
         item.className = 'player-item';
 
+        const rowKey = resolveIdentityKey(player);
         const displayName = formatPlayerDisplayName(player.user_name || player.name);
         const paid = isItemPaid(player);
         const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
 
         const adminHtml = isAdmin
             ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
-                <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(player.id)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>
-                <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(player.id)}" title="Удалить из списка">🗑</button>
+                <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(rowKey)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>
+                <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(rowKey)}" title="Удалить из списка">🗑</button>
             </div>`
             : '';
 
@@ -510,7 +590,7 @@ export async function initSignups() {
                 if (btn.disabled) return;
                 const signupId = String(btn.dataset.id || '').trim();
                 if (!signupId) return;
-                const playerObj = allSignups.find((p) => String(p.id) === signupId) || null;
+                const playerObj = allSignups.find((p) => resolveIdentityKey(p) === signupId) || null;
                 const choice = await askRemovePlayerRefundChoice(playerObj);
                 if (!choice) return;
 
@@ -565,6 +645,9 @@ export async function initSignups() {
             const rawMapLink = game.map_link ?? game.venue?.map_link ?? game.location?.map_link ?? game.loc_link;
             const link = safeUrl(rawMapLink);
             const venueName = escapeHtml(extractVenueName(game, data));
+            const groupTitle = extractGroupTitle(game, data);
+            const scoreboardLabel = extractScoreboardLabel(game, data);
+            const currentScore = extractCurrentScore(game, data);
             const playerLimit = getEffectivePlayerLimit(data);
             const roster = normalizeRoster(data.signups, playerLimit);
 
@@ -596,11 +679,16 @@ export async function initSignups() {
                 const locationHtml = link
                     ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; padding-bottom: 1px;">${venueName} ↗</a>`
                     : venueName;
+                const extraParts = [];
+                if (groupTitle) extraParts.push(`<b>👥</b> ${escapeHtml(groupTitle)}`);
+                if (scoreboardLabel) extraParts.push(`<b>📺</b> ${escapeHtml(scoreboardLabel)}`);
+                if (currentScore) extraParts.push(`<b>🏐</b> ${escapeHtml(currentScore)}`);
 
                 refs.details.innerHTML = `
                     <div style="margin-bottom: 4px;"><b>📅</b> ${escapeHtml(game.date || '—')} (${escapeHtml(startTime)}–${escapeHtml(endTime)})</div>
                     <div style="margin-bottom: 4px;"><b>📍</b> ${locationHtml}</div>
-                    <div><b>💰</b> ${escapeHtml(priceLabel)} &nbsp;•&nbsp; <b>👤</b> ${escapeHtml(organizerName)}</div>
+                    <div style="margin-bottom: ${extraParts.length ? '4px' : '0'};"><b>💰</b> ${escapeHtml(priceLabel)} &nbsp;•&nbsp; <b>👤</b> ${escapeHtml(organizerName)}</div>
+                    ${extraParts.length ? `<div>${extraParts.join(' &nbsp;•&nbsp; ')}</div>` : ''}
                 `;
             }
 

@@ -38,6 +38,10 @@
                     <span>⚡ Активности матча</span>
                     <span class="settings-menu-arrow">›</span>
                 </button>
+                <button type="button" class="settings-menu-btn" data-section="scoreboard">
+                    <span>📺 Табло</span>
+                    <span class="settings-menu-arrow">›</span>
+                </button>
                 <button type="button" class="settings-menu-btn" data-section="venues">
                     <span>📍 Площадки</span>
                     <span class="settings-menu-arrow">›</span>
@@ -87,6 +91,56 @@
             </div>
             <div id="groupActivityCatalogContainer">
                 <div class="settings-placeholder">Выберите группу, чтобы просмотреть или настроить справочник активностей</div>
+            </div>
+        </div>
+
+        <!-- Раздел: Табло -->
+        <div class="settings-card settings-section-panel" id="scoreboardSection" data-panel="scoreboard">
+            <div class="settings-section-top">
+                <button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>
+                <h3 class="section-title">Табло</h3>
+            </div>
+
+            <div class="form-group settings-group-field">
+                <label class="sub-full-set-row">
+                    <input type="checkbox" id="useScoreboardToggle">
+                    <span>Использовать табло для ведения счёта в группе</span>
+                </label>
+            </div>
+
+            <div id="scoreboardControlsBody">
+                <div class="form-group settings-group-field">
+                    <label for="scoreboardGameSelect" class="settings-group-label">Игра для привязки табло:</label>
+                    <select id="scoreboardGameSelect" class="field-select settings-group-select">
+                        <option value="">Выберите группу</option>
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <select id="scoreboardDeviceSelect" class="field-select field-grow">
+                        <option value="">Загрузка табло...</option>
+                    </select>
+                    <input
+                        type="password"
+                        id="scoreboardPasswordInput"
+                        class="field-input field-sm"
+                        placeholder="Пароль табло"
+                        autocomplete="off"
+                    >
+                </div>
+
+                <div class="closed-day-actions">
+                    <button type="button" id="btnBindScoreboard" class="btn-primary settings-submit-btn">
+                        🔗 Привязать табло к игре
+                    </button>
+                    <button type="button" id="btnUnbindScoreboard" class="btn-secondary settings-submit-btn">
+                        ⛓️‍💥 Отвязать табло
+                    </button>
+                </div>
+
+                <div id="scoreboardDevicesList" class="items-list">
+                    <div class="settings-placeholder">Загрузка списка табло...</div>
+                </div>
             </div>
         </div>
 

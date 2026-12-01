@@ -10,12 +10,33 @@ export function safeUrl(url) {
     return /^https?:\/\//i.test(raw) ? raw : '';
 }
 
-export function formatPlayerDisplayName(rawName) {
-    const cleaned = String(rawName ?? '').trim();
-    if (!cleaned || /^\d+$/.test(cleaned)) {
-        return 'Участник';
+export function resolvePlayerIdentityKey(player) {
+    if (!player || typeof player !== 'object') return '';
+    for (const field of ['identity_key', 'id', 'player_id', 'telegram_id', 'user_id']) {
+        const val = player[field];
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
     }
-    return cleaned;
+    return '';
+}
+
+export function formatPlayerDisplayName(rawName, player = null) {
+    const cleaned = String(rawName ?? '').trim();
+    if (cleaned && !/^\d+$/.test(cleaned)) {
+        return cleaned;
+    }
+    if (player && typeof player === 'object') {
+        const uname = String(player.telegram_username || player.username || '').trim().replace(/^@+/, '');
+        if (uname) return `@${uname}`;
+        const tgId = player.telegram_id ?? player.user_id;
+        if (tgId !== undefined && tgId !== null && String(tgId).trim() !== '') {
+            return `Игрок #${String(tgId).trim()}`;
+        }
+        const key = resolvePlayerIdentityKey(player);
+        if (key) return `Участник (${key.slice(0, 8)})`;
+    }
+    return 'Участник';
 }
 
 export function formatUsername(rawUsername) {
@@ -222,6 +243,7 @@ function ensurePlayerInfoModal() {
             <div style="font-size: 14px; line-height: 1.6; margin-bottom: 14px;">
                 <div><b>Имя:</b> <span id="popupPlayerName">—</span></div>
                 <div><b>Telegram:</b> <span id="popupPlayerUsername">—</span></div>
+                <div id="popupPlayerIdRow" style="display: none;"><b>ID:</b> <span id="popupPlayerId">—</span></div>
             </div>
             <button type="button" id="closePlayerInfoPopup" class="btn-secondary" style="margin-top: 0;">Закрыть</button>
         </div>
@@ -239,12 +261,26 @@ function ensurePlayerInfoModal() {
 }
 
 export function openPlayerInfoPopup(player) {
+    const p = player && typeof player === 'object' ? player : {};
     const modal = ensurePlayerInfoModal();
     const nameEl = modal.querySelector('#popupPlayerName');
     const unameEl = modal.querySelector('#popupPlayerUsername');
+    const idRowEl = modal.querySelector('#popupPlayerIdRow');
+    const idEl = modal.querySelector('#popupPlayerId');
 
-    if (nameEl) nameEl.textContent = formatPlayerDisplayName(player.user_name || player.name);
-    if (unameEl) unameEl.textContent = formatUsername(player.telegram_username || player.username);
+    if (nameEl) nameEl.textContent = formatPlayerDisplayName(p.user_name || p.name, p);
+    if (unameEl) unameEl.textContent = formatUsername(p.telegram_username || p.username);
+
+    const key = resolvePlayerIdentityKey(p);
+    if (idRowEl && idEl) {
+        if (key) {
+            idEl.textContent = key;
+            idRowEl.style.display = 'block';
+        } else {
+            idEl.textContent = '—';
+            idRowEl.style.display = 'none';
+        }
+    }
 
     openModal(modal);
 }
@@ -289,7 +325,7 @@ export function askRemovePlayerRefundChoice(player) {
         const noRefundBtn = modal.querySelector('#btnRemoveWithoutRefund');
         const cancelBtn = modal.querySelector('#btnRemoveCancel');
 
-        const playerName = formatPlayerDisplayName(player?.user_name || player?.name);
+        const playerName = formatPlayerDisplayName(player?.user_name || player?.name, player);
         if (descEl) {
             descEl.textContent = `Удалить игрока «${playerName}» из списка. Что сделать с оплатой?`;
         }

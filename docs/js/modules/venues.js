@@ -2,6 +2,8 @@ import { apiFetch } from '../core/api.js';
 import { tg } from '../core/tg.js';
 import { openModal, closeModal } from '../core/ui.js';
 
+let venueLoadSeq = 0;
+
 function normalizeVenuesList(response) {
     if (Array.isArray(response)) return response;
     if (Array.isArray(response?.venues)) return response.venues;
@@ -77,6 +79,7 @@ export async function initVenues() {
 
     async function loadVenues() {
         if (!venueSelect) return;
+        const seq = ++venueLoadSeq;
         const chatId = getSelectedChatId();
 
         updateVenueState();
@@ -90,6 +93,7 @@ export async function initVenues() {
         try {
             const url = `/api/venues?chat_id=${encodeURIComponent(chatId)}`;
             const response = await apiFetch(url);
+            if (seq !== venueLoadSeq) return;
             const venues = normalizeVenuesList(response);
 
             venueSelect.innerHTML = '<option value="">-- Выберите площадку --</option>';
@@ -103,6 +107,7 @@ export async function initVenues() {
                 venueSelect.appendChild(opt);
             });
         } catch (e) {
+            if (seq !== venueLoadSeq) return;
             console.error('Failed to load venues:', e);
             venueSelect.innerHTML = '<option value="">Ошибка загрузки площадок</option>';
         }
@@ -118,6 +123,7 @@ export async function initVenues() {
             if (chatSelect && nextChatId !== undefined && nextChatId !== null) {
                 chatSelect.value = String(nextChatId);
             }
+            updateVenueState();
             await loadVenues();
         });
     }

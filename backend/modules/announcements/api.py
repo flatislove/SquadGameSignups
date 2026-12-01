@@ -148,6 +148,15 @@ def _parse_scheduled_publish_at(raw_publish_time: str | None) -> datetime | None
     return dt.astimezone(timezone.utc)
 
 
+async def _is_chat_admin(user_id: int, chat_id: int) -> bool:
+    ctx = await resolve_access_context(user_id=user_id, chat_id=chat_id)
+    if ctx.is_admin:
+        return True
+    if telegram_gateway._bot is not None:
+        return await verify_chat_admin(telegram_gateway._bot, chat_id, user_id)
+    return False
+
+
 async def _ensure_game_admin(db, game_id: str, user: dict) -> tuple[dict[str, Any], int]:
     raw_user_id = user.get("id")
     if raw_user_id is None:
@@ -163,18 +172,80 @@ async def _ensure_game_admin(db, game_id: str, user: dict) -> tuple[dict[str, An
     if chat_id is None:
         raise HTTPException(status_code=400, detail="Game has no chat_id")
 
-    ctx = await resolve_access_context(user_id=user_id, chat_id=int(chat_id))
-    is_admin = ctx.is_admin or (
-        telegram_gateway._bot is not None
-        and await verify_chat_admin(telegram_gateway._bot, int(chat_id), user_id)
-    )
-    if not is_admin:
+    if not await _is_chat_admin(user_id, int(chat_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not an administrator in this group",
         )
 
     return game, user_id
+
+
+async def _sync_scheduled_announcement(
+    db,
+    game_id: str,
+    chat_id: int,
+    publish_at_iso: str,
+    reminders: Any,
+    created_by: int | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "game_id": game_id,
+        "chat_id": chat_id,
+        "target_chat_ids": [chat_id],
+        "status": "scheduled",
+        "publish_mode": "scheduled",
+        "publish_at": publish_at_iso,
+    }
+    if isinstance(reminders, list):
+        payload["payment_reminders"] = reminders
+    if created_by is not None:
+        payload["created_by"] = created_by
+
+    await _run_db(
+        lambda: db.table("announcements")
+        .upsert(payload, on_conflict="game_id")
+        .execute()
+    )
+
+
+async def _collect_admin_chat_ids(db, user_id: int) -> list[int]:
+    candidate_ids: set[int] = set()
+
+    for table_name in ("chat_user_roles", "group_admins", "chats"):
+        try:
+            res = await _run_db(lambda t=table_name: db.table(t).select("*").execute())
+            for row in res.data or []:
+                cid = row.get("chat_id") if row.get("chat_id") is not None else row.get("id")
+                if cid is None:
+                    continue
+                row_uid = row.get("user_id") if row.get("user_id") is not None else row.get("admin_id")
+                role_val = str(row.get("role") or "").strip().lower()
+                if row_uid is not None and int(row_uid) == user_id and (
+                    not role_val or role_val in ("admin", "administrator", "owner", "creator")
+                ):
+                    candidate_ids.add(int(cid))
+        except Exception:
+            continue
+
+    try:
+        games_res = await _run_db(
+            lambda: db.table("games")
+            .select("chat_id")
+            .in_("status", ["scheduled", "open", "live"])
+            .execute()
+        )
+        for g in games_res.data or []:
+            if g.get("chat_id") is not None:
+                candidate_ids.add(int(g["chat_id"]))
+    except Exception:
+        pass
+
+    verified: list[int] = []
+    for cid in candidate_ids:
+        if await _is_chat_admin(user_id, cid):
+            verified.append(cid)
+    return verified
 
 
 @router.get("/manage")
@@ -190,12 +261,7 @@ async def list_manageable_games(
     db = get_db()
     try:
         if chat_id is not None:
-            ctx = await resolve_access_context(user_id=user_id, chat_id=int(chat_id))
-            is_admin = ctx.is_admin or (
-                telegram_gateway._bot is not None
-                and await verify_chat_admin(telegram_gateway._bot, int(chat_id), user_id)
-            )
-            if not is_admin:
+            if not await _is_chat_admin(user_id, int(chat_id)):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="User is not an administrator in this group",
@@ -211,16 +277,7 @@ async def list_manageable_games(
             )
             games = games_res.data or []
         else:
-            roles_res = await _run_db(
-                lambda: db.table("chat_user_roles")
-                .select("chat_id")
-                .eq("user_id", user_id)
-                .eq("role", "admin")
-                .execute()
-            )
-            admin_chat_ids = [
-                int(r["chat_id"]) for r in (roles_res.data or []) if r.get("chat_id") is not None
-            ]
+            admin_chat_ids = await _collect_admin_chat_ids(db, user_id)
             if not admin_chat_ids:
                 return {"games": []}
             games_res = await _run_db(
@@ -275,9 +332,7 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
     if not telegram_gateway._bot:
         raise HTTPException(status_code=500, detail="Telegram bot not initialized")
 
-    ctx = await resolve_access_context(user_id=user_id, chat_id=int(payload.chat_id))
-    is_admin = ctx.is_admin or await verify_chat_admin(telegram_gateway._bot, payload.chat_id, user_id)
-    if not is_admin:
+    if not await _is_chat_admin(user_id, int(payload.chat_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not an administrator in this group",
@@ -304,6 +359,11 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
     publish_mode = (payload.publish_time or "now").strip()
     scheduled_dt = _parse_scheduled_publish_at(publish_mode)
     is_scheduled = scheduled_dt is not None and scheduled_dt > datetime.now(timezone.utc)
+    normalized_reminders = (
+        _normalize_payment_reminders(payload.payment_reminders, payload.date)
+        if payload.payment_reminders is not None
+        else None
+    )
 
     db = get_db()
 
@@ -344,10 +404,8 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         }
         if payload.reminder_text is not None:
             game_insert["reminder_text"] = payload.reminder_text.strip()
-        if payload.payment_reminders is not None:
-            game_insert["payment_reminders"] = _normalize_payment_reminders(
-                payload.payment_reminders, payload.date
-            )
+        if normalized_reminders is not None:
+            game_insert["payment_reminders"] = normalized_reminders
         if scheduled_dt is not None:
             game_insert["publish_at"] = scheduled_dt.isoformat()
 
@@ -360,7 +418,16 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         msg_id: int | None = None
         announcement_sent = False
 
-        if not is_scheduled:
+        if is_scheduled and scheduled_dt is not None:
+            await _sync_scheduled_announcement(
+                db=db,
+                game_id=str(game_id),
+                chat_id=int(payload.chat_id),
+                publish_at_iso=scheduled_dt.isoformat(),
+                reminders=normalized_reminders if normalized_reminders is not None else [],
+                created_by=user_id,
+            )
+        else:
             announcement_payload = {
                 **created_game,
                 "venue_name": venue_name,
@@ -433,7 +500,7 @@ async def update_scheduled_game(
 ):
     db = get_db()
     try:
-        game, _ = await _ensure_game_admin(db, game_id, user)
+        game, user_id = await _ensure_game_admin(db, game_id, user)
         if str(game.get("status") or "").lower() != "scheduled":
             raise HTTPException(
                 status_code=400,
@@ -442,6 +509,7 @@ async def update_scheduled_game(
 
         updates: dict[str, Any] = {}
         target_date = str(payload.date or game.get("date") or "")
+        scheduled_dt: datetime | None = None
 
         if payload.date is not None:
             updates["date"] = payload.date
@@ -478,6 +546,27 @@ async def update_scheduled_game(
             lambda: db.table("games").update(updates).eq("id", game_id).execute()
         )
         updated = upd_res.data[0] if upd_res.data else {**game, **updates}
+
+        if scheduled_dt is not None or payload.payment_reminders is not None:
+            pub_iso = (
+                scheduled_dt.isoformat()
+                if scheduled_dt is not None
+                else str(updated.get("publish_at") or game.get("publish_at") or datetime.now(timezone.utc).isoformat())
+            )
+            rem_list = (
+                updates.get("payment_reminders")
+                if "payment_reminders" in updates
+                else updated.get("payment_reminders", [])
+            )
+            await _sync_scheduled_announcement(
+                db=db,
+                game_id=str(game_id),
+                chat_id=int(game["chat_id"]),
+                publish_at_iso=pub_iso,
+                reminders=rem_list,
+                created_by=user_id,
+            )
+
         return {"success": True, "game": updated}
     except HTTPException:
         raise

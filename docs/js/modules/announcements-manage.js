@@ -10,73 +10,92 @@ let editingGame = null;
 let editingMode = null; // 'active_reminders' | 'scheduled_full'
 let activeChatFilter = null;
 
-function localDateTimeToUtcIso(dateStr, timeStr) {
-    const cleanDate = (dateStr || '').trim();
-    const cleanTime = (timeStr || '').trim();
-    if (!cleanDate || !cleanTime) return '';
-
-    const [y, m, d] = cleanDate.split('-').map(Number);
-    const [hh, mm, ss = 0] = cleanTime.split(':').map(Number);
-    if (![y, m, d, hh, mm, ss].every(Number.isFinite)) return '';
-
-    const dt = new Date(y, m - 1, d, hh, mm, ss, 0);
-    if (Number.isNaN(dt.getTime())) return '';
-    return dt.toISOString();
-}
-
-function utcDateTimeToLocal(utcDateStr, utcTimeStr) {
-    const cleanDate = (utcDateStr || '').trim().slice(0, 10);
-    const cleanTime = (utcTimeStr || '').trim().slice(0, 5);
-    if (!cleanDate || !cleanTime) return { date: '', time: '' };
+function parseDateAndTimeParts(dateStr, timeStr) {
+    const cleanDate = String(dateStr || '').trim().slice(0, 10);
+    const cleanTime = String(timeStr || '').trim().slice(0, 5);
+    if (!cleanDate || !cleanTime) return null;
 
     const [y, m, d] = cleanDate.split('-').map(Number);
     const [hh, mm] = cleanTime.split(':').map(Number);
-    if (![y, m, d, hh, mm].every(Number.isFinite)) {
-        return { date: cleanDate, time: cleanTime };
+    if (![y, m, d, hh, mm].every(Number.isFinite)) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        return null;
     }
+    return { y, m, d, hh, mm };
+}
 
-    const dt = new Date(Date.UTC(y, m - 1, d, hh, mm, 0));
-    if (Number.isNaN(dt.getTime())) return { date: cleanDate, time: cleanTime };
+function localDateTimeToUtcParts(dateStr, timeStr) {
+    const parts = parseDateAndTimeParts(dateStr, timeStr);
+    if (!parts) return null;
 
-    const localY = dt.getFullYear();
-    const localM = String(dt.getMonth() + 1).padStart(2, '0');
-    const localD = String(dt.getDate()).padStart(2, '0');
-    const localH = String(dt.getHours()).padStart(2, '0');
-    const localMin = String(dt.getMinutes()).padStart(2, '0');
+    const localDt = new Date(parts.y, parts.m - 1, parts.d, parts.hh, parts.mm, 0, 0);
+    if (Number.isNaN(localDt.getTime())) return null;
 
     return {
-        date: `${localY}-${localM}-${localD}`,
-        time: `${localH}:${localMin}`,
+        date: `${localDt.getUTCFullYear()}-${String(localDt.getUTCMonth() + 1).padStart(2, '0')}-${String(localDt.getUTCDate()).padStart(2, '0')}`,
+        time: `${String(localDt.getUTCHours()).padStart(2, '0')}:${String(localDt.getUTCMinutes()).padStart(2, '0')}`,
+        timestampMs: localDt.getTime(),
     };
 }
 
-function parseGameStartDateTime(game) {
-    const dateStr = String(game.date || '').trim().slice(0, 10);
-    const timeStr = String(game.start_time || game.time || '00:00').trim().slice(0, 5);
-    if (!dateStr) return null;
+function utcDateTimeToLocal(utcDateStr, utcTimeStr) {
+    const cleanDate = String(utcDateStr || '').trim().slice(0, 10);
+    const cleanTime = String(utcTimeStr || '').trim().slice(0, 5);
+    const parts = parseDateAndTimeParts(cleanDate, cleanTime);
+    if (!parts) {
+        return { date: cleanDate, time: cleanTime, timestampMs: null };
+    }
 
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const [hh, mm] = timeStr.split(':').map(Number);
-    if (![y, m, d, hh, mm].every(Number.isFinite)) return null;
+    const utcDt = new Date(Date.UTC(parts.y, parts.m - 1, parts.d, parts.hh, parts.mm, 0, 0));
+    if (Number.isNaN(utcDt.getTime())) {
+        return { date: cleanDate, time: cleanTime, timestampMs: null };
+    }
 
-    return new Date(y, m - 1, d, hh, mm, 0, 0);
+    return {
+        date: `${utcDt.getFullYear()}-${String(utcDt.getMonth() + 1).padStart(2, '0')}-${String(utcDt.getDate()).padStart(2, '0')}`,
+        time: `${String(utcDt.getHours()).padStart(2, '0')}:${String(utcDt.getMinutes()).padStart(2, '0')}`,
+        timestampMs: utcDt.getTime(),
+    };
 }
 
-function isGameStarted(game, now = new Date()) {
-    const startDt = parseGameStartDateTime(game);
-    if (!startDt) return false;
-    return startDt.getTime() <= now.getTime();
+function isScheduledGame(game) {
+    const st = String(game?.status || '').trim().toLowerCase();
+    return ['scheduled', 'pending', 'draft', 'unpublished'].includes(st);
+}
+
+function isActiveGame(game) {
+    if (isScheduledGame(game)) return false;
+    const st = String(game?.status || '').trim().toLowerCase();
+    return ['open', 'live', 'active', 'published'].includes(st);
 }
 
 function isReminderAlreadySent(game, utcDateStr, utcTimeStr) {
-    const sentList = Array.isArray(game.published_messages) ? game.published_messages : [];
+    const sentList = Array.isArray(game?.published_messages) ? game.published_messages : [];
     const key = `reminder_${utcDateStr}_${utcTimeStr}`;
     if (sentList.includes(key)) return true;
 
     const local = utcDateTimeToLocal(utcDateStr, utcTimeStr);
-    const utcIso = localDateTimeToUtcIso(local.date, local.time);
-    if (!utcIso) return false;
-    return new Date(utcIso).getTime() <= Date.now();
+    if (typeof local.timestampMs !== 'number') return false;
+    return local.timestampMs <= Date.now();
+}
+
+function extractGamesList(res) {
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res?.games)) return res.games;
+    if (Array.isArray(res?.items)) return res.items;
+    if (Array.isArray(res?.data?.games)) return res.data.games;
+
+    return [
+        ...(Array.isArray(res?.active) ? res.active : []),
+        ...(Array.isArray(res?.scheduled) ? res.scheduled : []),
+    ];
+}
+
+function setManageStatus(message, isError = false) {
+    const el = document.getElementById('statusMessage');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('is-error', Boolean(isError));
 }
 
 async function loadGroupsMap() {
@@ -222,16 +241,14 @@ function collectRemindersFromModal() {
         const tVal = (row.querySelector('.reminder-time')?.value || '').trim();
         if (!tVal) continue;
 
-        const utcIso = localDateTimeToUtcIso(dVal, tVal);
-        if (!utcIso) continue;
+        const utcParts = localDateTimeToUtcParts(dVal, tVal);
+        if (!utcParts) continue;
 
-        const utcDate = utcIso.slice(0, 10);
-        const utcTime = utcIso.slice(11, 16);
-        const key = `${utcDate}_${utcTime}`;
+        const key = `${utcParts.date}_${utcParts.time}`;
         if (seen.has(key)) continue;
         seen.add(key);
 
-        result.push({ date: utcDate, time: utcTime });
+        result.push({ date: utcParts.date, time: utcParts.time });
     }
 
     return result.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
@@ -273,7 +290,8 @@ async function handleSaveEdit(e) {
         } else {
             const pubDate = (document.getElementById('editPublishDate')?.value || '').trim();
             const pubTime = (document.getElementById('editPublishTime')?.value || '').trim();
-            const publishUtcIso = pubDate && pubTime ? localDateTimeToUtcIso(pubDate, pubTime) : '';
+            const publishUtc = pubDate && pubTime ? localDateTimeToUtcParts(pubDate, pubTime) : null;
+            const publishUtcIso = publishUtc ? new Date(publishUtc.timestampMs).toISOString() : '';
 
             const payload = {
                 date: document.getElementById('editGameDate')?.value || editingGame.date,
@@ -397,15 +415,8 @@ function renderLists() {
     const scheduledContainer = document.getElementById('scheduledAnnouncementsList');
     if (!activeContainer || !scheduledContainer) return;
 
-    const now = new Date();
-    const activeGames = allGames.filter((g) => {
-        const st = String(g.status || '').toLowerCase();
-        return (st === 'open' || st === 'live') && !isGameStarted(g, now);
-    });
-    const scheduledGames = allGames.filter((g) => {
-        const st = String(g.status || '').toLowerCase();
-        return st === 'scheduled';
-    });
+    const scheduledGames = allGames.filter((g) => isScheduledGame(g));
+    const activeGames = allGames.filter((g) => isActiveGame(g));
 
     activeContainer.innerHTML = '';
     if (activeGames.length === 0) {
@@ -427,21 +438,30 @@ function renderLists() {
 }
 
 export async function reloadAnnouncementsManage(chatId = null) {
-    activeChatFilter = chatId ? String(chatId).trim() : null;
+    if (chatId !== null && chatId !== undefined) {
+        activeChatFilter = String(chatId).trim() || null;
+    }
+
     const query = activeChatFilter
         ? `/api/games/manage?chat_id=${encodeURIComponent(activeChatFilter)}`
         : '/api/games/manage';
 
     try {
+        setManageStatus('');
         const res = await apiFetch(query);
-        allGames = Array.isArray(res?.games) ? res.games : [];
+        allGames = extractGamesList(res);
         renderLists();
     } catch (err) {
         console.warn('[announcements-manage] Failed to load games:', err);
+        setManageStatus(`Не удалось загрузить анонсы: ${err?.message || 'ошибка сети'}`, true);
     }
 }
 
-export async function initAnnouncementsManage() {
+export async function initAnnouncementsManage(chatId = null) {
+    if (chatId !== null && chatId !== undefined) {
+        activeChatFilter = String(chatId).trim() || null;
+    }
+
     const activeContainer = document.getElementById('activeAnnouncementsList');
     const scheduledContainer = document.getElementById('scheduledAnnouncementsList');
     if (!activeContainer && !scheduledContainer) return;
@@ -469,9 +489,4 @@ export async function initAnnouncementsManage() {
 
     await loadGroupsMap();
     await reloadAnnouncementsManage(activeChatFilter);
-
-    if (!window.__announcementsManageTickStarted) {
-        window.__announcementsManageTickStarted = true;
-        setInterval(renderLists, 30000);
-    }
 }

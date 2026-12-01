@@ -121,9 +121,16 @@
         import { initVenues } from './js/modules/venues.js';
         import { initAnnouncements } from './js/modules/announcements.js';
 
+        function resolveChatId(params) {
+            const chatSelect = document.getElementById('chatSelect');
+            const selected = (chatSelect?.value || '').trim();
+            if (selected) return selected;
+            return (params.get('chat_id') || params.get('chatId') || '').trim();
+        }
+
         function buildAnnounceUrl(params) {
             const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
-            const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            const chatId = resolveChatId(params);
             const url = new URL('./announce.html', window.location.href);
             if (gameId) url.searchParams.set('game_id', gameId);
             if (chatId) url.searchParams.set('chat_id', chatId);
@@ -148,6 +155,25 @@
             backBtn.href = buildAnnounceUrl(params);
         }
 
+        function applyChatSelection(chatId, triggerChange = true) {
+            if (!chatId) return false;
+            const chatSelect = document.getElementById('chatSelect');
+            if (!chatSelect) return false;
+
+            const option = Array.from(chatSelect.options).find(
+                (opt) => String(opt.value) === String(chatId)
+            );
+            if (!option) return false;
+
+            if (chatSelect.value !== String(chatId)) {
+                chatSelect.value = String(chatId);
+                if (triggerChange) {
+                    chatSelect.dispatchEvent(new Event('change'));
+                }
+            }
+            return true;
+        }
+
         function preselectChatFromUrl(params) {
             const presetChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
             if (!presetChatId) return;
@@ -155,20 +181,38 @@
             const chatSelect = document.getElementById('chatSelect');
             if (!chatSelect) return;
 
-            const applySelection = () => {
-                const option = Array.from(chatSelect.options).find(
-                    (opt) => String(opt.value) === presetChatId
-                );
-                if (option && chatSelect.value !== presetChatId) {
-                    chatSelect.value = presetChatId;
-                    chatSelect.dispatchEvent(new Event('change'));
-                }
-            };
+            if (applyChatSelection(presetChatId, true)) {
+                syncBackButton(params);
+                return;
+            }
 
-            applySelection();
-            const observer = new MutationObserver(applySelection);
+            const observer = new MutationObserver(() => {
+                if (applyChatSelection(presetChatId, true)) {
+                    syncBackButton(params);
+                    observer.disconnect();
+                }
+            });
             observer.observe(chatSelect, { childList: true, subtree: true });
             setTimeout(() => observer.disconnect(), 4000);
+        }
+
+        function bindEvents(params) {
+            const chatSelect = document.getElementById('chatSelect');
+            if (chatSelect && !chatSelect.dataset.backSyncBound) {
+                chatSelect.dataset.backSyncBound = 'true';
+                chatSelect.addEventListener('change', () => syncBackButton(params));
+            }
+
+            const venueModal = document.getElementById('venueModal');
+            const closeVenueBtn = document.getElementById('close-venue-modal');
+            if (venueModal && closeVenueBtn && !venueModal.dataset.backdropBound) {
+                venueModal.dataset.backdropBound = 'true';
+                venueModal.addEventListener('click', (e) => {
+                    if (e.target === venueModal) {
+                        closeVenueBtn.click();
+                    }
+                });
+            }
         }
 
         async function init() {
@@ -177,10 +221,16 @@
                 tg?.expand?.();
 
                 const params = new URLSearchParams(window.location.search);
+                bindEvents(params);
                 syncBackButton(params);
                 await Promise.resolve(initAnnouncements());
                 preselectChatFromUrl(params);
                 await initVenues();
+                const presetChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+                if (presetChatId) {
+                    applyChatSelection(presetChatId, false);
+                }
+                syncBackButton(params);
             } catch (err) {
                 console.error(err);
                 const el = document.getElementById('statusMessage');

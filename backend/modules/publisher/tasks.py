@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 import logging
+import os
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from backend.core.config import settings
 from backend.core.db import get_db
@@ -14,6 +16,22 @@ logger = logging.getLogger(__name__)
 
 _publish_lock = asyncio.Lock()
 _reminders_lock = asyncio.Lock()
+_MAX_REMINDER_CATCHUP = timedelta(hours=2)
+
+
+def _get_display_tz():
+    tz_name = (
+        getattr(settings, "TZ", None)
+        or getattr(settings, "TIMEZONE", None)
+        or os.environ.get("TZ")
+        or ""
+    ).strip()
+    if tz_name:
+        try:
+            return ZoneInfo(tz_name)
+        except Exception:
+            pass
+    return timezone.utc
 
 
 def _get_scheduled_status() -> str:
@@ -70,6 +88,15 @@ def _normalize_reminder_item(rem: Any, default_date_str: str) -> tuple[str, str]
         if len(parts) == 2:
             return parts[0][:10], parts[1][:5]
     return default_date_str, raw_str[:5]
+
+
+def _parse_reminder_utc_dt(rem_date: str, rem_time: str) -> datetime | None:
+    try:
+        y, m, d = [int(x) for x in rem_date[:10].split("-")]
+        hh, mm = [int(x) for x in rem_time[:5].split(":")]
+        return datetime(y, m, d, hh, mm, tzinfo=timezone.utc)
+    except Exception:
+        return None
 
 
 async def _load_venue_meta(db, venue_id: Any) -> tuple[str, str]:
@@ -207,7 +234,7 @@ async def _mark_reminder_sent(
     chat_id: int,
     published_msgs: list[str],
     sent_key: str,
-) -> None:
+) -> list[str]:
     new_published = list(dict.fromkeys([*published_msgs, sent_key]))
     ann_res = await asyncio.to_thread(
         lambda: db.table("announcements")
@@ -235,10 +262,11 @@ async def _mark_reminder_sent(
             })
             .execute()
         )
+    return new_published
 
 
 async def check_and_send_payment_reminders() -> None:
-    """Background task to check unpaid signups and send payment reminders in chat at specified UTC date & time."""
+    """Background task to check unpaid signups and send payment reminders in chat for due UTC times."""
     if not getattr(telegram_gateway, "_bot", None):
         return
 
@@ -249,8 +277,8 @@ async def check_and_send_payment_reminders() -> None:
         try:
             db = get_db()
             now_utc = datetime.now(timezone.utc)
+            display_tz = _get_display_tz()
             current_date_str = now_utc.strftime("%Y-%m-%d")
-            current_time_str = now_utc.strftime("%H:%M")
 
             res = await asyncio.to_thread(
                 lambda: db.table("games")
@@ -265,41 +293,40 @@ async def check_and_send_payment_reminders() -> None:
                 if not reminders or not isinstance(reminders, list):
                     continue
 
-                default_date_str = str(game.get("date") or current_date_str)[:10]
-                matched_date = None
-                matched_time = None
-
-                for rem in reminders:
-                    parsed = _normalize_reminder_item(rem, default_date_str)
-                    if not parsed:
-                        continue
-                    rem_date, rem_time = parsed
-                    if rem_date == current_date_str and rem_time == current_time_str:
-                        matched_date = rem_date
-                        matched_time = rem_time
-                        break
-
-                if not matched_date or not matched_time:
-                    continue
-
                 game_id = str(game["id"])
                 chat_id = game.get("chat_id")
                 if not chat_id:
                     continue
 
-                sent_key = f"reminder_{matched_date}_{matched_time}"
+                default_date_str = str(game.get("date") or current_date_str)[:10]
+
                 ann_res = await asyncio.to_thread(
                     lambda: db.table("announcements")
                     .select("published_messages")
                     .eq("game_id", game_id)
                     .execute()
                 )
-                published_msgs = (
-                    ann_res.data[0].get("published_messages") or []
+                published_msgs: list[str] = (
+                    list(ann_res.data[0].get("published_messages") or [])
                     if ann_res.data and isinstance(ann_res.data[0].get("published_messages"), list)
                     else []
                 )
-                if sent_key in published_msgs:
+
+                due_items: list[tuple[str, str]] = []
+                for rem in reminders:
+                    parsed = _normalize_reminder_item(rem, default_date_str)
+                    if not parsed:
+                        continue
+                    rem_date, rem_time = parsed
+                    rem_dt_utc = _parse_reminder_utc_dt(rem_date, rem_time)
+                    if not rem_dt_utc:
+                        continue
+                    if rem_dt_utc <= now_utc and (now_utc - rem_dt_utc) <= _MAX_REMINDER_CATCHUP:
+                        sent_key = f"reminder_{rem_date}_{rem_time}"
+                        if sent_key not in published_msgs:
+                            due_items.append((rem_date, rem_time))
+
+                if not due_items:
                     continue
 
                 signups_res = await asyncio.to_thread(
@@ -322,12 +349,8 @@ async def check_and_send_payment_reminders() -> None:
                         if s.get("player_id"):
                             player_ids.append(s["player_id"])
 
-                if not unpaid_signups:
-                    await _mark_reminder_sent(db, game_id, int(chat_id), published_msgs, sent_key)
-                    continue
-
                 players_map: dict[str, dict[str, Any]] = {}
-                if player_ids:
+                if unpaid_signups and player_ids:
                     unique_ids = list(dict.fromkeys(player_ids))
                     p_res = await asyncio.to_thread(
                         lambda: db.table("players")
@@ -345,35 +368,55 @@ async def check_and_send_payment_reminders() -> None:
                     username = str(p_row.get("telegram_username") or "").strip().lstrip("@")
                     unpaid_players.append({"name": name, "username": username})
 
-                lines = [
-                    "⏰ <b>Напоминание об оплате игры!</b>",
-                    f"Дата: {escape(str(game.get('date') or ''))} {escape(str(game.get('start_time') or ''))}".rstrip(),
-                    "",
-                    "У следующих участников оплата ещё не подтверждена:",
-                ]
-                for p in unpaid_players:
-                    uname = f" (@{escape(p['username'])})" if p.get("username") else ""
-                    lines.append(f"• {escape(p['name'])}{uname}")
+                for rem_date, rem_time in due_items:
+                    sent_key = f"reminder_{rem_date}_{rem_time}"
+                    if sent_key in published_msgs:
+                        continue
 
-                lines.append("")
-                lines.append("Пожалуйста, подтвердите оплату или отправьте чек.")
+                    if not unpaid_players:
+                        published_msgs = await _mark_reminder_sent(
+                            db, game_id, int(chat_id), published_msgs, sent_key
+                        )
+                        continue
 
-                msg_text = "\n".join(lines)
-                sent_msg = await telegram_gateway._bot.send_message(
-                    chat_id=int(chat_id),
-                    text=msg_text,
-                    parse_mode="HTML",
-                )
-
-                if sent_msg:
-                    await _mark_reminder_sent(db, game_id, int(chat_id), published_msgs, sent_key)
-                    logger.info(
-                        "Sent payment reminder for game %s at %s %s UTC to chat %s",
-                        game_id,
-                        matched_date,
-                        matched_time,
-                        chat_id,
+                    rem_dt_utc = _parse_reminder_utc_dt(rem_date, rem_time)
+                    local_dt_str = (
+                        rem_dt_utc.astimezone(display_tz).strftime("%Y-%m-%d %H:%M")
+                        if rem_dt_utc
+                        else f"{rem_date} {rem_time} UTC"
                     )
+
+                    lines = [
+                        "⏰ <b>Напоминание об оплате игры!</b>",
+                        f"Дата игры: {escape(str(game.get('date') or ''))} {escape(str(game.get('start_time') or ''))}".rstrip(),
+                        f"Время напоминания: {escape(local_dt_str)}",
+                        "",
+                        "У следующих участников оплата ещё не подтверждена:",
+                    ]
+                    for p in unpaid_players:
+                        uname = f" (@{escape(p['username'])})" if p.get("username") else ""
+                        lines.append(f"• {escape(p['name'])}{uname}")
+
+                    lines.append("")
+                    lines.append("Пожалуйста, подтвердите оплату или отправьте чек.")
+
+                    sent_msg = await telegram_gateway._bot.send_message(
+                        chat_id=int(chat_id),
+                        text="\n".join(lines),
+                        parse_mode="HTML",
+                    )
+
+                    if sent_msg:
+                        published_msgs = await _mark_reminder_sent(
+                            db, game_id, int(chat_id), published_msgs, sent_key
+                        )
+                        logger.info(
+                            "Sent payment reminder for game %s at %s %s UTC to chat %s",
+                            game_id,
+                            rem_date,
+                            rem_time,
+                            chat_id,
+                        )
 
         except Exception as exc:
             logger.exception("Error while executing check_and_send_payment_reminders: %s", exc)

@@ -4,11 +4,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from backend.core.config import settings
-from backend.modules.publisher.tasks import publish_scheduled_games
+from backend.modules.publisher.tasks import (
+    check_and_send_payment_reminders,
+    publish_scheduled_games,
+)
 
 logger = logging.getLogger(__name__)
 
 SCHEDULED_GAMES_JOB_ID = "publish_scheduled_games"
+PAYMENT_REMINDERS_JOB_ID = "check_and_send_payment_reminders"
 
 
 def _resolve_timezone() -> ZoneInfo | str:
@@ -30,6 +34,17 @@ def init_scheduler() -> None:
             trigger="interval",
             seconds=30,
             id=SCHEDULED_GAMES_JOB_ID,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+
+    if not scheduler.get_job(PAYMENT_REMINDERS_JOB_ID):
+        scheduler.add_job(
+            check_and_send_payment_reminders,
+            trigger="interval",
+            seconds=30,
+            id=PAYMENT_REMINDERS_JOB_ID,
             replace_existing=True,
             max_instances=1,
             coalesce=True,

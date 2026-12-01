@@ -63,6 +63,19 @@ def _is_within_upload_limit(size_bytes: int | None) -> bool:
     return size_bytes <= max_bytes
 
 
+async def _cleanup_telegram_app(app_instance: Application | None) -> None:
+    if not app_instance:
+        return
+    with contextlib.suppress(Exception):
+        if app_instance.updater and app_instance.updater.running:
+            await app_instance.updater.stop()
+    with contextlib.suppress(Exception):
+        if app_instance.running:
+            await app_instance.stop()
+    with contextlib.suppress(Exception):
+        await app_instance.shutdown()
+
+
 async def _run_with_receipt_dynamics(
     bot,
     chat_id: int,
@@ -86,7 +99,11 @@ async def _run_with_receipt_dynamics(
         idx = 0
         elapsed = 0.0
         while not stop_event.is_set():
-            await asyncio.sleep(1.3)
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=1.3)
+                break
+            except asyncio.TimeoutError:
+                pass
             if stop_event.is_set():
                 break
             elapsed += 1.3
@@ -111,7 +128,7 @@ async def _run_with_receipt_dynamics(
     finally:
         stop_event.set()
         anim_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await anim_task
         if status_msg is not None:
             with contextlib.suppress(Exception):
@@ -193,49 +210,48 @@ async def lifespan(app: FastAPI):
     init_scheduler()
 
     if settings.BOT_TOKEN:
-        telegram_request = HTTPXRequest(
-            connect_timeout=15.0,
-            read_timeout=25.0,
-            write_timeout=15.0,
-            pool_timeout=15.0,
-        )
-
-        telegram_application = (
-            Application.builder()
-            .token(settings.BOT_TOKEN)
-            .request(telegram_request)
-            .build()
-        )
-
-        telegram_application.add_handler(
-            CommandHandler("start", start_command, filters=filters.ChatType.PRIVATE)
-        )
-        telegram_application.add_handler(
-            ChatMemberHandler(track_chats, ChatMemberHandler.MY_CHAT_MEMBER)
-        )
-        telegram_application.add_handler(
-            MessageHandler(
-                filters.ChatType.PRIVATE
-                & ~filters.COMMAND
-                & (filters.TEXT | filters.Document.ALL | filters.PHOTO),
-                handle_private_receipt,
-            )
-        )
-        telegram_application.add_error_handler(bot_error_handler)
-
         max_retries = 3
         started = False
         for attempt in range(max_retries):
-            try:
-                await telegram_application.initialize()
-                await telegram_application.start()
+            telegram_request = HTTPXRequest(
+                connect_timeout=15.0,
+                read_timeout=25.0,
+                write_timeout=15.0,
+                pool_timeout=15.0,
+            )
+            candidate_app = (
+                Application.builder()
+                .token(settings.BOT_TOKEN)
+                .request(telegram_request)
+                .build()
+            )
+            candidate_app.add_handler(
+                CommandHandler("start", start_command, filters=filters.ChatType.PRIVATE)
+            )
+            candidate_app.add_handler(
+                ChatMemberHandler(track_chats, ChatMemberHandler.MY_CHAT_MEMBER)
+            )
+            candidate_app.add_handler(
+                MessageHandler(
+                    filters.ChatType.PRIVATE
+                    & ~filters.COMMAND
+                    & (filters.TEXT | filters.Document.ALL | filters.PHOTO),
+                    handle_private_receipt,
+                )
+            )
+            candidate_app.add_error_handler(bot_error_handler)
 
-                if telegram_application.updater:
-                    await telegram_application.updater.start_polling(
+            try:
+                await candidate_app.initialize()
+                await candidate_app.start()
+
+                if candidate_app.updater:
+                    await candidate_app.updater.start_polling(
                         allowed_updates=["message", "my_chat_member"]
                     )
 
-                telegram_gateway.set_bot(telegram_application.bot)
+                telegram_application = candidate_app
+                telegram_gateway.set_bot(candidate_app.bot)
                 started = True
                 logger.info("==> Telegram Bot successfully started via polling in FastAPI lifespan")
                 break
@@ -245,14 +261,7 @@ async def lifespan(app: FastAPI):
                     attempt + 1,
                     e,
                 )
-                with contextlib.suppress(Exception):
-                    if telegram_application.updater and telegram_application.updater.running:
-                        await telegram_application.updater.stop()
-                with contextlib.suppress(Exception):
-                    if telegram_application.running:
-                        await telegram_application.stop()
-                with contextlib.suppress(Exception):
-                    await telegram_application.shutdown()
+                await _cleanup_telegram_app(candidate_app)
                 if attempt == max_retries - 1:
                     logger.error("❌ Failed to start Telegram bot after max retries.")
                 else:
@@ -268,12 +277,8 @@ async def lifespan(app: FastAPI):
     logger.info("==> Shutting down FastAPI application & Telegram Bot...")
     with contextlib.suppress(Exception):
         telegram_gateway.set_bot(None)
-    if telegram_application:
-        if telegram_application.updater and telegram_application.updater.running:
-            await telegram_application.updater.stop()
-        if telegram_application.running:
-            await telegram_application.stop()
-        await telegram_application.shutdown()
+    await _cleanup_telegram_app(telegram_application)
+    telegram_application = None
     if scheduler.running:
         scheduler.shutdown()
 

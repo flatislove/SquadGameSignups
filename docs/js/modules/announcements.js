@@ -83,6 +83,7 @@ function getGroupChatId(group) {
 function populateChatSelect(selectEl, groups, { preserveExistingOnEmpty = true } = {}) {
     if (!selectEl) return;
 
+    const prevSelected = String(selectEl.value || '').trim();
     const list = Array.isArray(groups) ? groups : [];
     if (list.length === 0 && preserveExistingOnEmpty && hasValidOptions(selectEl)) {
         return;
@@ -113,6 +114,11 @@ function populateChatSelect(selectEl, groups, { preserveExistingOnEmpty = true }
         opt.textContent = title;
         opt.dataset.groupTitle = title;
         selectEl.appendChild(opt);
+    }
+
+    if (prevSelected && Array.from(selectEl.options).some((opt) => opt.value === prevSelected)) {
+        selectEl.value = prevSelected;
+        selectEl.dispatchEvent(new Event('change'));
     }
 }
 
@@ -286,7 +292,10 @@ function initPublishModeUI() {
         }
     };
 
-    modeSelect.addEventListener('change', toggle);
+    if (!modeSelect.dataset.initialized) {
+        modeSelect.dataset.initialized = 'true';
+        modeSelect.addEventListener('change', toggle);
+    }
     toggle();
 }
 
@@ -354,6 +363,9 @@ export function initAnnouncements(onGameCreated = null) {
         });
     }
 
+    if (form.dataset.submitBound) return;
+    form.dataset.submitBound = 'true';
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
 
@@ -400,7 +412,10 @@ export function initAnnouncements(onGameCreated = null) {
                     document.getElementById('scheduledAnnouncementsList')
                 );
 
+                let navigated = false;
                 const finishNavigation = async () => {
+                    if (navigated) return;
+                    navigated = true;
                     if (typeof onGameCreated === 'function') {
                         await onGameCreated(res);
                     } else if (hasManageLists) {
@@ -414,6 +429,9 @@ export function initAnnouncements(onGameCreated = null) {
                     tg.showAlert(message, () => {
                         finishNavigation().catch(() => {});
                     });
+                    setTimeout(() => {
+                        finishNavigation().catch(() => {});
+                    }, 3000);
                 } else {
                     window.alert(message);
                     await finishNavigation();

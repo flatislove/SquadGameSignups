@@ -129,7 +129,7 @@ def _extract_venue_name(game_data: dict) -> str:
 
 
 def _build_reminders_block(game_data: dict) -> list[str]:
-    reminders: list[str] = []
+    extra_lines: list[str] = []
 
     custom_notes = (
         game_data.get("reminder_text")
@@ -142,24 +142,23 @@ def _build_reminders_block(game_data: dict) -> list[str]:
         for item in custom_notes:
             cleaned = str(item or "").strip()
             if cleaned:
-                reminders.append(cleaned)
+                extra_lines.append(escape(cleaned))
     else:
         for line in str(custom_notes).splitlines():
             cleaned = line.strip()
             if cleaned:
-                reminders.append(cleaned)
+                extra_lines.append(escape(cleaned))
 
     payment_details = str(game_data.get("payment_details") or "").strip()
-    if payment_details and payment_details not in reminders:
-        reminders.append(f"Оплата/реквизиты: {payment_details}")
+    if payment_details:
+        payment_line = f"💳 {escape(payment_details)}"
+        if payment_line not in extra_lines:
+            extra_lines.append(payment_line)
 
-    if not reminders:
+    if not extra_lines:
         return []
 
-    block = ["", "<b>Напоминания:</b>"]
-    for item in reminders:
-        block.append(f"• {escape(item)}")
-    return block
+    return ["", *extra_lines]
 
 
 def build_announcement_text(

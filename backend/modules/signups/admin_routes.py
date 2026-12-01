@@ -57,6 +57,52 @@ async def _require_game_admin_context(
     return ctx
 
 
+async def _find_signup_for_removal(
+    db,
+    signup_id: str,
+    game_id: str | None = None,
+    player_id: str | None = None,
+) -> dict | None:
+    by_id = await run_db(
+        lambda: db.table("signups")
+        .select("id, game_id, player_id, signup_status, payment_status")
+        .eq("id", signup_id)
+        .execute()
+    )
+    if by_id.data:
+        return by_id.data[0]
+
+    candidate_player_key = str(player_id or signup_id or "").strip()
+    if not candidate_player_key:
+        return None
+
+    query = db.table("signups").select("id, game_id, player_id, signup_status, payment_status")
+    if game_id:
+        query = query.eq("game_id", game_id)
+    rows_res = await run_db(lambda: query.order("created_at", desc=False).execute())
+    rows = rows_res.data or []
+
+    active_matches = [
+        row for row in rows
+        if (
+            str(row.get("player_id") or "").strip() == candidate_player_key
+            or resolve_player_identity_key(row) == candidate_player_key
+        )
+        and normalize_signup_status(row.get("signup_status")) != "cancelled"
+    ]
+    if active_matches:
+        return active_matches[0]
+
+    any_matches = [
+        row for row in rows
+        if (
+            str(row.get("player_id") or "").strip() == candidate_player_key
+            or resolve_player_identity_key(row) == candidate_player_key
+        )
+    ]
+    return any_matches[0] if any_matches else None
+
+
 @router.post("/admin-add")
 async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(get_current_user)):
     user_id = to_int_or_none(user.get("id"))
@@ -269,6 +315,8 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
 async def admin_remove_signup(
     signup_id: str,
     refund_to_deposit: bool | None = Query(default=None),
+    game_id: str | None = Query(default=None),
+    player_id: str | None = Query(default=None),
     payload: AdminRemoveSignupSchema | None = None,
     user: dict = Depends(get_current_user),
 ):
@@ -276,24 +324,33 @@ async def admin_remove_signup(
     db = get_db()
 
     try:
-        s_res = await run_db(
-            lambda: db.table("signups")
-            .select("id, game_id, player_id, signup_status, payment_status")
-            .eq("id", signup_id)
-            .execute()
+        effective_game_id = game_id or (getattr(payload, "game_id", None) if payload is not None else None)
+        effective_player_id = player_id or (getattr(payload, "player_id", None) if payload is not None else None)
+
+        signup = await _find_signup_for_removal(
+            db=db,
+            signup_id=signup_id,
+            game_id=effective_game_id,
+            player_id=effective_player_id,
         )
-        if not s_res.data:
+        if not signup:
             raise HTTPException(status_code=404, detail="Signup not found")
-        signup = s_res.data[0]
-        game_id = signup["game_id"]
+
+        resolved_signup_id = str(signup["id"])
+        resolved_game_id = signup["game_id"]
         target_player_key = resolve_player_identity_key(signup) or str(signup.get("player_id") or "")
 
         game_res, all_res = await asyncio.gather(
-            run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
+            run_db(
+                lambda: db.table("games")
+                .select("player_limit, chat_id, status, entry_fee, price")
+                .eq("id", resolved_game_id)
+                .execute()
+            ),
             run_db(
                 lambda: db.table("signups")
                 .select("id, player_id, signup_status, payment_status")
-                .eq("game_id", game_id)
+                .eq("game_id", resolved_game_id)
                 .order("created_at", desc=False)
                 .execute()
             ),
@@ -307,7 +364,7 @@ async def admin_remove_signup(
         await _require_game_admin_context(
             game=game,
             user_id=user_id,
-            game_id=str(game_id),
+            game_id=str(resolved_game_id),
             player_id=target_player_key,
         )
 
@@ -317,7 +374,7 @@ async def admin_remove_signup(
             else (payload.return_to_deposit if payload is not None else None)
         )
         should_refund = refund_to_deposit if refund_to_deposit is not None else (
-            body_refund if body_refund is not None else True
+            body_refund if body_refund is not None else False
         )
 
         refunded_balance: float | None = None
@@ -325,46 +382,50 @@ async def admin_remove_signup(
             refunded_balance = await refund_signup_deposit_if_charged(
                 db=db,
                 game=game,
-                game_id=str(game_id),
+                game_id=str(resolved_game_id),
                 signup=signup,
                 player_id=target_player_key or None,
-                notes=f"Возврат депозита администратором при снятии в игре {game_id}",
+                notes=f"Возврат депозита администратором при снятии в игре {resolved_game_id}",
             )
 
-        await run_db(lambda: db.table("signups").delete().eq("id", signup_id).execute())
+        await run_db(lambda: db.table("signups").delete().eq("id", resolved_signup_id).execute())
 
         player_limit = game_player_limit(game)
         remaining = [
             dict(s) for s in (all_res.data or [])
-            if str(s.get("id")) != str(signup_id)
+            if str(s.get("id")) != resolved_signup_id
             and normalize_signup_status(s.get("signup_status")) != "cancelled"
         ]
         main_list = [s for s in remaining if normalize_signup_status(s.get("signup_status")) == "confirmed"]
         reserve_list = [s for s in remaining if normalize_signup_status(s.get("signup_status")) == "reserve"]
 
+        promoted_signup_id = None
         promoted_payment_status = None
         if len(main_list) < player_limit and reserve_list:
             promoted = reserve_list[0]
+            promoted_signup_id = str(promoted["id"])
             promoted_pid = resolve_player_identity_key(promoted) or str(promoted.get("player_id") or "")
             await run_db(
                 lambda: db.table("signups")
                 .update({"signup_status": "confirmed"})
-                .eq("id", promoted["id"])
+                .eq("id", promoted_signup_id)
                 .execute()
             )
             promoted_payment_status = await try_charge_deposit_for_signup(
                 db=db,
                 game=game,
-                game_id=str(game_id),
-                signup_id=str(promoted["id"]),
+                game_id=str(resolved_game_id),
+                signup_id=promoted_signup_id,
                 player_id=promoted_pid,
                 signup_status="confirmed",
                 current_payment_status=str(promoted.get("payment_status") or "unpaid"),
             )
 
-        schedule_background(sync_announcement_message(game_id))
+        schedule_background(sync_announcement_message(resolved_game_id))
         resp = {
             "success": True,
+            "removed_signup_id": resolved_signup_id,
+            "promoted_signup_id": promoted_signup_id,
             "promoted_payment_status": promoted_payment_status,
         }
         if refunded_balance is not None:

@@ -1,22 +1,25 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
 import { escapeHtml } from '../core/ui.js';
-import { CONFIG } from '../core/config.js';
 import {
     safeUrl,
-    formatPlayerDisplayName,
     formatPriceLabel,
     formatDepositBalanceLabel,
     resolveAnnouncementGameId,
     setBusySpinner,
     showSignupsNotice,
     buildReceiptTargetUrl,
-    openPlayerInfoPopup,
-    askRemovePlayerRefundChoice,
     bindReceiptModalHandlers,
 } from './signups-modals.js';
-
-const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
+import {
+    resolveSignupRowId,
+    resolveIdentityKey,
+    getItemSlotStatus,
+    isItemPaid,
+    getEffectivePlayerLimit,
+    normalizeRoster,
+    renderRosterSection,
+} from './signups-roster.js';
 
 function formatTimeHm(rawTime) {
     const val = String(rawTime ?? '').trim();
@@ -34,37 +37,6 @@ function parseNumericAmount(raw) {
     const cleaned = String(raw).replace(/\s+/g, '').replace(',', '.');
     const num = Number(cleaned);
     return Number.isFinite(num) ? num : null;
-}
-
-function resolveIdentityKey(item) {
-    if (!item || typeof item !== 'object') return '';
-    for (const field of ['identity_key', 'id', 'player_id', 'telegram_id', 'user_id']) {
-        const val = item[field];
-        if (val !== undefined && val !== null && String(val).trim() !== '') {
-            return String(val).trim();
-        }
-    }
-    return '';
-}
-
-function getItemSlotStatus(item) {
-    const raw = String(item?.signup_status || item?.status || '').trim().toLowerCase();
-    if (raw === 'confirmed' || raw === 'main') return 'main';
-    if (raw === 'reserve') return 'reserve';
-    return '';
-}
-
-function isItemPaid(item) {
-    const paymentStatus = String(item?.payment_status || '').trim().toLowerCase();
-    if (paymentStatus) return paymentStatus === 'approved';
-    return Boolean(item?.is_paid);
-}
-
-function getEffectivePlayerLimit(data) {
-    const rawLimit = Number(
-        data?.player_limit ?? data?.max_players ?? data?.game?.player_limit ?? data?.game?.max_players ?? DEFAULT_PLAYER_LIMIT
-    );
-    return Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : DEFAULT_PLAYER_LIMIT;
 }
 
 function extractDepositBalance(data) {
@@ -163,49 +135,6 @@ function extractCurrentScore(game, data) {
         }
     }
     return '';
-}
-
-function normalizeRoster(signupsList, playerLimit) {
-    const rawList = Array.isArray(signupsList)
-        ? signupsList
-            .filter((item) => String(item?.signup_status || item?.status || '').toLowerCase() !== 'cancelled')
-            .map((item) => {
-                const key = resolveIdentityKey(item);
-                return {
-                    ...item,
-                    id: item?.id ?? (key || undefined),
-                    identity_key: key || item?.identity_key || '',
-                };
-            })
-        : [];
-    const limit = Number.isFinite(Number(playerLimit)) && Number(playerLimit) > 0
-        ? Number(playerLimit)
-        : rawList.length;
-
-    const explicitlyMain = rawList.filter((item) => getItemSlotStatus(item) === 'main');
-    const explicitlyReserve = rawList.filter((item) => getItemSlotStatus(item) === 'reserve');
-    const otherItems = rawList.filter((item) => !getItemSlotStatus(item));
-
-    const mainList = [...explicitlyMain];
-    const reserveList = [...explicitlyReserve];
-
-    for (const item of otherItems) {
-        if (mainList.length < limit) {
-            mainList.push({ ...item, status: 'main', signup_status: 'confirmed' });
-        } else {
-            reserveList.push({ ...item, status: 'reserve', signup_status: 'reserve' });
-        }
-    }
-
-    while (mainList.length < limit && reserveList.length > 0) {
-        const promoted = reserveList.shift();
-        mainList.push({ ...promoted, status: 'main', signup_status: 'confirmed' });
-    }
-
-    return {
-        main: mainList.map((p) => ({ ...p, status: 'main', signup_status: 'confirmed' })),
-        reserve: reserveList.map((p) => ({ ...p, status: 'reserve', signup_status: 'reserve' })),
-    };
 }
 
 export async function initSignups() {
@@ -343,7 +272,7 @@ export async function initSignups() {
         currentUserState = {
             status: isRegistered || Boolean(matchedPlayer) ? resolvedStatus : 'not_registered',
             isPaid: (isRegistered || Boolean(matchedPlayer)) ? resolvedIsPaid : false,
-            signupId: matchedPlayer?.id || data?.signup_id || null,
+            signupId: resolveSignupRowId(matchedPlayer) || data?.signup_id || null,
             identityKey: resolveIdentityKey(matchedPlayer) || (currentUserId ? String(currentUserId) : ''),
         };
 
@@ -486,142 +415,6 @@ export async function initSignups() {
         };
     }
 
-    function createPlayerRow(player, indexLabel, isAdmin, showPayButton = true) {
-        const item = document.createElement('div');
-        item.className = 'player-item';
-
-        const rowKey = resolveIdentityKey(player);
-        const displayName = formatPlayerDisplayName(player.user_name || player.name);
-        const paid = isItemPaid(player);
-        const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
-
-        const payBtnHtml = (isAdmin && showPayButton)
-            ? `<button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(rowKey)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>`
-            : '';
-
-        const adminHtml = isAdmin
-            ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
-                ${payBtnHtml}
-                <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(rowKey)}" title="Удалить из списка">🗑</button>
-            </div>`
-            : '';
-
-        item.innerHTML = `
-            <div class="player-info">
-                <span style="min-width: 28px; color: gray;">${escapeHtml(indexLabel)}</span>
-                <button type="button" class="player-name-trigger ${paidClass}" style="background: none; border: none; padding: 0; margin: 0; width: auto; text-align: left; font-size: 14px; cursor: pointer; text-decoration: none;">
-                    ${escapeHtml(displayName)}
-                </button>
-            </div>
-            ${adminHtml}
-        `;
-
-        const nameBtn = item.querySelector('.player-name-trigger');
-        if (nameBtn) {
-            nameBtn.onclick = () => openPlayerInfoPopup(player);
-        }
-
-        return item;
-    }
-
-    function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, withDivider = false, showPayButton = true) {
-        if (!playersList.length) return;
-
-        if (withDivider) {
-            const divider = document.createElement('div');
-            divider.style.cssText = 'display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: gray; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;';
-            divider.innerHTML = `
-                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
-                <span>${escapeHtml(titleText)}</span>
-                <span style="flex: 1; height: 1px; background: rgba(128, 128, 128, 0.35);"></span>
-            `;
-            container.appendChild(divider);
-        } else {
-            const heading = document.createElement('div');
-            heading.style.cssText = 'font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: gray; margin: 6px 0 8px;';
-            heading.textContent = titleText;
-            container.appendChild(heading);
-        }
-
-        playersList.forEach((player, idx) => {
-            container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin, showPayButton));
-        });
-    }
-
-    function renderPlayers(data) {
-        if (!refs.players) return;
-        refs.players.innerHTML = '';
-
-        const playerLimit = getEffectivePlayerLimit(data);
-        const roster = normalizeRoster(data?.signups, playerLimit);
-        const allSignups = [...roster.main, ...roster.reserve];
-
-        if (roster.main.length === 0 && roster.reserve.length === 0) {
-            refs.players.innerHTML = '<div style="color: gray; font-size: 13px;">Пока никто не записался.</div>';
-            return;
-        }
-
-        appendRosterGroup(refs.players, 'Основной состав', roster.main, '#', Boolean(data.is_admin), false, true);
-        appendRosterGroup(refs.players, 'Резерв', roster.reserve, 'Р', Boolean(data.is_admin), true, false);
-
-        refs.players.querySelectorAll('.toggle-pay').forEach((btn) => {
-            btn.onclick = async () => {
-                if (btn.disabled) return;
-                const signupId = String(btn.dataset.id || '').trim();
-                if (!signupId) return;
-                const targetIsPaid = btn.dataset.paid === 'true';
-                btn.disabled = true;
-                try {
-                    await runSignupMutation(
-                        () => apiFetch(`/api/signups/${encodeURIComponent(signupId)}/pay`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({
-                                is_paid: targetIsPaid,
-                                payment_status: targetIsPaid ? 'approved' : 'unpaid',
-                                paid_by_admin: true,
-                            }),
-                        }),
-                        'Не удалось обновить статус оплаты'
-                    );
-                } finally {
-                    btn.disabled = false;
-                }
-            };
-        });
-
-        refs.players.querySelectorAll('.remove-signup').forEach((btn) => {
-            btn.onclick = async () => {
-                if (btn.disabled) return;
-                const signupId = String(btn.dataset.id || '').trim();
-                if (!signupId) return;
-                const playerObj = allSignups.find((p) => resolveIdentityKey(p) === signupId) || null;
-                const choice = await askRemovePlayerRefundChoice(playerObj);
-                if (!choice) return;
-
-                const refundToDeposit = choice === 'refund';
-                btn.disabled = true;
-                try {
-                    await runSignupMutation(
-                        () => apiFetch(
-                            `/api/signups/${encodeURIComponent(signupId)}/admin-remove?refund_to_deposit=${refundToDeposit ? 'true' : 'false'}`,
-                            {
-                                method: 'DELETE',
-                                body: JSON.stringify({
-                                    refund_to_deposit: refundToDeposit,
-                                    return_to_deposit: refundToDeposit,
-                                }),
-                            }
-                        ),
-                        'Не удалось удалить участника',
-                        refundToDeposit
-                    );
-                } finally {
-                    btn.disabled = false;
-                }
-            };
-        });
-    }
-
     async function loadData() {
         gameId = resolveAnnouncementGameId();
         currentGameId = gameId;
@@ -706,7 +499,12 @@ export async function initSignups() {
             }
 
             syncUserStatusAndActions(data);
-            renderPlayers(data);
+            renderRosterSection({
+                container: refs.players,
+                data,
+                getGameId: () => resolveAnnouncementGameId() || currentGameId,
+                runSignupMutation,
+            });
         } catch (e) {
             console.error('Ошибка загрузки статуса записи:', e);
             if (refs.details) {

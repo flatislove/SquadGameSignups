@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, status
 
-from backend.core.auth import get_current_user, is_admin_in_chat, is_superuser
+from backend.core.auth import get_current_user, is_superuser, verify_chat_admin
 from backend.core.db import get_db
 
 
@@ -73,6 +73,37 @@ def _extract_user_id(current_user: dict[str, Any]) -> int:
     return int(raw_id)
 
 
+def _resolve_bot_instance() -> Any:
+    try:
+        from backend.core.telegram_gateway import telegram_gateway
+
+        bot = getattr(telegram_gateway, "bot", None)
+        if bot is not None:
+            return bot
+    except Exception:
+        pass
+
+    try:
+        import backend.main as main_mod
+
+        return getattr(main_mod, "bot", None)
+    except Exception:
+        return None
+
+
+async def _check_telegram_chat_admin(chat_id: int, user_id: int) -> bool:
+    if is_superuser(user_id):
+        return True
+    bot = _resolve_bot_instance()
+    if bot is None:
+        return False
+    try:
+        return await verify_chat_admin(bot=bot, chat_id=int(chat_id), user_id=int(user_id))
+    except Exception as exc:
+        logger.debug("Failed to verify chat admin via bot for chat=%s user=%s: %s", chat_id, user_id, exc)
+        return False
+
+
 async def _fetch_game(game_id: str) -> dict[str, Any] | None:
     db = get_db()
     res = db.table("games").select("*").eq("id", game_id).limit(1).execute()
@@ -136,7 +167,7 @@ async def _fetch_group_roles(chat_id: int, user_id: int) -> set[str]:
 
     roles |= await _fetch_db_chat_roles(chat_id=chat_id, user_id=user_id)
 
-    if await is_admin_in_chat(chat_id=chat_id, user_id=user_id):
+    if await _check_telegram_chat_admin(chat_id=chat_id, user_id=user_id):
         roles.add(ROLE_ADMIN)
 
     return roles

@@ -372,7 +372,7 @@ export async function loadGroupDepositSection(chatId) {
                     <span class="entity-title" id="groupDepositBalanceValue" data-deposit-balance style="font-size: 18px;">${escapeHtml(formatAmount(balance))}</span>
                 </div>
                 <div class="entity-actions">
-                    <button type="button" id="btnOpenDepositHistory" class="btn-mini" ${hasHistory ? '' : 'disabled'}>История</button>
+                    <button type="button" id="btnOpenDepositHistory" class="btn-mini">История</button>
                 </div>
             </div>
             <div class="settings-placeholder">
@@ -381,11 +381,9 @@ export async function loadGroupDepositSection(chatId) {
         `;
 
         const historyBtn = document.getElementById('btnOpenDepositHistory');
-        if (historyBtn && hasHistory) {
-            historyBtn.addEventListener('click', () => {
-                renderHistoryPopup(latestHistoryItems);
-            });
-        }
+        historyBtn?.addEventListener('click', () => {
+            renderHistoryPopup(latestHistoryItems);
+        });
 
         bindMenuNavigation();
     } finally {

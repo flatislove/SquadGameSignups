@@ -144,42 +144,68 @@ function resolvePublishTimeValue() {
     return 'now';
 }
 
+function getDefaultReminderDate() {
+    const gameDate = (getFieldValue('gameDate') || '').trim();
+    if (gameDate) return gameDate;
+    return new Date().toISOString().slice(0, 10);
+}
+
 function getPaymentRemindersList() {
     const container = document.getElementById('paymentRemindersList');
     if (!container) return [];
-    const inputs = container.querySelectorAll('input[type="time"]');
+
+    const fallbackDate = getDefaultReminderDate();
+    const rows = container.querySelectorAll('.reminder-row');
+    const seen = new Set();
     const reminders = [];
-    for (const input of inputs) {
-        const val = (input.value || '').trim();
-        if (val && !reminders.includes(val)) {
-            reminders.push(val);
-        }
+
+    for (const row of rows) {
+        const dateInput = row.querySelector('input[type="date"]');
+        const timeInput = row.querySelector('input[type="time"]');
+        const timeVal = (timeInput?.value || '').trim();
+        if (!timeVal) continue;
+
+        const dateVal = ((dateInput?.value || '').trim()) || fallbackDate;
+        const key = `${dateVal}_${timeVal}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        reminders.push({ date: dateVal, time: timeVal });
     }
-    return reminders.sort();
+
+    return reminders.sort((a, b) =>
+        `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)
+    );
 }
 
-function addReminderInput(defaultTime = '') {
+function addReminderInput(defaultDate = '', defaultTime = '') {
     const container = document.getElementById('paymentRemindersList');
     if (!container) return;
 
     const row = document.createElement('div');
     row.className = 'reminder-row';
 
-    const input = document.createElement('input');
-    input.type = 'time';
-    input.className = 'field-control';
-    input.value = defaultTime;
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'field-control reminder-date';
+    dateInput.value = defaultDate || getDefaultReminderDate();
+
+    const timeInput = document.createElement('input');
+    timeInput.type = 'time';
+    timeInput.className = 'field-control reminder-time';
+    timeInput.value = defaultTime;
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
-    removeBtn.className = 'btn-secondary btn-sm';
+    removeBtn.className = 'btn-secondary btn-sm reminder-remove-btn';
     removeBtn.textContent = '❌';
     removeBtn.title = 'Удалить напоминание';
     removeBtn.addEventListener('click', () => {
         row.remove();
     });
 
-    row.appendChild(input);
+    row.appendChild(dateInput);
+    row.appendChild(timeInput);
     row.appendChild(removeBtn);
     container.appendChild(row);
 }

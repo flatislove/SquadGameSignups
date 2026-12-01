@@ -22,6 +22,11 @@ async def _run_db(fn):
     return await asyncio.to_thread(fn)
 
 
+class PaymentReminderSchema(BaseModel):
+    date: str | None = None
+    time: str
+
+
 class GameCreateSchema(BaseModel):
     chat_id: int
     date: str
@@ -39,7 +44,49 @@ class GameCreateSchema(BaseModel):
     org_payment: str | None = None
     payment_details: str | None = None
     reminder_text: str | None = None
-    payment_reminders: list[str] | None = None
+    payment_reminders: list[PaymentReminderSchema | str] | None = None
+
+
+def _normalize_payment_reminders(
+    raw_reminders: list[PaymentReminderSchema | str] | None,
+    default_date: str,
+) -> list[dict[str, str]]:
+    if not raw_reminders:
+        return []
+
+    normalized: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    clean_default_date = (default_date or "").strip()[:10]
+
+    for item in raw_reminders:
+        if isinstance(item, PaymentReminderSchema):
+            rem_time = (item.time or "").strip()[:5]
+            rem_date = ((item.date or "").strip()[:10]) or clean_default_date
+        elif isinstance(item, dict):
+            rem_time = str(item.get("time") or "").strip()[:5]
+            rem_date = (str(item.get("date") or "").strip()[:10]) or clean_default_date
+        else:
+            raw_str = str(item or "").strip()
+            if not raw_str:
+                continue
+            if "T" in raw_str or " " in raw_str:
+                parts = raw_str.replace("T", " ").split(" ")
+                rem_date = (parts[0][:10]) or clean_default_date
+                rem_time = parts[1][:5] if len(parts) > 1 else ""
+            else:
+                rem_date = clean_default_date
+                rem_time = raw_str[:5]
+
+        if not rem_time:
+            continue
+
+        key = (rem_date, rem_time)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append({"date": rem_date, "time": rem_time})
+
+    return sorted(normalized, key=lambda r: (r["date"], r["time"]))
 
 
 def _parse_price(raw_price: float | str) -> float:
@@ -161,7 +208,9 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         if payload.reminder_text is not None:
             game_insert["reminder_text"] = payload.reminder_text.strip()
         if payload.payment_reminders is not None:
-            game_insert["payment_reminders"] = [str(r).strip() for r in payload.payment_reminders if str(r).strip()]
+            game_insert["payment_reminders"] = _normalize_payment_reminders(
+                payload.payment_reminders, payload.date
+            )
         if scheduled_dt is not None:
             game_insert["publish_at"] = scheduled_dt.isoformat()
 

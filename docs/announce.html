@@ -6,100 +6,7 @@
     <title>Создать анонс - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
-    <style>
-        .modal {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: rgba(0, 0, 0, 0.5);
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-        }
-        .modal.is-open {
-            display: flex;
-        }
-        .modal-content {
-            background: var(--tg-theme-bg-color, #fff);
-            color: var(--tg-theme-text-color, #000);
-            padding: 20px;
-            border-radius: 12px;
-            width: 90%;
-            max-width: 400px;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-        }
-        .announce-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 15px;
-        }
-        .announce-title {
-            margin: 0;
-            font-size: 18px;
-            flex: 1;
-            text-align: center;
-        }
-        .announce-status {
-            margin-bottom: 10px;
-            font-size: 14px;
-        }
-        .announce-status.is-error {
-            color: #d9534f;
-        }
-        .field-control {
-            width: 100%;
-            padding: 8px;
-            border-radius: 6px;
-            border: 1px solid #ccc;
-            box-sizing: border-box;
-        }
-        .venue-row {
-            display: flex;
-            gap: 8px;
-        }
-        .venue-select {
-            flex: 3;
-        }
-        .venue-add-btn {
-            flex: 1;
-            margin-top: 0;
-        }
-        .venue-helper {
-            display: block;
-            color: #e68a1e;
-            font-size: 11px;
-            margin-top: 3px;
-        }
-        .submit-announce-btn {
-            width: 100%;
-            padding: 12px;
-            border-radius: 8px;
-            font-weight: bold;
-            margin-top: 10px;
-        }
-        .modal-title {
-            margin-top: 0;
-        }
-        .modal-actions {
-            display: flex;
-            gap: 10px;
-            margin-top: 15px;
-        }
-        .modal-action-btn {
-            flex: 1;
-            padding: 10px;
-        }
-        .reminder-row {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 6px;
-            align-items: center;
-        }
-        .reminder-row input {
-            flex: 1;
-        }
-    </style>
+    <link rel="stylesheet" href="css/announce.css">
 </head>
 <body>
     <div class="container">
@@ -136,7 +43,7 @@
             </div>
             <div class="form-group" id="scheduledPublishContainer" style="display: none;">
                 <label>Время публикации:</label>
-                <div style="display: flex; gap: 8px;">
+                <div class="scheduled-publish-fields">
                     <input type="date" id="publishDate" class="field-control">
                     <input type="time" id="publishTimeInput" class="field-control">
                 </div>
@@ -168,13 +75,12 @@
             <div class="form-group">
                 <label>Напоминания об оплате:</label>
                 <div id="paymentRemindersList"></div>
-                <button type="button" id="addReminderBtn" class="btn-secondary btn-sm" style="margin-top: 6px;">+ Добавить напоминание</button>
+                <button type="button" id="addReminderBtn" class="btn-secondary btn-sm add-reminder-btn">+ Добавить напоминание</button>
             </div>
             <button type="submit" class="btn-primary submit-announce-btn">Создать анонс</button>
         </form>
     </div>
 
-    <!-- Модалка новой площадки -->
     <div id="venueModal" class="modal">
         <div class="modal-content">
             <h3 class="modal-title">Новая площадка</h3>

@@ -1,8 +1,5 @@
 BEGIN;
 
--- =========================================================================
--- 1. ENUM TYPES (IDEMPOTENT)
--- =========================================================================
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'player_gender') THEN
@@ -35,8 +32,6 @@ BEGIN
 END
 $$;
 
--- ALTER TYPE ... ADD VALUE нельзя выполнять внутри блока транзакции с новым значением до COMMIT в старых версиях PG,
--- поэтому делаем это в отдельном DO-блоке с проверкой pg_enum.
 DO $$
 BEGIN
     IF EXISTS (
@@ -56,9 +51,6 @@ BEGIN
 END
 $$;
 
--- =========================================================================
--- 2. COMMON TRIGGER FUNCTION
--- =========================================================================
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -69,9 +61,6 @@ BEGIN
 END;
 $$;
 
--- =========================================================================
--- 3. GROUPS, ROLES & USE_SCOREBOARD SETTING
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.groups (
   chat_id bigint PRIMARY KEY,
   title text NOT NULL,
@@ -120,9 +109,6 @@ CREATE INDEX IF NOT EXISTS idx_chat_user_roles_user
 CREATE INDEX IF NOT EXISTS idx_chat_user_roles_chat
   ON public.chat_user_roles (chat_id);
 
--- =========================================================================
--- 4. VENUES, PLAYERS & RATINGS
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.venues (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint REFERENCES public.groups(chat_id) ON DELETE SET NULL,
@@ -174,9 +160,6 @@ $$;
 CREATE INDEX IF NOT EXISTS idx_player_ratings_chat_mu
   ON public.player_ratings (chat_id, mu DESC);
 
--- =========================================================================
--- 5. GAMES, ANNOUNCEMENTS & SIGNUPS
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.games (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   chat_id bigint NOT NULL REFERENCES public.groups(chat_id) ON DELETE CASCADE,
@@ -192,6 +175,7 @@ CREATE TABLE IF NOT EXISTS public.games (
   status public.game_status NOT NULL DEFAULT 'open',
   publish_at timestamptz,
   scheduled_at timestamptz,
+  payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
   announcement_message_id bigint,
   created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
   finished_at timestamptz,
@@ -206,6 +190,7 @@ ALTER TABLE public.games
   ADD COLUMN IF NOT EXISTS entry_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (entry_fee >= 0),
   ADD COLUMN IF NOT EXISTS publish_at timestamptz,
   ADD COLUMN IF NOT EXISTS scheduled_at timestamptz,
+  ADD COLUMN IF NOT EXISTS payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS closed_at timestamptz,
   ADD COLUMN IF NOT EXISTS closed_by bigint,
   ADD COLUMN IF NOT EXISTS is_editing_closed boolean NOT NULL DEFAULT false,
@@ -298,9 +283,6 @@ CREATE INDEX IF NOT EXISTS idx_signups_game_payment_status
 CREATE INDEX IF NOT EXISTS idx_signups_player_id
   ON public.signups (player_id);
 
--- =========================================================================
--- 6. TEAMS, LINEUPS, MATCHES, SUBSTITUTIONS & COMMUNITY ACTIONS
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.game_teams (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -406,9 +388,6 @@ CREATE INDEX IF NOT EXISTS idx_action_logs_player_created
 CREATE INDEX IF NOT EXISTS idx_action_logs_action_id
   ON public.game_action_logs (action_id);
 
--- =========================================================================
--- 7. SCOREBOARDS (GROUP-AGNOSTIC, BOUND TO GAME OR FREE)
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.scoreboards (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL,
@@ -493,9 +472,6 @@ BEGIN
 END
 $$;
 
--- =========================================================================
--- 8. RATING SNAPSHOTS, GROUP DEPOSITS, RECEIPTS & LEDGER
--- =========================================================================
 CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
@@ -635,9 +611,6 @@ CREATE INDEX IF NOT EXISTS idx_deposit_transactions_signup
   ON public.deposit_transactions (signup_id)
   WHERE signup_id IS NOT NULL;
 
--- =========================================================================
--- 9. GRANTS & RLS FOR SUPABASE / POSTGREST
--- =========================================================================
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
@@ -664,9 +637,6 @@ BEGIN
 END
 $$;
 
--- На случай если на какой-то таблице включён RLS без политик:
--- бэкенд работает через серверный ключ (service_role), но если используется anon/authenticated
--- или RLS включён по умолчанию в Supabase, приводим политики в предсказуемое состояние.
 DO $$
 DECLARE
     tbl text;

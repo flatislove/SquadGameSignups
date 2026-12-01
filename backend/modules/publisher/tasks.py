@@ -4,7 +4,6 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from backend.core.config import settings
 from backend.core.db import get_db
@@ -14,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 _publish_lock = asyncio.Lock()
 _reminders_lock = asyncio.Lock()
-_LOCAL_TZ = ZoneInfo("Asia/Almaty")
 
 
 def _get_scheduled_status() -> str:
@@ -41,7 +39,7 @@ def _parse_publish_datetime(raw_value: Any) -> datetime | None:
         except ValueError:
             return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=_LOCAL_TZ).astimezone(timezone.utc)
+        return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
 
@@ -51,6 +49,26 @@ def _is_due_for_publication(game: dict[str, Any], now_utc: datetime) -> bool:
         if parsed is not None:
             return parsed <= now_utc
     return True
+
+
+def _normalize_reminder_item(rem: Any, default_date_str: str) -> tuple[str, str] | None:
+    if isinstance(rem, dict):
+        raw_time = str(rem.get("time") or "").strip()
+        raw_date = str(rem.get("date") or "").strip()
+        if not raw_time:
+            return None
+        clean_time = raw_time[:5]
+        clean_date = raw_date[:10] if raw_date else default_date_str
+        return clean_date, clean_time
+
+    raw_str = str(rem or "").strip()
+    if not raw_str:
+        return None
+    if "T" in raw_str or " " in raw_str:
+        parts = raw_str.replace("T", " ").split(" ")
+        if len(parts) == 2:
+            return parts[0][:10], parts[1][:5]
+    return default_date_str, raw_str[:5]
 
 
 async def _load_venue_meta(db, venue_id: Any) -> tuple[str, str]:
@@ -145,8 +163,38 @@ async def publish_scheduled_games() -> None:
             logger.exception("Error while executing scheduled games publisher tick")
 
 
+async def _mark_reminder_sent(db, game_id: str, chat_id: int, published_msgs: list[str], sent_key: str) -> None:
+    new_published = published_msgs + [sent_key]
+    ann_res = await asyncio.to_thread(
+        lambda: db.table("announcements")
+        .select("id")
+        .eq("game_id", game_id)
+        .execute()
+    )
+    if ann_res.data:
+        await asyncio.to_thread(
+            lambda: db.table("announcements")
+            .update({"published_messages": new_published})
+            .eq("game_id", game_id)
+            .execute()
+        )
+    else:
+        await asyncio.to_thread(
+            lambda: db.table("announcements")
+            .insert({
+                "game_id": game_id,
+                "chat_id": chat_id,
+                "target_chat_ids": [chat_id],
+                "status": "published",
+                "publish_mode": "immediate",
+                "published_messages": new_published,
+            })
+            .execute()
+        )
+
+
 async def check_and_send_payment_reminders() -> None:
-    """Background task to check unpaid signups and send payment reminders in chat at specified times."""
+    """Background task to check unpaid signups and send payment reminders in chat at specified UTC date & time."""
     if not getattr(telegram_gateway, "_bot", None):
         return
 
@@ -156,9 +204,9 @@ async def check_and_send_payment_reminders() -> None:
     async with _reminders_lock:
         try:
             db = get_db()
-            now_local = datetime.now(_LOCAL_TZ)
-            current_date_str = now_local.strftime("%Y-%m-%d")
-            current_time_str = now_local.strftime("%H:%M")
+            now_utc = datetime.now(timezone.utc)
+            current_date_str = now_utc.strftime("%Y-%m-%d")
+            current_time_str = now_utc.strftime("%H:%M")
 
             res = await asyncio.to_thread(
                 lambda: db.table("games")
@@ -173,14 +221,21 @@ async def check_and_send_payment_reminders() -> None:
                 if not reminders or not isinstance(reminders, list):
                     continue
 
+                default_date_str = str(game.get("date") or current_date_str)[:10]
+                matched_date = None
                 matched_time = None
+
                 for rem in reminders:
-                    clean_rem = str(rem).strip()
-                    if clean_rem == current_time_str:
-                        matched_time = clean_rem
+                    parsed = _normalize_reminder_item(rem, default_date_str)
+                    if not parsed:
+                        continue
+                    rem_date, rem_time = parsed
+                    if rem_date == current_date_str and rem_time == current_time_str:
+                        matched_date = rem_date
+                        matched_time = rem_time
                         break
 
-                if not matched_time:
+                if not matched_date or not matched_time:
                     continue
 
                 game_id = str(game["id"])
@@ -188,7 +243,7 @@ async def check_and_send_payment_reminders() -> None:
                 if not chat_id:
                     continue
 
-                sent_key = f"reminder_{current_date_str}_{matched_time}"
+                sent_key = f"reminder_{matched_date}_{matched_time}"
                 ann_res = await asyncio.to_thread(
                     lambda: db.table("announcements")
                     .select("published_messages")
@@ -265,17 +320,12 @@ async def check_and_send_payment_reminders() -> None:
                     parse_mode="HTML",
                 )
 
-                if sent_msg and ann_res.data:
-                    new_published = published_msgs + [sent_key]
-                    await asyncio.to_thread(
-                        lambda: db.table("announcements")
-                        .update({"published_messages": new_published})
-                        .eq("game_id", game_id)
-                        .execute()
-                    )
+                if sent_msg:
+                    await _mark_reminder_sent(db, game_id, int(chat_id), published_msgs, sent_key)
                     logger.info(
-                        "Sent payment reminder for game %s at time %s to chat %s",
+                        "Sent payment reminder for game %s at %s %s UTC to chat %s",
                         game_id,
+                        matched_date,
                         matched_time,
                         chat_id,
                     )

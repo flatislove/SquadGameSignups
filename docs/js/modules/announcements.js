@@ -17,6 +17,39 @@ function getFieldValue(...ids) {
     return '';
 }
 
+function getLocalTodayDateString() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
+
+function localDateTimeToUtcIso(dateStr, timeStr) {
+    const cleanDate = (dateStr || '').trim();
+    const cleanTime = (timeStr || '').trim();
+    if (!cleanDate || !cleanTime) return '';
+
+    const dateParts = cleanDate.split('-').map(Number);
+    const timeParts = cleanTime.split(':').map(Number);
+    if (dateParts.length < 3 || timeParts.length < 2) return '';
+
+    const [year, month, day] = dateParts;
+    const [hours, minutes] = timeParts;
+    const seconds = timeParts.length >= 3 ? timeParts[2] : 0;
+
+    if (
+        !Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day) ||
+        !Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds)
+    ) {
+        return '';
+    }
+
+    const localDt = new Date(year, month - 1, day, hours, minutes, seconds, 0);
+    if (Number.isNaN(localDt.getTime())) return '';
+    return localDt.toISOString();
+}
+
 function hasValidOptions(selectEl) {
     if (!selectEl) return false;
     return Array.from(selectEl.options).some(
@@ -131,13 +164,20 @@ function resolvePublishTimeValue() {
     const schedDate = (getFieldValue('publishDate') || '').trim();
     const schedTime = (getFieldValue('publishTimeInput') || '').trim();
     if (schedDate && schedTime) {
-        return `${schedDate}T${schedTime}:00`;
+        const utcIso = localDateTimeToUtcIso(schedDate, schedTime);
+        if (utcIso) {
+            return utcIso;
+        }
     }
 
     const explicitScheduled = (
         getFieldValue('publishAt', 'publishDatetime', 'scheduledAt', 'publishTime') || ''
     ).trim();
     if (explicitScheduled) {
+        const parsed = new Date(explicitScheduled);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toISOString();
+        }
         return explicitScheduled;
     }
 
@@ -147,7 +187,7 @@ function resolvePublishTimeValue() {
 function getDefaultReminderDate() {
     const gameDate = (getFieldValue('gameDate') || '').trim();
     if (gameDate) return gameDate;
-    return new Date().toISOString().slice(0, 10);
+    return getLocalTodayDateString();
 }
 
 function getPaymentRemindersList() {
@@ -166,11 +206,16 @@ function getPaymentRemindersList() {
         if (!timeVal) continue;
 
         const dateVal = ((dateInput?.value || '').trim()) || fallbackDate;
-        const key = `${dateVal}_${timeVal}`;
+        const utcIso = localDateTimeToUtcIso(dateVal, timeVal);
+        if (!utcIso) continue;
+
+        const utcDate = utcIso.slice(0, 10);
+        const utcTime = utcIso.slice(11, 16);
+        const key = `${utcDate}_${utcTime}`;
         if (seen.has(key)) continue;
         seen.add(key);
 
-        reminders.push({ date: dateVal, time: timeVal });
+        reminders.push({ date: utcDate, time: utcTime });
     }
 
     return reminders.sort((a, b) =>
@@ -230,7 +275,7 @@ function initPublishModeUI() {
             const timeInput = document.getElementById('publishTimeInput');
             if (dateInput && !dateInput.value) {
                 const gameDate = document.getElementById('gameDate');
-                dateInput.value = gameDate ? gameDate.value : new Date().toISOString().slice(0, 10);
+                dateInput.value = (gameDate && gameDate.value) ? gameDate.value : getLocalTodayDateString();
             }
             if (timeInput && !timeInput.value) {
                 timeInput.value = '10:00';

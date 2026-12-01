@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/me", tags=["me"])
 
 
-def _load_user_chat_contexts(user_id: int | None) -> list[dict[str, Any]]:
+def _load_user_chat_contexts_sync(user_id: int | None) -> list[dict[str, Any]]:
     if user_id is None:
         return []
     db = get_db()
@@ -48,7 +49,7 @@ def _load_user_chat_contexts(user_id: int | None) -> list[dict[str, Any]]:
                 "roles": roles,
             }
     except Exception as exc:
-        logger.debug("Failed to load groups in /api/me/context: %s", exc)
+        logger.warning("Failed to load groups in /api/me/context: %s", exc)
 
     try:
         roles_res = (
@@ -86,9 +87,13 @@ def _load_user_chat_contexts(user_id: int | None) -> list[dict[str, Any]]:
             elif role == "stats":
                 entry["is_stats"] = True
     except Exception as exc:
-        logger.debug("Failed to load chat_user_roles in /api/me/context: %s", exc)
+        logger.warning("Failed to load chat_user_roles in /api/me/context: %s", exc)
 
     return list(chats_by_id.values())
+
+
+async def _load_user_chat_contexts(user_id: int | None) -> list[dict[str, Any]]:
+    return await asyncio.to_thread(_load_user_chat_contexts_sync, user_id)
 
 
 @router.get("/context")
@@ -103,7 +108,7 @@ async def get_my_context(user: dict = Depends(get_current_user)):
             user_id = None
 
     super_flag = is_superuser(user_id)
-    chats = _load_user_chat_contexts(user_id)
+    chats = await _load_user_chat_contexts(user_id)
 
     return {
         "id": user_id if user_id is not None else raw_id,

@@ -10,7 +10,7 @@ const overrideApiBaseUrl =
         : null;
 
 export const CONFIG = Object.freeze({
-    BOT_USERNAME: 'squad_game_signups_bot',
+    BOT_USERNAME: 'playhub_team_bot',
     DEFAULT_PLAYER_LIMIT: 18,
     STORAGE_KEYS: Object.freeze({
         GROUP_ID: 'squad_selected_group_id',

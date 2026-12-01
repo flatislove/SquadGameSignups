@@ -8,7 +8,7 @@ _INT_RE = re.compile(r"^-?\d+$")
 
 class Settings(BaseSettings):
     BOT_TOKEN: str
-    BOT_USERNAME: str = "squad_game_signups_bot"
+    BOT_USERNAME: str = "playhub_team_bot"
     SUPABASE_URL: str
     SUPABASE_SERVICE_KEY: str
 

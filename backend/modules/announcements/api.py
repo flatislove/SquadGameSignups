@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 from typing import Any
@@ -8,6 +10,7 @@ from pydantic import BaseModel
 from backend.core.auth import get_current_user, verify_chat_admin
 from backend.core.config import settings
 from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 from backend.core.telegram_gateway import telegram_gateway
 
 router = APIRouter(prefix="/api/games", tags=["games"])
@@ -63,12 +66,16 @@ def _parse_positive_limit(raw_limit: Any) -> int:
 
 @router.post("/create")
 async def create_game(payload: GameCreateSchema, user: dict = Depends(get_current_user)):
-    user_id = user.get("id")
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    user_id = int(raw_user_id)
 
     if not telegram_gateway._bot:
         raise HTTPException(status_code=500, detail="Telegram bot not initialized")
 
-    is_admin = await verify_chat_admin(telegram_gateway._bot, payload.chat_id, user_id)
+    ctx = await resolve_access_context(user_id=user_id, chat_id=int(payload.chat_id))
+    is_admin = ctx.is_admin or await verify_chat_admin(telegram_gateway._bot, payload.chat_id, user_id)
     if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

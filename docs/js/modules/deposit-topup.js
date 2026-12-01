@@ -247,8 +247,24 @@ async function handleConfirmTopup() {
         });
 
         if (res?.ok && res?.is_valid !== false) {
-            const balText = res?.deposit_balance != null ? ` Баланс: ${res.deposit_balance} ₸.` : '';
-            setResultMessage(`Успешно зачислено на депозит выбранной группы.${balText}`, true);
+            const balanceVal = res?.deposit_balance != null ? Number(res.deposit_balance) : null;
+            const balText = balanceVal != null && !Number.isNaN(balanceVal)
+                ? ` Баланс: ${balanceVal} ₸.`
+                : '';
+            const chargedCount = Array.isArray(res?.charged_signups) ? res.charged_signups.length : 0;
+            const chargedText = chargedCount > 0
+                ? ` Автоматически оплачено записей: ${chargedCount}.`
+                : '';
+
+            window.dispatchEvent(new CustomEvent('depositBalanceUpdated', {
+                detail: {
+                    chatId: selectedChatId,
+                    depositBalance: balanceVal,
+                    chargedSignups: res?.charged_signups || [],
+                },
+            }));
+
+            setResultMessage(`Успешно зачислено на депозит выбранной группы.${balText}${chargedText}`, true);
             if (confirmBtn) confirmBtn.disabled = true;
         } else {
             setResultMessage(res?.message || 'Чек не зачислен.', false);

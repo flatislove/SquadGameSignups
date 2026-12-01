@@ -125,3 +125,8 @@ class TogglePaySchema(BaseModel):
     @classmethod
     def validate_payment_status(cls, v: str | None) -> str | None:
         return _normalize_payment_status(v)
+
+
+class AdminRemoveSignupSchema(BaseModel):
+    refund_to_deposit: bool | None = None
+    return_to_deposit: bool | None = None

@@ -218,6 +218,21 @@ export async function initSignups() {
         `;
     }
 
+    function emitDepositBalanceUpdated(balanceValue, chatIdValue = null) {
+        const numeric = parseNumericAmount(balanceValue);
+        const resolvedBalance = numeric !== null ? numeric : balanceValue;
+        if (resolvedBalance === null || resolvedBalance === undefined) return;
+        const resolvedChatId = chatIdValue ?? currentGameData?.chat_id ?? currentGameData?.group_id ?? null;
+        window.dispatchEvent(new CustomEvent('depositBalanceUpdated', {
+            detail: {
+                chatId: resolvedChatId,
+                gameId: currentGameId,
+                depositBalance: resolvedBalance,
+                source: 'signups',
+            },
+        }));
+    }
+
     function syncUserStatusAndActions(data) {
         const playerLimit = getEffectivePlayerLimit(data);
         const roster = normalizeRoster(data?.signups, playerLimit);
@@ -307,14 +322,24 @@ export async function initSignups() {
         }
     }
 
-    async function runSignupMutation(requestFn, errorFallback) {
+    async function runSignupMutation(requestFn, errorFallback, notifyBalance = false) {
         setBusySpinner(true);
         try {
-            await requestFn();
+            const result = await requestFn();
             await loadData();
+            if (notifyBalance) {
+                const fromRes = extractDepositBalance(result);
+                const nextBal = fromRes !== null ? fromRes : currentDepositBalance;
+                if (nextBal !== null && nextBal !== undefined) {
+                    currentDepositBalance = nextBal;
+                    renderDepositBalanceBar(currentDepositBalance);
+                    emitDepositBalanceUpdated(currentDepositBalance);
+                }
+            }
         } catch (err) {
             console.error(errorFallback, err);
-            showSignupsNotice(err?.message || errorFallback, true);
+            const msg = err?.data?.detail || err?.message || errorFallback;
+            showSignupsNotice(msg, true);
         } finally {
             setBusySpinner(false);
         }
@@ -334,7 +359,8 @@ export async function initSignups() {
                             signup_id: currentUserState.signupId || undefined,
                         }),
                     }),
-                    'Не удалось оплатить с депозита'
+                    'Недостаточно средств на депозите',
+                    true
                 );
             } finally {
                 payFromDepositBtn.disabled = false;
@@ -354,7 +380,8 @@ export async function initSignups() {
                         method: 'POST',
                         body: JSON.stringify({ game_id: activeId }),
                     }),
-                    'Не удалось записаться на матч'
+                    'Не удалось записаться на матч',
+                    true
                 );
             } finally {
                 refs.action.disabled = false;
@@ -371,7 +398,8 @@ export async function initSignups() {
             try {
                 await runSignupMutation(
                     () => apiFetch(`/api/signups?game_id=${encodeURIComponent(activeId)}`, { method: 'DELETE' }),
-                    'Не удалось отменить запись'
+                    'Не удалось отменить запись',
+                    true
                 );
             } finally {
                 refs.cancel.disabled = false;
@@ -500,7 +528,8 @@ export async function initSignups() {
                                 }),
                             }
                         ),
-                        'Не удалось удалить участника'
+                        'Не удалось удалить участника',
+                        refundToDeposit
                     );
                 } finally {
                     btn.disabled = false;
@@ -594,6 +623,25 @@ export async function initSignups() {
             renderDepositBalanceBar(null);
             if (refs.players) refs.players.innerHTML = '';
         }
+    }
+
+    if (!window.__signupDepositSyncBound) {
+        window.__signupDepositSyncBound = true;
+        window.addEventListener('depositBalanceUpdated', async (event) => {
+            if (event?.detail?.source === 'signups') return;
+            if (event?.detail?.depositBalance !== undefined && event?.detail?.depositBalance !== null) {
+                currentDepositBalance = event.detail.depositBalance;
+                renderDepositBalanceBar(currentDepositBalance);
+            }
+            if (resolveAnnouncementGameId() || currentGameId) {
+                await loadData();
+            }
+        });
+        window.addEventListener('gameStateRefreshNeeded', async () => {
+            if (resolveAnnouncementGameId() || currentGameId) {
+                await loadData();
+            }
+        });
     }
 
     bindReceiptModalHandlers(

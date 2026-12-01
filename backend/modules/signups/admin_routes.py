@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.core.permissions import assert_self_or_admin, resolve_access_context
 from backend.modules.signups.helpers import (
     check_game_admin,
     find_player_by_telegram,
@@ -20,18 +21,39 @@ from backend.modules.signups.helpers import (
 )
 from backend.modules.signups.schemas import (
     AdminAddSignupSchema,
+    AdminRemoveSignupSchema,
     PlayerCreateOrUpdateSchema,
     TogglePaySchema,
 )
 from backend.modules.signups.user_routes import (
     VALID_PAYMENT_STATUSES,
     _ensure_game_open_for_signup,
+    _refund_signup_deposit_if_charged,
     _to_int_or_none,
     _try_charge_deposit_for_signup,
 )
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+async def _require_game_admin_context(
+    game: dict,
+    user_id: int | None,
+    game_id: str,
+    player_id: str | int | None = None,
+):
+    if user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    ctx = await resolve_access_context(
+        user_id=user_id,
+        chat_id=_to_int_or_none(game_chat_id(game)),
+        game_id=str(game_id),
+        player_id=player_id,
+    )
+    if not ctx.is_admin and not await check_game_admin(game, user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    return ctx
 
 
 @router.post("/admin-add")
@@ -47,9 +69,12 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
         _ensure_game_open_for_signup(game)
 
         chat_id = game_chat_id(game)
-
-        if not await check_game_admin(game, user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        await _require_game_admin_context(
+            game=game,
+            user_id=user_id,
+            game_id=str(payload.game_id),
+            player_id=payload.player_id,
+        )
 
         player_record = None
         if payload.player_id:
@@ -170,7 +195,10 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
 
     try:
         s_res = await run_db(
-            lambda: db.table("signups").select("id, game_id, payment_status").eq("id", signup_id).execute()
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, payment_status")
+            .eq("id", signup_id)
+            .execute()
         )
         if not s_res.data:
             raise HTTPException(status_code=404, detail="Signup not found")
@@ -182,8 +210,13 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
         game = game_res.data[0]
         _ensure_game_open_for_signup(game)
 
-        if not await check_game_admin(game, user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        ctx = await _require_game_admin_context(
+            game=game,
+            user_id=user_id,
+            game_id=str(signup["game_id"]),
+            player_id=signup.get("player_id"),
+        )
+        assert_self_or_admin(ctx, signup.get("player_id"))
 
         if payload.payment_status is not None:
             payment_status = payload.payment_status.strip().lower()
@@ -213,15 +246,26 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
 
 
 @router.delete("/{signup_id}/admin-remove")
-async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_user)):
+async def admin_remove_signup(
+    signup_id: str,
+    refund_to_deposit: bool | None = Query(default=None),
+    payload: AdminRemoveSignupSchema | None = None,
+    user: dict = Depends(get_current_user),
+):
     user_id = _to_int_or_none(user.get("id"))
     db = get_db()
 
     try:
-        s_res = await run_db(lambda: db.table("signups").select("id, game_id").eq("id", signup_id).execute())
+        s_res = await run_db(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, payment_status")
+            .eq("id", signup_id)
+            .execute()
+        )
         if not s_res.data:
             raise HTTPException(status_code=404, detail="Signup not found")
-        game_id = s_res.data[0]["game_id"]
+        signup = s_res.data[0]
+        game_id = signup["game_id"]
 
         game_res, all_res = await asyncio.gather(
             run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
@@ -239,8 +283,32 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         game = game_res.data[0]
         _ensure_game_open_for_signup(game)
 
-        if not await check_game_admin(game, user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        await _require_game_admin_context(
+            game=game,
+            user_id=user_id,
+            game_id=str(game_id),
+            player_id=signup.get("player_id"),
+        )
+
+        body_refund = (
+            payload.refund_to_deposit
+            if payload is not None and payload.refund_to_deposit is not None
+            else (payload.return_to_deposit if payload is not None else None)
+        )
+        should_refund = refund_to_deposit if refund_to_deposit is not None else (
+            body_refund if body_refund is not None else True
+        )
+
+        refunded_balance: float | None = None
+        if should_refund:
+            refunded_balance = await _refund_signup_deposit_if_charged(
+                db=db,
+                game=game,
+                game_id=str(game_id),
+                signup=signup,
+                player_id=str(signup.get("player_id") or "") or None,
+                notes=f"Возврат депозита администратором при снятии в игре {game_id}",
+            )
 
         await run_db(lambda: db.table("signups").delete().eq("id", signup_id).execute())
 
@@ -253,6 +321,7 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
         main_list = [s for s in remaining if normalize_signup_status(s.get("signup_status")) == "confirmed"]
         reserve_list = [s for s in remaining if normalize_signup_status(s.get("signup_status")) == "reserve"]
 
+        promoted_payment_status = None
         if len(main_list) < player_limit and reserve_list:
             promoted = reserve_list[0]
             await run_db(
@@ -261,10 +330,10 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
                 .eq("id", promoted["id"])
                 .execute()
             )
-            await _try_charge_deposit_for_signup(
+            promoted_payment_status = await _try_charge_deposit_for_signup(
                 db=db,
                 game=game,
-                game_id=game_id,
+                game_id=str(game_id),
                 signup_id=str(promoted["id"]),
                 player_id=str(promoted.get("player_id") or ""),
                 signup_status="confirmed",
@@ -272,7 +341,13 @@ async def admin_remove_signup(signup_id: str, user: dict = Depends(get_current_u
             )
 
         schedule_background(sync_announcement_message(game_id))
-        return {"success": True}
+        resp = {
+            "success": True,
+            "promoted_payment_status": promoted_payment_status,
+        }
+        if refunded_balance is not None:
+            resp["deposit_balance"] = refunded_balance
+        return resp
 
     except HTTPException:
         raise

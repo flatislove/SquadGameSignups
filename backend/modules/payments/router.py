@@ -11,12 +11,13 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from backend.core.auth import get_current_user
 from backend.core.config import settings
 from backend.core.db import get_db
+from backend.core.permissions import assert_self_or_admin, resolve_access_context
 from backend.modules.payments.ocr import (
     extract_text_from_image_bytes,
     extract_text_from_pdf_bytes,
@@ -25,6 +26,7 @@ from backend.modules.payments.parser import parse_receipt_text
 from backend.modules.payments.repository import (
     get_parsed_receipt,
     get_player_deposit_balance,
+    get_player_deposit_summary,
     is_receipt_number_globally_used,
     load_active_games_with_signups,
     mark_receipt_number_used,
@@ -294,15 +296,15 @@ def apply_receipt_to_group_deposit(
     chat_id: int | str,
     player_id: str,
     receipt: ParsedReceipt,
-) -> tuple[bool, float, list[dict[str, Any]]]:
+) -> tuple[bool, float, list[dict[str, Any]], str | None]:
     clean_num = str(receipt.receipt_number or "").strip()
     amount = float(receipt.amount or 0.0)
     current_bal = get_player_deposit_balance(chat_id, player_id)
     if not clean_num or amount <= 0.0:
-        return False, current_bal, []
+        return False, current_bal, [], "В чеке не указан номер или корректная сумма"
 
     if is_receipt_number_globally_used(chat_id, clean_num):
-        return False, current_bal, []
+        return False, current_bal, [], "Этот номер чека уже был использован"
 
     try:
         verification_id = record_receipt_verification(
@@ -321,7 +323,7 @@ def apply_receipt_to_group_deposit(
                 clean_num,
                 chat_id,
             )
-            return False, get_player_deposit_balance(chat_id, player_id), []
+            return False, get_player_deposit_balance(chat_id, player_id), [], "Этот номер чека уже был использован"
         raise
 
     final_balance, charged_signups = process_receipt_auto_allocation(
@@ -330,7 +332,7 @@ def apply_receipt_to_group_deposit(
         amount=amount,
         receipt_verification_id=verification_id,
     )
-    return True, final_balance, charged_signups
+    return True, final_balance, charged_signups, None
 
 
 def process_receipt_payload(
@@ -398,6 +400,66 @@ def process_receipt_payload(
     )
 
 
+@router.get("/deposit")
+async def get_group_deposit_summary(
+    chat_id: int | str = Query(...),
+    tg_user_id: int | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    raw_user_id = user.get("id")
+    if not raw_user_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        auth_user_id = int(raw_user_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid user identifier") from exc
+
+    target_user_id = tg_user_id if tg_user_id is not None else auth_user_id
+    norm_chat_id = _normalize_chat_id(chat_id)
+    if norm_chat_id is None:
+        raise HTTPException(status_code=400, detail="Некорректный chat_id")
+
+    int_chat_id = norm_chat_id if isinstance(norm_chat_id, int) else None
+    await resolve_access_context(user_id=auth_user_id, chat_id=int_chat_id)
+
+    db = get_db()
+    player_rec = await find_player_by_telegram(db, target_user_id, norm_chat_id)
+    if not player_rec or not player_rec.get("id"):
+        return {
+            "chat_id": norm_chat_id,
+            "balance": 0.0,
+            "deposit_balance": 0.0,
+            "transactions": [],
+            "writeoffs": [],
+            "last_topup_at": None,
+        }
+
+    player_id = str(player_rec["id"])
+    summary = await asyncio.to_thread(get_player_deposit_summary, norm_chat_id, player_id)
+    if isinstance(summary, dict):
+        bal = summary.get("balance", summary.get("deposit_balance", 0.0))
+        txs = summary.get("transactions") or []
+        writeoffs = summary.get("writeoffs") or []
+        return {
+            **summary,
+            "chat_id": norm_chat_id,
+            "balance": bal,
+            "deposit_balance": bal,
+            "transactions": txs,
+            "writeoffs": writeoffs,
+        }
+
+    bal = await asyncio.to_thread(get_player_deposit_balance, norm_chat_id, player_id)
+    return {
+        "chat_id": norm_chat_id,
+        "balance": bal,
+        "deposit_balance": bal,
+        "transactions": [],
+        "writeoffs": [],
+        "last_topup_at": None,
+    }
+
+
 @router.post("/upload", response_model=ReceiptUploadResponse)
 async def upload_receipt(payload: ReceiptUploadRequest) -> ReceiptUploadResponse:
     pdf_bytes = _decode_base64_field(payload.pdf_base64, "pdf_base64")
@@ -439,6 +501,9 @@ async def topup_group_deposit_by_receipt(
     if norm_chat_id is None:
         raise HTTPException(status_code=400, detail="Некорректный chat_id")
 
+    int_chat_id = norm_chat_id if isinstance(norm_chat_id, int) else None
+    await resolve_access_context(user_id=tg_user_id, chat_id=int_chat_id)
+
     receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=400, detail="Не переданы данные чека")
@@ -455,9 +520,11 @@ async def topup_group_deposit_by_receipt(
         if g.get("chat_id") is not None and str(g.get("chat_id")) == str(norm_chat_id)
     ]
 
+    already_used = False
     if receipt.receipt_number and await asyncio.to_thread(
         is_receipt_number_globally_used, norm_chat_id, receipt.receipt_number
     ):
+        already_used = True
         for g in group_games:
             used_by_game.setdefault(str(g["id"]), set()).add(str(receipt.receipt_number).strip())
 
@@ -471,15 +538,16 @@ async def topup_group_deposit_by_receipt(
 
     if not evaluation.is_valid:
         bal = await asyncio.to_thread(get_player_deposit_balance, norm_chat_id, player_id)
+        reason = "Этот номер чека уже был использован" if already_used else INVALID_RECEIPT_MESSAGE
         return DepositTopupResponse(
             ok=False,
             is_valid=False,
-            message=INVALID_RECEIPT_MESSAGE,
+            message=reason,
             deposit_balance=bal,
             charged_signups=[],
         )
 
-    applied, final_balance, charged_signups = await asyncio.to_thread(
+    applied, final_balance, charged_signups, reject_reason = await asyncio.to_thread(
         apply_receipt_to_group_deposit,
         chat_id=norm_chat_id,
         player_id=player_id,
@@ -489,7 +557,7 @@ async def topup_group_deposit_by_receipt(
         return DepositTopupResponse(
             ok=False,
             is_valid=False,
-            message=INVALID_RECEIPT_MESSAGE,
+            message=reject_reason or INVALID_RECEIPT_MESSAGE,
             deposit_balance=final_balance,
             charged_signups=[],
         )
@@ -537,7 +605,15 @@ async def get_receipt_evaluation(receipt_id: str) -> ReceiptEvaluationResponse:
 
 
 @router.post("/mark-paid", response_model=MarkPaidResponse)
-async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
+async def mark_player_paid(
+    payload: MarkPaidPayload,
+    user: dict = Depends(get_current_user),
+) -> MarkPaidResponse:
+    raw_user_id = user.get("id")
+    if not raw_user_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    tg_user_id = int(raw_user_id)
+
     receipt = _resolve_receipt(payload.receipt_id, payload.receipt)
     if not receipt:
         raise HTTPException(status_code=404, detail="Чек не найден")
@@ -546,31 +622,6 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
     game = next((g for g in games if str(g["id"]) == str(payload.game_id)), None)
     if not game:
         raise HTTPException(status_code=404, detail="Игра не найдена")
-
-    evaluation = _sanitize_evaluation_response(
-        evaluate_receipt_against_games(
-            receipt=receipt,
-            games=[game],
-            used_numbers_by_game=used_by_game,
-        )
-    )
-    if not evaluation.is_valid or not evaluation.eligible_games:
-        raise HTTPException(status_code=400, detail=INVALID_RECEIPT_MESSAGE)
-
-    target_signup = next(
-        (s for s in game.get("signups", []) if str(s.get("signup_id")) == str(payload.signup_id)),
-        None,
-    )
-    if not target_signup:
-        raise HTTPException(status_code=404, detail="Участник не найден в записи на игру")
-    if target_signup.get("is_paid"):
-        raise HTTPException(status_code=400, detail="Оплата этому участнику уже проставлена")
-
-    if not receipt.receipt_number or receipt.amount is None:
-        raise HTTPException(status_code=400, detail="В чеке отсутствует номер или сумма оплаты")
-
-    player_name = str(target_signup.get("name") or f"Участник {payload.signup_id}")
-    player_id = target_signup.get("player_id")
 
     meta_chat_id, meta_msg_id = _extract_msg_meta(payload.receipt_id)
     chat_id = _normalize_chat_id(
@@ -582,6 +633,41 @@ async def mark_player_paid(payload: MarkPaidPayload) -> MarkPaidResponse:
             else (meta_chat_id if meta_chat_id is not None else game.get("chat_id"))
         )
     )
+    int_chat_id = chat_id if isinstance(chat_id, int) else None
+
+    target_signup = next(
+        (s for s in game.get("signups", []) if str(s.get("signup_id")) == str(payload.signup_id)),
+        None,
+    )
+    if not target_signup:
+        raise HTTPException(status_code=404, detail="Участник не найден в записи на игру")
+
+    player_id = target_signup.get("player_id")
+    ctx = await resolve_access_context(
+        user_id=tg_user_id,
+        chat_id=int_chat_id,
+        game_id=str(payload.game_id),
+        player_id=player_id,
+    )
+    assert_self_or_admin(ctx, player_id)
+
+    evaluation = _sanitize_evaluation_response(
+        evaluate_receipt_against_games(
+            receipt=receipt,
+            games=[game],
+            used_numbers_by_game=used_by_game,
+        )
+    )
+    if not evaluation.is_valid or not evaluation.eligible_games:
+        raise HTTPException(status_code=400, detail=INVALID_RECEIPT_MESSAGE)
+
+    if target_signup.get("is_paid"):
+        raise HTTPException(status_code=400, detail="Оплата этому участнику уже проставлена")
+
+    if not receipt.receipt_number or receipt.amount is None:
+        raise HTTPException(status_code=400, detail="В чеке отсутствует номер или сумма оплаты")
+
+    player_name = str(target_signup.get("name") or f"Участник {payload.signup_id}")
     raw_mid = (
         payload.message_id
         if payload.message_id is not None

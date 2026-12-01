@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from backend.api.match_common import (
@@ -17,6 +17,7 @@ from backend.api.match_common import (
 )
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 
 router = APIRouter(tags=["match-teams"])
 logger = logging.getLogger(__name__)
@@ -48,6 +49,18 @@ class MatchSubstitutionSchema(BaseModel):
     substitute_player_id: str
     played_full_set: bool = False
     update_lineup: bool = True
+
+
+async def _require_team_stats_access(game_id: str, user: dict[str, Any]) -> None:
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    ctx = await resolve_access_context(user_id=int(raw_user_id), game_id=str(game_id))
+    if not ctx.is_stats:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для управления составами или заменами",
+        )
 
 
 async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict[str, Any] | None:
@@ -125,6 +138,7 @@ async def create_or_update_match_team(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_team_stats_access(payload.game_id, user)
     db = get_db()
     user_id = user.get("id")
     await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
@@ -168,6 +182,7 @@ async def assign_match_lineup(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_team_stats_access(payload.game_id, user)
     db = get_db()
     user_id = user.get("id")
     await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
@@ -223,6 +238,7 @@ async def replace_match_lineup(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_team_stats_access(payload.game_id, user)
     db = get_db()
     user_id = user.get("id")
     await _ensure_game_writable(db, payload.game_id, user_id, allow_closed_edit=allow_closed_edit)
@@ -292,6 +308,7 @@ async def record_match_substitution(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_team_stats_access(payload.game_id, user)
     db = get_db()
     game = await _ensure_game_writable(
         db, payload.game_id, user.get("id"), allow_closed_edit=allow_closed_edit

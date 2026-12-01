@@ -6,6 +6,9 @@ export const API_BASE_URL = CONFIG.API_BASE_URL;
 const DEFAULT_TIMEOUT_MS = CONFIG.TIMEOUT_MS;
 const MAX_ERROR_TEXT_LENGTH = CONFIG.MAX_ERROR_TEXT_LENGTH;
 
+let _userContextCache = null;
+let _userContextPromise = null;
+
 function formatErrorDetail(detail, rawText, status) {
     if (typeof detail === 'string' && detail.trim()) {
         return detail.trim().slice(0, MAX_ERROR_TEXT_LENGTH);
@@ -123,4 +126,76 @@ export async function apiFetch(url, options = {}) {
     } finally {
         if (timerId) clearTimeout(timerId);
     }
+}
+
+export function clearUserContextCache() {
+    _userContextCache = null;
+    _userContextPromise = null;
+}
+
+export async function fetchUserContext(forceRefresh = false) {
+    if (!forceRefresh && _userContextCache) {
+        return _userContextCache;
+    }
+    if (!forceRefresh && _userContextPromise) {
+        return _userContextPromise;
+    }
+
+    _userContextPromise = apiFetch('/api/me/context', { method: 'GET' })
+        .then((data) => {
+            _userContextCache = data || {};
+            return _userContextCache;
+        })
+        .finally(() => {
+            _userContextPromise = null;
+        });
+
+    return _userContextPromise;
+}
+
+export function getChatAccess(context, chatId) {
+    const fallback = {
+        isSuperuser: false,
+        isOwner: false,
+        isAdmin: false,
+        isStats: false,
+        roles: ['player'],
+    };
+    if (!context || typeof context !== 'object') {
+        return fallback;
+    }
+
+    if (context.is_superuser) {
+        return {
+            isSuperuser: true,
+            isOwner: true,
+            isAdmin: true,
+            isStats: true,
+            roles: ['superuser', 'owner', 'admin', 'stats', 'player'],
+        };
+    }
+
+    const chats = Array.isArray(context.chats) ? context.chats : [];
+    const targetKey = chatId !== null && chatId !== undefined ? String(chatId) : null;
+    const entry = targetKey ? chats.find((c) => String(c?.chat_id) === targetKey) : null;
+
+    if (!entry) {
+        return fallback;
+    }
+
+    const roles = Array.isArray(entry.roles) && entry.roles.length > 0
+        ? entry.roles.map((r) => String(r).toLowerCase())
+        : ['player'];
+
+    const isOwner = Boolean(entry.is_owner) || roles.includes('owner');
+    const isAdmin = Boolean(entry.is_admin) || isOwner || roles.includes('admin');
+    const isStats = Boolean(entry.is_stats) || isAdmin || roles.includes('stats');
+
+    return {
+        isSuperuser: Boolean(context.is_superuser),
+        isOwner,
+        isAdmin,
+        isStats,
+        roles,
+    };
 }

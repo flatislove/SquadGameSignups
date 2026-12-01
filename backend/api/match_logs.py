@@ -18,6 +18,7 @@ from backend.api.match_common import (
 )
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 
 router = APIRouter(tags=["match-logs"])
 logger = logging.getLogger(__name__)
@@ -38,6 +39,36 @@ class CommunityActionSchema(BaseModel):
     chat_id: int
     title: str
     points: float | None = DEFAULT_ACTION_POINTS
+
+
+async def _require_game_stats_access(game_id: str, user: dict[str, Any]) -> None:
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    ctx = await resolve_access_context(user_id=int(raw_user_id), game_id=str(game_id))
+    if not ctx.is_stats:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для записи или отмены действий матча",
+        )
+
+
+async def _require_chat_admin_access(chat_id: int | str | None, user: dict[str, Any]) -> None:
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    parsed_chat_id: int | None = None
+    if chat_id is not None:
+        try:
+            parsed_chat_id = int(chat_id)
+        except (TypeError, ValueError):
+            parsed_chat_id = None
+    ctx = await resolve_access_context(user_id=int(raw_user_id), chat_id=parsed_chat_id)
+    if ctx.is_admin:
+        return
+    if parsed_chat_id is not None and await _check_chat_admin(parsed_chat_id, int(raw_user_id)):
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
 
 
 async def _resolve_default_live_match_id(db, game_id: str) -> str | None:
@@ -190,6 +221,7 @@ async def create_action_log(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_game_stats_access(payload.game_id, user)
     db = get_db()
     user_id = user.get("id")
     logger.info("POST /api/match/logs payload=%s user_id=%s", payload.model_dump(), user_id)
@@ -246,6 +278,7 @@ async def undo_last_action_log(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_game_stats_access(game_id, user)
     db = get_db()
     user_id = user.get("id")
     await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
@@ -333,8 +366,7 @@ async def create_or_update_community_action(
     if not clean_title:
         raise HTTPException(status_code=422, detail="Action title must not be empty")
 
-    if not await _check_chat_admin(payload.chat_id, user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    await _require_chat_admin_access(payload.chat_id, user)
 
     points_val = payload.points if payload.points is not None else DEFAULT_ACTION_POINTS
     data = {
@@ -352,12 +384,7 @@ async def create_or_update_community_action(
                 raise HTTPException(status_code=404, detail="Community action not found")
             existing_chat_id = existing_res.data[0].get("chat_id")
             if existing_chat_id is not None:
-                try:
-                    parsed_existing_chat_id = int(existing_chat_id)
-                except (TypeError, ValueError):
-                    parsed_existing_chat_id = None
-                if parsed_existing_chat_id is not None and not await _check_chat_admin(parsed_existing_chat_id, user_id):
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+                await _require_chat_admin_access(existing_chat_id, user)
 
             res = await _db(
                 lambda: db.table("community_actions").update(data).eq("id", action_id).execute()
@@ -378,7 +405,6 @@ async def create_or_update_community_action(
 @router.delete("/community-actions/{action_id}")
 async def delete_community_action(action_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
-    user_id = user.get("id")
 
     try:
         action_res = await _db(
@@ -390,8 +416,7 @@ async def delete_community_action(action_id: str, user: dict = Depends(get_curre
         action_obj = action_res.data[0]
         chat_id = action_obj.get("chat_id")
 
-        if not await _check_chat_admin(chat_id, user_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+        await _require_chat_admin_access(chat_id, user)
 
         await _db(
             lambda: db.table("game_action_logs").delete().eq("action_id", action_id).execute()

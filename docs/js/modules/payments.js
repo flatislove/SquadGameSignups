@@ -16,7 +16,35 @@ function setReceiptStatus(statusEl, message) {
     statusEl.style.display = message ? 'block' : 'none';
 }
 
+function updateDepositBalanceUI(balance) {
+    if (balance === undefined || balance === null || Number.isNaN(Number(balance))) {
+        return;
+    }
+    const formatted = `${Number(balance)} ₸`;
+    document.querySelectorAll('[data-deposit-balance]').forEach((el) => {
+        el.textContent = formatted;
+    });
+}
+
+function bindDepositBalanceEvents() {
+    if (window.__paymentsDepositListenerBound) return;
+    window.__paymentsDepositListenerBound = true;
+
+    window.addEventListener('depositBalanceUpdated', (event) => {
+        const nextBal = event?.detail?.depositBalance;
+        if (nextBal !== undefined && nextBal !== null) {
+            updateDepositBalanceUI(nextBal);
+        }
+        const gameId = resolveCurrentGameId();
+        if (gameId) {
+            window.dispatchEvent(new CustomEvent('gameStateRefreshNeeded', { detail: { gameId } }));
+        }
+    });
+}
+
 export function initPayments() {
+    bindDepositBalanceEvents();
+
     const fileInput = document.getElementById('receiptFileInput') || document.getElementById('paymentFile');
     const uploadBtn = document.getElementById('btnUploadReceipt') || document.getElementById('uploadReceiptBtn');
     const statusEl = document.getElementById('receiptStatus') || document.getElementById('paymentStatus');
@@ -49,6 +77,19 @@ export function initPayments() {
                 method: 'POST',
                 body: formData,
             });
+
+            if (res?.deposit_balance !== undefined && res?.deposit_balance !== null) {
+                updateDepositBalanceUI(res.deposit_balance);
+                window.dispatchEvent(
+                    new CustomEvent('depositBalanceUpdated', {
+                        detail: {
+                            chatId: res.chat_id ?? null,
+                            depositBalance: Number(res.deposit_balance),
+                            chargedSignups: res.charged_signups || [],
+                        },
+                    })
+                );
+            }
 
             const evaluation = res?.evaluation;
             const isValid =

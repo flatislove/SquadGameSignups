@@ -11,11 +11,18 @@ from backend.modules.payments.schemas import ParsedReceipt
 
 logger = logging.getLogger(__name__)
 
+INSUFFICIENT_DEPOSIT_MESSAGE = "Недостаточно средств на депозите"
+
 MAX_STORED_RECEIPTS = 1000
 RECEIPTS_STORE: dict[str, ParsedReceipt] = {}
 USED_RECEIPT_NUMBERS_BY_GAME: dict[str, set[str]] = {}
 FINISHED_GAME_STATUSES = frozenset({"finished", "completed", "closed", "cancelled"})
 ACTIVE_QUERY_STATUSES = ["open", "live"]
+
+
+class InsufficientDepositError(ValueError):
+    def __init__(self, message: str = INSUFFICIENT_DEPOSIT_MESSAGE) -> None:
+        super().__init__(message)
 
 
 def _safe_money_float(val: Any, default: float = 0.0) -> float:
@@ -173,14 +180,14 @@ def add_deposit_transaction(
             row_id = row["id"]
             prev_balance = _safe_money_float(row.get("balance"), default=0.0)
             if amt < 0 and prev_balance + amt < -1e-9:
-                raise ValueError("Insufficient deposit balance")
+                raise InsufficientDepositError()
             new_balance = round(max(0.0, prev_balance + amt), 2)
             if new_balance == 0.0:
                 new_balance = 0.0
             db.table("player_group_deposits").update({"balance": new_balance}).eq("id", row_id).execute()
         else:
             if amt < 0:
-                raise ValueError("Insufficient deposit balance")
+                raise InsufficientDepositError()
             new_balance = round(max(0.0, amt), 2)
             if new_balance == 0.0:
                 new_balance = 0.0
@@ -191,7 +198,7 @@ def add_deposit_transaction(
                     "balance": new_balance,
                 }
             ).execute()
-    except ValueError:
+    except InsufficientDepositError:
         raise
     except Exception as exc:
         logger.error(
@@ -231,6 +238,28 @@ def add_deposit_transaction(
     return new_balance
 
 
+def refund_deposit_transaction(
+    chat_id: int | str,
+    player_id: str,
+    amount: float,
+    game_id: str | None = None,
+    signup_id: str | None = None,
+    notes: str | None = None,
+) -> float:
+    refund_amt = round(_safe_money_float(amount, default=0.0), 2)
+    if refund_amt <= 0.0:
+        raise ValueError("Refund amount must be positive")
+    return add_deposit_transaction(
+        chat_id=chat_id,
+        player_id=player_id,
+        amount=refund_amt,
+        tx_type="refund",
+        game_id=game_id,
+        signup_id=signup_id,
+        notes=notes or "Возврат средств на депозит",
+    )
+
+
 def process_player_deposit_charge(
     chat_id: int | str,
     player_id: str,
@@ -249,17 +278,20 @@ def process_player_deposit_charge(
 
     current_balance = get_player_deposit_balance(chat_id, pid)
     if current_balance + 1e-9 >= fee:
-        new_bal = add_deposit_transaction(
-            chat_id=chat_id,
-            player_id=pid,
-            amount=-fee,
-            tx_type="game_charge",
-            game_id=gid,
-            signup_id=sid,
-            notes=f"Автосписание за игру {gid}",
-        )
-        persist_player_paid(sid, "")
-        return True, "approved", new_bal
+        try:
+            new_bal = add_deposit_transaction(
+                chat_id=chat_id,
+                player_id=pid,
+                amount=-fee,
+                tx_type="game_charge",
+                game_id=gid,
+                signup_id=sid,
+                notes=f"Автосписание за игру {gid}",
+            )
+            persist_player_paid(sid, "")
+            return True, "approved", new_bal
+        except InsufficientDepositError:
+            pass
 
     db = get_db()
     try:

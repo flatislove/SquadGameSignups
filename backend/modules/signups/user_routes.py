@@ -12,8 +12,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
 from backend.modules.payments.repository import (
+    InsufficientDepositError,
     get_player_deposit_balance,
     process_player_deposit_charge,
+    refund_deposit_transaction,
 )
 from backend.modules.signups.helpers import (
     cache_tg_name,
@@ -104,6 +106,90 @@ async def _resolve_venue_name(db, game: dict) -> str:
     return existing or "Уточняется"
 
 
+async def _refund_signup_deposit_if_charged(
+    *,
+    db,
+    game: dict,
+    game_id: str,
+    signup: dict[str, Any] | None,
+    player_id: str | None,
+    notes: str | None = None,
+) -> float | None:
+    """Refunds deposit charge for a signup if a charge exists and hasn't been refunded yet."""
+    if not player_id:
+        return None
+
+    chat_id = _to_int_or_none(game_chat_id(game))
+    if chat_id is None:
+        return None
+
+    pid = str(player_id).strip()
+    gid = str(game_id).strip()
+    sid = str(signup.get("id")).strip() if signup and signup.get("id") is not None else None
+
+    try:
+        tx_res = await run_db(
+            lambda: db.table("deposit_transactions")
+            .select("id, amount, type, game_id, signup_id")
+            .eq("chat_id", chat_id)
+            .eq("player_id", pid)
+            .execute()
+        )
+        rows = tx_res.data or []
+    except Exception as exc:
+        logger.warning(
+            "Failed to query deposit_transactions for refund chat=%s player=%s game=%s: %s",
+            chat_id,
+            pid,
+            gid,
+            exc,
+        )
+        return None
+
+    charged_total = 0.0
+    refunded_total = 0.0
+    for tx in rows:
+        tx_gid = str(tx.get("game_id") or "").strip()
+        tx_sid = str(tx.get("signup_id") or "").strip()
+        matches_signup = bool(sid and tx_sid == sid)
+        matches_game = bool(gid and tx_gid == gid and (not sid or not tx_sid or tx_sid == sid))
+        if not (matches_signup or matches_game):
+            continue
+
+        tx_type = str(tx.get("type") or "").strip().lower()
+        raw_amt = _parse_non_negative_float(abs(float(tx.get("amount") or 0.0))) or 0.0
+        try:
+            signed_amt = float(tx.get("amount") or 0.0)
+        except (TypeError, ValueError):
+            signed_amt = 0.0
+
+        if tx_type in ("game_charge", "writeoff", "debit") or signed_amt < 0:
+            charged_total = round(charged_total + (abs(signed_amt) if signed_amt < 0 else raw_amt), 2)
+        elif tx_type == "refund" or signed_amt > 0:
+            refunded_total = round(refunded_total + (signed_amt if signed_amt > 0 else raw_amt), 2)
+
+    refund_amount = round(charged_total - refunded_total, 2)
+    if refund_amount <= 0.0:
+        payment_status = str((signup or {}).get("payment_status") or "").strip().lower()
+        entry_fee = _extract_entry_fee(game)
+        if payment_status == "approved" and entry_fee > 0.0 and refunded_total <= 0.0:
+            refund_amount = entry_fee
+        else:
+            return None
+
+    new_balance = await run_db(
+        lambda: refund_deposit_transaction(
+            chat_id=chat_id,
+            player_id=pid,
+            amount=refund_amount,
+            game_id=gid,
+            signup_id=sid,
+            notes=notes or f"Возврат за отмену записи в игре {gid}",
+        )
+    )
+    return new_balance
+
+
 async def _try_charge_deposit_for_signup(
     *,
     db,
@@ -113,6 +199,7 @@ async def _try_charge_deposit_for_signup(
     player_id: str,
     signup_status: str,
     current_payment_status: str = "unpaid",
+    strict_insufficient: bool = False,
 ) -> str:
     """Attempts to charge game entry_fee from player group deposit when confirmed & unpaid."""
     normalized_payment = (current_payment_status or "unpaid").strip().lower()
@@ -129,15 +216,29 @@ async def _try_charge_deposit_for_signup(
     if chat_id is None:
         return normalized_payment
 
-    charge_res = await run_db(
-        lambda: process_player_deposit_charge(
-            chat_id=chat_id,
-            player_id=str(player_id),
-            game_id=str(game_id),
-            signup_id=str(signup_id),
-            entry_fee=entry_fee,
+    try:
+        charge_res = await run_db(
+            lambda: process_player_deposit_charge(
+                chat_id=chat_id,
+                player_id=str(player_id),
+                game_id=str(game_id),
+                signup_id=str(signup_id),
+                entry_fee=entry_fee,
+            )
         )
-    )
+    except InsufficientDepositError as exc:
+        await run_db(
+            lambda: db.table("signups")
+            .update({"payment_status": "unpaid"})
+            .eq("id", str(signup_id))
+            .execute()
+        )
+        if strict_insufficient:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        return "unpaid"
 
     charged = False
     reported_status: str | None = None
@@ -165,10 +266,84 @@ async def _try_charge_deposit_for_signup(
         lambda: db.table("signups").select("payment_status").eq("id", str(signup_id)).execute()
     )
     if refreshed.data and refreshed.data[0].get("payment_status"):
-        return str(refreshed.data[0]["payment_status"]).strip().lower()
+        resolved = str(refreshed.data[0]["payment_status"]).strip().lower()
+        if resolved == "unpaid" and strict_insufficient:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Недостаточно средств на депозите",
+            )
+        return resolved
     if reported_status in VALID_PAYMENT_STATUSES:
+        if reported_status == "unpaid" and strict_insufficient:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Недостаточно средств на депозите",
+            )
         return reported_status
     return normalized_payment
+
+
+@router.post("/{signup_id}/pay-from-deposit")
+async def pay_signup_from_deposit(signup_id: str, user: dict = Depends(get_current_user)):
+    user_id = _to_int_or_none(user.get("id"))
+    if user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+    db = get_db()
+    try:
+        s_res = await run_db(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, payment_status")
+            .eq("id", signup_id)
+            .limit(1)
+            .execute()
+        )
+        if not s_res.data:
+            raise HTTPException(status_code=404, detail="Signup not found")
+        signup = s_res.data[0]
+        game_id = str(signup["game_id"])
+
+        game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).limit(1).execute())
+        if not game_res.data:
+            raise HTTPException(status_code=404, detail="Game not found")
+        game = game_res.data[0]
+        _ensure_game_open_for_signup(game)
+
+        chat_id = game_chat_id(game)
+        player_id = str(signup.get("player_id") or "")
+        player_rec = await find_player_by_telegram(db, user_id, chat_id) if chat_id is not None else None
+        is_admin = await check_game_admin(game, user_id)
+        is_owner_of_signup = bool(player_rec and str(player_rec.get("id")) == player_id)
+        if not is_admin and not is_owner_of_signup:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+        payment_status = await _try_charge_deposit_for_signup(
+            db=db,
+            game=game,
+            game_id=game_id,
+            signup_id=str(signup["id"]),
+            player_id=player_id,
+            signup_status=str(signup.get("signup_status") or "confirmed"),
+            current_payment_status=str(signup.get("payment_status") or "unpaid"),
+            strict_insufficient=True,
+        )
+        deposit_balance = (
+            await run_db(lambda: get_player_deposit_balance(chat_id, player_id))
+            if chat_id is not None and player_id
+            else 0.0
+        )
+        schedule_background(sync_announcement_message(game_id))
+        return {
+            "success": True,
+            "payment_status": payment_status,
+            "is_paid": payment_status == "approved",
+            "deposit_balance": deposit_balance,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error paying signup %s from deposit: %s", signup_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/my-games")
@@ -357,8 +532,25 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
         chat_id = game_chat_id(game)
         player_limit = game_player_limit(game)
 
+        refunded_balance: float | None = None
         player_rec = await find_player_by_telegram(db, user_id, chat_id) if user_id is not None else None
         if player_rec:
+            existing_res = await run_db(
+                lambda: db.table("signups")
+                .select("id, player_id, signup_status, payment_status")
+                .eq("game_id", game_id)
+                .eq("player_id", player_rec["id"])
+                .execute()
+            )
+            target_signup = (existing_res.data or [None])[0]
+            refunded_balance = await _refund_signup_deposit_if_charged(
+                db=db,
+                game=game,
+                game_id=game_id,
+                signup=target_signup,
+                player_id=str(player_rec["id"]),
+                notes=f"Возврат депозита при отмене записи в игре {game_id}",
+            )
             await run_db(
                 lambda: db.table("signups")
                 .delete()
@@ -400,7 +592,10 @@ async def cancel_signup(game_id: str, user: dict = Depends(get_current_user)):
             )
 
         schedule_background(sync_announcement_message(game_id))
-        return {"success": True}
+        resp: dict[str, Any] = {"success": True}
+        if refunded_balance is not None:
+            resp["deposit_balance"] = refunded_balance
+        return resp
     except HTTPException:
         raise
     except Exception as e:

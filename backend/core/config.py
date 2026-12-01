@@ -18,12 +18,14 @@ class Settings(BaseSettings):
     RECEIPT_TIMEZONE: str = ""
     SUPERUSER_TELEGRAM_IDS: str = ""
     OCR_SPACE_API_KEY: str = ""
+    SCOREBOARD_API_TOKEN: str = ""
 
     DEFAULT_PLAYER_LIMIT: int = 18
     MAX_STARTAPP_LEN: int = 480
     MAX_UPLOAD_MB: int = 10
     INIT_DATA_MAX_AGE_SECONDS: int = 86400
     ADMIN_CACHE_TTL_SECONDS: int = 120
+    SCOREBOARD_POLL_INTERVAL_SECONDS: int = 2
     SERVER_HOST: str = "0.0.0.0"
     SERVER_PORT: int = 10000
 
@@ -35,6 +37,7 @@ class Settings(BaseSettings):
         "MAX_UPLOAD_MB",
         "INIT_DATA_MAX_AGE_SECONDS",
         "ADMIN_CACHE_TTL_SECONDS",
+        "SCOREBOARD_POLL_INTERVAL_SECONDS",
         "SERVER_PORT",
     )
     @classmethod

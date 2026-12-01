@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import HTTPException, status
 
 from backend.core.auth import is_superuser, verify_chat_admin
+from backend.core.permissions import resolve_access_context
 from backend.core.telegram_gateway import telegram_gateway
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,13 @@ async def _get_game_chat_id(db, game_id: str) -> int | None:
 async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
     if is_superuser(user_id):
         return True
+    if user_id is not None:
+        try:
+            ctx = await resolve_access_context(user_id=int(user_id), chat_id=chat_id)
+            if ctx.is_admin:
+                return True
+        except Exception as exc:
+            logger.debug("resolve_access_context admin check fallback for user %s: %s", user_id, exc)
     bot = getattr(telegram_gateway, "_bot", None)
     if not chat_id or user_id is None or not bot:
         return False
@@ -78,6 +86,26 @@ async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
     except Exception as e:
         logger.warning("Failed to check admin rights for user %s in chat %s: %s", user_id, chat_id, e)
         return False
+
+
+async def _check_game_stats_access(game: dict[str, Any], user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    if is_superuser(user_id):
+        return True
+    game_id = str(game.get("id") or "")
+    chat_id = _game_chat_id(game)
+    try:
+        ctx = await resolve_access_context(
+            user_id=int(user_id),
+            game_id=game_id or None,
+            chat_id=chat_id,
+        )
+        if ctx.is_stats:
+            return True
+    except Exception as exc:
+        logger.debug("resolve_access_context stats check fallback for user %s: %s", user_id, exc)
+    return await _check_chat_admin(chat_id, user_id)
 
 
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
@@ -97,8 +125,11 @@ async def _ensure_game_writable(
     if not game:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found")
 
-    if not await _check_chat_admin(_game_chat_id(game), user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin rights required")
+    if not await _check_game_stats_access(game, user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для ведения матча или статистики",
+        )
 
     game_status = str(game.get("status") or "").strip().lower()
     if game_status == "cancelled":

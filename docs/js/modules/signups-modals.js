@@ -241,7 +241,7 @@ function ensurePlayerInfoModal() {
 export function openPlayerInfoPopup(player) {
     const modal = ensurePlayerInfoModal();
     const nameEl = modal.querySelector('#popupPlayerName');
-    const unameEl = modal.getElementById ? modal.getElementById('popupPlayerUsername') : modal.querySelector('#popupPlayerUsername');
+    const unameEl = modal.querySelector('#popupPlayerUsername');
 
     if (nameEl) nameEl.textContent = formatPlayerDisplayName(player.user_name || player.name);
     if (unameEl) unameEl.textContent = formatUsername(player.telegram_username || player.username);
@@ -351,7 +351,7 @@ export function bindReceiptModalHandlers(refs, getActiveGameId, onAfterUpload) {
                 }
             } catch (err) {
                 console.error('Ошибка загрузки чека:', err);
-                showSignupsNotice(err?.message || 'Не удалось загрузить чек', true);
+                showSignupsNotice(err?.data?.detail || err?.message || 'Не удалось загрузить чек', true);
             } finally {
                 setBusySpinner(false);
                 refs.submitReceiptBtn.disabled = false;

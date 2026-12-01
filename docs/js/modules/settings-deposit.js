@@ -8,6 +8,9 @@ let hooks = {
     onTopupSuccess: async () => {},
 };
 
+let activeDepositChatId = null;
+let isDepositSectionLoading = false;
+
 function ensureDepositSectionContainer() {
     let container = document.getElementById('groupDepositSection');
     if (container) return container;
@@ -154,6 +157,12 @@ function extractWriteoffs(data, txList) {
     return txList.filter((t) => isWriteoffTx(t));
 }
 
+function applyBalanceToDom(balanceVal) {
+    const badge = document.getElementById('groupDepositBalanceValue');
+    if (!badge) return;
+    badge.textContent = formatAmount(balanceVal);
+}
+
 async function fetchGroupDepositData(chatId) {
     const tgUserId = tg?.initDataUnsafe?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
     const encChat = encodeURIComponent(chatId);
@@ -193,7 +202,28 @@ async function fetchGroupDepositData(chatId) {
     return {};
 }
 
+function bindDepositBalanceSync() {
+    if (window.__settingsDepositBalanceSyncBound) return;
+    window.__settingsDepositBalanceSyncBound = true;
+
+    window.addEventListener('depositBalanceUpdated', async (event) => {
+        const detail = event?.detail || {};
+        const currentChat = activeDepositChatId ?? hooks.getChatId?.() ?? null;
+        if (detail.chatId != null && currentChat != null && String(detail.chatId) !== String(currentChat)) {
+            return;
+        }
+        if (detail.depositBalance !== undefined && detail.depositBalance !== null) {
+            applyBalanceToDom(detail.depositBalance);
+        }
+        if (currentChat && !isDepositSectionLoading) {
+            await loadGroupDepositSection(currentChat);
+        }
+    });
+}
+
 export async function loadGroupDepositSection(chatId) {
+    bindDepositBalanceSync();
+    activeDepositChatId = chatId ?? null;
     const container = ensureDepositSectionContainer();
     const backBtnHtml = '<button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>';
 
@@ -209,6 +239,7 @@ export async function loadGroupDepositSection(chatId) {
         return;
     }
 
+    isDepositSectionLoading = true;
     container.innerHTML = `
         <div class="settings-section-top">
             ${backBtnHtml}
@@ -218,58 +249,63 @@ export async function loadGroupDepositSection(chatId) {
     `;
     bindMenuNavigation();
 
-    const data = await fetchGroupDepositData(chatId);
-    const txList = normalizeTransactions(data);
-    const balance = extractBalance(data);
-    const topupDate = extractTopupDate(data, txList);
-    const writeoffs = extractWriteoffs(data, txList);
+    try {
+        const data = await fetchGroupDepositData(chatId);
+        const txList = normalizeTransactions(data);
+        const balance = extractBalance(data);
+        const topupDate = extractTopupDate(data, txList);
+        const writeoffs = extractWriteoffs(data, txList);
 
-    const writeoffsHtml = writeoffs.length
-        ? writeoffs
-            .map((w) => {
-                const dateVal = w?.created_at || w?.date || w?.paid_at || w?.at;
-                const titleVal = w?.game_title || w?.title || w?.description || w?.player_name || 'Оплата за игру';
-                const amtVal = w?.amount ?? w?.delta ?? null;
-                const amtNum = amtVal !== null && amtVal !== undefined ? Math.abs(Number(amtVal)) : null;
-                const amtText = amtNum !== null && Number.isFinite(amtNum)
-                    ? ` · ${formatAmount(amtNum)} ₸`
-                    : '';
-                return `
-                    <div class="entity-row">
-                        <div class="entity-main">
-                            <span class="entity-title">${escapeHtml(formatDateLabel(dateVal))}</span>
-                            <span class="entity-sub">${escapeHtml(String(titleVal))}${escapeHtml(amtText)}</span>
+        const writeoffsHtml = writeoffs.length
+            ? writeoffs
+                .map((w) => {
+                    const dateVal = w?.created_at || w?.date || w?.paid_at || w?.at;
+                    const titleVal = w?.game_title || w?.title || w?.description || w?.player_name || 'Оплата за игру';
+                    const amtVal = w?.amount ?? w?.delta ?? null;
+                    const amtNum = amtVal !== null && amtVal !== undefined ? Math.abs(Number(amtVal)) : null;
+                    const amtText = amtNum !== null && Number.isFinite(amtNum)
+                        ? ` · ${formatAmount(amtNum)} ₸`
+                        : '';
+                    return `
+                        <div class="entity-row">
+                            <div class="entity-main">
+                                <span class="entity-title">${escapeHtml(formatDateLabel(dateVal))}</span>
+                                <span class="entity-sub">${escapeHtml(String(titleVal))}${escapeHtml(amtText)}</span>
+                            </div>
                         </div>
-                    </div>
-                `;
-            })
-            .join('')
-        : '<div class="settings-placeholder">Списаний за игры пока нет</div>';
+                    `;
+                })
+                .join('')
+            : '<div class="settings-placeholder">Списаний за игры пока нет</div>';
 
-    container.innerHTML = `
-        <div class="settings-section-top">
-            ${backBtnHtml}
-            <h3 class="section-title">Депозит группы</h3>
-        </div>
-        <div class="deposit-summary-row">
-            <span class="settings-placeholder">Текущий баланс</span>
-            <div class="deposit-balance-badge" id="groupDepositBalanceValue">${escapeHtml(formatAmount(balance))}</div>
-        </div>
-        <div class="entity-row">
-            <div class="entity-main">
-                <span class="entity-title">Дата зачисления</span>
-                <span class="entity-sub" id="groupDepositTopupDate">${escapeHtml(formatDateLabel(topupDate))}</span>
+        container.innerHTML = `
+            <div class="settings-section-top">
+                ${backBtnHtml}
+                <h3 class="section-title">Депозит группы</h3>
             </div>
-        </div>
-        <div style="margin-top: 12px;">
-            <div class="entity-sub" style="margin-bottom: 6px;">Даты списаний (оплаты за игры)</div>
-            <div class="items-list" id="groupDepositWriteoffsList">${writeoffsHtml}</div>
-        </div>
-    `;
+            <div class="deposit-summary-row">
+                <span class="settings-placeholder">Текущий баланс</span>
+                <div class="deposit-balance-badge" id="groupDepositBalanceValue" data-deposit-balance>${escapeHtml(formatAmount(balance))}</div>
+            </div>
+            <div class="entity-row">
+                <div class="entity-main">
+                    <span class="entity-title">Дата зачисления</span>
+                    <span class="entity-sub" id="groupDepositTopupDate">${escapeHtml(formatDateLabel(topupDate))}</span>
+                </div>
+            </div>
+            <div style="margin-top: 12px;">
+                <div class="entity-sub" style="margin-bottom: 6px;">Даты списаний (оплаты за игры)</div>
+                <div class="items-list" id="groupDepositWriteoffsList">${writeoffsHtml}</div>
+            </div>
+        `;
 
-    bindMenuNavigation();
+        bindMenuNavigation();
+    } finally {
+        isDepositSectionLoading = false;
+    }
 }
 
 export function initDepositModule(customHooks) {
     hooks = { ...hooks, ...customHooks };
+    bindDepositBalanceSync();
 }

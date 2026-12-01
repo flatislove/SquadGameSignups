@@ -1,5 +1,5 @@
 import { tg, getStartParam } from './tg.js';
-import { apiFetch } from './api.js';
+import { apiFetch, fetchUserContext, getChatAccess } from './api.js';
 import { CONFIG } from './config.js';
 
 const RECEIPT_PREFIX = CONFIG.PREFIXES.RECEIPT;
@@ -112,15 +112,69 @@ function normalizeAdminChats(adminChats) {
         .filter(Boolean);
 }
 
+export async function applyRoleVisibility({ chatId = null, root = document } = {}) {
+    const resolvedChatId =
+        chatId ??
+        document.getElementById('chatSelect')?.value ??
+        getStorageItem(ACTIVE_CHAT_STORAGE_KEY) ??
+        null;
+
+    let context = window.CURRENT_USER_CONTEXT || null;
+    try {
+        context = await fetchUserContext();
+        window.CURRENT_USER_CONTEXT = context;
+    } catch (_) {
+        // keep cached context or default player access
+    }
+
+    const access = getChatAccess(context, resolvedChatId);
+    window.CURRENT_CHAT_ACCESS = access;
+
+    const roleChecks = {
+        owner: () => access.isOwner || access.isSuperuser,
+        admin: () => access.isAdmin,
+        stats: () => access.isStats,
+    };
+
+    const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+    scope.querySelectorAll('[data-require-role]').forEach((el) => {
+        const requiredRoles = String(el.getAttribute('data-require-role') || '')
+            .split('|')
+            .map((r) => r.trim().toLowerCase())
+            .filter(Boolean);
+
+        const allowed =
+            requiredRoles.length === 0 ||
+            requiredRoles.some((role) => (roleChecks[role] ? roleChecks[role]() : false));
+
+        el.classList.toggle('hidden', !allowed);
+        if ('disabled' in el) {
+            el.disabled = !allowed;
+        }
+    });
+
+    return access;
+}
+
+export function handlePermissionError(err, notifyFn) {
+    if (err?.status === 403 || String(err?.message || '').includes('403')) {
+        const msg = err?.message || 'Недостаточно прав для выполнения этого действия';
+        if (typeof notifyFn === 'function') notifyFn(msg);
+        return true;
+    }
+    return false;
+}
+
 function bindChatSelectChange(select) {
     if (!select || select.dataset.boundChange === '1') return;
     select.dataset.boundChange = '1';
-    select.addEventListener('change', () => {
+    select.addEventListener('change', async () => {
         if (select.value) {
             setStorageItem(ACTIVE_CHAT_STORAGE_KEY, select.value);
         } else {
             removeStorageItem(ACTIVE_CHAT_STORAGE_KEY);
         }
+        await applyRoleVisibility({ chatId: select.value || null });
         window.dispatchEvent(new CustomEvent('activeChatChanged', { detail: { chatId: select.value } }));
     });
 }
@@ -157,6 +211,7 @@ export async function initRouter(options = {}) {
         window.CURRENT_GAME_ID = gameId;
         signupSection?.classList.add('active');
         createSection?.classList.remove('active');
+        await applyRoleVisibility({ chatId: getStorageItem(ACTIVE_CHAT_STORAGE_KEY) });
         return { mode: 'signup', gameId };
     }
 
@@ -196,5 +251,6 @@ export async function initRouter(options = {}) {
         }
     }
 
+    await applyRoleVisibility({ chatId: getStorageItem(ACTIVE_CHAT_STORAGE_KEY) });
     return { mode: targetMode, gameId: null };
 }

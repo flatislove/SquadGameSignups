@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from backend.api.match_common import (
@@ -16,6 +16,7 @@ from backend.api.match_common import (
 )
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 
 router = APIRouter(tags=["match-lifecycle"])
 logger = logging.getLogger(__name__)
@@ -56,6 +57,22 @@ class MatchFinishSchema(BaseModel):
     next_team_a_id: str | None = None
     next_team_b_id: str | None = None
     show_score_on_screen: bool | None = None
+
+
+class MatchScreenToggleSchema(BaseModel):
+    show_score_on_screen: bool
+
+
+async def _require_match_stats_access(game_id: str, user: dict[str, Any]) -> None:
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    ctx = await resolve_access_context(user_id=int(raw_user_id), game_id=str(game_id))
+    if not ctx.is_stats:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для ведения матча или статистики",
+        )
 
 
 def _build_substitutions_summary(match_id: str) -> list[dict[str, Any]]:
@@ -239,6 +256,7 @@ async def ensure_live_match(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_match_stats_access(game_id, user)
     db = get_db()
     await _ensure_game_writable(db, game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
@@ -313,6 +331,7 @@ async def create_match(
     allow_closed_edit: bool = Query(default=False),
     user: dict = Depends(get_current_user),
 ):
+    await _require_match_stats_access(payload.game_id, user)
     db = get_db()
     user_id = user.get("id")
     logger.info("POST /api/match/matches payload=%s user_id=%s", payload.model_dump(), user_id)
@@ -352,6 +371,39 @@ async def create_match(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+@router.patch("/matches/{match_id}/screen")
+async def toggle_match_screen(
+    match_id: str,
+    payload: MatchScreenToggleSchema,
+    allow_closed_edit: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        match_res = await _db(lambda: db.table("game_matches").select("*").eq("id", match_id).execute())
+        if not match_res.data:
+            raise HTTPException(status_code=404, detail="Match not found")
+        match_obj = match_res.data[0]
+        game_id = str(match_obj["game_id"])
+
+        await _require_match_stats_access(game_id, user)
+        await _ensure_game_writable(db, game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
+
+        res = await _db(
+            lambda: db.table("game_matches")
+            .update({"show_score_on_screen": bool(payload.show_score_on_screen)})
+            .eq("id", match_id)
+            .execute()
+        )
+        updated = res.data[0] if res.data else {**match_obj, "show_score_on_screen": bool(payload.show_score_on_screen)}
+        return {"success": True, "match": updated}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error toggling match screen for %s: %s", match_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
 @router.patch("/matches/{match_id}/score")
 async def update_match_score(
     match_id: str,
@@ -368,8 +420,9 @@ async def update_match_score(
         if not match_res.data:
             raise HTTPException(status_code=404, detail="Match not found")
         match_obj = match_res.data[0]
-        game_id = match_obj.get("game_id")
+        game_id = str(match_obj.get("game_id"))
 
+        await _require_match_stats_access(game_id, user)
         await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
 
         current_status = str(match_obj.get("match_status") or "").strip().lower()
@@ -458,6 +511,7 @@ async def finish_match(
         match_obj = match_res.data[0]
         game_id = str(match_obj["game_id"])
 
+        await _require_match_stats_access(game_id, user)
         await _ensure_game_writable(db, game_id, user.get("id"), allow_closed_edit=allow_closed_edit)
 
         current_status = str(match_obj.get("match_status") or "").strip().lower()

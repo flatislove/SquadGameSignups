@@ -19,67 +19,80 @@
 
         <div id="editorStatus" class="editor-status"></div>
 
+        <!-- 1. Игровые дни -->
         <div class="editor-card">
-            <div class="form-group">
-                <label for="editorGameSelect">Игровой день:</label>
-                <select id="editorGameSelect" class="modal-select">
-                    <option value="">Загрузка игровых дней...</option>
-                </select>
+            <div class="editor-section-head">
+                <h3 class="editor-card-title">Игровые дни</h3>
             </div>
-            <div class="form-group editor-field-last">
-                <label for="editorMatchSelect">Завершённый матч дня:</label>
-                <div class="editor-match-picker-row">
-                    <select id="editorMatchSelect" class="modal-select">
-                        <option value="">Выберите матч</option>
-                    </select>
-                    <button type="button" id="btnOpenMatchPopup" class="editor-edit-btn" disabled>Редактировать</button>
-                </div>
+            <div id="editorDaysList" class="editor-list">
+                <div class="editor-muted">Загрузка игровых дней...</div>
             </div>
         </div>
 
-        <div class="editor-card" id="matchScoreCard">
-            <h3 class="editor-card-title">Команды и счёт матча</h3>
-            <div id="matchScoreForm">
-                <div class="editor-teams-grid">
+        <!-- 2. Матчи выбранного дня -->
+        <div class="editor-card" id="editorDayMatchesCard">
+            <div class="editor-section-head">
+                <h3 class="editor-card-title" id="editorDayMatchesTitle">Матчи дня</h3>
+                <button type="button" id="btnAddMatchToDay" class="editor-btn-sm editor-btn-primary" disabled>+ Матч</button>
+            </div>
+            <div id="editorDayMatchesList" class="editor-list">
+                <div class="editor-muted">Выберите игровой день</div>
+            </div>
+            <div id="editorAddMatchBox" class="editor-add-box" style="display: none;"></div>
+        </div>
+
+        <!-- 3. Выбранный матч: блок основной информации + список активностей -->
+        <div id="editorSelectedMatchSection" style="display: none;">
+            <div class="editor-card" id="matchScoreCard">
+                <div class="editor-section-head">
+                    <h3 class="editor-card-title">Основная информация по матчу</h3>
+                    <span id="editorSelectedMatchBadge" class="editor-muted"></span>
+                </div>
+                <div id="matchScoreForm">
+                    <div class="editor-teams-grid">
+                        <div class="form-group editor-field-last">
+                            <label for="selectTeamA">Команда А:</label>
+                            <select id="selectTeamA" class="modal-select"></select>
+                        </div>
+                        <div class="form-group editor-field-last">
+                            <label for="selectTeamB">Команда Б:</label>
+                            <select id="selectTeamB" class="modal-select"></select>
+                        </div>
+                    </div>
+                    <div class="editor-score-grid">
+                        <div>
+                            <label for="scoreTeamA">Счёт А</label>
+                            <input type="number" id="scoreTeamA" class="modal-select" min="0" step="1" value="0">
+                        </div>
+                        <div class="editor-score-sep">:</div>
+                        <div>
+                            <label for="scoreTeamB">Счёт Б</label>
+                            <input type="number" id="scoreTeamB" class="modal-select" min="0" step="1" value="0">
+                        </div>
+                    </div>
                     <div class="form-group editor-field-last">
-                        <label for="selectTeamA">Команда А:</label>
-                        <select id="selectTeamA" class="modal-select"></select>
+                        <label for="selectMatchStatus">Статус матча:</label>
+                        <select id="selectMatchStatus" class="modal-select">
+                            <option value="live">live</option>
+                            <option value="finished">finished</option>
+                        </select>
                     </div>
-                    <div class="form-group editor-field-last">
-                        <label for="selectTeamB">Команда Б:</label>
-                        <select id="selectTeamB" class="modal-select"></select>
+                    <div class="editor-actions-row">
+                        <button type="button" id="btnSaveMatchScore" class="btn-primary">Сохранить матч</button>
+                        <button type="button" id="btnDeleteSelectedMatch" class="editor-btn-sm editor-btn-danger">Удалить матч</button>
                     </div>
-                </div>
-                <div class="editor-score-grid">
-                    <div>
-                        <label for="scoreTeamA">Счёт А</label>
-                        <input type="number" id="scoreTeamA" class="modal-select" min="0" step="1" value="0">
-                    </div>
-                    <div class="editor-score-sep">:</div>
-                    <div>
-                        <label for="scoreTeamB">Счёт Б</label>
-                        <input type="number" id="scoreTeamB" class="modal-select" min="0" step="1" value="0">
-                    </div>
-                </div>
-                <div class="editor-actions-row">
-                    <button type="button" id="btnSaveMatchScore" class="btn-primary">Сохранить матч</button>
                 </div>
             </div>
-        </div>
 
-        <div class="editor-card" id="matchLineupCard">
-            <h3 class="editor-card-title">Составы и замены</h3>
-            <div id="matchLineupContainer">
-                <div class="editor-muted">Выберите игровой день и завершённый матч</div>
+            <div class="editor-card" id="matchActivitiesCard">
+                <div class="editor-section-head">
+                    <h3 class="editor-card-title">Активности в матче</h3>
+                    <span id="editorActivitiesCount" class="editor-muted">0</span>
+                </div>
+                <div id="editorActivitiesList" class="editor-list">
+                    <div class="editor-muted">Нет активностей в этом матче</div>
+                </div>
             </div>
-        </div>
-    </div>
-
-    <div id="finishedMatchesPopup" class="editor-popup-backdrop" role="dialog" aria-modal="true" aria-labelledby="finishedPopupTitle">
-        <div class="editor-popup-card">
-            <h3 id="finishedPopupTitle" class="editor-popup-title">Завершённые матчи дня</h3>
-            <div id="finishedMatchesPopupList" class="editor-popup-list"></div>
-            <button type="button" id="btnCloseMatchPopup" class="btn-secondary editor-popup-close">Закрыть</button>
         </div>
     </div>
 

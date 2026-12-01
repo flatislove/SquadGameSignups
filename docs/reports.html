@@ -27,15 +27,23 @@
             display: none;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
+            gap: 8px;
+            flex-wrap: wrap;
             margin-bottom: 14px;
-            padding: 10px 14px;
+            padding: 10px 12px;
             border-radius: 10px;
             background: rgba(239, 68, 68, 0.14);
             border: 1px solid rgba(239, 68, 68, 0.45);
         }
         .live-banner-card.is-active {
             display: flex;
+        }
+        .live-banner-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            flex: 1 1 auto;
         }
         .live-banner-badge {
             display: inline-flex;
@@ -81,6 +89,23 @@
             background: none;
             border: none;
             padding: 0;
+        }
+        .live-banner-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .game-link-btn {
+            padding: 5px 9px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(255, 255, 255, 0.08);
+            color: #f3f4f6;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            line-height: 1.2;
         }
         .reports-card {
             margin-bottom: 14px;
@@ -158,35 +183,6 @@
             font-weight: 600;
             margin-top: 2px;
         }
-        .game-links-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .game-links-meta {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            min-width: 0;
-            flex: 1;
-        }
-        .game-links-actions {
-            display: flex;
-            gap: 6px;
-            flex-shrink: 0;
-        }
-        .game-link-btn {
-            padding: 5px 9px;
-            border-radius: 6px;
-            border: 1px solid rgba(128, 128, 128, 0.35);
-            background: rgba(255, 255, 255, 0.06);
-            color: inherit;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-        }
     </style>
 </head>
 <body>
@@ -198,8 +194,15 @@
         </div>
 
         <div id="liveBannerCard" class="live-banner-card" aria-live="polite">
-            <span class="live-banner-badge">Live <span class="live-pulse-dot" aria-hidden="true"></span></span>
-            <button type="button" id="liveBannerLinkBtn" class="live-banner-link">Открыть live-страницу</button>
+            <div class="live-banner-left">
+                <span class="live-banner-badge">Live <span class="live-pulse-dot" aria-hidden="true"></span></span>
+                <button type="button" id="liveBannerLinkBtn" class="live-banner-link">Открыть live-страницу</button>
+            </div>
+            <div id="liveBannerActions" class="live-banner-actions">
+                <button type="button" class="game-link-btn" id="btnReportOpenLive">Открыть</button>
+                <button type="button" class="game-link-btn" id="btnReportCopyLive">Копировать</button>
+                <button type="button" class="game-link-btn" id="btnReportOpenPng">PNG</button>
+            </div>
         </div>
 
         <div id="statusMessage" class="reports-status"></div>
@@ -232,13 +235,6 @@
                 <select id="reportGameSelect" class="modal-select">
                     <option value="">Загрузка игр...</option>
                 </select>
-            </div>
-        </div>
-
-        <div class="reports-card" id="gameLinksCard">
-            <h3 class="reports-card-title">Ссылки на игру</h3>
-            <div id="gameLinksContainer">
-                <div class="reports-muted">Выберите игру, чтобы получить доступ к лайв-таблице и PNG</div>
             </div>
         </div>
 
@@ -286,6 +282,10 @@
             return `${getBackendOrigin()}/live/${encodeURIComponent(String(gameId).trim())}`;
         }
 
+        function buildPngReportUrl(gameId) {
+            return `${getBackendOrigin()}/api/reports/day/${encodeURIComponent(String(gameId).trim())}/image.png`;
+        }
+
         function openExternalLink(url) {
             if (!url) return;
             if (typeof tg?.openLink === 'function') {
@@ -323,43 +323,38 @@
             el.textContent = message;
         }
 
-        function renderGameLinksBlock(gameId) {
-            const container = document.getElementById('gameLinksContainer');
-            if (!container) return;
-
+        function bindBannerActions(gameId) {
             const cleanId = String(gameId || '').trim();
+            const openBtn = document.getElementById('btnReportOpenLive');
+            const copyBtn = document.getElementById('btnReportCopyLive');
+            const pngBtn = document.getElementById('btnReportOpenPng');
+
             if (!cleanId) {
-                container.innerHTML = '<div class="reports-muted">Выберите игру, чтобы получить доступ к лайв-таблице и PNG</div>';
+                if (openBtn) openBtn.onclick = null;
+                if (copyBtn) copyBtn.onclick = null;
+                if (pngBtn) pngBtn.onclick = null;
                 return;
             }
 
-            const origin = getBackendOrigin();
             const liveUrl = buildLivePageUrl(cleanId);
-            const pngUrl = `${origin}/api/reports/day/${encodeURIComponent(cleanId)}/image.png`;
+            const pngUrl = buildPngReportUrl(cleanId);
 
-            container.innerHTML = `
-                <div class="game-links-row">
-                    <div class="game-links-meta">
-                        <strong>Лайв-таблица и отчёт</strong>
-                    </div>
-                    <div class="game-links-actions">
-                        <button type="button" class="game-link-btn" id="btnReportOpenLive">Открыть</button>
-                        <button type="button" class="game-link-btn" id="btnReportCopyLive">Копировать</button>
-                        <button type="button" class="game-link-btn" id="btnReportOpenPng">PNG</button>
-                    </div>
-                </div>
-            `;
-
-            document.getElementById('btnReportOpenLive')?.addEventListener('click', () => openExternalLink(liveUrl));
-            document.getElementById('btnReportOpenPng')?.addEventListener('click', () => openExternalLink(pngUrl));
-            document.getElementById('btnReportCopyLive')?.addEventListener('click', async () => {
-                try {
-                    await copyLink(liveUrl);
-                    setReportStatus('Ссылка на лайв-таблицу скопирована', false);
-                } catch (err) {
-                    setReportStatus(err?.message || 'Не удалось скопировать ссылку', true);
-                }
-            });
+            if (openBtn) {
+                openBtn.onclick = () => openExternalLink(liveUrl);
+            }
+            if (pngBtn) {
+                pngBtn.onclick = () => openExternalLink(pngUrl);
+            }
+            if (copyBtn) {
+                copyBtn.onclick = async () => {
+                    try {
+                        await copyLink(liveUrl);
+                        setReportStatus('Ссылка на лайв-таблицу скопирована', false);
+                    } catch (err) {
+                        setReportStatus(err?.message || 'Не удалось скопировать ссылку', true);
+                    }
+                };
+            }
         }
 
         async function updateLiveBannerForGame(gameId) {
@@ -368,6 +363,8 @@
             if (!banner || !linkBtn) return;
 
             const cleanId = String(gameId || '').trim();
+            bindBannerActions(cleanId);
+
             if (!cleanId) {
                 banner.classList.remove('is-active');
                 linkBtn.onclick = null;
@@ -397,7 +394,6 @@
             const currentVal = String(selectEl?.value || '').trim();
             if (currentVal === lastRenderedGameId) return;
             lastRenderedGameId = currentVal;
-            renderGameLinksBlock(currentVal);
             await updateLiveBannerForGame(currentVal);
         }
 
@@ -405,7 +401,6 @@
             const gameSelect = document.getElementById('reportGameSelect');
             gameSelect?.addEventListener('change', syncGameUiIfChanged);
 
-            renderGameLinksBlock('');
             updateLiveBannerForGame('');
 
             const pollTimer = setInterval(syncGameUiIfChanged, 400);

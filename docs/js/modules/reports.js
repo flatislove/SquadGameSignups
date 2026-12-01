@@ -1,3 +1,4 @@
+import { CONFIG } from '../core/config.js';
 import { apiFetch } from '../core/api.js';
 import { tg } from '../core/tg.js';
 import { escapeHtml } from '../core/ui.js';
@@ -12,6 +13,111 @@ let dayTeamsStandings = [];
 let playerReportData = null;
 let contextRequestSeq = 0;
 let playerRequestSeq = 0;
+
+function getBackendOrigin() {
+    const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
+    return base.replace(/\/api$/i, '') || window.location.origin;
+}
+
+function buildLivePageUrl(gameId) {
+    return `${getBackendOrigin()}/live/${encodeURIComponent(String(gameId).trim())}`;
+}
+
+function buildPngReportUrl(gameId) {
+    return `${getBackendOrigin()}/api/reports/day/${encodeURIComponent(String(gameId).trim())}/image.png`;
+}
+
+function openExternalLink(url) {
+    if (!url) return;
+    if (typeof tg?.openLink === 'function') {
+        tg.openLink(url);
+        return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+async function copyLink(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+}
+
+function bindLiveBannerButtons(gameId) {
+    const cleanId = String(gameId || '').trim();
+    const openBtn = document.getElementById('btnReportOpenLive');
+    const copyBtn = document.getElementById('btnReportCopyLive');
+    const pngBtn = document.getElementById('btnReportOpenPng');
+
+    if (!cleanId) {
+        if (openBtn) openBtn.onclick = null;
+        if (copyBtn) copyBtn.onclick = null;
+        if (pngBtn) pngBtn.onclick = null;
+        return;
+    }
+
+    const liveUrl = buildLivePageUrl(cleanId);
+    const pngUrl = buildPngReportUrl(cleanId);
+
+    if (openBtn) {
+        openBtn.onclick = () => openExternalLink(liveUrl);
+    }
+    if (pngBtn) {
+        pngBtn.onclick = () => openExternalLink(pngUrl);
+    }
+    if (copyBtn) {
+        copyBtn.onclick = async () => {
+            try {
+                await copyLink(liveUrl);
+                showStatus('Ссылка на лайв-таблицу скопирована', false);
+            } catch (err) {
+                showStatus('Не удалось скопировать ссылку: ' + (err?.message || 'ошибка'), true);
+            }
+        };
+    }
+}
+
+async function syncLiveBanner(gameId) {
+    const banner = document.getElementById('liveBannerCard');
+    const linkBtn = document.getElementById('liveBannerLinkBtn');
+    const cleanId = String(gameId || '').trim();
+
+    bindLiveBannerButtons(cleanId);
+
+    if (!banner || !linkBtn) return;
+
+    if (!cleanId) {
+        banner.classList.remove('is-active');
+        linkBtn.onclick = null;
+        return;
+    }
+
+    try {
+        const res = await apiFetch(`/api/match/${encodeURIComponent(cleanId)}/matches`);
+        const matches = Array.isArray(res?.matches) ? res.matches : [];
+        const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
+        if (!liveMatch) {
+            banner.classList.remove('is-active');
+            linkBtn.onclick = null;
+            return;
+        }
+        const liveUrl = buildLivePageUrl(cleanId);
+        linkBtn.textContent = `/live/${cleanId}`;
+        linkBtn.onclick = () => openExternalLink(liveUrl);
+        banner.classList.add('is-active');
+    } catch (_) {
+        banner.classList.remove('is-active');
+    }
+}
 
 function isSubstitutionAction(name) {
     const normalized = String(name || '').trim().toLowerCase();
@@ -133,10 +239,10 @@ async function loadGames() {
         if (presetGameId) {
             currentGameId = String(presetGameId);
             sel.value = currentGameId;
-            sel.dispatchEvent(new Event('change', { bubbles: true }));
             await loadGameReportContext(currentGameId);
         } else {
             syncBackLink();
+            await syncLiveBanner('');
         }
     } catch (err) {
         showStatus('Не удалось загрузить игры: ' + (err?.message || 'ошибка'), true);
@@ -175,6 +281,8 @@ async function loadGameReportContext(gameId) {
     const playerSel = document.getElementById('reportPlayerSelect');
     const params = new URLSearchParams(window.location.search);
     const queryChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+
+    await syncLiveBanner(gameId);
 
     if (!gameId) {
         currentGroupId = queryChatId || null;
@@ -485,6 +593,7 @@ async function init() {
     tg?.ready?.();
     tg?.expand?.();
     syncBackLink();
+    await syncLiveBanner('');
 
     document.getElementById('reportGameSelect')?.addEventListener('change', async (e) => {
         currentGameId = e.target.value || null;

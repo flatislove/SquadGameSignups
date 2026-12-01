@@ -5,25 +5,49 @@ import { escapeHtml } from '../core/ui.js';
 const params = new URLSearchParams(window.location.search);
 const initialGameId = (params.get('game_id') || params.get('gameId') || '').trim();
 const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
-const allowClosedEdit = params.get('allow_closed_edit') === '1';
+const allowClosedEdit = params.get('allow_closed_edit') === '1' || Boolean(window.ALLOW_CLOSED_EDIT);
 
 let gamesCache = [];
-let finishedMatchesCache = [];
-let teamsCache = [];
-let lineupsCache = [];
-let rosterPlayersCache = [];
+let selectedGameId = '';
+let selectedMatchId = '';
+let editingLogKey = null;
+let isAddingMatch = false;
+let loadSeq = 0;
 
-function getEditQuery() {
-    return allowClosedEdit ? '?allow_closed_edit=1' : '';
+let dayCache = {
+    game: null,
+    teams: [],
+    matches: [],
+    lineups: [],
+    actions: [],
+    logs: [],
+    signups: [],
+};
+
+function getEditQuery(hasExistingQuery = false) {
+    if (!allowClosedEdit) return '';
+    return hasExistingQuery ? '&allow_closed_edit=1' : '?allow_closed_edit=1';
+}
+
+function isSubstitutionAction(label) {
+    const normalized = String(label || '').trim().toLowerCase();
+    return (
+        normalized === 'substitution' ||
+        normalized === 'замена' ||
+        normalized === 'sub' ||
+        normalized.includes('substitut') ||
+        normalized.includes('замен')
+    );
 }
 
 function syncBackLink() {
     const backBtn = document.getElementById('editorBackBtn');
     if (!backBtn) return;
     const url = new URL(backBtn.getAttribute('href') || 'menu.html', window.location.href);
-    const activeGameId = String(document.getElementById('editorGameSelect')?.value || initialGameId || '').trim();
+    const activeGameId = String(selectedGameId || initialGameId || '').trim();
+    const activeChatId = String(dayCache?.game?.chat_id ?? dayCache?.game?.group_id ?? chatId ?? '').trim();
     if (activeGameId) url.searchParams.set('game_id', activeGameId);
-    if (chatId) url.searchParams.set('chat_id', chatId);
+    if (activeChatId) url.searchParams.set('chat_id', activeChatId);
     backBtn.href = url.toString();
 }
 
@@ -49,10 +73,14 @@ function getGameId(game) {
     return '';
 }
 
-function formatGameOption(game) {
-    const dateStr = game?.date || 'Без даты';
-    const title = game?.venue_name || game?.venue?.name || game?.title || `Игра #${getGameId(game)}`;
-    return `${dateStr} — ${title}`;
+function formatGameLabel(game, fallbackId = '') {
+    if (!game || typeof game !== 'object') {
+        return fallbackId ? `День #${fallbackId}` : 'Игровой день';
+    }
+    const dateStr = game.date || '';
+    const title = game.venue_name || game.venue?.name || game.title || game.name || '';
+    const chatTitle = game.chat_title || game.group_title || '';
+    return [dateStr, title || chatTitle].filter(Boolean).join(' — ') || (fallbackId ? `День #${fallbackId}` : 'Игровой день');
 }
 
 function getMatchId(match) {
@@ -63,23 +91,6 @@ function getMatchId(match) {
         }
     }
     return '';
-}
-
-function isFinishedMatch(match) {
-    const st = String(match?.match_status || match?.status || '').toLowerCase();
-    return st === 'finished';
-}
-
-function formatMatchLabel(match, idx = 0) {
-    const teamNameById = new Map(
-        teamsCache.map((t, tIdx) => [getTeamId(t), getTeamName(t, tIdx)])
-    );
-    const order = match?.match_order ?? match?.set_number ?? (idx + 1);
-    const aName = teamNameById.get(String(match?.team_a_id || '')) || 'Команда А';
-    const bName = teamNameById.get(String(match?.team_b_id || '')) || 'Команда Б';
-    const scA = match?.team_a_score ?? 0;
-    const scB = match?.team_b_score ?? 0;
-    return `Матч #${order}: ${aName} ${scA}:${scB} ${bName}`;
 }
 
 function getTeamId(team) {
@@ -97,358 +108,642 @@ function getTeamName(team, fallbackIdx = 0) {
     return String(team.name || team.title || team.team_name || `Команда ${fallbackIdx + 1}`).trim();
 }
 
-function getPlayerKey(player) {
-    for (const field of ['identity_key', 'player_id', 'telegram_id', 'user_id', 'id']) {
-        const v = player?.[field];
-        if (v !== undefined && v !== null && String(v).trim() !== '') {
-            return String(v).trim();
+function getTeamNameById(teamId) {
+    const target = String(teamId || '').trim();
+    const idx = (dayCache.teams || []).findIndex((t) => getTeamId(t) === target);
+    return idx >= 0 ? getTeamName(dayCache.teams[idx], idx) : 'Команда';
+}
+
+function getLogMeta(entry) {
+    const details = entry?.details && typeof entry.details === 'object' ? entry.details : {};
+    const payload = entry?.payload && typeof entry.payload === 'object' ? entry.payload : {};
+    return { details, payload };
+}
+
+function resolveLogKey(entry, index) {
+    if (entry?.id != null && String(entry.id).trim() !== '') return String(entry.id);
+    if (entry?.log_id != null && String(entry.log_id).trim() !== '') return String(entry.log_id);
+    return `idx_${index}`;
+}
+
+function resolvePlayerId(entry) {
+    const { details, payload } = getLogMeta(entry);
+    const raw =
+        entry?.player_id ??
+        details.player_id ??
+        payload.player_id ??
+        entry?.actor_id ??
+        details.actor_id ??
+        payload.actor_id ??
+        '';
+    return raw != null ? String(raw).trim() : '';
+}
+
+function resolvePlayerName(entry) {
+    const { details, payload } = getLogMeta(entry);
+    const direct = details.player_name || payload.player_name || entry?.player_name || '';
+    if (String(direct).trim()) return String(direct).trim();
+
+    const pid = resolvePlayerId(entry);
+    if (!pid) return 'Игрок';
+
+    const inLineup = (dayCache.lineups || []).find((l) => String(l?.player_id ?? '') === pid);
+    if (inLineup?.player_name) return String(inLineup.player_name);
+
+    const inSignups = (dayCache.signups || []).find((s) => {
+        const ids = [s?.player_id, s?.id, s?.user_id, s?.player?.id];
+        return ids.some((c) => c != null && String(c) === pid);
+    });
+    if (inSignups) {
+        return (
+            inSignups.user_name ||
+            inSignups.player_name ||
+            inSignups.name ||
+            inSignups.first_name ||
+            `Игрок #${pid}`
+        );
+    }
+
+    return `Игрок #${pid}`;
+}
+
+function resolveActionTitle(entry) {
+    const { details, payload } = getLogMeta(entry);
+    const direct = entry?.action_type || details.action_type || payload.action_type || entry?.title || '';
+    if (String(direct).trim()) return String(direct).trim();
+
+    const aid = entry?.action_id ?? details.action_id ?? payload.action_id ?? '';
+    if (aid !== '') {
+        const found = (dayCache.actions || []).find((a) => String(a?.id ?? '') === String(aid));
+        if (found?.title || found?.action_type || found?.name) {
+            return String(found.title || found.action_type || found.name).trim();
         }
     }
-    return '';
+    return 'Действие';
 }
 
-function getPlayerName(player) {
-    if (!player || typeof player !== 'object') return 'Игрок';
-    return String(
-        player.player_name ||
-        player.name ||
-        player.full_name ||
-        player.display_name ||
-        player.username ||
-        `Игрок ${getPlayerKey(player).slice(0, 8)}`
-    ).trim();
+function getLogsForMatch(matchId) {
+    if (!matchId) return [];
+    const target = String(matchId);
+    return (Array.isArray(dayCache.logs) ? dayCache.logs : [])
+        .map((entry, idx) => ({
+            raw: entry,
+            key: resolveLogKey(entry, idx),
+            hasBackendId: entry?.id != null || entry?.log_id != null,
+            backendId: entry?.id ?? entry?.log_id ?? null,
+            matchId: entry?.match_id != null ? String(entry.match_id) : '',
+            playerName: resolvePlayerName(entry),
+            actionTitle: resolveActionTitle(entry),
+            createdAt: entry?.created_at || '',
+        }))
+        .filter((item) => item.matchId === target && !isSubstitutionAction(item.actionTitle));
 }
 
-function setEditorEnabled(hasFinishedMatch) {
-    const editBtn = document.getElementById('btnOpenMatchPopup');
-    const saveBtn = document.getElementById('btnSaveMatchScore');
+function renderDaysList() {
+    const container = document.getElementById('editorDaysList');
+    if (!container) return;
+
+    if (!gamesCache.length) {
+        container.innerHTML = '<div class="editor-muted">Нет доступных игровых дней</div>';
+        return;
+    }
+
+    container.innerHTML = gamesCache.map((g) => {
+        const gid = getGameId(g);
+        const active = gid === selectedGameId ? ' is-active' : '';
+        const title = formatGameLabel(g, gid);
+        const sub = g?.status ? `Статус дня: ${g.status}` : '';
+        return `
+            <div class="editor-row-card${active}">
+                <button type="button" class="editor-row-trigger" data-game-id="${escapeHtml(gid)}">
+                    <span class="editor-row-title">${escapeHtml(title)}</span>
+                    ${sub ? `<span class="editor-row-sub">${escapeHtml(sub)}</span>` : ''}
+                </button>
+            </div>
+        `;
+    }).join('');
+
+    container.querySelectorAll('button[data-game-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const gid = btn.getAttribute('data-game-id') || '';
+            if (gid) await loadGameDay(gid);
+        });
+    });
+}
+
+function renderMatchesList() {
+    const titleEl = document.getElementById('editorDayMatchesTitle');
+    const container = document.getElementById('editorDayMatchesList');
+    const addBtn = document.getElementById('btnAddMatchToDay');
+    if (!container) return;
+
+    const currentGameObj = gamesCache.find((g) => getGameId(g) === selectedGameId) || dayCache.game;
+    if (titleEl) {
+        titleEl.textContent = selectedGameId
+            ? `Матчи — ${formatGameLabel(currentGameObj, selectedGameId)}`
+            : 'Матчи дня';
+    }
+
+    if (addBtn) {
+        addBtn.disabled = !selectedGameId || (dayCache.teams || []).length < 2;
+    }
+
+    if (!selectedGameId) {
+        container.innerHTML = '<div class="editor-muted">Выберите игровой день</div>';
+        renderAddMatchBox();
+        return;
+    }
+
+    const matches = Array.isArray(dayCache.matches) ? dayCache.matches : [];
+    if (!matches.length) {
+        container.innerHTML = '<div class="editor-muted">В этом дне пока нет матчей</div>';
+    } else {
+        container.innerHTML = matches.map((m, idx) => {
+            const mid = getMatchId(m);
+            const active = mid === selectedMatchId ? ' is-active' : '';
+            const teamA = getTeamNameById(m?.team_a_id);
+            const teamB = getTeamNameById(m?.team_b_id);
+            const scoreA = m?.team_a_score ?? 0;
+            const scoreB = m?.team_b_score ?? 0;
+            const status = m?.match_status || m?.status || 'live';
+            const order = m?.match_order ?? m?.set_number ?? (idx + 1);
+
+            return `
+                <div class="editor-row-card${active}">
+                    <button type="button" class="editor-row-trigger" data-match-id="${escapeHtml(mid)}">
+                        <span class="editor-row-title">#${escapeHtml(String(order))} · ${escapeHtml(teamA)} ${escapeHtml(String(scoreA))} : ${escapeHtml(String(scoreB))} ${escapeHtml(teamB)}</span>
+                        <span class="editor-row-sub">Статус: ${escapeHtml(String(status))}</span>
+                    </button>
+                    <button type="button" class="editor-btn-sm editor-btn-danger" data-delete-match="${escapeHtml(mid)}">Удалить</button>
+                </div>
+            `;
+        }).join('');
+
+        container.querySelectorAll('button[data-match-id]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mid = btn.getAttribute('data-match-id') || '';
+                if (!mid) return;
+                selectedMatchId = mid;
+                editingLogKey = null;
+                renderMatchesList();
+                renderSelectedMatchSection();
+            });
+        });
+
+        container.querySelectorAll('button[data-delete-match]').forEach((btn) => {
+            btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                const mid = btn.getAttribute('data-delete-match') || '';
+                if (mid) await deleteMatchById(mid);
+            });
+        });
+    }
+
+    renderAddMatchBox();
+}
+
+function renderAddMatchBox() {
+    const box = document.getElementById('editorAddMatchBox');
+    if (!box) return;
+
+    if (!isAddingMatch || !selectedGameId) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+
+    const teams = Array.isArray(dayCache.teams) ? dayCache.teams : [];
+    const optionsHtml = teams.map((t, idx) =>
+        `<option value="${escapeHtml(getTeamId(t))}">${escapeHtml(getTeamName(t, idx))}</option>`
+    ).join('');
+
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div class="editor-teams-grid">
+            <div class="form-group editor-field-last">
+                <label for="newMatchTeamA">Команда А:</label>
+                <select id="newMatchTeamA" class="modal-select">${optionsHtml}</select>
+            </div>
+            <div class="form-group editor-field-last">
+                <label for="newMatchTeamB">Команда Б:</label>
+                <select id="newMatchTeamB" class="modal-select">${optionsHtml}</select>
+            </div>
+        </div>
+        <div class="editor-score-grid">
+            <div>
+                <label for="newMatchScoreA">Счёт А</label>
+                <input type="number" id="newMatchScoreA" class="modal-select" min="0" step="1" value="0">
+            </div>
+            <div class="editor-score-sep">:</div>
+            <div>
+                <label for="newMatchScoreB">Счёт Б</label>
+                <input type="number" id="newMatchScoreB" class="modal-select" min="0" step="1" value="0">
+            </div>
+        </div>
+        <div class="editor-actions-row">
+            <button type="button" id="btnConfirmAddMatch" class="btn-primary">Добавить матч</button>
+            <button type="button" id="btnCancelAddMatch" class="editor-btn-sm">Отмена</button>
+        </div>
+    `;
+
+    const selA = document.getElementById('newMatchTeamA');
+    const selB = document.getElementById('newMatchTeamB');
+    if (selA && teams[0]) selA.value = getTeamId(teams[0]);
+    if (selB && teams[1]) selB.value = getTeamId(teams[1]);
+
+    document.getElementById('btnCancelAddMatch')?.addEventListener('click', () => {
+        isAddingMatch = false;
+        renderAddMatchBox();
+    });
+
+    document.getElementById('btnConfirmAddMatch')?.addEventListener('click', async () => {
+        await createMatchForDay();
+    });
+}
+
+function renderSelectedMatchSection() {
+    const section = document.getElementById('editorSelectedMatchSection');
+    if (!section) return;
+
+    const match = (dayCache.matches || []).find((m) => getMatchId(m) === selectedMatchId);
+    if (!match) {
+        section.style.display = 'none';
+        return;
+    }
+
+    section.style.display = 'block';
+
+    const badge = document.getElementById('editorSelectedMatchBadge');
+    if (badge) {
+        const order = match?.match_order ?? match?.set_number ?? '';
+        badge.textContent = order ? `Матч #${order}` : '';
+    }
+
+    const teams = Array.isArray(dayCache.teams) ? dayCache.teams : [];
+    const optionsHtml = teams.map((t, idx) =>
+        `<option value="${escapeHtml(getTeamId(t))}">${escapeHtml(getTeamName(t, idx))}</option>`
+    ).join('');
+
     const selA = document.getElementById('selectTeamA');
     const selB = document.getElementById('selectTeamB');
     const scA = document.getElementById('scoreTeamA');
     const scB = document.getElementById('scoreTeamB');
+    const statusSel = document.getElementById('selectMatchStatus');
 
-    if (editBtn) editBtn.disabled = !hasFinishedMatch;
-    if (saveBtn) saveBtn.disabled = !hasFinishedMatch;
-    if (selA) selA.disabled = !hasFinishedMatch;
-    if (selB) selB.disabled = !hasFinishedMatch;
-    if (scA) scA.disabled = !hasFinishedMatch;
-    if (scB) scB.disabled = !hasFinishedMatch;
-}
-
-function populateTeamSelects(selectedA = '', selectedB = '') {
-    const selA = document.getElementById('selectTeamA');
-    const selB = document.getElementById('selectTeamB');
-    if (!selA || !selB) return;
-
-    const optionsHtml = teamsCache.length
-        ? teamsCache.map((t, idx) => {
-            const id = getTeamId(t);
-            return `<option value="${escapeHtml(id)}">${escapeHtml(getTeamName(t, idx))}</option>`;
-        }).join('')
-        : '<option value="">Нет команд в игре</option>';
-
-    selA.innerHTML = optionsHtml;
-    selB.innerHTML = optionsHtml;
-
-    if (selectedA) selA.value = String(selectedA);
-    if (selectedB) selB.value = String(selectedB);
-}
-
-function fillMatchForm() {
-    const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
-
-    if (!match) {
-        populateTeamSelects('', '');
-        document.getElementById('scoreTeamA').value = '0';
-        document.getElementById('scoreTeamB').value = '0';
-        setEditorEnabled(false);
-        renderGameTeamsOverview(false);
-        return;
+    if (selA) {
+        selA.innerHTML = optionsHtml;
+        if (match?.team_a_id != null) selA.value = String(match.team_a_id);
+    }
+    if (selB) {
+        selB.innerHTML = optionsHtml;
+        if (match?.team_b_id != null) selB.value = String(match.team_b_id);
+    }
+    if (scA) scA.value = String(match?.team_a_score ?? 0);
+    if (scB) scB.value = String(match?.team_b_score ?? 0);
+    if (statusSel) {
+        const st = String(match?.match_status || match?.status || 'live').toLowerCase();
+        statusSel.value = st === 'finished' ? 'finished' : 'live';
     }
 
-    const teamAId = match?.team_a_id ?? getTeamId(teamsCache[0]) ?? '';
-    const teamBId = match?.team_b_id ?? getTeamId(teamsCache[1]) ?? '';
-    populateTeamSelects(teamAId, teamBId);
-
-    document.getElementById('scoreTeamA').value = String(match?.team_a_score ?? 0);
-    document.getElementById('scoreTeamB').value = String(match?.team_b_score ?? 0);
-    setEditorEnabled(true);
-    renderGameTeamsOverview(true);
+    renderActivitiesList(selectedMatchId);
 }
 
-function openFinishedMatchesPopup() {
-    if (!finishedMatchesCache.length) return;
-    const currentId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    const popupList = document.getElementById('finishedMatchesPopupList');
-    if (!popupList) return;
-
-    popupList.innerHTML = finishedMatchesCache.map((m, idx) => {
-        const id = getMatchId(m);
-        const selectedClass = id === currentId ? ' is-selected' : '';
-        return `<button type="button" class="editor-popup-item${selectedClass}" data-popup-match-id="${escapeHtml(id)}">${escapeHtml(formatMatchLabel(m, idx))}</button>`;
-    }).join('');
-
-    popupList.querySelectorAll('[data-popup-match-id]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const pickedId = btn.getAttribute('data-popup-match-id') || '';
-            const matchSelect = document.getElementById('editorMatchSelect');
-            if (matchSelect && pickedId) {
-                matchSelect.value = pickedId;
-                setStatus('', false);
-                fillMatchForm();
-            }
-            closeFinishedMatchesPopup();
-        });
-    });
-
-    document.getElementById('finishedMatchesPopup')?.classList.add('is-open');
-}
-
-function closeFinishedMatchesPopup() {
-    document.getElementById('finishedMatchesPopup')?.classList.remove('is-open');
-}
-
-function getTeamMembers(team) {
-    const teamId = getTeamId(team);
-    const rawMembers = Array.isArray(team?.players)
-        ? team.players
-        : (Array.isArray(team?.members) ? team.members : []);
-
-    if (rawMembers.length) {
-        return rawMembers.map((p) => {
-            const key = typeof p === 'string' ? p : getPlayerKey(p);
-            const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
-            const label = typeof p === 'object' && p !== null
-                ? getPlayerName(p)
-                : (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`);
-            return { key, label };
-        }).filter((m) => Boolean(m.key));
-    }
-
-    return lineupsCache
-        .filter((l) => String(l?.team_id || '') === teamId)
-        .map((l) => {
-            const key = getPlayerKey(l);
-            const found = rosterPlayersCache.find((rp) => getPlayerKey(rp) === key);
-            return {
-                key,
-                label: l?.player_name || (found ? getPlayerName(found) : `Игрок ${String(key).slice(0, 8)}`),
-            };
-        })
-        .filter((m) => Boolean(m.key));
-}
-
-async function handleAssignPlayerToTeam(teamId, playerId) {
-    const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
-    const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
-    if (!gameId || !teamId || !playerId || !match || !isFinishedMatch(match)) return;
-
-    setStatus('', false);
-    try {
-        await apiFetch(`/api/match/lineups${getEditQuery()}`, {
-            method: 'POST',
-            body: JSON.stringify({
-                game_id: gameId,
-                team_id: teamId,
-                player_id: playerId,
-            }),
-        });
-        setStatus('Игрок добавлен в состав команды', false);
-        await loadGameTeams(gameId);
-        fillMatchForm();
-    } catch (err) {
-        setStatus(err?.data?.detail || err?.message || 'Ошибка назначения игрока', true);
-    }
-}
-
-async function handleReplacePlayerInTeam(teamId, oldPlayerId, newPlayerId) {
-    const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
-    const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
-    if (!gameId || !oldPlayerId || !newPlayerId || oldPlayerId === newPlayerId || !match || !isFinishedMatch(match)) return;
-
-    setStatus('', false);
-    try {
-        if (matchId && teamId) {
-            await apiFetch(`/api/match/substitutions${getEditQuery()}`, {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: gameId,
-                    match_id: matchId,
-                    team_id: teamId,
-                    starter_player_id: oldPlayerId,
-                    substitute_player_id: newPlayerId,
-                    played_full_set: false,
-                    update_lineup: true,
-                }),
-            });
-        } else {
-            await apiFetch(`/api/match/lineups/replace${getEditQuery()}`, {
-                method: 'POST',
-                body: JSON.stringify({
-                    game_id: gameId,
-                    old_player_id: oldPlayerId,
-                    new_player_id: newPlayerId,
-                    team_id: teamId || null,
-                }),
-            });
-        }
-        setStatus('Замена в составе сохранена', false);
-        await loadGameTeams(gameId);
-        fillMatchForm();
-    } catch (err) {
-        setStatus(err?.data?.detail || err?.message || 'Ошибка замены игрока', true);
-    }
-}
-
-function renderGameTeamsOverview(canEdit = false) {
-    const container = document.getElementById('matchLineupContainer');
+function renderActivitiesList(matchId) {
+    const container = document.getElementById('editorActivitiesList');
+    const countEl = document.getElementById('editorActivitiesCount');
     if (!container) return;
 
-    if (!canEdit) {
-        container.innerHTML = '<div class="editor-muted">Редактирование доступно только для завершённых матчей</div>';
+    const items = getLogsForMatch(matchId);
+    if (countEl) countEl.textContent = String(items.length);
+
+    if (!items.length) {
+        container.innerHTML = '<div class="editor-muted">Нет активностей в этом матче</div>';
         return;
     }
 
-    if (!teamsCache.length) {
-        container.innerHTML = '<div class="editor-muted">Команды игры не найдены</div>';
-        return;
-    }
+    const actionDefs = (dayCache.actions || []).filter(
+        (a) => !isSubstitutionAction(a?.title || a?.action_type || a?.name)
+    );
 
-    const playerOptionsHtml = rosterPlayersCache
-        .map((p) => {
-            const key = getPlayerKey(p);
-            return `<option value="${escapeHtml(key)}">${escapeHtml(getPlayerName(p))}</option>`;
-        })
-        .join('');
-
-    container.innerHTML = `
-        <div class="editor-lineup-grid">
-            ${teamsCache.map((team, idx) => {
-                const teamId = getTeamId(team);
-                const members = getTeamMembers(team);
-                const membersHtml = members.length
-                    ? members.map((m) => `
-                        <div class="editor-player-item">
-                            <span class="editor-player-name">${escapeHtml(m.label)}</span>
-                            <button type="button" class="editor-btn-mini" data-replace-trigger="${escapeHtml(teamId)}" data-old-player="${escapeHtml(m.key)}">Заменить</button>
-                        </div>
-                    `).join('')
-                    : '<div class="editor-muted">Игроки в составе не указаны</div>';
-
-                return `
-                    <div class="editor-team-box" data-team-box="${escapeHtml(teamId)}">
-                        <div class="editor-team-title">${escapeHtml(getTeamName(team, idx))}</div>
-                        <div class="editor-player-list">${membersHtml}</div>
-                        <div class="editor-add-row">
-                            <select class="modal-select" data-assign-select="${escapeHtml(teamId)}">
-                                <option value="">+ Игрок в состав</option>
-                                ${playerOptionsHtml}
-                            </select>
-                            <button type="button" class="editor-btn-mini" data-assign-btn="${escapeHtml(teamId)}">Назначить</button>
-                        </div>
-                    </div>
-                `;
-            }).join('')}
-        </div>
-    `;
-
-    container.querySelectorAll('[data-assign-btn]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const tId = btn.getAttribute('data-assign-btn');
-            const sel = container.querySelector(`[data-assign-select="${tId}"]`);
-            const pId = String(sel?.value || '').trim();
-            if (tId && pId) {
-                await handleAssignPlayerToTeam(tId, pId);
-            }
-        });
-    });
-
-    container.querySelectorAll('[data-replace-trigger]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const tId = btn.getAttribute('data-replace-trigger');
-            const oldPId = btn.getAttribute('data-old-player');
-            const box = container.querySelector(`[data-team-box="${tId}"]`);
-            const sel = box?.querySelector(`[data-assign-select="${tId}"]`);
-            const newPId = String(sel?.value || '').trim();
-            if (!newPId) {
-                setStatus('Выберите нового игрока в выпадающем списке команды для замены', true);
-                return;
-            }
-            await handleReplacePlayerInTeam(tId, oldPId, newPId);
-        });
-    });
-}
-
-async function loadGameTeams(gameId) {
-    teamsCache = [];
-    lineupsCache = [];
-    rosterPlayersCache = [];
-    if (!gameId) return;
-
-    const game = gamesCache.find((g) => getGameId(g) === gameId);
-    const targetChatId = game?.chat_id ?? game?.group_id ?? chatId;
-
-    const [playersRes, teamsRes, stateRes] = await Promise.all([
-        targetChatId
-            ? apiFetch(`/api/signups/players?chat_id=${encodeURIComponent(targetChatId)}`).catch(() => null)
-            : Promise.resolve(null),
-        apiFetch(`/api/match/${encodeURIComponent(gameId)}/teams`).catch(() => null),
-        apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${getEditQuery()}`).catch(() => null),
-    ]);
-
-    rosterPlayersCache = Array.isArray(playersRes?.players)
-        ? playersRes.players
-        : (Array.isArray(playersRes) ? playersRes : []);
-    teamsCache = Array.isArray(teamsRes?.teams)
-        ? teamsRes.teams
-        : (Array.isArray(teamsRes) ? teamsRes : (Array.isArray(stateRes?.teams) ? stateRes.teams : []));
-    lineupsCache = Array.isArray(stateRes?.lineups) ? stateRes.lineups : [];
-}
-
-async function loadMatchesForGame(gameId, preferredMatchId = '') {
-    const sel = document.getElementById('editorMatchSelect');
-    finishedMatchesCache = [];
-    setEditorEnabled(false);
-
-    if (!gameId) {
-        sel.innerHTML = '<option value="">Выберите игровой день</option>';
-        fillMatchForm();
-        return;
-    }
-
-    sel.innerHTML = '<option value="">Загрузка матчей...</option>';
-    await loadGameTeams(gameId);
-
-    try {
-        const res = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/matches`);
-        const allMatches = Array.isArray(res?.matches) ? res.matches : [];
-        finishedMatchesCache = allMatches.filter(isFinishedMatch);
-
-        if (!finishedMatchesCache.length) {
-            sel.innerHTML = '<option value="">Завершённых матчей за день нет</option>';
-            fillMatchForm();
-            return;
-        }
-
-        sel.innerHTML = finishedMatchesCache.map((m, idx) => {
-            const id = getMatchId(m);
-            const selected = preferredMatchId && id === preferredMatchId ? 'selected' : '';
-            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(formatMatchLabel(m, idx))}</option>`;
+    container.innerHTML = items.map((item) => {
+        const isEditing = editingLogKey === item.key;
+        const optsHtml = actionDefs.map((a) => {
+            const title = a.title || a.action_type || a.name || 'Действие';
+            const sel = title === item.actionTitle ? ' selected' : '';
+            return `<option value="${escapeHtml(title)}"${sel}>${escapeHtml(title)}</option>`;
         }).join('');
 
-        fillMatchForm();
+        const hasCurrent = actionDefs.some((a) => (a.title || a.action_type || a.name) === item.actionTitle);
+        const selectOptions = hasCurrent
+            ? optsHtml
+            : `<option value="${escapeHtml(item.actionTitle)}" selected>${escapeHtml(item.actionTitle)}</option>${optsHtml}`;
+
+        return `
+            <div class="editor-activity-card">
+                <div class="editor-activity-top">
+                    <div class="editor-activity-info">
+                        <div class="editor-row-title">${escapeHtml(item.playerName)} — ${escapeHtml(item.actionTitle)}</div>
+                        ${item.createdAt ? `<div class="editor-row-sub">${escapeHtml(item.createdAt)}</div>` : ''}
+                    </div>
+                    ${!isEditing ? `
+                        <div class="editor-activity-btns">
+                            <button type="button" class="editor-btn-sm edit-log-btn" data-key="${escapeHtml(item.key)}">Редактировать</button>
+                            <button type="button" class="editor-btn-sm editor-btn-danger delete-log-btn" data-key="${escapeHtml(item.key)}">Удалить</button>
+                        </div>
+                    ` : ''}
+                </div>
+                ${isEditing ? `
+                    <div class="editor-activity-edit-box">
+                        <select class="modal-select log-action-select" data-key="${escapeHtml(item.key)}">${selectOptions}</select>
+                        <div class="editor-actions-row">
+                            <button type="button" class="btn-primary save-log-btn" data-key="${escapeHtml(item.key)}">Сохранить</button>
+                            <button type="button" class="editor-btn-sm cancel-log-btn">Отмена</button>
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }).join('');
+
+    container.querySelectorAll('.edit-log-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            editingLogKey = btn.getAttribute('data-key');
+            renderActivitiesList(matchId);
+        });
+    });
+
+    container.querySelectorAll('.cancel-log-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            editingLogKey = null;
+            renderActivitiesList(matchId);
+        });
+    });
+
+    container.querySelectorAll('.save-log-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const key = btn.getAttribute('data-key');
+            const sel = container.querySelector(`.log-action-select[data-key="${CSS.escape(key)}"]`);
+            const nextAction = sel?.value;
+            const target = items.find((x) => x.key === key);
+            if (target && nextAction) {
+                await updateActivityItem(matchId, target, nextAction);
+            }
+        });
+    });
+
+    container.querySelectorAll('.delete-log-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const key = btn.getAttribute('data-key');
+            const target = items.find((x) => x.key === key);
+            if (target) {
+                await deleteActivityItem(matchId, target);
+            }
+        });
+    });
+}
+
+async function loadGameDay(gameId, preferredMatchId = '') {
+    const seq = ++loadSeq;
+    selectedGameId = String(gameId || '').trim();
+    selectedMatchId = String(preferredMatchId || '').trim();
+    editingLogKey = null;
+    isAddingMatch = false;
+
+    setStatus('', false);
+    renderDaysList();
+    syncBackLink();
+
+    const matchesContainer = document.getElementById('editorDayMatchesList');
+    if (matchesContainer) {
+        matchesContainer.innerHTML = '<div class="editor-muted">Загрузка матчей дня...</div>';
+    }
+    const section = document.getElementById('editorSelectedMatchSection');
+    if (section) section.style.display = 'none';
+
+    if (!selectedGameId) {
+        renderMatchesList();
+        return;
+    }
+
+    try {
+        const [stateRes, statusRes, matchesRes] = await Promise.all([
+            apiFetch(`/api/match/${encodeURIComponent(selectedGameId)}/state${getEditQuery(false)}`),
+            apiFetch(`/api/signups/status?game_id=${encodeURIComponent(selectedGameId)}`).catch(() => ({})),
+            apiFetch(`/api/match/${encodeURIComponent(selectedGameId)}/matches`).catch(() => null),
+        ]);
+
+        if (seq !== loadSeq) return;
+
+        const matchesFromList = Array.isArray(matchesRes?.matches)
+            ? matchesRes.matches
+            : (Array.isArray(stateRes?.matches) ? stateRes.matches : []);
+
+        dayCache = {
+            game: statusRes?.game || stateRes?.game || null,
+            teams: Array.isArray(stateRes?.teams) ? stateRes.teams : [],
+            matches: matchesFromList,
+            lineups: Array.isArray(stateRes?.lineups) ? stateRes.lineups : [],
+            actions: Array.isArray(stateRes?.actions) ? stateRes.actions : [],
+            logs: Array.isArray(stateRes?.logs)
+                ? stateRes.logs
+                : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []),
+            signups: Array.isArray(statusRes?.signups) ? statusRes.signups : [],
+        };
+
+        if (!selectedMatchId && dayCache.matches.length > 0) {
+            selectedMatchId = getMatchId(dayCache.matches[0]);
+        }
+
+        syncBackLink();
+        renderMatchesList();
+        renderSelectedMatchSection();
     } catch (err) {
-        sel.innerHTML = '<option value="">Не удалось загрузить матчи</option>';
-        setStatus(err?.data?.detail || err?.message || 'Ошибка загрузки матчей', true);
-        fillMatchForm();
+        if (seq !== loadSeq) return;
+        setStatus(err?.data?.detail || err?.message || 'Ошибка загрузки игрового дня', true);
+    }
+}
+
+async function handleSaveMatch() {
+    if (!selectedGameId || !selectedMatchId) return;
+    const teamAId = String(document.getElementById('selectTeamA')?.value || '').trim();
+    const teamBId = String(document.getElementById('selectTeamB')?.value || '').trim();
+    const scoreA = Math.max(0, Number(document.getElementById('scoreTeamA')?.value ?? 0) || 0);
+    const scoreB = Math.max(0, Number(document.getElementById('scoreTeamB')?.value ?? 0) || 0);
+    const matchStatus = String(document.getElementById('selectMatchStatus')?.value || 'live').trim();
+
+    if (!teamAId || !teamBId || teamAId === teamBId) {
+        setStatus('Выберите две разные команды', true);
+        return;
+    }
+
+    const btn = document.getElementById('btnSaveMatchScore');
+    if (btn) btn.disabled = true;
+    setStatus('', false);
+
+    try {
+        const res = await apiFetch(
+            `/api/match/matches/${encodeURIComponent(selectedMatchId)}/score${getEditQuery(false)}`,
+            {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    team_a_id: teamAId,
+                    team_b_id: teamBId,
+                    team_a_score: scoreA,
+                    team_b_score: scoreB,
+                    match_status: matchStatus,
+                    spawn_next_match: false,
+                }),
+            }
+        );
+
+        dayCache.matches = (dayCache.matches || []).map((m) => {
+            if (getMatchId(m) !== selectedMatchId) return m;
+            return res?.match || {
+                ...m,
+                team_a_id: teamAId,
+                team_b_id: teamBId,
+                team_a_score: scoreA,
+                team_b_score: scoreB,
+                match_status: matchStatus,
+            };
+        });
+
+        renderMatchesList();
+        renderSelectedMatchSection();
+        setStatus('Изменения матча сохранены', false);
+    } catch (err) {
+        setStatus(err?.data?.detail || err?.message || 'Ошибка сохранения матча', true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function createMatchForDay() {
+    if (!selectedGameId) return;
+    const teamAId = String(document.getElementById('newMatchTeamA')?.value || '').trim();
+    const teamBId = String(document.getElementById('newMatchTeamB')?.value || '').trim();
+    const scoreA = Math.max(0, Number(document.getElementById('newMatchScoreA')?.value ?? 0) || 0);
+    const scoreB = Math.max(0, Number(document.getElementById('newMatchScoreB')?.value ?? 0) || 0);
+
+    if (!teamAId || !teamBId || teamAId === teamBId) {
+        setStatus('Выберите две разные команды', true);
+        return;
+    }
+
+    const nextOrder = (dayCache.matches || []).length + 1;
+
+    try {
+        const created = await apiFetch(`/api/match/matches${getEditQuery(false)}`, {
+            method: 'POST',
+            body: JSON.stringify({
+                game_id: selectedGameId,
+                team_a_id: teamAId,
+                team_b_id: teamBId,
+                match_order: nextOrder,
+                set_number: nextOrder,
+                match_status: 'finished',
+                show_score_on_screen: false,
+            }),
+        });
+
+        let createdMatch = created?.match || null;
+        if (createdMatch && getMatchId(createdMatch) && (scoreA > 0 || scoreB > 0)) {
+            const patched = await apiFetch(
+                `/api/match/matches/${encodeURIComponent(getMatchId(createdMatch))}/score${getEditQuery(false)}`,
+                {
+                    method: 'PATCH',
+                    body: JSON.stringify({
+                        team_a_id: teamAId,
+                        team_b_id: teamBId,
+                        team_a_score: scoreA,
+                        team_b_score: scoreB,
+                        match_status: 'finished',
+                        spawn_next_match: false,
+                    }),
+                }
+            );
+            createdMatch = patched?.match || { ...createdMatch, team_a_score: scoreA, team_b_score: scoreB };
+        }
+
+        isAddingMatch = false;
+        await loadGameDay(selectedGameId, getMatchId(createdMatch));
+        setStatus('Матч добавлен в день', false);
+    } catch (err) {
+        setStatus(err?.data?.detail || err?.message || 'Не удалось добавить матч', true);
+    }
+}
+
+async function deleteMatchById(matchId) {
+    const targetId = String(matchId || '').trim();
+    if (!targetId) return;
+
+    try {
+        await apiFetch(
+            `/api/match/matches/${encodeURIComponent(targetId)}${getEditQuery(false)}`,
+            { method: 'DELETE' }
+        );
+        dayCache.matches = (dayCache.matches || []).filter((m) => getMatchId(m) !== targetId);
+        if (selectedMatchId === targetId) {
+            selectedMatchId = dayCache.matches[0] ? getMatchId(dayCache.matches[0]) : '';
+        }
+        editingLogKey = null;
+        renderMatchesList();
+        renderSelectedMatchSection();
+        setStatus('Матч удалён', false);
+    } catch (err) {
+        setStatus(err?.data?.detail || err?.message || 'Не удалось удалить матч', true);
+    }
+}
+
+async function updateActivityItem(matchId, item, nextActionType) {
+    try {
+        if (item.hasBackendId && item.backendId != null) {
+            await apiFetch(
+                `/api/match/logs/${encodeURIComponent(String(item.backendId))}${getEditQuery(false)}`,
+                {
+                    method: 'PATCH',
+                    body: JSON.stringify({ action_type: nextActionType }),
+                }
+            );
+        }
+
+        dayCache.logs = (dayCache.logs || []).map((entry, idx) => {
+            if (resolveLogKey(entry, idx) !== item.key) return entry;
+            return {
+                ...entry,
+                action_type: nextActionType,
+                details: entry?.details ? { ...entry.details, action_type: nextActionType } : entry?.details,
+                payload: entry?.payload ? { ...entry.payload, action_type: nextActionType } : entry?.payload,
+            };
+        });
+
+        editingLogKey = null;
+        renderActivitiesList(matchId);
+        setStatus('Активность обновлена', false);
+    } catch (err) {
+        setStatus(err?.data?.detail || err?.message || 'Не удалось обновить активность', true);
+    }
+}
+
+async function deleteActivityItem(matchId, item) {
+    try {
+        if (item.hasBackendId && item.backendId != null) {
+            await apiFetch(
+                `/api/match/logs/${encodeURIComponent(String(item.backendId))}${getEditQuery(false)}`,
+                { method: 'DELETE' }
+            );
+        }
+
+        dayCache.logs = (dayCache.logs || []).filter((entry, idx) => resolveLogKey(entry, idx) !== item.key);
+        if (editingLogKey === item.key) editingLogKey = null;
+        renderActivitiesList(matchId);
+        setStatus('Активность удалена', false);
+    } catch (err) {
+        setStatus(err?.data?.detail || err?.message || 'Не удалось удалить активность', true);
     }
 }
 
 async function loadGames() {
-    const sel = document.getElementById('editorGameSelect');
     try {
         const res = await apiFetch('/api/signups/my-games');
         const raw = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
@@ -458,64 +753,16 @@ async function loadGames() {
             : all;
         gamesCache = filtered.length ? filtered : all;
 
-        if (!gamesCache.length) {
-            sel.innerHTML = '<option value="">Нет доступных игр</option>';
-            setEditorEnabled(false);
-            return;
+        renderDaysList();
+
+        const startId = initialGameId || (gamesCache[0] ? getGameId(gamesCache[0]) : '');
+        if (startId) {
+            await loadGameDay(startId);
+        } else {
+            renderMatchesList();
         }
-
-        sel.innerHTML = gamesCache.map((g) => {
-            const id = getGameId(g);
-            const selected = initialGameId && id === initialGameId ? 'selected' : '';
-            return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(formatGameOption(g))}</option>`;
-        }).join('');
-
-        const activeId = String(sel.value || '').trim();
-        syncBackLink();
-        await loadMatchesForGame(activeId);
     } catch (err) {
-        sel.innerHTML = '<option value="">Ошибка загрузки игр</option>';
-        setEditorEnabled(false);
-        setStatus(err?.data?.detail || err?.message || 'Не удалось загрузить игры', true);
-    }
-}
-
-async function handleSaveMatch() {
-    const gameId = String(document.getElementById('editorGameSelect')?.value || '').trim();
-    const matchId = String(document.getElementById('editorMatchSelect')?.value || '').trim();
-    const match = finishedMatchesCache.find((m) => getMatchId(m) === matchId);
-    if (!gameId || !matchId || !match || !isFinishedMatch(match)) {
-        setStatus('Редактировать можно только завершённые матчи', true);
-        return;
-    }
-
-    const teamAId = String(document.getElementById('selectTeamA')?.value || '').trim();
-    const teamBId = String(document.getElementById('selectTeamB')?.value || '').trim();
-    const scoreA = Math.max(0, Number(document.getElementById('scoreTeamA')?.value ?? 0) || 0);
-    const scoreB = Math.max(0, Number(document.getElementById('scoreTeamB')?.value ?? 0) || 0);
-
-    const btn = document.getElementById('btnSaveMatchScore');
-    if (btn) btn.disabled = true;
-    setStatus('', false);
-
-    try {
-        await apiFetch(`/api/match/matches/${encodeURIComponent(matchId)}/score${getEditQuery()}`, {
-            method: 'PATCH',
-            body: JSON.stringify({
-                team_a_score: scoreA,
-                team_b_score: scoreB,
-                ...(teamAId ? { team_a_id: teamAId } : {}),
-                ...(teamBId ? { team_b_id: teamBId } : {}),
-                match_status: 'finished',
-                spawn_next_match: false,
-            }),
-        });
-        setStatus('Изменения завершённого матча сохранены', false);
-        await loadMatchesForGame(gameId, matchId);
-    } catch (err) {
-        setStatus(err?.data?.detail || err?.message || 'Ошибка сохранения матча', true);
-    } finally {
-        if (btn) btn.disabled = false;
+        setStatus(err?.data?.detail || err?.message || 'Ошибка загрузки игровых дней', true);
     }
 }
 
@@ -524,23 +771,17 @@ document.addEventListener('DOMContentLoaded', () => {
     tg?.expand?.();
     syncBackLink();
 
-    document.getElementById('editorGameSelect')?.addEventListener('change', async (e) => {
-        syncBackLink();
-        setStatus('', false);
-        await loadMatchesForGame(String(e.target.value || '').trim());
-    });
-
-    document.getElementById('editorMatchSelect')?.addEventListener('change', () => {
-        setStatus('', false);
-        fillMatchForm();
-    });
-
-    document.getElementById('btnOpenMatchPopup')?.addEventListener('click', openFinishedMatchesPopup);
-    document.getElementById('btnCloseMatchPopup')?.addEventListener('click', closeFinishedMatchesPopup);
-    document.getElementById('finishedMatchesPopup')?.addEventListener('click', (e) => {
-        if (e.target.id === 'finishedMatchesPopup') closeFinishedMatchesPopup();
+    document.getElementById('btnAddMatchToDay')?.addEventListener('click', () => {
+        if (!selectedGameId) return;
+        isAddingMatch = !isAddingMatch;
+        renderAddMatchBox();
     });
 
     document.getElementById('btnSaveMatchScore')?.addEventListener('click', handleSaveMatch);
+
+    document.getElementById('btnDeleteSelectedMatch')?.addEventListener('click', async () => {
+        if (selectedMatchId) await deleteMatchById(selectedMatchId);
+    });
+
     loadGames();
 });

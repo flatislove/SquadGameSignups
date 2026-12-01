@@ -486,7 +486,7 @@ export async function initSignups() {
         };
     }
 
-    function createPlayerRow(player, indexLabel, isAdmin) {
+    function createPlayerRow(player, indexLabel, isAdmin, showPayButton = true) {
         const item = document.createElement('div');
         item.className = 'player-item';
 
@@ -495,9 +495,13 @@ export async function initSignups() {
         const paid = isItemPaid(player);
         const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
 
+        const payBtnHtml = (isAdmin && showPayButton)
+            ? `<button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(rowKey)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>`
+            : '';
+
         const adminHtml = isAdmin
             ? `<div style="display: flex; gap: 4px; flex-shrink: 0;">
-                <button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(rowKey)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>
+                ${payBtnHtml}
                 <button type="button" class="btn-danger btn-sm remove-signup" data-id="${escapeHtml(rowKey)}" title="Удалить из списка">🗑</button>
             </div>`
             : '';
@@ -520,7 +524,7 @@ export async function initSignups() {
         return item;
     }
 
-    function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, withDivider = false) {
+    function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, withDivider = false, showPayButton = true) {
         if (!playersList.length) return;
 
         if (withDivider) {
@@ -540,7 +544,7 @@ export async function initSignups() {
         }
 
         playersList.forEach((player, idx) => {
-            container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin));
+            container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin, showPayButton));
         });
     }
 
@@ -557,8 +561,8 @@ export async function initSignups() {
             return;
         }
 
-        appendRosterGroup(refs.players, 'Основной состав', roster.main, '#', Boolean(data.is_admin), false);
-        appendRosterGroup(refs.players, 'Резерв', roster.reserve, 'Р', Boolean(data.is_admin), true);
+        appendRosterGroup(refs.players, 'Основной состав', roster.main, '#', Boolean(data.is_admin), false, true);
+        appendRosterGroup(refs.players, 'Резерв', roster.reserve, 'Р', Boolean(data.is_admin), true, false);
 
         refs.players.querySelectorAll('.toggle-pay').forEach((btn) => {
             btn.onclick = async () => {

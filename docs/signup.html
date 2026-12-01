@@ -7,6 +7,81 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/signup.css">
+    <style>
+        .roster-section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin: 14px 0 8px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            opacity: 0.85;
+        }
+        .roster-section-count {
+            font-variant-numeric: tabular-nums;
+            opacity: 0.9;
+        }
+        .player-row--selectable {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            cursor: pointer;
+        }
+        .player-row-name {
+            flex: 1;
+            min-width: 0;
+        }
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 42px;
+            height: 24px;
+            flex-shrink: 0;
+        }
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .toggle-slider {
+            position: absolute;
+            inset: 0;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.35);
+            transition: background 0.18s ease;
+        }
+        .toggle-slider::before {
+            content: '';
+            position: absolute;
+            width: 18px;
+            height: 18px;
+            left: 3px;
+            top: 3px;
+            border-radius: 50%;
+            background: #ffffff;
+            transition: transform 0.18s ease;
+        }
+        .toggle-switch input:checked + .toggle-slider {
+            background: #3b82f6;
+        }
+        .toggle-switch input:checked + .toggle-slider::before {
+            transform: translateX(18px);
+        }
+        .bulk-add-bar {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .bulk-add-bar > button {
+            flex: 1;
+        }
+    </style>
 </head>
 <body>
     <div id="globalSpinnerOverlay" aria-hidden="true">
@@ -46,7 +121,10 @@
             </div>
 
             <div class="players-list">
-                <h3>📜 Состав (<span id="total-count">0</span>/<span id="max-count">0</span>)</h3>
+                <div class="roster-section-header">
+                    <span>СОСТАВ</span>
+                    <span class="roster-section-count"><span id="total-count">0</span>/<span id="max-count">0</span></span>
+                </div>
                 <div id="players-container">Загрузка состава...</div>
             </div>
         </div>
@@ -81,7 +159,10 @@
                     <input type="text" id="playerSearchInput" class="player-search-input" placeholder="🔍 Поиск...">
                 </div>
                 <div id="dbPlayersList" class="db-players-list">Загрузка...</div>
-                <button type="button" id="close-player-modal-db" class="btn-secondary new-player-btn" style="width: 100%;">Закрыть</button>
+                <div class="bulk-add-bar">
+                    <button type="button" id="bulk-add-selected-btn" class="btn-primary new-player-btn">Добавить выбранных (0)</button>
+                    <button type="button" id="close-player-modal-db" class="btn-secondary new-player-btn">Закрыть</button>
+                </div>
             </div>
             <div id="newPlayerPane" class="pane-hidden">
                 <form id="playerForm">
@@ -116,6 +197,8 @@
 
         let toastTimer = null;
         let dbPlayersCache = [];
+        let signedPlayerIds = new Set();
+        let selectedPlayerIds = new Set();
         let isInitialized = false;
 
         function readStartParam() {
@@ -211,76 +294,111 @@
             return gameId || null;
         }
 
+        function extractPlayerId(p) {
+            for (const f of ['player_id', 'identity_key', 'telegram_id', 'user_id', 'id']) {
+                const v = p?.[f];
+                if (v !== undefined && v !== null && String(v).trim() !== '') {
+                    return String(v).trim();
+                }
+            }
+            return '';
+        }
+
+        function updateBulkButtonLabel() {
+            const btn = document.getElementById('bulk-add-selected-btn');
+            if (!btn) return;
+            const count = selectedPlayerIds.size;
+            btn.textContent = `Добавить выбранных (${count})`;
+            btn.disabled = count === 0;
+        }
+
         function renderDbPlayersList(query = '') {
             const listEl = document.getElementById('dbPlayersList');
             if (!listEl) return;
 
             const normalized = query.trim().toLowerCase();
-            const filtered = normalized
-                ? dbPlayersCache.filter((p) => String(p.name || '').toLowerCase().includes(normalized))
-                : dbPlayersCache;
+            const available = dbPlayersCache.filter((p) => {
+                const pid = extractPlayerId(p);
+                if (pid && signedPlayerIds.has(pid)) return false;
+                if (!normalized) return true;
+                return String(p.name || '').toLowerCase().includes(normalized);
+            });
 
-            if (!filtered.length) {
-                listEl.innerHTML = '<div class="db-players-empty">Нет игроков в базе</div>';
+            if (!available.length) {
+                listEl.innerHTML = '<div class="db-players-empty">Нет доступных игроков для добавления</div>';
+                updateBulkButtonLabel();
                 return;
             }
 
             listEl.innerHTML = '';
-            filtered.forEach((p) => {
-                const item = document.createElement('div');
-                item.className = 'player-row';
+            available.forEach((p) => {
+                const pid = extractPlayerId(p);
+                const item = document.createElement('label');
+                item.className = 'player-row player-row--selectable';
 
                 const nameSpan = document.createElement('span');
+                nameSpan.className = 'player-row-name';
                 nameSpan.textContent = p.name || 'Без имени';
 
-                const addBtn = document.createElement('button');
-                addBtn.type = 'button';
-                addBtn.className = 'btn-sm btn-primary';
-                addBtn.textContent = 'Добавить';
-                addBtn.addEventListener('click', async () => {
-                    const gameId = resolveGameId();
-                    if (!gameId) {
-                        showToast('Не найден идентификатор игры');
-                        return;
+                const toggle = document.createElement('span');
+                toggle.className = 'toggle-switch';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = Boolean(pid && selectedPlayerIds.has(pid));
+                checkbox.addEventListener('change', () => {
+                    if (!pid) return;
+                    if (checkbox.checked) {
+                        selectedPlayerIds.add(pid);
+                    } else {
+                        selectedPlayerIds.delete(pid);
                     }
-                    addBtn.disabled = true;
-                    showSpinner();
-                    try {
-                        await apiFetch('/api/signups/admin-add', {
-                            method: 'POST',
-                            body: JSON.stringify({
-                                game_id: gameId,
-                                player_id: p.id,
-                                is_paid: false,
-                            }),
-                        });
-                        closeModal('playerModal');
-                        await initSignups();
-                        showToast('Игрок добавлен в состав');
-                    } catch (err) {
-                        showToast('Ошибка: ' + (err.message || 'не удалось добавить игрока'));
-                    } finally {
-                        hideSpinner();
-                        addBtn.disabled = false;
-                    }
+                    updateBulkButtonLabel();
                 });
 
+                const slider = document.createElement('span');
+                slider.className = 'toggle-slider';
+
+                toggle.appendChild(checkbox);
+                toggle.appendChild(slider);
+
                 item.appendChild(nameSpan);
-                item.appendChild(addBtn);
+                item.appendChild(toggle);
                 listEl.appendChild(item);
             });
+
+            updateBulkButtonLabel();
         }
 
         async function loadDbPlayersForModal(gameId) {
             const listEl = document.getElementById('dbPlayersList');
             if (!listEl) return;
             listEl.innerHTML = 'Загрузка игроков...';
+            selectedPlayerIds.clear();
+            signedPlayerIds.clear();
+
             try {
                 let chatId = null;
                 if (gameId) {
                     const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
                     chatId = statusRes?.game?.chat_id ?? statusRes?.game?.group_id ?? null;
+
+                    const signupsList = [
+                        ...(Array.isArray(statusRes?.main_players) ? statusRes.main_players : []),
+                        ...(Array.isArray(statusRes?.reserve_players) ? statusRes.reserve_players : []),
+                        ...(Array.isArray(statusRes?.signups) ? statusRes.signups : []),
+                        ...(Array.isArray(statusRes?.players) ? statusRes.players : []),
+                    ];
+                    signupsList.forEach((sp) => {
+                        const sid = extractPlayerId(sp);
+                        if (sid) signedPlayerIds.add(sid);
+                        if (sp?.player) {
+                            const nestedId = extractPlayerId(sp.player);
+                            if (nestedId) signedPlayerIds.add(nestedId);
+                        }
+                    });
                 }
+
                 const query = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : '';
                 let pRes;
                 try {
@@ -381,6 +499,41 @@
                     setPlayerModalTab('db');
                     openModal('playerModal');
                     await loadDbPlayersForModal(resolveGameId());
+                });
+
+                document.getElementById('bulk-add-selected-btn')?.addEventListener('click', async () => {
+                    const gameId = resolveGameId();
+                    if (!gameId) {
+                        showToast('Не найден идентификатор игры');
+                        return;
+                    }
+                    const ids = Array.from(selectedPlayerIds);
+                    if (!ids.length) return;
+
+                    const bulkBtn = document.getElementById('bulk-add-selected-btn');
+                    if (bulkBtn) bulkBtn.disabled = true;
+                    showSpinner();
+                    try {
+                        for (const pid of ids) {
+                            await apiFetch('/api/signups/admin-add', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                    game_id: gameId,
+                                    player_id: pid,
+                                    is_paid: false,
+                                }),
+                            });
+                        }
+                        selectedPlayerIds.clear();
+                        closeModal('playerModal');
+                        await initSignups();
+                        showToast(`Добавлено игроков: ${ids.length}`);
+                    } catch (err) {
+                        showToast('Ошибка: ' + (err.message || 'не удалось добавить игроков'));
+                    } finally {
+                        hideSpinner();
+                        updateBulkButtonLabel();
+                    }
                 });
 
                 document.getElementById('close-player-modal')?.addEventListener('click', () => {

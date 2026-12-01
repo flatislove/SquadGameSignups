@@ -1,5 +1,4 @@
 import { apiFetch } from '../core/api.js';
-import { initGroupActivityCatalog, loadDayRecords } from './day_activities.js';
 import {
     LINEUPS_SAVE_BATCH_SIZE,
     lineupState,
@@ -57,45 +56,7 @@ export async function loadGamesList() {
     }
 }
 
-export async function loadActivitiesForGameAndGroup(gameId, groupId, onAfterLoad) {
-    const catalogContainer = document.getElementById('groupActivityCatalogContainer');
-    if (groupId) {
-        try {
-            const catData = await apiFetch(`/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities`);
-            lineupState.activityCatalog = Array.isArray(catData?.activities) ? catData.activities : [];
-        } catch (_) {
-            lineupState.activityCatalog = [];
-        }
-        if (catalogContainer) {
-            await initGroupActivityCatalog(catalogContainer, groupId);
-        }
-    } else {
-        lineupState.activityCatalog = [];
-        if (catalogContainer) {
-            catalogContainer.innerHTML = '<div class="lb-muted">Группа не определена</div>';
-        }
-    }
-
-    if (gameId) {
-        try {
-            const loaded = await loadDayRecords(gameId, null);
-            lineupState.dayRecords = loaded.records;
-            lineupState.daySummary = loaded.summary;
-        } catch (_) {
-            lineupState.dayRecords = [];
-            lineupState.daySummary = null;
-        }
-    } else {
-        lineupState.dayRecords = [];
-        lineupState.daySummary = null;
-    }
-
-    if (typeof onAfterLoad === 'function') {
-        onAfterLoad(lineupState.daySummary);
-    }
-}
-
-export async function loadMatchData(gameId, { onRendered, onActivitiesLoaded } = {}) {
+export async function loadMatchData(gameId, { onRendered } = {}) {
     showStatus('Загрузка состава...', false);
     try {
         const [signupRes, matchStateRes] = await Promise.all([
@@ -113,7 +74,6 @@ export async function loadMatchData(gameId, { onRendered, onActivitiesLoaded } =
             showStatus('Не удалось загрузить данные игры и список записанных игроков', true);
             lineupState.allPlayers = [];
             if (typeof onRendered === 'function') onRendered();
-            await loadActivitiesForGameAndGroup(gameId, null, onActivitiesLoaded);
             return;
         }
 
@@ -180,21 +140,7 @@ export async function loadMatchData(gameId, { onRendered, onActivitiesLoaded } =
             };
         });
 
-        if (lineupState.allPlayers.length > 0) {
-            const stillExists = lineupState.selectedPlayerKey
-                ? lineupState.allPlayers.some(
-                    (p, idx) => getPlayerKey(p, idx) === String(lineupState.selectedPlayerKey)
-                )
-                : false;
-            if (!stillExists) {
-                lineupState.selectedPlayerKey = getPlayerKey(lineupState.allPlayers[0], 0);
-            }
-        } else {
-            lineupState.selectedPlayerKey = null;
-        }
-
         if (typeof onRendered === 'function') onRendered();
-        await loadActivitiesForGameAndGroup(gameId, lineupState.currentGroupId, onActivitiesLoaded);
 
         if (lineupState.allPlayers.length === 0) {
             showStatus('На эту игру пока никто не записан', false);

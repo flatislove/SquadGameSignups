@@ -149,12 +149,6 @@ def _build_reminders_block(game_data: dict) -> list[str]:
             if cleaned:
                 extra_lines.append(escape(cleaned))
 
-    payment_details = str(game_data.get("payment_details") or "").strip()
-    if payment_details:
-        payment_line = f"💳 {escape(payment_details)}"
-        if payment_line not in extra_lines:
-            extra_lines.append(payment_line)
-
     if not extra_lines:
         return []
 
@@ -216,6 +210,7 @@ def build_announcement_text(
         else game_data.get("org_name")
     )
     organizer_name = str(raw_organizer or "").strip()
+    payment_details = str(game_data.get("payment_details") or "").strip()
 
     raw_limit = (
         max_players
@@ -242,6 +237,8 @@ def build_announcement_text(
     ])
     if organizer_name:
         lines.append(f"👤 {escape(organizer_name)}")
+    if payment_details:
+        lines.append(f"💳 {escape(payment_details)}")
     lines.extend([
         "",
         roster_line,
@@ -427,6 +424,10 @@ class TelegramGateway:
     def __init__(self, webapp_base_url: str | None = None):
         self._bot = None
         self._webapp_base_url = _resolve_webapp_base_url(webapp_base_url)
+
+    @property
+    def bot(self):
+        return self._bot
 
     def set_bot(self, bot):
         self._bot = bot

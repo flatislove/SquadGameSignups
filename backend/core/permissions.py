@@ -63,14 +63,24 @@ class AccessContext:
         }
 
 
+def _to_int_or_none(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def _extract_user_id(current_user: dict[str, Any]) -> int:
-    raw_id = current_user.get("id") or current_user.get("user_id") or current_user.get("telegram_id")
-    if raw_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Не удалось определить пользователя",
-        )
-    return int(raw_id)
+    for key in ("telegram_id", "user_id", "id"):
+        parsed = _to_int_or_none(current_user.get(key))
+        if parsed is not None:
+            return parsed
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Не удалось определить пользователя",
+    )
 
 
 def _resolve_bot_instance() -> Any:
@@ -180,7 +190,7 @@ async def resolve_access_context(
     player_id: str | int | None = None,
 ) -> AccessContext:
     roles: set[str] = {ROLE_PLAYER}
-    resolved_chat_id: int | None = int(chat_id) if chat_id is not None else None
+    resolved_chat_id: int | None = _to_int_or_none(chat_id)
 
     if is_superuser(user_id):
         roles.add(ROLE_SUPERUSER)
@@ -193,14 +203,14 @@ async def resolve_access_context(
                 detail="Игра не найдена",
             )
 
-        game_chat_id = game.get("chat_id")
-        if resolved_chat_id is not None and game_chat_id is not None and int(resolved_chat_id) != int(game_chat_id):
+        game_chat_id = _to_int_or_none(game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id"))
+        if resolved_chat_id is not None and game_chat_id is not None and resolved_chat_id != game_chat_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Игра не принадлежит указанной группе",
             )
         if game_chat_id is not None:
-            resolved_chat_id = int(game_chat_id)
+            resolved_chat_id = game_chat_id
 
         for field_name in ("stats_user_ids", "stat_keepers", "judge_ids", "referee_ids"):
             if _id_in_list(game.get(field_name), user_id):
@@ -231,10 +241,9 @@ async def build_user_context_payload(user_id: int) -> dict[str, Any]:
     chats_payload: list[dict[str, Any]] = []
 
     for grp in groups:
-        raw_chat_id = grp.get("chat_id") if grp.get("chat_id") is not None else grp.get("id")
-        if raw_chat_id is None:
+        cid = _to_int_or_none(grp.get("chat_id") if grp.get("chat_id") is not None else grp.get("id"))
+        if cid is None:
             continue
-        cid = int(raw_chat_id)
         group_roles = await _fetch_group_roles(cid, user_id)
         if global_superuser:
             group_roles.add(ROLE_SUPERUSER)
@@ -270,7 +279,7 @@ def require_chat_admin(chat_id_param: str = "chat_id"):
     ) -> AccessContext:
         user_id = _extract_user_id(current_user)
         raw_chat_id = kwargs.get(chat_id_param)
-        chat_id = int(raw_chat_id) if raw_chat_id is not None else None
+        chat_id = _to_int_or_none(raw_chat_id)
         ctx = await resolve_access_context(user_id=user_id, chat_id=chat_id)
         if not ctx.is_admin:
             raise HTTPException(

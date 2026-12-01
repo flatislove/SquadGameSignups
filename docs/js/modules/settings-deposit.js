@@ -321,6 +321,7 @@ export async function loadGroupDepositSection(chatId) {
     }
 }
 
+
 export function initDepositModule(customHooks) {
     hooks = { ...hooks, ...customHooks };
     bindDepositBalanceSync();

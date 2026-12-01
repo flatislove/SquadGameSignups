@@ -201,8 +201,45 @@ UPDATE public.games
 SET entry_fee = price
 WHERE entry_fee = 0 AND price IS NOT NULL AND price > 0;
 
+UPDATE public.games
+SET publish_at = COALESCE(publish_at, scheduled_at),
+    scheduled_at = COALESCE(scheduled_at, publish_at)
+WHERE publish_at IS DISTINCT FROM scheduled_at;
+
+CREATE OR REPLACE FUNCTION public.sync_game_publish_cols()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.publish_at IS DISTINCT FROM OLD.publish_at THEN
+    NEW.scheduled_at := NEW.publish_at;
+  ELSIF NEW.scheduled_at IS DISTINCT FROM OLD.scheduled_at THEN
+    NEW.publish_at := NEW.scheduled_at;
+  ELSE
+    NEW.publish_at := COALESCE(NEW.publish_at, NEW.scheduled_at);
+    NEW.scheduled_at := COALESCE(NEW.scheduled_at, NEW.publish_at);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_games_sync_publish_cols') THEN
+        CREATE TRIGGER trg_games_sync_publish_cols
+        BEFORE INSERT OR UPDATE ON public.games
+        FOR EACH ROW
+        EXECUTE FUNCTION public.sync_game_publish_cols();
+    END IF;
+END
+$$;
+
 CREATE INDEX IF NOT EXISTS idx_games_chat_status_date
   ON public.games (chat_id, status, date DESC, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_games_status_publish_at
+  ON public.games (status, publish_at)
+  WHERE publish_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_games_venue_id
   ON public.games (venue_id);
@@ -245,7 +282,7 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_announcements_game_id
+CREATE UNIQUE INDEX IF NOT EXISTS uq_announcements_game_id
   ON public.announcements (game_id);
 
 CREATE INDEX IF NOT EXISTS idx_announcements_status_publish_at
@@ -622,18 +659,6 @@ BEGIN
         ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT USAGE, SELECT ON SEQUENCES TO service_role;
     END IF;
-
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        GRANT USAGE ON SCHEMA public TO authenticated;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
-        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
-    END IF;
-
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        GRANT USAGE ON SCHEMA public TO anon;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon;
-        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon;
-    END IF;
 END
 $$;
 
@@ -667,10 +692,13 @@ BEGIN
         IF to_regclass('public.' || tbl) IS NOT NULL THEN
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
             EXECUTE format('DROP POLICY IF EXISTS allow_all_backend ON public.%I', tbl);
-            EXECUTE format(
-                'CREATE POLICY allow_all_backend ON public.%I FOR ALL TO public USING (true) WITH CHECK (true)',
-                tbl
-            );
+            EXECUTE format('DROP POLICY IF EXISTS allow_service_role_all ON public.%I', tbl);
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+                EXECUTE format(
+                    'CREATE POLICY allow_service_role_all ON public.%I FOR ALL TO service_role USING (true) WITH CHECK (true)',
+                    tbl
+                );
+            END IF;
         END IF;
     END LOOP;
 END

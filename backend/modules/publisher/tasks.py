@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from html import escape
 import logging
 from typing import Any
 
@@ -89,7 +90,37 @@ async def _load_venue_meta(db, venue_id: Any) -> tuple[str, str]:
     return "", ""
 
 
-async def _publish_single_scheduled_game(db, game: dict[str, Any], scheduled_status: str) -> None:
+async def _sync_announcement_published(
+    db,
+    game_id: str,
+    chat_id: int,
+    reminders: Any,
+    now_iso: str,
+) -> None:
+    payload: dict[str, Any] = {
+        "game_id": game_id,
+        "chat_id": chat_id,
+        "target_chat_ids": [chat_id],
+        "status": "published",
+        "publish_mode": "scheduled",
+        "publish_at": now_iso,
+    }
+    if isinstance(reminders, list):
+        payload["payment_reminders"] = reminders
+
+    await asyncio.to_thread(
+        lambda: db.table("announcements")
+        .upsert(payload, on_conflict="game_id")
+        .execute()
+    )
+
+
+async def _publish_single_scheduled_game(
+    db,
+    game: dict[str, Any],
+    scheduled_status: str,
+    now_utc: datetime,
+) -> None:
     game_id = str(game["id"])
     chat_id = game.get("chat_id")
     if chat_id is None:
@@ -128,6 +159,13 @@ async def _publish_single_scheduled_game(db, game: dict[str, Any], scheduled_sta
         .eq("status", scheduled_status)
         .execute()
     )
+    await _sync_announcement_published(
+        db=db,
+        game_id=game_id,
+        chat_id=int(chat_id),
+        reminders=game.get("payment_reminders"),
+        now_iso=now_utc.isoformat(),
+    )
     logger.info("Published scheduled game %s (message_id=%s)", game_id, msg_id)
 
 
@@ -151,7 +189,7 @@ async def publish_scheduled_games() -> None:
             scheduled_games = res.data or []
             for game in scheduled_games:
                 if _is_due_for_publication(game, now_utc):
-                    await _publish_single_scheduled_game(db, game, scheduled_status)
+                    await _publish_single_scheduled_game(db, game, scheduled_status, now_utc)
         except Exception as exc:
             if "22P02" in str(exc) and "game_status" in str(exc):
                 logger.warning(
@@ -163,8 +201,14 @@ async def publish_scheduled_games() -> None:
             logger.exception("Error while executing scheduled games publisher tick")
 
 
-async def _mark_reminder_sent(db, game_id: str, chat_id: int, published_msgs: list[str], sent_key: str) -> None:
-    new_published = published_msgs + [sent_key]
+async def _mark_reminder_sent(
+    db,
+    game_id: str,
+    chat_id: int,
+    published_msgs: list[str],
+    sent_key: str,
+) -> None:
+    new_published = list(dict.fromkeys([*published_msgs, sent_key]))
     ann_res = await asyncio.to_thread(
         lambda: db.table("announcements")
         .select("id")
@@ -279,6 +323,7 @@ async def check_and_send_payment_reminders() -> None:
                             player_ids.append(s["player_id"])
 
                 if not unpaid_signups:
+                    await _mark_reminder_sent(db, game_id, int(chat_id), published_msgs, sent_key)
                     continue
 
                 players_map: dict[str, dict[str, Any]] = {}
@@ -296,19 +341,19 @@ async def check_and_send_payment_reminders() -> None:
                 unpaid_players = []
                 for s in unpaid_signups:
                     p_row = players_map.get(str(s.get("player_id") or ""), {})
-                    name = p_row.get("name") or "Игрок"
-                    username = p_row.get("telegram_username")
+                    name = str(p_row.get("name") or "Игрок")
+                    username = str(p_row.get("telegram_username") or "").strip().lstrip("@")
                     unpaid_players.append({"name": name, "username": username})
 
                 lines = [
                     "⏰ <b>Напоминание об оплате игры!</b>",
-                    f"Дата: {game.get('date')} {game.get('start_time', '')}",
+                    f"Дата: {escape(str(game.get('date') or ''))} {escape(str(game.get('start_time') or ''))}".rstrip(),
                     "",
                     "У следующих участников оплата ещё не подтверждена:",
                 ]
                 for p in unpaid_players:
-                    uname = f" (@{p['username']})" if p.get("username") else ""
-                    lines.append(f"• {p['name']}{uname}")
+                    uname = f" (@{escape(p['username'])})" if p.get("username") else ""
+                    lines.append(f"• {escape(p['name'])}{uname}")
 
                 lines.append("")
                 lines.append("Пожалуйста, подтвердите оплату или отправьте чек.")

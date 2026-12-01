@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from backend.core.auth import get_current_user, verify_chat_admin
@@ -45,6 +45,26 @@ class GameCreateSchema(BaseModel):
     payment_details: str | None = None
     reminder_text: str | None = None
     payment_reminders: list[PaymentReminderSchema | str] | None = None
+
+
+class GameUpdateSchema(BaseModel):
+    date: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    publish_time: str | None = None
+    venue_id: str | None = None
+    price: float | str | None = None
+    cost: float | str | None = None
+    player_limit: int | None = None
+    max_players: int | None = None
+    organizer_name: str | None = None
+    payment_details: str | None = None
+    reminder_text: str | None = None
+    payment_reminders: list[PaymentReminderSchema | str] | None = None
+
+
+class GameRemindersUpdateSchema(BaseModel):
+    payment_reminders: list[PaymentReminderSchema | str]
 
 
 def _normalize_payment_reminders(
@@ -126,6 +146,123 @@ def _parse_scheduled_publish_at(raw_publish_time: str | None) -> datetime | None
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+async def _ensure_game_admin(db, game_id: str, user: dict) -> tuple[dict[str, Any], int]:
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    user_id = int(raw_user_id)
+
+    res = await _run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    game = res.data[0]
+    chat_id = game.get("chat_id")
+    if chat_id is None:
+        raise HTTPException(status_code=400, detail="Game has no chat_id")
+
+    ctx = await resolve_access_context(user_id=user_id, chat_id=int(chat_id))
+    is_admin = ctx.is_admin or (
+        telegram_gateway._bot is not None
+        and await verify_chat_admin(telegram_gateway._bot, int(chat_id), user_id)
+    )
+    if not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User is not an administrator in this group",
+        )
+
+    return game, user_id
+
+
+@router.get("/manage")
+async def list_manageable_games(
+    chat_id: int | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    user_id = int(raw_user_id)
+
+    db = get_db()
+    try:
+        if chat_id is not None:
+            ctx = await resolve_access_context(user_id=user_id, chat_id=int(chat_id))
+            is_admin = ctx.is_admin or (
+                telegram_gateway._bot is not None
+                and await verify_chat_admin(telegram_gateway._bot, int(chat_id), user_id)
+            )
+            if not is_admin:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User is not an administrator in this group",
+                )
+            games_res = await _run_db(
+                lambda: db.table("games")
+                .select("*")
+                .eq("chat_id", int(chat_id))
+                .in_("status", ["scheduled", "open", "live"])
+                .order("date", desc=False)
+                .order("start_time", desc=False)
+                .execute()
+            )
+            games = games_res.data or []
+        else:
+            roles_res = await _run_db(
+                lambda: db.table("chat_user_roles")
+                .select("chat_id")
+                .eq("user_id", user_id)
+                .eq("role", "admin")
+                .execute()
+            )
+            admin_chat_ids = [
+                int(r["chat_id"]) for r in (roles_res.data or []) if r.get("chat_id") is not None
+            ]
+            if not admin_chat_ids:
+                return {"games": []}
+            games_res = await _run_db(
+                lambda: db.table("games")
+                .select("*")
+                .in_("chat_id", admin_chat_ids)
+                .in_("status", ["scheduled", "open", "live"])
+                .order("date", desc=False)
+                .order("start_time", desc=False)
+                .execute()
+            )
+            games = games_res.data or []
+
+        game_ids = [str(g["id"]) for g in games if g.get("id") is not None]
+        sent_by_game: dict[str, list[str]] = {}
+        if game_ids:
+            ann_res = await _run_db(
+                lambda: db.table("announcements")
+                .select("game_id, published_messages")
+                .in_("game_id", game_ids)
+                .execute()
+            )
+            for row in ann_res.data or []:
+                gid = str(row.get("game_id") or "")
+                msgs = row.get("published_messages")
+                if gid and isinstance(msgs, list):
+                    sent_by_game[gid] = [str(m) for m in msgs]
+
+        enriched = []
+        for g in games:
+            gid = str(g["id"])
+            enriched.append({
+                **g,
+                "published_messages": sent_by_game.get(gid, []),
+            })
+
+        return {"games": enriched}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error listing manageable games: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/create")
@@ -258,6 +395,115 @@ async def create_game(payload: GameCreateSchema, user: dict = Depends(get_curren
         raise
     except Exception as e:
         logger.error("Error creating game: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.patch("/{game_id}/reminders")
+async def update_game_reminders(
+    game_id: str,
+    payload: GameRemindersUpdateSchema,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        game, _ = await _ensure_game_admin(db, game_id, user)
+        default_date = str(game.get("date") or "")
+        normalized = _normalize_payment_reminders(payload.payment_reminders, default_date)
+
+        upd_res = await _run_db(
+            lambda: db.table("games")
+            .update({"payment_reminders": normalized})
+            .eq("id", game_id)
+            .execute()
+        )
+        updated = upd_res.data[0] if upd_res.data else {**game, "payment_reminders": normalized}
+        return {"success": True, "game": updated}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error updating reminders for game %s: %s", game_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.patch("/{game_id}")
+async def update_scheduled_game(
+    game_id: str,
+    payload: GameUpdateSchema,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        game, _ = await _ensure_game_admin(db, game_id, user)
+        if str(game.get("status") or "").lower() != "scheduled":
+            raise HTTPException(
+                status_code=400,
+                detail="Полное редактирование доступно только для запланированных анонсов",
+            )
+
+        updates: dict[str, Any] = {}
+        target_date = str(payload.date or game.get("date") or "")
+
+        if payload.date is not None:
+            updates["date"] = payload.date
+        if payload.start_time is not None:
+            updates["start_time"] = payload.start_time.strip()
+        if payload.end_time is not None:
+            updates["end_time"] = payload.end_time.strip()
+        if payload.venue_id is not None:
+            updates["venue_id"] = payload.venue_id or None
+        if payload.price is not None or payload.cost is not None:
+            updates["price"] = _parse_price(payload.price if payload.price is not None else payload.cost)
+        if payload.player_limit is not None or payload.max_players is not None:
+            raw_lim = payload.player_limit if payload.player_limit is not None else payload.max_players
+            updates["player_limit"] = _parse_positive_limit(raw_lim)
+        if payload.organizer_name is not None:
+            updates["organizer_name"] = payload.organizer_name.strip()
+        if payload.payment_details is not None:
+            updates["payment_details"] = payload.payment_details.strip()
+        if payload.reminder_text is not None:
+            updates["reminder_text"] = payload.reminder_text.strip() or None
+        if payload.payment_reminders is not None:
+            updates["payment_reminders"] = _normalize_payment_reminders(
+                payload.payment_reminders, target_date
+            )
+        if payload.publish_time is not None:
+            scheduled_dt = _parse_scheduled_publish_at(payload.publish_time)
+            if scheduled_dt is not None:
+                updates["publish_at"] = scheduled_dt.isoformat()
+
+        if not updates:
+            return {"success": True, "game": game}
+
+        upd_res = await _run_db(
+            lambda: db.table("games").update(updates).eq("id", game_id).execute()
+        )
+        updated = upd_res.data[0] if upd_res.data else {**game, **updates}
+        return {"success": True, "game": updated}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error updating scheduled game %s: %s", game_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.delete("/{game_id}")
+async def delete_scheduled_game(game_id: str, user: dict = Depends(get_current_user)):
+    db = get_db()
+    try:
+        game, _ = await _ensure_game_admin(db, game_id, user)
+        if str(game.get("status") or "").lower() != "scheduled":
+            raise HTTPException(
+                status_code=400,
+                detail="Удалять можно только запланированные анонсы",
+            )
+
+        await _run_db(lambda: db.table("announcements").delete().eq("game_id", game_id).execute())
+        await _run_db(lambda: db.table("games").delete().eq("id", game_id).execute())
+        return {"success": True, "deleted_id": game_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error deleting scheduled game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

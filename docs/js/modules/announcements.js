@@ -1,6 +1,7 @@
 import { tg } from '../core/tg.js';
 import { apiFetch } from '../core/api.js';
 import { CONFIG } from '../core/config.js';
+import { reloadAnnouncementsManage } from './announcements-manage.js';
 
 const DEFAULT_PLAYER_LIMIT = CONFIG.DEFAULT_PLAYER_LIMIT;
 const DEFAULT_BOT_USERNAME = CONFIG.BOT_USERNAME;
@@ -289,6 +290,22 @@ function initPublishModeUI() {
     toggle();
 }
 
+function resetCreateForm(form, preservedChatId = '') {
+    form.reset();
+    const chatSelect = document.getElementById('chatSelect');
+    if (chatSelect && preservedChatId) {
+        chatSelect.value = preservedChatId;
+    }
+    const remindersList = document.getElementById('paymentRemindersList');
+    if (remindersList) {
+        remindersList.innerHTML = '';
+    }
+    const modeSelect = document.getElementById('publishMode');
+    if (modeSelect) {
+        modeSelect.dispatchEvent(new Event('change'));
+    }
+}
+
 function buildGamePayload(chatId, groupTitle = '') {
     const venueId = getFieldValue('venueSelect');
     const scoreboardId = getFieldValue('scoreboardSelect', 'scoreboardId');
@@ -314,13 +331,21 @@ function buildGamePayload(chatId, groupTitle = '') {
     };
 }
 
-export function initAnnouncements() {
+export function initAnnouncements(onGameCreated = null) {
     const form = document.getElementById('gameForm');
     if (!form) return;
 
     loadGroupsForForm();
     initPublishModeUI();
     initPaymentRemindersUI();
+
+    const chatSelect = document.getElementById('chatSelect');
+    if (chatSelect && !chatSelect.dataset.manageSyncBound) {
+        chatSelect.dataset.manageSyncBound = 'true';
+        chatSelect.addEventListener('change', () => {
+            reloadAnnouncementsManage(chatSelect.value || null).catch(() => {});
+        });
+    }
 
     document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -333,8 +358,8 @@ export function initAnnouncements() {
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
 
-        const chatSelect = document.getElementById('chatSelect');
-        const rawChatVal = chatSelect ? String(chatSelect.value || '').trim() : '';
+        const activeChatSelect = document.getElementById('chatSelect');
+        const rawChatVal = activeChatSelect ? String(activeChatSelect.value || '').trim() : '';
         const parsedChatNum = Number(rawChatVal);
         const chatId = rawChatVal && Number.isFinite(parsedChatNum) ? parsedChatNum : rawChatVal;
         if (!chatId) {
@@ -342,7 +367,7 @@ export function initAnnouncements() {
             return;
         }
 
-        const selectedOption = chatSelect?.selectedOptions?.[0] || null;
+        const selectedOption = activeChatSelect?.selectedOptions?.[0] || null;
         const groupTitle = String(
             selectedOption?.dataset?.groupTitle || selectedOption?.textContent || ''
         ).trim();
@@ -367,6 +392,14 @@ export function initAnnouncements() {
 
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(deepLink).catch(() => {});
+                }
+
+                resetCreateForm(form, rawChatVal);
+
+                if (typeof onGameCreated === 'function') {
+                    await onGameCreated(res);
+                } else {
+                    await reloadAnnouncementsManage(rawChatVal || null);
                 }
 
                 tg?.showAlert?.(message, () => {});

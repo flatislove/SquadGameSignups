@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Создать анонс - Squad Game Signups</title>
+    <title>Анонсы - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="css/match-and-menu.css">
     <link rel="stylesheet" href="css/announce.css">
@@ -12,10 +12,27 @@
     <div class="container">
         <div class="announce-header">
             <a href="menu.html" id="announceBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
-            <h2 id="announceTitle" class="announce-title">🏐 Создать анонс</h2>
+            <h2 id="announceTitle" class="announce-title">🏐 Анонсы</h2>
         </div>
 
         <div id="statusMessage" class="announce-status"></div>
+
+        <section class="manage-section">
+            <h3 class="manage-section-title">Актуальные анонсы</h3>
+            <div id="activeAnnouncementsList" class="announcements-list">
+                <div class="manage-empty">Загрузка...</div>
+            </div>
+        </section>
+
+        <section class="manage-section">
+            <h3 class="manage-section-title">Запланированные анонсы</h3>
+            <div id="scheduledAnnouncementsList" class="announcements-list">
+                <div class="manage-empty">Загрузка...</div>
+            </div>
+        </section>
+
+        <hr style="margin: 20px 0; border: none; border-top: 1px solid #d0d5dd;">
+        <h3 class="manage-section-title">Создать анонс</h3>
 
         <form id="gameForm">
             <div class="form-group">
@@ -81,6 +98,64 @@
         </form>
     </div>
 
+    <div id="editAnnouncementModal" class="modal">
+        <div class="modal-content">
+            <h3 id="editModalTitle" class="modal-title">Редактирование</h3>
+            <form id="editAnnouncementForm">
+                <div id="fullGameFieldsGroup">
+                    <div class="form-group">
+                        <label for="editGameDate">Дата игры:</label>
+                        <input type="date" id="editGameDate" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editStartTime">Начало:</label>
+                        <input type="time" id="editStartTime" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editEndTime">Конец:</label>
+                        <input type="time" id="editEndTime" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editPublishDate">Дата публикации:</label>
+                        <input type="date" id="editPublishDate" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editPublishTime">Время публикации (локальное):</label>
+                        <input type="time" id="editPublishTime" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editPrice">Стоимость:</label>
+                        <input type="number" id="editPrice" min="0" step="any" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editPlayerLimit">Лимит игроков:</label>
+                        <input type="number" id="editPlayerLimit" min="1" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editOrganizerName">Организатор:</label>
+                        <input type="text" id="editOrganizerName" class="field-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="editPaymentDetails">Реквизиты:</label>
+                        <input type="text" id="editPaymentDetails" class="field-control">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Напоминания об оплате (локальное время):</label>
+                    <div id="sentRemindersInfo" class="sent-reminders-info"></div>
+                    <div id="editRemindersList"></div>
+                    <button type="button" id="editAddReminderBtn" class="btn-secondary btn-sm add-reminder-btn">+ Добавить напоминание</button>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="submit" class="btn-primary modal-action-btn">Сохранить</button>
+                    <button type="button" id="closeEditModalBtn" class="btn-secondary modal-action-btn">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <div id="venueModal" class="modal">
         <div class="modal-content">
             <h3 class="modal-title">Новая площадка</h3>
@@ -105,6 +180,7 @@
         import { tg, getStartParam } from './js/core/tg.js';
         import { initVenues } from './js/modules/venues.js';
         import { initAnnouncements } from './js/modules/announcements.js';
+        import { initAnnouncementsManage, reloadAnnouncementsManage } from './js/modules/announcements-manage.js';
 
         function syncBackButton(params) {
             const backBtn = document.getElementById('announceBackBtn');
@@ -133,7 +209,8 @@
                 tg?.expand?.();
 
                 syncBackButton(new URLSearchParams(window.location.search));
-                await Promise.resolve(initAnnouncements());
+                await Promise.resolve(initAnnouncements(() => reloadAnnouncementsManage()));
+                await Promise.resolve(initAnnouncementsManage());
                 await initVenues();
             } catch (err) {
                 console.error(err);

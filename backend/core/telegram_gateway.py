@@ -251,6 +251,36 @@ def build_announcement_text(
     return "\n".join(lines)
 
 
+def build_payment_reminder_text(
+    game_data: dict,
+    unpaid_mentions: list[str] | None = None,
+) -> str:
+    date_label = _format_date_with_weekday(str(game_data.get("date") or ""))
+    start_time = _format_hm(str(game_data.get("start_time") or game_data.get("time_start") or ""))
+    end_time = _format_hm(str(game_data.get("end_time") or game_data.get("time_end") or ""))
+    time_label = f"{start_time} - {end_time}" if start_time and end_time else start_time
+    price_label = _format_price(
+        game_data.get("price") if game_data.get("price") is not None else game_data.get("cost")
+    )
+    payment_details = str(game_data.get("payment_details") or "").strip()
+
+    lines = [
+        "💳 <b>Напоминание об оплате</b>",
+        "",
+        f"📅 {escape(date_label)}" + (f" ({escape(time_label)})" if time_label else ""),
+        f"💰 Сумма: {escape(price_label)}",
+    ]
+    if payment_details:
+        lines.append(f"🏦 Реквизиты: {escape(payment_details)}")
+
+    clean_mentions = [str(m).strip() for m in (unpaid_mentions or []) if str(m).strip()]
+    if clean_mentions:
+        lines.append("")
+        lines.append("Не отмечена оплата: " + ", ".join(escape(m) for m in clean_mentions))
+
+    return "\n".join(lines)
+
+
 def build_signup_page_url(
     game_id: str,
     base_url: str | None = None,
@@ -436,6 +466,40 @@ class TelegramGateway:
         return InlineKeyboardMarkup([
             [InlineKeyboardButton(text=label, url=topup_url)]
         ])
+
+    async def send_payment_reminder(
+        self,
+        chat_id: int | str,
+        game_id: str,
+        game_data: dict,
+        unpaid_mentions: list[str] | None = None,
+        bot_username: str | None = None,
+    ) -> int | None:
+        if not self._bot or not chat_id:
+            logger.error("TelegramGateway bot instance or chat_id missing for payment reminder.")
+            return None
+
+        text = build_payment_reminder_text(
+            game_data=game_data,
+            unpaid_mentions=unpaid_mentions,
+        )
+        reply_markup = self.build_markup(game_id=game_id, bot_username=bot_username) if game_id else None
+
+        try:
+            msg = await self._bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return msg.message_id
+        except TelegramError as te:
+            logger.warning(f"Telegram error sending payment reminder to chat {chat_id}: {te}")
+            return None
+        except Exception as e:
+            logger.warning(f"Unexpected error sending payment reminder to chat {chat_id}: {e}")
+            return None
 
     async def send_game_announcement(
         self,

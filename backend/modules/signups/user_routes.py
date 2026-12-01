@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -41,6 +42,11 @@ from backend.modules.signups.schemas import SignupSchema
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
 _to_int_or_none = to_int_or_none
 _ensure_game_open_for_signup = ensure_game_open_for_signup
 _parse_non_negative_float = parse_non_negative_float
@@ -49,20 +55,23 @@ _resolve_venue_name = resolve_venue_name
 _try_charge_deposit_for_signup = try_charge_deposit_for_signup
 
 
+def _is_uuid(val: Any) -> bool:
+    return isinstance(val, str) and bool(_UUID_RE.match(val.strip()))
+
+
 async def _collect_user_player_keys(db: Any, user_id: int) -> list[str]:
     p_res = await run_db(
         lambda: db.table("players").select("*").eq("telegram_id", user_id).execute()
     )
     player_keys: list[str] = []
     for p in (p_res.data or []):
-        key = resolve_player_identity_key(p)
-        if key and key not in player_keys:
-            player_keys.append(key)
-        raw_id = str(p.get("id") or "").strip()
-        if raw_id and raw_id not in player_keys:
-            player_keys.append(raw_id)
-    if str(user_id) not in player_keys:
-        player_keys.append(str(user_id))
+        for candidate in (
+            resolve_player_identity_key(p),
+            str(p.get("id") or "").strip(),
+            str(p.get("player_id") or "").strip(),
+        ):
+            if candidate and _is_uuid(candidate) and candidate not in player_keys:
+                player_keys.append(candidate)
     return player_keys
 
 
@@ -489,8 +498,8 @@ async def signup_user(payload: SignupSchema, user: dict = Depends(get_current_us
                 else:
                     player_id = str(user_id)
 
-        if not player_id:
-            raise HTTPException(status_code=400, detail="Не удалось определить профиль игрока")
+        if not player_id or not _is_uuid(player_id):
+            raise HTTPException(status_code=400, detail="Не удалось определить UUID профиля игрока")
 
         user_keys = set(await _collect_user_player_keys(db, user_id)) if user_id is not None else {str(player_id)}
         user_keys.add(str(player_id))

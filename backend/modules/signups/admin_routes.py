@@ -117,21 +117,13 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
                 if ins.data:
                     player_record = ins.data[0]
                 elif validated.telegram_id is not None:
-                    player_record = {
-                        "id": str(validated.telegram_id),
-                        "chat_id": chat_id,
-                        "name": validated.name,
-                        "gender": validated.gender,
-                        "telegram_id": validated.telegram_id,
-                        "telegram_username": validated.telegram_username,
-                    }
-                else:
+                    player_record = await find_player_by_telegram(db, int(validated.telegram_id), chat_id)
+                if not player_record:
                     raise HTTPException(status_code=500, detail="Не удалось создать игрока в базе")
 
         resolved_player_id = resolve_player_identity_key(player_record)
         if not resolved_player_id:
             raise HTTPException(status_code=400, detail="Не удалось определить идентификатор игрока")
-        resolved_tg_id = to_int_or_none(player_record.get("telegram_id"))
 
         signups_res = await run_db(lambda: db.table("signups").select("*").eq("game_id", payload.game_id).execute())
         existing_signups = signups_res.data or []
@@ -139,7 +131,7 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
         matching = [
             s for s in existing_signups
             if (resolve_player_identity_key(s) == resolved_player_id)
-            or (resolved_tg_id is not None and to_int_or_none(s.get("telegram_id")) == resolved_tg_id)
+            or (str(s.get("player_id") or "").strip() == resolved_player_id)
         ]
         if matching and normalize_signup_status(matching[0].get("signup_status")) != "cancelled":
             raise HTTPException(status_code=400, detail="Этот игрок уже есть в списке матча")
@@ -176,7 +168,6 @@ async def admin_add_signup(payload: AdminAddSignupSchema, user: dict = Depends(g
                     {
                         "game_id": payload.game_id,
                         "player_id": resolved_player_id,
-                        "telegram_id": resolved_tg_id,
                         "signup_status": signup_status,
                         "payment_status": payment_status,
                     }
@@ -224,7 +215,7 @@ async def toggle_signup_payment(signup_id: str, payload: TogglePaySchema, user: 
     try:
         s_res = await run_db(
             lambda: db.table("signups")
-            .select("id, game_id, player_id, telegram_id, payment_status")
+            .select("id, game_id, player_id, payment_status")
             .eq("id", signup_id)
             .execute()
         )
@@ -287,7 +278,7 @@ async def admin_remove_signup(
     try:
         s_res = await run_db(
             lambda: db.table("signups")
-            .select("id, game_id, player_id, telegram_id, signup_status, payment_status")
+            .select("id, game_id, player_id, signup_status, payment_status")
             .eq("id", signup_id)
             .execute()
         )
@@ -301,7 +292,7 @@ async def admin_remove_signup(
             run_db(lambda: db.table("games").select("player_limit, chat_id, status, entry_fee, price").eq("id", game_id).execute()),
             run_db(
                 lambda: db.table("signups")
-                .select("id, player_id, telegram_id, signup_status, payment_status")
+                .select("id, player_id, signup_status, payment_status")
                 .eq("game_id", game_id)
                 .order("created_at", desc=False)
                 .execute()

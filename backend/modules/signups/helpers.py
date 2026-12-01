@@ -39,8 +39,10 @@ def _safe_str(value: Any) -> str | None:
     return cleaned if cleaned else None
 
 
-def resolve_player_identity_key(record: dict[str, Any]) -> str | None:
-    for field in ("id", "player_id", "telegram_id", "user_id"):
+def resolve_player_identity_key(record: dict[str, Any] | None) -> str | None:
+    if not isinstance(record, dict):
+        return None
+    for field in ("identity_key", "player_id", "id", "telegram_id", "user_id"):
         val = _safe_str(record.get(field))
         if val is not None:
             return val
@@ -90,7 +92,7 @@ def resolve_player_display_name(
     if tg_uid is not None and tg_uid > 0:
         return f"Игрок #{tg_uid}"
 
-    fallback_key = resolve_player_identity_key(s) or resolve_player_identity_key(p)
+    fallback_key = _safe_str(s.get("player_id")) or resolve_player_identity_key(p) or _safe_str(s.get("id"))
     if fallback_key:
         return f"Участник ({fallback_key[:8]})"
     return "Участник"
@@ -290,8 +292,8 @@ async def enrich_signups(db, game_id: str, signups: list[dict]) -> list[dict]:
 
         identity_key = resolve_player_identity_key(
             {
-                "id": pid or (player_rec.get("id") if player_rec else None),
                 "player_id": pid,
+                "id": player_rec.get("id") if player_rec else None,
                 "telegram_id": (player_rec.get("telegram_id") if player_rec else None) or raw_tg_uid,
                 "user_id": s.get("user_id"),
             }

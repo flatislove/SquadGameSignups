@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,6 +19,15 @@ from backend.modules.signups.schemas import PlayerCreateOrUpdateSchema
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def _is_uuid(value: Any) -> bool:
+    return isinstance(value, str) and bool(_UUID_RE.match(value.strip()))
 
 
 def _to_int_or_none(value: Any) -> int | None:
@@ -46,7 +56,7 @@ def _attach_identity_key(player: dict[str, Any]) -> dict[str, Any]:
     key = resolve_player_identity_key(item)
     if key:
         item.setdefault("identity_key", key)
-        if item.get("id") is None:
+        if item.get("id") is None and _is_uuid(key):
             item["id"] = key
     return item
 
@@ -56,9 +66,10 @@ async def _find_player_record(db, player_ref: str, chat_id: Any = None) -> dict[
     if not ref:
         return None
 
-    res = await run_db(lambda: db.table("players").select("*").eq("id", ref).limit(1).execute())
-    if res.data:
-        return res.data[0]
+    if _is_uuid(ref):
+        res = await run_db(lambda: db.table("players").select("*").eq("id", ref).limit(1).execute())
+        if res.data:
+            return res.data[0]
 
     tg_ref = _to_int_or_none(ref)
     if tg_ref is not None:
@@ -177,9 +188,10 @@ async def create_player(payload: PlayerCreateOrUpdateSchema, user: dict = Depend
         if res.data:
             saved = _attach_identity_key(res.data[0])
         elif tg_id_int is not None:
+            refetched = await _find_player_record(db, str(tg_id_int), chat_id_int)
             saved = _attach_identity_key(
-                {
-                    "id": str(tg_id_int),
+                refetched
+                or {
                     "chat_id": insert_data["chat_id"],
                     "name": clean_name,
                     "gender": payload.gender,
@@ -282,7 +294,7 @@ async def update_player(
         if res.data:
             saved = _attach_identity_key(res.data[0])
         else:
-            saved = _attach_identity_key({**current_row, **update_data, "id": resolved_id})
+            saved = _attach_identity_key({**current_row, **update_data})
 
         final_tg_id = _to_int_or_none(saved.get("telegram_id"))
         final_name = saved.get("name")

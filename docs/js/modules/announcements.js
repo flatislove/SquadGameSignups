@@ -306,6 +306,13 @@ function resetCreateForm(form, preservedChatId = '') {
     }
 }
 
+function buildAnnounceReturnUrl(chatId, gameId) {
+    const url = new URL('./announce.html', window.location.href);
+    if (chatId) url.searchParams.set('chat_id', String(chatId));
+    if (gameId) url.searchParams.set('game_id', String(gameId));
+    return url.toString();
+}
+
 function buildGamePayload(chatId, groupTitle = '') {
     const venueId = getFieldValue('venueSelect');
     const scoreboardId = getFieldValue('scoreboardSelect', 'scoreboardId');
@@ -346,14 +353,6 @@ export function initAnnouncements(onGameCreated = null) {
             reloadAnnouncementsManage(chatSelect.value || null).catch(() => {});
         });
     }
-
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            if (btn.textContent && btn.textContent.includes('Создать анонс')) {
-                loadGroupsForForm();
-            }
-        });
-    });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -396,13 +395,29 @@ export function initAnnouncements(onGameCreated = null) {
 
                 resetCreateForm(form, rawChatVal);
 
-                if (typeof onGameCreated === 'function') {
-                    await onGameCreated(res);
-                } else {
-                    await reloadAnnouncementsManage(rawChatVal || null);
-                }
+                const hasManageLists = Boolean(
+                    document.getElementById('activeAnnouncementsList') ||
+                    document.getElementById('scheduledAnnouncementsList')
+                );
 
-                tg?.showAlert?.(message, () => {});
+                const finishNavigation = async () => {
+                    if (typeof onGameCreated === 'function') {
+                        await onGameCreated(res);
+                    } else if (hasManageLists) {
+                        await reloadAnnouncementsManage(rawChatVal || null);
+                    } else {
+                        window.location.assign(buildAnnounceReturnUrl(rawChatVal, gameId));
+                    }
+                };
+
+                if (tg?.showAlert) {
+                    tg.showAlert(message, () => {
+                        finishNavigation().catch(() => {});
+                    });
+                } else {
+                    window.alert(message);
+                    await finishNavigation();
+                }
             } else {
                 console.error('[announcements] Unexpected create response:', res);
                 tg?.showAlert?.('❌ Ошибка при создании анонса.');

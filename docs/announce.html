@@ -11,7 +11,7 @@
 <body>
     <div class="container">
         <div class="announce-header">
-            <a href="menu.html" id="announceBackBtn" class="back-btn" style="display: none; text-decoration: none;">← Меню</a>
+            <a href="menu.html" id="announceBackBtn" class="back-btn" style="display: none;">← Меню</a>
             <h2 id="announceTitle" class="announce-title">🏐 Анонсы</h2>
         </div>
 
@@ -32,9 +32,10 @@
         </section>
 
         <div class="create-announce-cta">
-            <a href="create-announce.html" id="createAnnounceBtn" class="btn-primary submit-announce-btn" style="display: block; text-align: center; text-decoration: none;">
-                ➕ Создать анонс
-            </a>
+            <button type="button" id="createAnnounceBtn" class="btn-primary create-announce-btn">
+                <span class="create-announce-btn__icon">➕</span>
+                <span>Создать анонс</span>
+            </button>
         </div>
     </div>
 
@@ -100,10 +101,16 @@
         import { tg, getStartParam } from './js/core/tg.js';
         import { initAnnouncementsManage } from './js/modules/announcements-manage.js';
 
-        function syncNavigationLinks(params) {
+        function buildTargetUrl(pageName, params) {
             const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
             const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            const url = new URL(`./${pageName}`, window.location.href);
+            if (gameId) url.searchParams.set('game_id', gameId);
+            if (chatId) url.searchParams.set('chat_id', chatId);
+            return url.toString();
+        }
 
+        function syncNavigationLinks(params) {
             const backBtn = document.getElementById('announceBackBtn');
             if (backBtn) {
                 const startParam = getStartParam();
@@ -115,19 +122,16 @@
                     backBtn.style.display = 'none';
                 } else {
                     backBtn.style.display = '';
-                    const menuUrl = new URL('menu.html', window.location.href);
-                    if (gameId) menuUrl.searchParams.set('game_id', gameId);
-                    if (chatId) menuUrl.searchParams.set('chat_id', chatId);
-                    backBtn.href = menuUrl.toString();
+                    backBtn.href = buildTargetUrl('menu.html', params);
                 }
             }
 
             const createBtn = document.getElementById('createAnnounceBtn');
             if (createBtn) {
-                const createUrl = new URL('create-announce.html', window.location.href);
-                if (gameId) createUrl.searchParams.set('game_id', gameId);
-                if (chatId) createUrl.searchParams.set('chat_id', chatId);
-                createBtn.href = createUrl.toString();
+                createBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    window.location.assign(buildTargetUrl('create-announce.html', params));
+                });
             }
         }
 

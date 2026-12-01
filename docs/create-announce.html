@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Создание анонса - Squad Game Signups</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="css/match-and-menu.css">
+    <link rel="stylesheet" href="css/announce.css">
+</head>
+<body>
+    <div class="container">
+        <div class="announce-header">
+            <a href="announce.html" id="createAnnounceBackBtn" class="back-btn">← Назад</a>
+            <h2 id="createAnnounceTitle" class="announce-title">➕ Создать анонс</h2>
+        </div>
+
+        <div id="statusMessage" class="announce-status"></div>
+
+        <form id="gameForm">
+            <div class="form-group">
+                <label for="chatSelect">Группа:</label>
+                <select id="chatSelect" class="field-control" required></select>
+            </div>
+
+            <div class="form-group">
+                <label for="gameDate">Дата:</label>
+                <input type="date" id="gameDate" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="startTime">Начало:</label>
+                <input type="time" id="startTime" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="endTime">Конец:</label>
+                <input type="time" id="endTime" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="publishMode">Режим публикации:</label>
+                <select id="publishMode" class="field-control">
+                    <option value="now">Сразу</option>
+                    <option value="scheduled">По расписанию</option>
+                </select>
+            </div>
+
+            <div class="form-group" id="scheduledPublishContainer" style="display: none;">
+                <label>Время публикации (локальное):</label>
+                <div class="scheduled-publish-fields">
+                    <input type="date" id="publishDate" class="field-control">
+                    <input type="time" id="publishTimeInput" class="field-control">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="venueSelect">Площадка:</label>
+                <div class="venue-row">
+                    <select id="venueSelect" class="field-control venue-select" required disabled></select>
+                    <button type="button" id="open-venue-modal" class="btn-secondary btn-sm venue-add-btn" disabled title="Сначала выберите группу">➕</button>
+                </div>
+                <small id="venueHelperText" class="venue-helper">⚠️ Сначала выберите группу</small>
+            </div>
+
+            <div class="form-group">
+                <label for="price">Стоимость:</label>
+                <input type="number" id="price" value="2500" min="0" step="any" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="playerLimit">Лимит игроков:</label>
+                <input type="number" id="playerLimit" value="18" min="1" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="organizerName">Организатор:</label>
+                <input type="text" id="organizerName" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label for="paymentDetails">Реквизиты для оплаты:</label>
+                <input type="text" id="paymentDetails" class="field-control" required>
+            </div>
+
+            <div class="form-group">
+                <label>Напоминания об оплате (локальное время):</label>
+                <div id="paymentRemindersList"></div>
+                <button type="button" id="addReminderBtn" class="btn-secondary btn-sm add-reminder-btn">+ Добавить напоминание</button>
+            </div>
+
+            <button type="submit" class="btn-primary create-announce-btn">
+                <span class="create-announce-btn__icon">✅</span>
+                <span>Создать анонс</span>
+            </button>
+        </form>
+    </div>
+
+    <div id="venueModal" class="modal">
+        <div class="modal-content">
+            <h3 class="modal-title">Новая площадка</h3>
+            <form id="venueForm">
+                <div class="form-group">
+                    <label for="venueName">Название:</label>
+                    <input type="text" id="venueName" class="field-control" required>
+                </div>
+                <div class="form-group">
+                    <label for="venueMapLink">Карта (ссылка):</label>
+                    <input type="text" id="venueMapLink" class="field-control" placeholder="https://..." required>
+                </div>
+                <div class="modal-actions">
+                    <button type="submit" class="btn-primary modal-action-btn">Добавить</button>
+                    <button type="button" id="close-venue-modal" class="btn-secondary modal-action-btn">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { tg, getStartParam } from './js/core/tg.js';
+        import { initVenues } from './js/modules/venues.js';
+        import { initAnnouncements } from './js/modules/announcements.js';
+
+        function buildAnnounceUrl(params) {
+            const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+            const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            const url = new URL('./announce.html', window.location.href);
+            if (gameId) url.searchParams.set('game_id', gameId);
+            if (chatId) url.searchParams.set('chat_id', chatId);
+            return url.toString();
+        }
+
+        function syncBackButton(params) {
+            const backBtn = document.getElementById('createAnnounceBackBtn');
+            if (!backBtn) return;
+
+            const startParam = getStartParam();
+            const hasStartapp = startParam.startsWith('game_')
+                || params.has('startapp')
+                || params.has('tgWebAppStartParam');
+
+            if (hasStartapp) {
+                backBtn.style.display = 'none';
+                return;
+            }
+
+            backBtn.style.display = '';
+            backBtn.href = buildAnnounceUrl(params);
+        }
+
+        function preselectChatFromUrl(params) {
+            const presetChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+            if (!presetChatId) return;
+
+            const chatSelect = document.getElementById('chatSelect');
+            if (!chatSelect) return;
+
+            const applySelection = () => {
+                const option = Array.from(chatSelect.options).find(
+                    (opt) => String(opt.value) === presetChatId
+                );
+                if (option && chatSelect.value !== presetChatId) {
+                    chatSelect.value = presetChatId;
+                    chatSelect.dispatchEvent(new Event('change'));
+                }
+            };
+
+            applySelection();
+            const observer = new MutationObserver(applySelection);
+            observer.observe(chatSelect, { childList: true, subtree: true });
+            setTimeout(() => observer.disconnect(), 4000);
+        }
+
+        async function init() {
+            try {
+                tg?.ready?.();
+                tg?.expand?.();
+
+                const params = new URLSearchParams(window.location.search);
+                syncBackButton(params);
+                await Promise.resolve(initAnnouncements());
+                preselectChatFromUrl(params);
+                await initVenues();
+            } catch (err) {
+                console.error(err);
+                const el = document.getElementById('statusMessage');
+                if (el) {
+                    el.classList.add('is-error');
+                    el.textContent = `Ошибка инициализации: ${err?.message || 'неизвестная ошибка'}`;
+                }
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

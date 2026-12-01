@@ -11,6 +11,8 @@ let allDayRecords = [];
 let dayTeamsStandings = [];
 let playerReportData = null;
 let allTimePlayerReportData = null;
+let contextRequestSeq = 0;
+let playerRequestSeq = 0;
 
 function resolveIdentityKey(item) {
     if (!item || typeof item !== 'object') return '';
@@ -121,6 +123,7 @@ async function loadGames() {
         if (presetGameId) {
             currentGameId = String(presetGameId);
             sel.value = currentGameId;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
             await loadGameReportContext(currentGameId);
         } else {
             syncBackLink();
@@ -149,14 +152,17 @@ async function loadDayTeamsReport(gameId) {
 }
 
 async function loadPlayerReport() {
+    const reqId = ++playerRequestSeq;
     const playerSel = document.getElementById('reportPlayerSelect');
     const periodSel = document.getElementById('reportPeriodSelect');
     const selectedPlayerId = playerSel?.value || '';
     const period = periodSel?.value || 'all';
 
     if (!selectedPlayerId) {
-        playerReportData = null;
-        allTimePlayerReportData = null;
+        if (reqId === playerRequestSeq) {
+            playerReportData = null;
+            allTimePlayerReportData = null;
+        }
         return;
     }
 
@@ -180,14 +186,19 @@ async function loadPlayerReport() {
             : apiFetch(`/api/reports/player?${allTimeParams.toString()}`).catch(() => null),
     ]);
 
+    if (reqId !== playerRequestSeq) return;
     playerReportData = periodRes;
     allTimePlayerReportData = period === 'all' ? periodRes : allTimeRes;
 }
 
 async function loadGameReportContext(gameId) {
+    const reqId = ++contextRequestSeq;
     const playerSel = document.getElementById('reportPlayerSelect');
+    const params = new URLSearchParams(window.location.search);
+    const queryChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+
     if (!gameId) {
-        currentGroupId = null;
+        currentGroupId = queryChatId || null;
         playersList = [];
         catalogList = [];
         allDayRecords = [];
@@ -195,19 +206,32 @@ async function loadGameReportContext(gameId) {
         if (playerSel) playerSel.innerHTML = '<option value="">Выберите игрока</option>';
         syncBackLink();
         await loadPlayerReport();
-        renderPanels();
+        if (reqId === contextRequestSeq) renderPanels();
         return;
     }
 
     try {
-        const [signupRes, matchStateRes, dayRecordsRes] = await Promise.all([
+        const [signupRes, matchStateRes, dayRecordsRes, teamsStandings] = await Promise.all([
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null),
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async () =>
                 apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null)
             ),
             loadDayRecords(gameId, null).catch(() => null),
-            loadDayTeamsReport(gameId),
+            apiFetch(`/api/reports/day/${encodeURIComponent(gameId)}/teams`).catch(() => null),
         ]);
+
+        if (reqId !== contextRequestSeq) return;
+
+        const standings = Array.isArray(teamsStandings?.standings) ? teamsStandings.standings : [];
+        dayTeamsStandings = standings.map((team) => ({
+            ...team,
+            players: Array.isArray(team?.players)
+                ? team.players.map((pl) => ({
+                    ...pl,
+                    id: resolveIdentityKey(pl) || pl?.id || '',
+                }))
+                : [],
+        }));
 
         const signupGame = signupRes?.game && typeof signupRes.game === 'object' ? signupRes.game : {};
         const matchGame = matchStateRes?.game && typeof matchStateRes.game === 'object' ? matchStateRes.game : {};
@@ -221,6 +245,7 @@ async function loadGameReportContext(gameId) {
             signupRes?.chat_id ||
             signupGame?.group_id ||
             signupGame?.chat_id ||
+            queryChatId ||
             null;
 
         syncBackLink();
@@ -265,6 +290,7 @@ async function loadGameReportContext(gameId) {
             const catRes = await apiFetch(
                 `/api/lineup-balance/groups/${encodeURIComponent(String(currentGroupId))}/activities`
             ).catch(() => null);
+            if (reqId !== contextRequestSeq) return;
             catalogList = Array.isArray(catRes?.activities) ? catRes.activities : [];
         } else {
             catalogList = [];
@@ -280,8 +306,10 @@ async function loadGameReportContext(gameId) {
         }));
 
         await loadPlayerReport();
+        if (reqId !== contextRequestSeq) return;
         renderPanels();
     } catch (err) {
+        if (reqId !== contextRequestSeq) return;
         showStatus('Ошибка загрузки отчёта: ' + (err?.message || 'ошибка'), true);
     }
 }

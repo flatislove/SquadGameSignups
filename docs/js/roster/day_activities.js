@@ -34,9 +34,80 @@ function resolveRecordKey(rec) {
     return '';
 }
 
+function formatWeightLabel(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return '1.0';
+    return Number.isInteger(num) ? String(num) : String(num);
+}
+
+function openActivityEditModal(activity, onSave) {
+    const modal = document.getElementById('editModal');
+    const titleEl = document.getElementById('editModalTitle');
+    const fieldsEl = document.getElementById('editModalFields');
+    const formEl = document.getElementById('editModalForm');
+    const cancelBtn = document.getElementById('editModalCancelBtn');
+
+    if (!modal || !titleEl || !fieldsEl || !formEl) {
+        const nextTitle = window.prompt('Название активности:', String(activity.title ?? ''));
+        if (nextTitle === null) return;
+        const nextWeightRaw = window.prompt('Вес по умолчанию:', String(activity.default_weight ?? 1.0));
+        if (nextWeightRaw === null) return;
+        const nextWeight = Number(nextWeightRaw);
+        onSave(nextTitle.trim(), Number.isFinite(nextWeight) ? nextWeight : 1.0);
+        return;
+    }
+
+    titleEl.textContent = 'Редактировать активность';
+    fieldsEl.innerHTML = `
+        <div class="modal-field">
+            <label for="editActivityTitle">Название активности</label>
+            <input id="editActivityTitle" class="field-input" type="text" value="${escapeHtml(String(activity.title ?? ''))}" required>
+        </div>
+        <div class="modal-field">
+            <label for="editActivityWeight">Вес по умолчанию</label>
+            <input id="editActivityWeight" class="field-input" type="number" step="0.1" value="${escapeHtml(String(activity.default_weight ?? 1.0))}" required>
+        </div>
+    `;
+
+    const cleanup = () => {
+        modal.classList.remove('is-open');
+        formEl.removeEventListener('submit', handleSubmit);
+        cancelBtn?.removeEventListener('click', handleCancel);
+        modal.removeEventListener('click', handleBackdrop);
+    };
+
+    const handleCancel = () => {
+        cleanup();
+    };
+
+    const handleBackdrop = (e) => {
+        if (e.target === modal) cleanup();
+    };
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        const titleInput = document.getElementById('editActivityTitle');
+        const weightInput = document.getElementById('editActivityWeight');
+        const title = (titleInput?.value || '').trim();
+        const rawWeight = Number(weightInput?.value);
+        if (!title) {
+            titleInput?.focus();
+            return;
+        }
+        const defaultWeight = Number.isFinite(rawWeight) ? rawWeight : 1.0;
+        cleanup();
+        await onSave(title, defaultWeight);
+    };
+
+    formEl.addEventListener('submit', handleSubmit);
+    cancelBtn?.addEventListener('click', handleCancel);
+    modal.addEventListener('click', handleBackdrop);
+    modal.classList.add('is-open');
+}
+
 export async function initGroupActivityCatalog(container, groupId) {
     if (!container || !groupId) return;
-    container.innerHTML = '<div class="lb-muted">Загрузка справочника группы...</div>';
+    container.innerHTML = '<div class="settings-placeholder">Загрузка справочника группы...</div>';
 
     try {
         const data = await apiFetch(`/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities`);
@@ -49,23 +120,48 @@ export async function initGroupActivityCatalog(container, groupId) {
             .filter((act) => act.id);
 
         container.innerHTML = `
-            <div class="lb-catalog-panel">
-                <div class="lb-catalog-title">Справочник активностей группы</div>
-                <div class="lb-row">
-                    <input type="text" id="lbNewTitle" class="modal-select" placeholder="Название активности">
-                    <input type="number" id="lbNewWeight" class="modal-select lb-weight-input" step="0.1" value="1.0" title="Вес по умолчанию">
-                    <button type="button" id="lbCreateActBtn" class="btn-primary">Добавить</button>
-                </div>
-                <div class="lb-list">
-                    ${activities.map((act) => `
-                        <div class="lb-row" data-act-id="${escapeHtml(act.id)}">
-                            <input type="text" class="modal-select lb-act-title" value="${escapeHtml(String(act.title ?? ''))}">
-                            <input type="number" class="modal-select lb-weight-input lb-act-weight" step="0.1" value="${escapeHtml(String(act.default_weight ?? 1.0))}">
-                            <button type="button" class="btn-secondary lb-act-save">Сохранить</button>
-                        </div>
-                    `).join('')}
-                </div>
-                <div id="lbCatalogStatus" class="lb-muted"></div>
+            <div class="form-row">
+                <input
+                    type="text"
+                    id="lbNewTitle"
+                    class="field-input field-grow"
+                    placeholder="Название активности"
+                    maxlength="120"
+                    autocomplete="off"
+                >
+                <input
+                    type="number"
+                    id="lbNewWeight"
+                    class="field-input field-sm"
+                    step="0.1"
+                    value="1.0"
+                    title="Вес по умолчанию"
+                >
+            </div>
+            <button type="button" id="lbCreateActBtn" class="btn-primary settings-submit-btn">
+                + Добавить активность
+            </button>
+            <div id="lbCatalogStatus" class="settings-status"></div>
+            <div class="items-list" id="lbActivitiesList">
+                ${activities.length === 0
+                    ? '<div class="empty-placeholder">Активностей пока нет</div>'
+                    : activities.map((act) => {
+                        const title = String(act.title ?? 'Активность');
+                        const weightText = formatWeightLabel(act.default_weight ?? 1.0);
+                        return `
+                            <div class="entity-row" data-act-id="${escapeHtml(act.id)}">
+                                <div class="entity-main">
+                                    <span class="entity-title">${escapeHtml(title)}</span>
+                                    <span class="entity-sub">Вес: ${escapeHtml(weightText)}</span>
+                                </div>
+                                <div class="entity-actions">
+                                    <button type="button" class="btn-mini lb-act-edit">Изменить</button>
+                                    <button type="button" class="btn-mini btn-mini-danger lb-act-delete">Удалить</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')
+                }
             </div>
         `;
 
@@ -73,7 +169,10 @@ export async function initGroupActivityCatalog(container, groupId) {
             const st = document.getElementById('lbCatalogStatus');
             if (!st) return;
             st.textContent = msg || '';
-            st.classList.toggle('lb-error', Boolean(isErr));
+            st.classList.remove('is-error', 'is-success');
+            if (msg) {
+                st.classList.add(isErr ? 'is-error' : 'is-success');
+            }
         };
 
         const createBtn = document.getElementById('lbCreateActBtn');
@@ -108,41 +207,68 @@ export async function initGroupActivityCatalog(container, groupId) {
             }
         });
 
-        container.querySelectorAll('.lb-act-save').forEach((btn) => {
+        const activitiesById = new Map(activities.map((act) => [act.id, act]));
+
+        container.querySelectorAll('.lb-act-edit').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (btn.disabled) return;
+                const row = btn.closest('[data-act-id]');
+                const actId = String(row?.getAttribute('data-act-id') || '').trim();
+                const act = activitiesById.get(actId);
+                if (!actId || !act) return;
+
+                openActivityEditModal(act, async (nextTitle, nextWeight) => {
+                    btn.disabled = true;
+                    setCatalogStatus('');
+                    try {
+                        await apiFetch(
+                            `/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities/${encodeURIComponent(actId)}`,
+                            {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                    title: nextTitle,
+                                    default_weight: nextWeight,
+                                }),
+                            }
+                        );
+                        await initGroupActivityCatalog(container, groupId);
+                    } catch (err) {
+                        setCatalogStatus(err?.message || 'Ошибка сохранения справочника', true);
+                    } finally {
+                        btn.disabled = false;
+                    }
+                });
+            });
+        });
+
+        container.querySelectorAll('.lb-act-delete').forEach((btn) => {
             btn.addEventListener('click', async () => {
                 if (btn.disabled) return;
                 const row = btn.closest('[data-act-id]');
                 const actId = String(row?.getAttribute('data-act-id') || '').trim();
-                const title = row?.querySelector('.lb-act-title')?.value.trim();
-                const defaultWeight = Number(row?.querySelector('.lb-act-weight')?.value);
-                if (!actId || !title) {
-                    setCatalogStatus('Название активности не может быть пустым', true);
-                    return;
-                }
+                const act = activitiesById.get(actId);
+                if (!actId) return;
+
+                const actTitle = String(act?.title || 'активность');
+                if (!window.confirm(`Удалить активность «${actTitle}»?`)) return;
 
                 btn.disabled = true;
                 setCatalogStatus('');
                 try {
                     await apiFetch(
                         `/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities/${encodeURIComponent(actId)}`,
-                        {
-                            method: 'PATCH',
-                            body: JSON.stringify({
-                                title,
-                                default_weight: Number.isFinite(defaultWeight) ? defaultWeight : 1.0,
-                            }),
-                        }
+                        { method: 'DELETE' }
                     );
                     await initGroupActivityCatalog(container, groupId);
                 } catch (err) {
-                    setCatalogStatus(err?.message || 'Ошибка сохранения справочника', true);
+                    setCatalogStatus(err?.message || 'Ошибка удаления активности', true);
                 } finally {
                     btn.disabled = false;
                 }
             });
         });
     } catch (err) {
-        container.innerHTML = `<div class="lb-error">Не удалось загрузить справочник: ${escapeHtml(err?.message || 'ошибка')}</div>`;
+        container.innerHTML = `<div class="settings-status is-error">Не удалось загрузить справочник: ${escapeHtml(err?.message || 'ошибка')}</div>`;
     }
 }
 

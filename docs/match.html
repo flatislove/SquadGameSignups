@@ -21,6 +21,9 @@
         .closed-edit-banner.is-visible {
             display: block;
         }
+        #matchScoreCenter.is-scoreboard-hidden {
+            display: none;
+        }
     </style>
 </head>
 <body>
@@ -54,9 +57,6 @@
                             <option value="0">Команда 1</option>
                         </select>
                     </div>
-                </div>
-                <div id="scoreboardHiddenBanner" class="scoreboard-hidden-banner">
-                    Табло не подключено — действия пишутся в журнал матча, счёт вводится при завершении партии
                 </div>
                 <div id="matchScoreCenter" class="match-score-center">
                     <span id="teamLeftLabel" class="match-team-label-hidden">Команда 1</span>
@@ -237,12 +237,8 @@
             const modeEnabled = scoreboardMode ? Boolean(scoreboardMode.enabled) : true;
             const showScore = modeEnabled && (matchObj ? Boolean(matchObj.show_score_on_screen ?? true) : true);
             const scoreCenter = document.getElementById('matchScoreCenter');
-            const hiddenBanner = document.getElementById('scoreboardHiddenBanner');
             if (scoreCenter) {
                 scoreCenter.classList.toggle('is-scoreboard-hidden', !showScore);
-            }
-            if (hiddenBanner) {
-                hiddenBanner.classList.toggle('is-visible', !showScore);
             }
 
             const matchState = getMatchState();

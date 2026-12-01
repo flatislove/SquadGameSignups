@@ -11,7 +11,7 @@ import {
     showStatus,
 } from './lineup-store.js';
 
-async function postWithFallback(primaryUrl, fallbackUrl, options) {
+async function requestWithFallback(primaryUrl, fallbackUrl, options) {
     try {
         return await apiFetch(withClosedQuery(primaryUrl), options);
     } catch (err) {
@@ -64,9 +64,9 @@ export async function loadMatchData(gameId, { onRendered } = {}) {
                 console.warn('Signups status request failed:', err);
                 return null;
             }),
-            apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async (err) => {
+            apiFetch(withClosedQuery(`/api/match/${encodeURIComponent(gameId)}/state`)).catch(async (err) => {
                 console.warn('Match state request failed, trying gameplay state:', err);
-                return apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null);
+                return apiFetch(withClosedQuery(`/api/gameplay/${encodeURIComponent(gameId)}/state`)).catch(() => null);
             }),
         ]);
 
@@ -172,7 +172,7 @@ export async function saveTeamsAndLineups(onAfterSave) {
             const cleanName = (team.name || '').trim() || `Команда ${i + 1}`;
             const query = team.id ? `?team_id=${encodeURIComponent(String(team.id))}` : '';
 
-            const res = await postWithFallback(
+            const res = await requestWithFallback(
                 `/api/match/teams${query}`,
                 `/api/gameplay/teams${query}`,
                 {
@@ -206,21 +206,30 @@ export async function saveTeamsAndLineups(onAfterSave) {
             }))
             .filter((item) => Boolean(item.playerKey));
 
-        await runInBatches(assignablePlayers, LINEUPS_SAVE_BATCH_SIZE, (entry) =>
-            postWithFallback(
-                '/api/match/lineups',
-                '/api/gameplay/lineups',
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        game_id: gameIdStr,
-                        team_id: entry.teamId,
-                        player_id: entry.playerKey,
-                    }),
-                }
-            )
-        );
+        await runInBatches(assignablePlayers, LINEUPS_SAVE_BATCH_SIZE, (entry) => {
+            if (entry.teamId) {
+                return requestWithFallback(
+                    '/api/match/lineups',
+                    '/api/gameplay/lineups',
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            game_id: gameIdStr,
+                            team_id: entry.teamId,
+                            player_id: entry.playerKey,
+                        }),
+                    }
+                );
+            }
+
+            const delQuery = `?game_id=${encodeURIComponent(gameIdStr)}&player_id=${encodeURIComponent(entry.playerKey)}`;
+            return requestWithFallback(
+                `/api/match/lineups${delQuery}`,
+                `/api/gameplay/lineups${delQuery}`,
+                { method: 'DELETE' }
+            ).catch(() => null);
+        });
 
         if (typeof onAfterSave === 'function') onAfterSave();
         showStatus('✅ Составы и команды сохранены', false);

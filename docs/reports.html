@@ -12,7 +12,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 15px;
+            margin-bottom: 12px;
         }
         .reports-title {
             margin: 0;
@@ -22,6 +22,60 @@
         }
         .reports-header-spacer {
             width: 56px;
+        }
+        .live-banner-card {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            background: rgba(239, 68, 68, 0.14);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+        }
+        .live-banner-card.is-active {
+            display: flex;
+        }
+        .live-banner-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-weight: 700;
+            font-size: 13px;
+            letter-spacing: 0.03em;
+            color: #ff6b6b;
+            flex-shrink: 0;
+        }
+        .live-pulse-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #ef4444;
+            box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.8);
+            animation: livePulse 1.4s infinite;
+        }
+        @keyframes livePulse {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75);
+            }
+            70% {
+                transform: scale(1.08);
+                box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+            }
+        }
+        .live-banner-info {
+            font-size: 13px;
+            font-weight: 600;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
         .reports-card {
             margin-bottom: 14px;
@@ -33,6 +87,11 @@
         .reports-card-title {
             margin: 0 0 10px 0;
             font-size: 15px;
+        }
+        .reports-sub-label {
+            font-size: 12px;
+            opacity: 0.75;
+            margin: 0 0 6px 0;
         }
         .reports-form-group-last {
             margin-bottom: 0;
@@ -49,6 +108,10 @@
         .reports-status.is-success {
             color: #4ade80;
         }
+        .reports-table-wrap {
+            width: 100%;
+            overflow-x: auto;
+        }
         .reports-summary-table {
             width: 100%;
             border-collapse: collapse;
@@ -59,11 +122,12 @@
             padding: 8px 6px;
             border-bottom: 1px solid rgba(128, 128, 128, 0.18);
             text-align: left;
-            vertical-align: top;
+            vertical-align: middle;
+            white-space: nowrap;
         }
         .reports-summary-table th:not(:first-child),
         .reports-summary-table td:not(:first-child) {
-            text-align: right;
+            text-align: center;
         }
         .reports-muted {
             opacity: 0.7;
@@ -90,6 +154,22 @@
             font-weight: 600;
             margin-top: 2px;
         }
+        .team-report-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .team-report-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(128, 128, 128, 0.15);
+            font-size: 13px;
+        }
         .game-links-row {
             display: flex;
             align-items: center;
@@ -103,11 +183,6 @@
             gap: 2px;
             min-width: 0;
             flex: 1;
-        }
-        .game-links-url {
-            font-size: 12px;
-            opacity: 0.75;
-            word-break: break-all;
         }
         .game-links-actions {
             display: flex;
@@ -134,22 +209,26 @@
             <span class="reports-header-spacer"></span>
         </div>
 
+        <div id="liveBannerCard" class="live-banner-card" aria-live="polite">
+            <span class="live-banner-badge">Live <span class="live-pulse-dot" aria-hidden="true"></span></span>
+            <span id="liveBannerInfo" class="live-banner-info"></span>
+        </div>
+
         <div id="statusMessage" class="reports-status"></div>
 
         <div class="reports-card">
-            <div class="form-group">
-                <label for="reportGameSelect">Игра / день:</label>
-                <select id="reportGameSelect" class="modal-select">
-                    <option value="">Загрузка игр...</option>
-                </select>
-            </div>
+            <h3 class="reports-card-title">Личный отчёт игрока</h3>
             <div class="form-group">
                 <label for="reportPlayerSelect">Игрок:</label>
                 <select id="reportPlayerSelect" class="modal-select">
                     <option value="">Выберите игрока</option>
                 </select>
             </div>
-            <div class="form-group reports-form-group-last">
+            <p class="reports-sub-label">Общая статистика за всё время</p>
+            <div id="allTimeMetricsContainer">
+                <div class="reports-muted">Выберите игрока для просмотра общей статистики</div>
+            </div>
+            <div class="form-group" style="margin-top: 10px;">
                 <label for="reportPeriodSelect">Период отчёта игрока:</label>
                 <select id="reportPeriodSelect" class="modal-select">
                     <option value="day">За день</option>
@@ -158,12 +237,24 @@
                     <option value="all" selected>За всё время</option>
                 </select>
             </div>
+            <div id="playerMetricsContainer">
+                <div class="reports-muted">Выберите игрока для просмотра метрик за период</div>
+            </div>
+        </div>
+
+        <div class="reports-card">
+            <div class="form-group reports-form-group-last">
+                <label for="reportGameSelect">Игра / день:</label>
+                <select id="reportGameSelect" class="modal-select">
+                    <option value="">Загрузка игр...</option>
+                </select>
+            </div>
         </div>
 
         <div class="reports-card" id="gameLinksCard">
             <h3 class="reports-card-title">Ссылки на игру</h3>
             <div id="gameLinksContainer">
-                <div class="reports-muted">Выберите игру, чтобы получить ссылки на лайв-таблицу и PNG</div>
+                <div class="reports-muted">Выберите игру, чтобы получить доступ к лайв-таблице и PNG</div>
             </div>
         </div>
 
@@ -175,21 +266,7 @@
         </div>
 
         <div class="reports-card">
-            <h3 class="reports-card-title">Личный отчёт игрока</h3>
-            <div id="playerMetricsContainer">
-                <div class="reports-muted">Выберите игрока для просмотра метрик</div>
-            </div>
-        </div>
-
-        <div class="reports-card">
-            <h3 class="reports-card-title">Записи активности игрока за день</h3>
-            <div id="dayPlayerActivitiesContainer">
-                <div class="reports-muted">Выберите игру и игрока</div>
-            </div>
-        </div>
-
-        <div class="reports-card">
-            <h3 class="reports-card-title">Сводка по игрокам за день</h3>
+            <h3 class="reports-card-title">Сводка по игрокам за день (активности)</h3>
             <div id="daySummaryContainer">
                 <div class="reports-muted">Нет данных за день</div>
             </div>
@@ -211,6 +288,7 @@
     </script>
     <script type="module">
         import { CONFIG } from './js/core/config.js';
+        import { apiFetch } from './js/core/api.js';
         import { tg } from './js/core/tg.js';
         import { escapeHtml } from './js/core/ui.js';
 
@@ -263,7 +341,7 @@
 
             const gameId = String(selectEl.value || '').trim();
             if (!gameId) {
-                container.innerHTML = '<div class="reports-muted">Выберите игру, чтобы получить ссылки на лайв-таблицу и PNG</div>';
+                container.innerHTML = '<div class="reports-muted">Выберите игру, чтобы получить доступ к лайв-таблице и PNG</div>';
                 return;
             }
 
@@ -274,8 +352,7 @@
             container.innerHTML = `
                 <div class="game-links-row">
                     <div class="game-links-meta">
-                        <strong>Лайв-таблица</strong>
-                        <span class="game-links-url">${escapeHtml(liveUrl)}</span>
+                        <strong>Лайв-таблица и отчёт</strong>
                     </div>
                     <div class="game-links-actions">
                         <button type="button" class="game-link-btn" id="btnReportOpenLive">Открыть</button>
@@ -297,15 +374,127 @@
             });
         }
 
-        document.addEventListener('DOMContentLoaded', () => {
-            const selectEl = document.getElementById('reportGameSelect');
-            selectEl?.addEventListener('change', renderGameLinksBlock);
+        async function updateLiveBannerForGame(gameId) {
+            const banner = document.getElementById('liveBannerCard');
+            const infoEl = document.getElementById('liveBannerInfo');
+            if (!banner || !infoEl) return;
 
-            const observer = new MutationObserver(renderGameLinksBlock);
-            if (selectEl) {
-                observer.observe(selectEl, { childList: true, subtree: true, attributes: true });
+            if (!gameId) {
+                banner.classList.remove('is-active');
+                infoEl.textContent = '';
+                return;
             }
+
+            try {
+                const res = await apiFetch(`/api/match/${encodeURIComponent(gameId)}/matches`);
+                const matches = Array.isArray(res?.matches) ? res.matches : [];
+                const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
+                if (!liveMatch) {
+                    banner.classList.remove('is-active');
+                    infoEl.textContent = '';
+                    return;
+                }
+                const scA = liveMatch.team_a_score ?? 0;
+                const scB = liveMatch.team_b_score ?? 0;
+                infoEl.textContent = `Матч в эфире • Счёт ${scA}:${scB}`;
+                banner.classList.add('is-active');
+            } catch (_) {
+                banner.classList.remove('is-active');
+            }
+        }
+
+        function buildMatrixFromSummaryContainer() {
+            const summaryEl = document.getElementById('daySummaryContainer');
+            if (!summaryEl) return;
+            const rows = Array.from(summaryEl.querySelectorAll('table tr'));
+            if (rows.length <= 1) return;
+
+            const actionSet = new Set();
+            const parsedPlayers = [];
+
+            rows.slice(1).forEach((tr) => {
+                const cells = Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim());
+                if (!cells.length) return;
+                const playerName = cells[0] || 'Игрок';
+                const counts = new Map();
+                const breakdownText = cells[cells.length - 1] || '';
+
+                breakdownText.split(',').forEach((part) => {
+                    const match = part.trim().match(/^(.+?)\s*[:x×-]\s*(\d+)$/i);
+                    if (match) {
+                        const actName = match[1].trim();
+                        const cnt = Number(match[2]) || 0;
+                        if (actName) {
+                            actionSet.add(actName);
+                            counts.set(actName, (counts.get(actName) || 0) + cnt);
+                        }
+                    }
+                });
+
+                parsedPlayers.push({ playerName, counts });
+            });
+
+            if (!parsedPlayers.length || !actionSet.size) return;
+
+            const actions = Array.from(actionSet);
+            const headHtml = `<th>Игрок</th>${actions.map((a) => `<th>${escapeHtml(a)}</th>`).join('')}`;
+            const bodyHtml = parsedPlayers.map((p) => {
+                const cols = actions.map((a) => `<td>${p.counts.get(a) || 0}</td>`).join('');
+                return `<tr><td>${escapeHtml(p.playerName)}</td>${cols}</tr>`;
+            }).join('');
+
+            summaryEl.innerHTML = `
+                <div class="reports-table-wrap">
+                    <table class="reports-summary-table">
+                        <thead><tr>${headHtml}</tr></thead>
+                        <tbody>${bodyHtml}</tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        function sanitizeMetricCards() {
+            const containers = [
+                document.getElementById('playerMetricsContainer'),
+                document.getElementById('allTimeMetricsContainer'),
+            ];
+            containers.forEach((box) => {
+                if (!box) return;
+                box.querySelectorAll('.player-metric-box').forEach((card) => {
+                    const labelText = (card.querySelector('.player-metric-label')?.textContent || '').toLowerCase();
+                    if (
+                        labelText.includes('количество записей') ||
+                        labelText.includes('записей') ||
+                        labelText.includes('сумма весов') ||
+                        labelText.includes('весов')
+                    ) {
+                        card.remove();
+                    }
+                });
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const gameSelect = document.getElementById('reportGameSelect');
+            const handleGameChange = () => {
+                renderGameLinksBlock();
+                updateLiveBannerForGame(String(gameSelect?.value || '').trim());
+            };
+
+            gameSelect?.addEventListener('change', handleGameChange);
+
+            const observer = new MutationObserver(() => {
+                renderGameLinksBlock();
+                buildMatrixFromSummaryContainer();
+                sanitizeMetricCards();
+            });
+
+            document.querySelectorAll('.container').forEach((root) => {
+                observer.observe(root, { childList: true, subtree: true });
+            });
+
             renderGameLinksBlock();
+            updateLiveBannerForGame(String(gameSelect?.value || '').trim());
         });
     </script>
     <script type="module" src="./js/modules/reports.js"></script>

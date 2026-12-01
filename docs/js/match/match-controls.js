@@ -467,12 +467,33 @@ export function initMatchSwipeAndModals() {
     });
 }
 
-function getActionToneClass(numW) {
+function resolveActionPolarity(actionObj, numW, label) {
     if (numW !== null && !Number.isNaN(numW)) {
-        if (numW > 0) return 'action-btn--pos';
-        if (numW < 0) return 'action-btn--neg';
+        if (numW > 0) return 'pos';
+        if (numW < 0) return 'neg';
     }
+    const text = String(label || actionObj?.action_type || '').trim();
+    if (/\(\s*\+\s*\)|\+\s*$/.test(text)) return 'pos';
+    if (/\(\s*-\s*\)|-\s*$/.test(text)) return 'neg';
+    return 'neu';
+}
+
+function getActionToneClass(polarity) {
+    if (polarity === 'pos') return 'action-btn--pos';
+    if (polarity === 'neg') return 'action-btn--neg';
     return 'action-btn--neu';
+}
+
+function applyActionToneStyle(btn, polarity) {
+    if (polarity === 'pos') {
+        btn.style.background = 'linear-gradient(135deg, #16a34a, #15803d)';
+        btn.style.borderColor = '#22c55e';
+        btn.style.color = '#ffffff';
+    } else if (polarity === 'neg') {
+        btn.style.background = 'linear-gradient(135deg, #dc2626, #b91c1c)';
+        btn.style.borderColor = '#ef4444';
+        btn.style.color = '#ffffff';
+    }
 }
 
 function getActionWeight(a) {
@@ -514,13 +535,15 @@ export function openActionModal(playerId, playerName) {
 
     actions.forEach((a) => {
         const numW = getActionWeight(a);
-        const toneClass = getActionToneClass(numW);
+        const actionLabel = a.title || a.action_type || 'Действие';
+        const polarity = resolveActionPolarity(a, numW, actionLabel);
+        const toneClass = getActionToneClass(polarity);
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `action-btn ${toneClass}`;
+        applyActionToneStyle(btn, polarity);
 
-        const actionLabel = a.title || a.action_type || 'Действие';
         btn.innerHTML = `<span>${escapeHtml(actionLabel)}</span>`;
         btn.addEventListener('click', () => {
             logAction(playerId, playerName, actionLabel, numW);

@@ -75,7 +75,7 @@ async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict
     }
     try:
         res = await _db(lambda: db.table("match_substitutions").insert(full_payload).execute())
-        if res.data:
+        if getattr(res, "data", None):
             return res.data[0]
     except Exception:
         try:
@@ -84,7 +84,7 @@ async def _persist_match_substitution_row(db, sub_entry: dict[str, Any]) -> dict
                 .insert({"match_id": sub_entry["match_id"]})
                 .execute()
             )
-            if res.data:
+            if getattr(res, "data", None):
                 return res.data[0]
         except Exception as exc:
             logger.debug("match_substitutions insert skipped/fallback: %s", exc)
@@ -102,10 +102,11 @@ async def _swap_player_in_lineup(db, game_id: str, team_id: str, old_player_id: 
         .eq("player_id", old_player_id)
         .execute()
     )
-    if not existing.data:
+    rows = getattr(existing, "data", None) or []
+    if not rows:
         return
 
-    old_row = existing.data[0]
+    old_row = rows[0]
     target_team = str(team_id or old_row.get("team_id") or "")
     new_existing = await _db(
         lambda: db.table("game_lineups")
@@ -114,11 +115,12 @@ async def _swap_player_in_lineup(db, game_id: str, team_id: str, old_player_id: 
         .eq("player_id", new_player_id)
         .execute()
     )
-    if new_existing.data:
+    new_rows = getattr(new_existing, "data", None) or []
+    if new_rows:
         await _db(
             lambda: db.table("game_lineups")
             .update({"team_id": target_team})
-            .eq("id", new_existing.data[0]["id"])
+            .eq("id", new_rows[0]["id"])
             .execute()
         )
         await _db(lambda: db.table("game_lineups").delete().eq("id", old_row["id"]).execute())
@@ -161,19 +163,21 @@ async def create_or_update_match_team(
                 .eq("game_id", payload.game_id)
                 .execute()
             )
-            if not res.data:
+            rows = getattr(res, "data", None) or []
+            if not rows:
                 raise HTTPException(status_code=404, detail="Team not found")
+            saved_team = rows[0]
         else:
             res = await _db(lambda: db.table("game_teams").insert(data).execute())
-            if not res.data:
-                raise HTTPException(status_code=500, detail="Failed to save team")
+            rows = getattr(res, "data", None) or []
+            saved_team = rows[0] if rows else data
 
-        return {"success": True, "team": res.data[0]}
+        return {"success": True, "team": saved_team}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error saving match team: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Failed to save team: {e}")
 
 
 @router.post("/lineups")
@@ -195,7 +199,7 @@ async def assign_match_lineup(
             .eq("game_id", payload.game_id)
             .execute()
         )
-        if not team_check.data:
+        if not (getattr(team_check, "data", None) or []):
             raise HTTPException(status_code=404, detail="Team not found in game")
 
         data = {
@@ -211,8 +215,9 @@ async def assign_match_lineup(
             .eq("player_id", payload.player_id)
             .execute()
         )
-        if existing.data:
-            lineup_id = existing.data[0]["id"]
+        existing_rows = getattr(existing, "data", None) or []
+        if existing_rows:
+            lineup_id = existing_rows[0]["id"]
             res = await _db(
                 lambda: db.table("game_lineups")
                 .update({"team_id": payload.team_id})
@@ -222,14 +227,14 @@ async def assign_match_lineup(
         else:
             res = await _db(lambda: db.table("game_lineups").insert(data).execute())
 
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to assign lineup")
-        return {"success": True, "lineup": res.data[0]}
+        rows = getattr(res, "data", None) or []
+        saved_lineup = rows[0] if rows else data
+        return {"success": True, "lineup": saved_lineup}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error assigning lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Failed to assign lineup: {e}")
 
 
 @router.post("/lineups/replace")
@@ -254,10 +259,11 @@ async def replace_match_lineup(
             .eq("player_id", payload.old_player_id)
             .execute()
         )
-        if not existing.data:
+        old_rows = getattr(existing, "data", None) or []
+        if not old_rows:
             raise HTTPException(status_code=404, detail="Old player lineup not found")
 
-        old_lineup = existing.data[0]
+        old_lineup = old_rows[0]
         team_id = payload.team_id or old_lineup.get("team_id")
 
         new_existing = await _db(
@@ -267,9 +273,10 @@ async def replace_match_lineup(
             .eq("player_id", payload.new_player_id)
             .execute()
         )
+        new_rows = getattr(new_existing, "data", None) or []
 
-        if new_existing.data:
-            new_lineup_id = new_existing.data[0]["id"]
+        if new_rows:
+            new_lineup_id = new_rows[0]["id"]
             res = await _db(
                 lambda: db.table("game_lineups")
                 .update({"team_id": team_id})
@@ -285,8 +292,6 @@ async def replace_match_lineup(
                 .execute()
             )
 
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to replace lineup")
         res_updated = await _db(
             lambda: db.table("game_lineups")
             .select("*")
@@ -294,12 +299,13 @@ async def replace_match_lineup(
             .eq("player_id", payload.new_player_id)
             .execute()
         )
-        return {"success": True, "lineup": res_updated.data[0] if res_updated.data else res.data[0]}
+        updated_rows = getattr(res_updated, "data", None) or getattr(res, "data", None) or []
+        return {"success": True, "lineup": updated_rows[0] if updated_rows else {}}
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error replacing lineup: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Failed to replace lineup: {e}")
 
 
 @router.post("/substitutions")
@@ -340,9 +346,9 @@ async def record_match_substitution(
                 .execute()
             ),
         )
-        if not match_res.data:
+        if not (getattr(match_res, "data", None) or []):
             raise HTTPException(status_code=404, detail="Match not found in game")
-        if not team_res.data:
+        if not (getattr(team_res, "data", None) or []):
             raise HTTPException(status_code=404, detail="Team not found in game")
 
         credit_player_id = _resolve_set_credit_player(
@@ -388,14 +394,15 @@ async def record_match_substitution(
             },
         }
         log_res = await _db(lambda: db.table("game_action_logs").insert(log_row).execute())
+        log_rows = getattr(log_res, "data", None) or []
 
         return {
             "success": True,
             "substitution": sub_entry,
-            "log": log_res.data[0] if log_res.data else log_row,
+            "log": log_rows[0] if log_rows else log_row,
         }
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error recording match substitution: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Failed to record substitution: {e}")

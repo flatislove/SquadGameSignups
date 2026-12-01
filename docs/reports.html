@@ -69,13 +69,18 @@
                 box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
             }
         }
-        .live-banner-info {
+        .live-banner-link {
             font-size: 13px;
             font-weight: 600;
-            min-width: 0;
+            color: #93c5fd;
+            text-decoration: underline;
+            white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            white-space: nowrap;
+            cursor: pointer;
+            background: none;
+            border: none;
+            padding: 0;
         }
         .reports-card {
             margin-bottom: 14px;
@@ -87,11 +92,6 @@
         .reports-card-title {
             margin: 0 0 10px 0;
             font-size: 15px;
-        }
-        .reports-sub-label {
-            font-size: 12px;
-            opacity: 0.75;
-            margin: 0 0 6px 0;
         }
         .reports-form-group-last {
             margin-bottom: 0;
@@ -125,8 +125,12 @@
             vertical-align: middle;
             white-space: nowrap;
         }
-        .reports-summary-table th:not(:first-child),
-        .reports-summary-table td:not(:first-child) {
+        .reports-summary-table td.roster-cell {
+            white-space: normal;
+            min-width: 150px;
+        }
+        .reports-summary-table th:not(:first-child):not(.roster-col),
+        .reports-summary-table td:not(:first-child):not(.roster-cell) {
             text-align: center;
         }
         .reports-muted {
@@ -153,22 +157,6 @@
             font-size: 15px;
             font-weight: 600;
             margin-top: 2px;
-        }
-        .team-report-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .team-report-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            padding: 8px 10px;
-            border-radius: 8px;
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid rgba(128, 128, 128, 0.15);
-            font-size: 13px;
         }
         .game-links-row {
             display: flex;
@@ -211,7 +199,7 @@
 
         <div id="liveBannerCard" class="live-banner-card" aria-live="polite">
             <span class="live-banner-badge">Live <span class="live-pulse-dot" aria-hidden="true"></span></span>
-            <span id="liveBannerInfo" class="live-banner-info"></span>
+            <button type="button" id="liveBannerLinkBtn" class="live-banner-link">Открыть live-страницу</button>
         </div>
 
         <div id="statusMessage" class="reports-status"></div>
@@ -224,12 +212,8 @@
                     <option value="">Выберите игрока</option>
                 </select>
             </div>
-            <p class="reports-sub-label">Общая статистика за всё время</p>
-            <div id="allTimeMetricsContainer">
-                <div class="reports-muted">Выберите игрока для просмотра общей статистики</div>
-            </div>
-            <div class="form-group" style="margin-top: 10px;">
-                <label for="reportPeriodSelect">Период отчёта игрока:</label>
+            <div class="form-group">
+                <label for="reportPeriodSelect">Период:</label>
                 <select id="reportPeriodSelect" class="modal-select">
                     <option value="day">За день</option>
                     <option value="month">За месяц</option>
@@ -238,7 +222,7 @@
                 </select>
             </div>
             <div id="playerMetricsContainer">
-                <div class="reports-muted">Выберите игрока для просмотра метрик за период</div>
+                <div class="reports-muted">Выберите игрока для просмотра статистики</div>
             </div>
         </div>
 
@@ -298,6 +282,10 @@
             return base.replace(/\/api$/i, '') || window.location.origin;
         }
 
+        function buildLivePageUrl(gameId) {
+            return `${getBackendOrigin()}/live/${encodeURIComponent(String(gameId).trim())}`;
+        }
+
         function openExternalLink(url) {
             if (!url) return;
             if (typeof tg?.openLink === 'function') {
@@ -346,7 +334,7 @@
             }
 
             const origin = getBackendOrigin();
-            const liveUrl = `${origin}/live/${encodeURIComponent(cleanId)}`;
+            const liveUrl = buildLivePageUrl(cleanId);
             const pngUrl = `${origin}/api/reports/day/${encodeURIComponent(cleanId)}/image.png`;
 
             container.innerHTML = `
@@ -376,13 +364,13 @@
 
         async function updateLiveBannerForGame(gameId) {
             const banner = document.getElementById('liveBannerCard');
-            const infoEl = document.getElementById('liveBannerInfo');
-            if (!banner || !infoEl) return;
+            const linkBtn = document.getElementById('liveBannerLinkBtn');
+            if (!banner || !linkBtn) return;
 
             const cleanId = String(gameId || '').trim();
             if (!cleanId) {
                 banner.classList.remove('is-active');
-                infoEl.textContent = '';
+                linkBtn.onclick = null;
                 return;
             }
 
@@ -392,12 +380,12 @@
                 const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
                 if (!liveMatch) {
                     banner.classList.remove('is-active');
-                    infoEl.textContent = '';
+                    linkBtn.onclick = null;
                     return;
                 }
-                const scA = liveMatch.team_a_score ?? 0;
-                const scB = liveMatch.team_b_score ?? 0;
-                infoEl.textContent = `Матч в эфире • Счёт ${scA}:${scB}`;
+                const liveUrl = buildLivePageUrl(cleanId);
+                linkBtn.textContent = `/live/${cleanId}`;
+                linkBtn.onclick = () => openExternalLink(liveUrl);
                 banner.classList.add('is-active');
             } catch (_) {
                 banner.classList.remove('is-active');

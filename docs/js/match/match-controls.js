@@ -3,9 +3,9 @@ import {
     renderMatchUI,
     getLineupForTeam,
     initMatchView,
-    persistOverrides,
     clearPersistedOverrides,
     createNewMatchForCurrentTeams,
+    applySubstitutionOverride,
 } from './match-view.js';
 import { apiFetch } from '../core/api.js';
 import { escapeHtml, openModal, closeModal } from '../core/ui.js';
@@ -19,6 +19,20 @@ let swipeAndModalsInitialized = false;
 let currentControlsCallbacks = {};
 let activeMatchCreationPromise = null;
 let isUndoing = false;
+
+function isSubstitutionAction(action) {
+    const raw = typeof action === 'string'
+        ? action
+        : (action?.title || action?.action_type || action?.name || '');
+    const normalized = String(raw).trim().toLowerCase();
+    return (
+        normalized === 'substitution' ||
+        normalized === 'замена' ||
+        normalized === 'sub' ||
+        normalized.includes('substitut') ||
+        normalized.includes('замен')
+    );
+}
 
 function withClosedEditQuery(url) {
     if (!window.ALLOW_CLOSED_EDIT) return url;
@@ -370,25 +384,23 @@ export function initMatchSwipeAndModals() {
 
         replaceConfirmBtn.disabled = true;
         try {
-            if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
-                matchState.matchLineupOverrides = {};
-            }
-            matchState.matchLineupOverrides[String(outId)] = {
-                player_id: String(inId),
-                player_name: inName,
-                played_full_set: playedFullSet,
-            };
-            persistOverrides(matchState);
-
-            renderMatchUI();
-            closeModal('replacePlayerModal');
-            if (fullSetCheckbox) fullSetCheckbox.checked = false;
-
-            const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
             const sideIdx = matchState.activeSide === 'Right'
                 ? matchState.rightTeamIndex
                 : matchState.leftTeamIndex;
             const teamId = matchState.teams?.[sideIdx]?.id;
+
+            applySubstitutionOverride({
+                teamId,
+                outPlayerId: outId,
+                inPlayerId: inId,
+                inPlayerName: inName,
+                playedFullSet,
+            });
+
+            closeModal('replacePlayerModal');
+            if (fullSetCheckbox) fullSetCheckbox.checked = false;
+
+            const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
 
             if (matchState.gameId && activeMatchId && teamId) {
                 try {
@@ -406,6 +418,12 @@ export function initMatchSwipeAndModals() {
                 } catch (err) {
                     console.error('Substitution sync failed:', err);
                 }
+            }
+
+            if (typeof initMatchView === 'function' && matchState.gameId) {
+                await initMatchView(matchState.gameId, activeMatchId || matchState.matchId);
+            } else {
+                renderMatchUI();
             }
         } finally {
             replaceConfirmBtn.disabled = false;
@@ -513,7 +531,9 @@ export function openActionModal(playerId, playerName) {
     list.innerHTML = '';
 
     const matchState = getMatchState();
-    const rawActions = Array.isArray(matchState.actions) ? [...matchState.actions] : [];
+    const rawActions = Array.isArray(matchState.actions)
+        ? matchState.actions.filter((a) => !isSubstitutionAction(a))
+        : [];
 
     const actions = rawActions.sort((a, b) => {
         const wa = getActionWeight(a);

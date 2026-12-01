@@ -3,6 +3,7 @@ import { escapeHtml } from '../core/ui.js';
 import { CONFIG } from '../core/config.js';
 
 const TEAM_SIDES_STORAGE_PREFIX = CONFIG.STORAGE_KEYS.TEAM_SIDES;
+const LINEUP_OVERRIDES_STORAGE_PREFIX = 'lineup_overrides';
 const MAX_VISIBLE_LOGS = 3;
 
 let matchState = {
@@ -13,6 +14,7 @@ let matchState = {
     teams: [],
     matches: [],
     lineups: [],
+    matchLineupOverrides: {},
     actions: [],
     logs: [],
     lastAction: null,
@@ -34,6 +36,10 @@ function withClosedEdit(url) {
 
 function getTeamSidesStorageKey(gameId, matchId) {
     return `${TEAM_SIDES_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
+
+function getLineupOverridesStorageKey(gameId, matchId) {
+    return `${LINEUP_OVERRIDES_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
 }
 
 export function saveTeamSidesOverride(gameId, matchId, teamAId, teamBId) {
@@ -64,13 +70,35 @@ export function loadTeamSidesOverride(gameId, matchId) {
     return null;
 }
 
-export function loadSavedOverrides() {
-    // Substitutions and lineup overrides are disabled during a set
+export function loadSavedOverrides(gameId = matchState.gameId, matchId = matchState.matchId) {
+    if (!gameId) return {};
+    try {
+        const raw = sessionStorage.getItem(getLineupOverridesStorageKey(gameId, matchId))
+            || sessionStorage.getItem(getLineupOverridesStorageKey(gameId, 'active'));
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                return parsed;
+            }
+        }
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
     return {};
 }
 
-export function persistOverrides() {
-    // No-op: lineup roster remains fixed during a set
+export function persistOverrides(state = matchState) {
+    if (!state?.gameId) return;
+    const overrides = state.matchLineupOverrides && typeof state.matchLineupOverrides === 'object'
+        ? state.matchLineupOverrides
+        : {};
+    try {
+        const payload = JSON.stringify(overrides);
+        sessionStorage.setItem(getLineupOverridesStorageKey(state.gameId, state.matchId), payload);
+        sessionStorage.setItem(getLineupOverridesStorageKey(state.gameId, 'active'), payload);
+    } catch (_) {
+        // Ignore storage access restrictions
+    }
 }
 
 export function clearPersistedOverrides(gameId, matchId) {
@@ -78,9 +106,49 @@ export function clearPersistedOverrides(gameId, matchId) {
     try {
         sessionStorage.removeItem(getTeamSidesStorageKey(gameId, matchId));
         sessionStorage.removeItem(getTeamSidesStorageKey(gameId, 'active'));
+        sessionStorage.removeItem(getLineupOverridesStorageKey(gameId, matchId));
+        sessionStorage.removeItem(getLineupOverridesStorageKey(gameId, 'active'));
     } catch (_) {
         // Ignore storage access restrictions
     }
+}
+
+export function applySubstitutionOverride({
+    teamId,
+    outPlayerId,
+    inPlayerId,
+    inPlayerName = '',
+    playedFullSet = false,
+}) {
+    if (!outPlayerId || !inPlayerId) return;
+    if (!matchState.matchLineupOverrides || typeof matchState.matchLineupOverrides !== 'object') {
+        matchState.matchLineupOverrides = {};
+    }
+
+    matchState.matchLineupOverrides[String(outPlayerId)] = {
+        team_id: teamId != null ? String(teamId) : '',
+        out_player_id: String(outPlayerId),
+        player_id: String(inPlayerId),
+        player_name: inPlayerName || '',
+        played_full_set: Boolean(playedFullSet),
+    };
+
+    if (Array.isArray(matchState.lineups) && matchState.lineups.length > 0) {
+        const targetTeamStr = teamId != null ? String(teamId) : '';
+        matchState.lineups = matchState.lineups.map((item) => {
+            const sameTeam = !targetTeamStr || (item.team_id != null && String(item.team_id) === targetTeamStr);
+            const isOut = sameTeam && item.player_id != null && String(item.player_id) === String(outPlayerId);
+            if (!isOut) return item;
+            return {
+                ...item,
+                player_id: String(inPlayerId),
+                player_name: inPlayerName || item.player_name || '',
+            };
+        });
+    }
+
+    persistOverrides(matchState);
+    renderMatchUI();
 }
 
 export async function syncMatchTeamsToBackend(state = matchState) {
@@ -318,6 +386,7 @@ export async function setActiveMatchId(matchId) {
     } else {
         matchState.matchId = nextId;
     }
+    matchState.matchLineupOverrides = loadSavedOverrides(matchState.gameId, matchState.matchId);
     matchState.logs = filterLogsForActiveMatch(matchState.logs, matchState.matchId);
     matchState.lastAction = matchState.logs[0] || null;
     renderMatchUI();
@@ -327,6 +396,9 @@ export async function setActiveMatchId(matchId) {
             const stateRes = await apiFetch(
                 withClosedEdit(`/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`)
             );
+            if (Array.isArray(stateRes?.lineups)) {
+                matchState.lineups = stateRes.lineups;
+            }
             const rawLogs = Array.isArray(stateRes?.logs) ? stateRes.logs : [];
             matchState.logs = mergeRecentLogs(rawLogs, [], matchState.matchId);
             matchState.lastAction = matchState.logs[0] || null;
@@ -410,6 +482,15 @@ export async function initMatchView(gameId, preferredMatchId = null) {
             }
         }
 
+        const savedOverrides = loadSavedOverrides(matchState.gameId, matchState.matchId);
+        const currentOverrides = isSameGame && matchState.matchLineupOverrides
+            ? matchState.matchLineupOverrides
+            : {};
+        matchState.matchLineupOverrides = {
+            ...savedOverrides,
+            ...currentOverrides,
+        };
+
         const rawLogs = Array.isArray(stateRes?.logs)
             ? stateRes.logs
             : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []);
@@ -444,14 +525,27 @@ export function getLineupForTeam(teamId) {
     const targetTeamId = teamId != null ? String(teamId) : '';
     if (!targetTeamId) return [];
 
+    const overrides = matchState.matchLineupOverrides && typeof matchState.matchLineupOverrides === 'object'
+        ? matchState.matchLineupOverrides
+        : {};
+
     return (Array.isArray(matchState.lineups) ? matchState.lineups : [])
         .filter((l) => l.team_id != null && String(l.team_id) === targetTeamId)
         .map((l) => {
-            const pidStr = l.player_id != null ? String(l.player_id) : '';
-            const p = matchState.signups.find((s) => matchesPlayerIdentifier(s, pidStr));
+            const rawPidStr = l.player_id != null ? String(l.player_id) : '';
+            const ov = rawPidStr ? overrides[rawPidStr] : null;
+            const sameTeamOverride = ov && (!ov.team_id || String(ov.team_id) === targetTeamId);
+            const effectivePidStr = sameTeamOverride && ov.player_id ? String(ov.player_id) : rawPidStr;
+            const p = matchState.signups.find((s) => matchesPlayerIdentifier(s, effectivePidStr));
+            const resolvedName =
+                (sameTeamOverride && ov.player_name) ||
+                (effectivePidStr === rawPidStr ? l.player_name : '') ||
+                resolvePlayerName(p, effectivePidStr);
+
             return {
                 ...l,
-                name: l.player_name || resolvePlayerName(p, l.player_id),
+                player_id: effectivePidStr,
+                name: resolvedName,
             };
         });
 }

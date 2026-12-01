@@ -10,6 +10,7 @@ let hooks = {
 
 let activeDepositChatId = null;
 let isDepositSectionLoading = false;
+let latestHistoryItems = [];
 
 function resolvePlayerKey(entry) {
     if (!entry || typeof entry !== 'object') return '';
@@ -44,6 +45,39 @@ function ensureDepositSectionContainer() {
     return container;
 }
 
+function ensureDepositHistoryModal() {
+    let modal = document.getElementById('depositHistoryModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'depositHistoryModal';
+    modal.className = 'modal-backdrop';
+    modal.setAttribute('aria-hidden', 'true');
+    modal.innerHTML = `
+        <div class="modal-box">
+            <h3 class="edit-modal-title">История депозита</h3>
+            <div id="depositHistoryList" class="items-list" style="max-height: 60vh; overflow-y: auto; margin-top: 0;"></div>
+            <div class="modal-footer">
+                <button type="button" id="closeDepositHistoryBtn" class="btn-secondary">Закрыть</button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    const closeModalFn = () => {
+        modal.classList.remove('is-open');
+        modal.setAttribute('aria-hidden', 'true');
+    };
+
+    modal.querySelector('#closeDepositHistoryBtn')?.addEventListener('click', closeModalFn);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModalFn();
+    });
+
+    return modal;
+}
+
 function formatAmount(val) {
     if (val === null || val === undefined || val === '') return '0';
     const num = Number(String(val).replace(/\s+/g, '').replace(',', '.').trim());
@@ -53,10 +87,22 @@ function formatAmount(val) {
     return String(val).trim();
 }
 
+function parseTimestampMs(raw) {
+    if (!raw) return 0;
+    if (typeof raw === 'number') {
+        return Number.isFinite(raw) ? (raw < 1e12 ? raw * 1000 : raw) : 0;
+    }
+    const str = String(raw).trim();
+    if (!str) return 0;
+    const ms = Date.parse(str);
+    return Number.isNaN(ms) ? 0 : ms;
+}
+
 function formatDateLabel(raw) {
     if (!raw) return '—';
-    const dt = new Date(raw);
-    if (Number.isNaN(dt.getTime())) return String(raw);
+    const ms = parseTimestampMs(raw);
+    if (!ms) return String(raw);
+    const dt = new Date(ms);
     return dt.toLocaleString('ru-RU', {
         day: '2-digit',
         month: '2-digit',
@@ -135,37 +181,81 @@ function extractBalance(data) {
     return 0;
 }
 
-function extractTopupDate(data, txList) {
-    const direct =
-        data?.last_topup_at ||
-        data?.last_credited_at ||
-        data?.credited_at ||
-        data?.topup_at ||
-        data?.topup_date ||
-        data?.latest_topup?.created_at ||
-        data?.latest_topup?.date ||
-        data?.topup?.created_at ||
-        data?.topup?.date ||
-        data?.created_at ||
-        data?.updated_at;
-    if (direct) return direct;
+function extractHistoryEntries(data, txList) {
+    const combined = [...txList];
+    for (const key of ['writeoffs', 'deductions', 'game_payments', 'game_charges', 'charged_signups', 'spends', 'topups']) {
+        if (Array.isArray(data?.[key])) {
+            combined.push(...data[key]);
+        }
+    }
 
-    const topupTx = txList.find((t) => !isWriteoffTx(t));
-    return topupTx?.created_at || topupTx?.date || topupTx?.paid_at || topupTx?.at || null;
+    const seen = new Set();
+    const unique = [];
+    for (const item of combined) {
+        if (!item || typeof item !== 'object') continue;
+        const idKey = item.id ?? item.transaction_id ?? item.entry_id ?? null;
+        const dedupeKey = idKey !== null && idKey !== undefined
+            ? `id:${String(idKey)}`
+            : `${item.created_at || item.date || item.at || ''}|${item.amount ?? item.delta ?? ''}|${item.title || item.description || item.type || ''}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        unique.push(item);
+    }
+
+    return unique.sort((a, b) => {
+        const tsA = parseTimestampMs(a?.created_at || a?.date || a?.paid_at || a?.at || a?.timestamp);
+        const tsB = parseTimestampMs(b?.created_at || b?.date || b?.paid_at || b?.at || b?.timestamp);
+        return tsB - tsA;
+    });
 }
 
-function extractWriteoffs(data, txList) {
-    const directList =
-        data?.writeoffs ||
-        data?.deductions ||
-        data?.game_payments ||
-        data?.game_charges ||
-        data?.charged_signups ||
-        data?.spends;
-    if (Array.isArray(directList)) {
-        return directList;
+function renderHistoryPopup(entries) {
+    const modal = ensureDepositHistoryModal();
+    const listEl = modal.querySelector('#depositHistoryList');
+    if (!listEl) return;
+
+    if (!Array.isArray(entries) || entries.length === 0) {
+        listEl.innerHTML = '<div class="settings-placeholder">История операций пуста</div>';
+    } else {
+        listEl.innerHTML = entries
+            .map((tx) => {
+                const isDebit = isWriteoffTx(tx);
+                const dateVal = tx?.created_at || tx?.date || tx?.paid_at || tx?.at || tx?.timestamp;
+                const playerKey = resolvePlayerKey(tx);
+                const playerLabel = tx?.player_name || (playerKey ? `игрок ${playerKey.slice(0, 8)}` : '');
+                const defaultLabel = isDebit ? 'Списание за игру' : 'Пополнение депозита';
+                const baseTitle = tx?.game_title || tx?.title || tx?.description || tx?.reason || defaultLabel;
+                const titleText = playerLabel && !String(baseTitle).includes(playerLabel)
+                    ? `${baseTitle} · ${playerLabel}`
+                    : String(baseTitle);
+
+                const rawAmt = tx?.amount ?? tx?.delta ?? null;
+                const numAmt = rawAmt !== null && rawAmt !== undefined ? Number(rawAmt) : NaN;
+                let amountBadge = '';
+                if (Number.isFinite(numAmt)) {
+                    const absFormatted = formatAmount(Math.abs(numAmt));
+                    if (isDebit || numAmt < 0) {
+                        amountBadge = `−${absFormatted}`;
+                    } else {
+                        amountBadge = `+${absFormatted}`;
+                    }
+                }
+
+                return `
+                    <div class="entity-row">
+                        <div class="entity-main">
+                            <span class="entity-title">${escapeHtml(titleText)}</span>
+                            <span class="entity-sub">${escapeHtml(formatDateLabel(dateVal))}</span>
+                        </div>
+                        ${amountBadge ? `<div class="entity-actions"><span class="entity-title">${escapeHtml(amountBadge)}</span></div>` : ''}
+                    </div>
+                `;
+            })
+            .join('');
     }
-    return txList.filter((t) => isWriteoffTx(t));
+
+    modal.classList.add('is-open');
+    modal.setAttribute('aria-hidden', 'false');
 }
 
 function applyBalanceToDom(balanceVal) {
@@ -234,11 +324,13 @@ function bindDepositBalanceSync() {
 
 export async function loadGroupDepositSection(chatId) {
     bindDepositBalanceSync();
+    ensureDepositHistoryModal();
     activeDepositChatId = chatId ?? null;
     const container = ensureDepositSectionContainer();
     const backBtnHtml = '<button type="button" class="btn-secondary btn-back-to-menu" data-back-to-menu>← Пункты</button>';
 
     if (!chatId) {
+        latestHistoryItems = [];
         container.innerHTML = `
             <div class="settings-section-top">
                 ${backBtnHtml}
@@ -264,63 +356,42 @@ export async function loadGroupDepositSection(chatId) {
         const data = await fetchGroupDepositData(chatId);
         const txList = normalizeTransactions(data);
         const balance = extractBalance(data);
-        const topupDate = extractTopupDate(data, txList);
-        const writeoffs = extractWriteoffs(data, txList);
+        const historyEntries = extractHistoryEntries(data, txList);
+        latestHistoryItems = historyEntries;
 
-        const writeoffsHtml = writeoffs.length
-            ? writeoffs
-                .map((w) => {
-                    const dateVal = w?.created_at || w?.date || w?.paid_at || w?.at;
-                    const playerKey = resolvePlayerKey(w);
-                    const playerLabel = w?.player_name || (playerKey ? `игрок ${playerKey.slice(0, 8)}` : '');
-                    const baseTitle = w?.game_title || w?.title || w?.description || 'Оплата за игру';
-                    const titleVal = playerLabel && !String(baseTitle).includes(playerLabel)
-                        ? `${baseTitle} · ${playerLabel}`
-                        : baseTitle;
-                    const amtVal = w?.amount ?? w?.delta ?? null;
-                    const amtNum = amtVal !== null && amtVal !== undefined ? Math.abs(Number(amtVal)) : null;
-                    const amtText = amtNum !== null && Number.isFinite(amtNum)
-                        ? ` · ${formatAmount(amtNum)} ₸`
-                        : '';
-                    return `
-                        <div class="entity-row">
-                            <div class="entity-main">
-                                <span class="entity-title">${escapeHtml(formatDateLabel(dateVal))}</span>
-                                <span class="entity-sub">${escapeHtml(String(titleVal))}${escapeHtml(amtText)}</span>
-                            </div>
-                        </div>
-                    `;
-                })
-                .join('')
-            : '<div class="settings-placeholder">Списаний за игры пока нет</div>';
+        const hasHistory = historyEntries.length > 0;
 
         container.innerHTML = `
             <div class="settings-section-top">
                 ${backBtnHtml}
                 <h3 class="section-title">Депозит группы</h3>
             </div>
-            <div class="deposit-summary-row">
-                <span class="settings-placeholder">Текущий баланс</span>
-                <div class="deposit-balance-badge" id="groupDepositBalanceValue" data-deposit-balance>${escapeHtml(formatAmount(balance))}</div>
-            </div>
-            <div class="entity-row">
+            <div class="entity-row" style="margin-bottom: 10px;">
                 <div class="entity-main">
-                    <span class="entity-title">Дата зачисления</span>
-                    <span class="entity-sub" id="groupDepositTopupDate">${escapeHtml(formatDateLabel(topupDate))}</span>
+                    <span class="entity-sub">Текущий баланс</span>
+                    <span class="entity-title" id="groupDepositBalanceValue" data-deposit-balance style="font-size: 18px;">${escapeHtml(formatAmount(balance))}</span>
+                </div>
+                <div class="entity-actions">
+                    <button type="button" id="btnOpenDepositHistory" class="btn-mini" ${hasHistory ? '' : 'disabled'}>История</button>
                 </div>
             </div>
-            <div style="margin-top: 12px;">
-                <div class="entity-sub" style="margin-bottom: 6px;">Даты списаний (оплаты за игры)</div>
-                <div class="items-list" id="groupDepositWriteoffsList">${writeoffsHtml}</div>
+            <div class="settings-placeholder">
+                ${hasHistory ? `Операций в базе: ${escapeHtml(String(historyEntries.length))}` : 'История списаний и пополнений пока пуста'}
             </div>
         `;
+
+        const historyBtn = document.getElementById('btnOpenDepositHistory');
+        if (historyBtn && hasHistory) {
+            historyBtn.addEventListener('click', () => {
+                renderHistoryPopup(latestHistoryItems);
+            });
+        }
 
         bindMenuNavigation();
     } finally {
         isDepositSectionLoading = false;
     }
 }
-
 
 export function initDepositModule(customHooks) {
     hooks = { ...hooks, ...customHooks };

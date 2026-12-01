@@ -12,13 +12,11 @@ import {
 } from './lineup-store.js';
 import {
     loadGamesList,
-    loadActivitiesForGameAndGroup,
     loadMatchData,
     saveTeamsAndLineups,
 } from './lineup-api.js';
 import {
     setupBackButton,
-    refreshDayRecordsView,
     applyBalancedVariant,
     handleAddTeam,
     handleResetLineups,
@@ -28,7 +26,6 @@ import {
 function getMatchCallbacks() {
     return {
         onRendered: renderTeamsAndPlayers,
-        onActivitiesLoaded: (summary) => refreshDayRecordsView(summary),
     };
 }
 
@@ -43,7 +40,6 @@ async function init() {
 
         setupBackButton();
         renderTeamsAndPlayers();
-        refreshDayRecordsView();
 
         mountBalanceModal({
             triggerBtnId: 'btnAutoSplitIcon',
@@ -81,7 +77,6 @@ async function init() {
         });
         document.getElementById('gameSelect')?.addEventListener('change', async (e) => {
             lineupState.currentGameId = e.target.value || null;
-            lineupState.selectedPlayerKey = null;
             setupBackButton();
             if (lineupState.currentGameId) {
                 await loadMatchData(lineupState.currentGameId, getMatchCallbacks());
@@ -89,7 +84,6 @@ async function init() {
                 lineupState.currentGroupId = null;
                 resetLineupState();
                 renderTeamsAndPlayers();
-                await loadActivitiesForGameAndGroup(null, null, (summary) => refreshDayRecordsView(summary));
             }
         });
 

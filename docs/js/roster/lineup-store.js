@@ -13,10 +13,6 @@ export const lineupState = {
         { id: null, localKey: 'local_2', name: 'Команда 2' },
     ],
     allPlayers: [],
-    selectedPlayerKey: null,
-    activityCatalog: [],
-    dayRecords: [],
-    daySummary: null,
     draggedPlayerIdx: null,
 };
 
@@ -26,10 +22,6 @@ export function resetLineupState(defaultTeams = [
 ]) {
     lineupState.teams = defaultTeams;
     lineupState.allPlayers = [];
-    lineupState.selectedPlayerKey = null;
-    lineupState.activityCatalog = [];
-    lineupState.dayRecords = [];
-    lineupState.daySummary = null;
     lineupState.draggedPlayerIdx = null;
 }
 
@@ -70,17 +62,6 @@ export function resolvePlayerIdentityKey(p, fallbackIdx = null) {
 
 export function getPlayerKey(p, idx) {
     return String(p?.key || p?.id || p?.rawId || resolvePlayerIdentityKey(p, idx));
-}
-
-export function getSelectedPlayer() {
-    if (!lineupState.allPlayers.length) return null;
-    if (lineupState.selectedPlayerKey) {
-        const found = lineupState.allPlayers.find(
-            (p, idx) => getPlayerKey(p, idx) === String(lineupState.selectedPlayerKey)
-        );
-        if (found) return found;
-    }
-    return lineupState.allPlayers[0];
 }
 
 export function formatErrorMessage(err) {

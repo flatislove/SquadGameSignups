@@ -1,9 +1,6 @@
-import { loadDayRecords, renderDayPlayerRecords } from './day_activities.js';
 import {
     lineupState,
     getTeamKey,
-    getPlayerKey,
-    getSelectedPlayer,
     showStatus,
 } from './lineup-store.js';
 
@@ -26,44 +23,6 @@ export function setupBackButton() {
             window.location.href = 'menu.html';
         }
     };
-}
-
-export function refreshDayRecordsView(latestSummary = null) {
-    const container = document.getElementById('dayPlayerRecordsContainer');
-    const labelEl = document.getElementById('selectedActivityPlayerLabel');
-    const activePlayer = getSelectedPlayer();
-
-    if (labelEl) {
-        labelEl.textContent = activePlayer
-            ? `Игрок: ${activePlayer.name}`
-            : 'Нажмите на игрока для записи активности';
-    }
-
-    if (!container) return;
-    if (!lineupState.currentGameId || !activePlayer) {
-        container.innerHTML = '<div class="lb-muted">Выберите игру и игрока</div>';
-        return;
-    }
-
-    const activeIdx = Math.max(0, lineupState.allPlayers.indexOf(activePlayer));
-    const playerIdStr = getPlayerKey(activePlayer, activeIdx);
-    renderDayPlayerRecords(container, {
-        gameId: lineupState.currentGameId,
-        matchId: null,
-        playerId: playerIdStr,
-        catalog: lineupState.activityCatalog,
-        records: lineupState.dayRecords,
-        summary: latestSummary || lineupState.daySummary,
-        onUpdated: async (mutationRes) => {
-            if (mutationRes?.summary) {
-                lineupState.daySummary = mutationRes.summary;
-            }
-            const loaded = await loadDayRecords(lineupState.currentGameId, null);
-            lineupState.dayRecords = loaded.records;
-            lineupState.daySummary = loaded.summary || lineupState.daySummary;
-            refreshDayRecordsView(lineupState.daySummary);
-        },
-    });
 }
 
 export function applyBalancedVariant(variant) {
@@ -91,8 +50,8 @@ export function applyBalancedVariant(variant) {
     });
 
     lineupState.allPlayers.forEach((p, idx) => {
-        const keyId = getPlayerKey(p, idx);
-        p.teamKey = playerToTeamKey.get(keyId) || null;
+        const keyId = p?.id ?? p?.player_id ?? p?.identity_key ?? String(idx);
+        p.teamKey = playerToTeamKey.get(String(keyId).trim()) || null;
     });
 
     renderTeamsAndPlayers();
@@ -163,16 +122,8 @@ function attachDropZoneEvents(zoneEl, targetTeamKey) {
 
 function createPlayerCard(player, playerIdx) {
     const card = document.createElement('div');
-    const playerKey = getPlayerKey(player, playerIdx);
-    const isSelected = lineupState.selectedPlayerKey === playerKey;
-    card.className = isSelected ? 'player-item is-selected' : 'player-item';
+    card.className = 'player-item';
     card.draggable = true;
-
-    card.addEventListener('click', () => {
-        lineupState.selectedPlayerKey = playerKey;
-        renderTeamsAndPlayers();
-        refreshDayRecordsView(lineupState.daySummary);
-    });
 
     card.addEventListener('dragstart', () => {
         lineupState.draggedPlayerIdx = playerIdx;

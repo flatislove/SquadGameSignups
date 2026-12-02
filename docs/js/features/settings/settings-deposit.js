@@ -266,39 +266,18 @@ function applyBalanceToDom(balanceVal) {
 
 async function fetchGroupDepositData(chatId) {
     const tgUserId = tg?.initDataUnsafe?.user?.id || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
-    const encChat = encodeURIComponent(chatId);
-    const encUser = tgUserId ? `&tg_user_id=${encodeURIComponent(tgUserId)}` : '';
+    const params = new URLSearchParams({ chat_id: String(chatId) });
+    if (tgUserId) {
+        params.set('tg_user_id', String(tgUserId));
+    }
 
-    const endpoints = [
-        `/api/payments/deposit?chat_id=${encChat}${encUser}`,
-        `/api/payments/deposit?chat_id=${encChat}`,
-        `/api/deposits?chat_id=${encChat}${encUser}`,
-        `/api/deposits?chat_id=${encChat}`,
-        `/api/signups/deposit?chat_id=${encChat}${encUser}`,
-        `/api/signups/deposit?chat_id=${encChat}`,
-        `/api/groups/${encChat}/deposit`,
-    ];
-
-    for (const url of endpoints) {
-        try {
-            const res = await apiFetch(url);
-            if (res && typeof res === 'object') {
-                const unwrapped = unwrapDepositPayload(res);
-                const hasAnyData =
-                    unwrapped.balance !== undefined ||
-                    unwrapped.deposit_balance !== undefined ||
-                    unwrapped.group_deposit_balance !== undefined ||
-                    unwrapped.current_balance !== undefined ||
-                    unwrapped.last_topup_at !== undefined ||
-                    unwrapped.topup_date !== undefined ||
-                    normalizeTransactions(unwrapped).length > 0;
-                if (hasAnyData) {
-                    return unwrapped;
-                }
-            }
-        } catch (_) {
-            // Пробуем следующий кандидат эндпоинта
+    try {
+        const res = await apiFetch(`/api/payments/deposit?${params.toString()}`);
+        if (res && typeof res === 'object') {
+            return unwrapDepositPayload(res);
         }
+    } catch (_) {
+        // Ошибка запроса обрабатывается пустым состоянием ниже
     }
     return {};
 }

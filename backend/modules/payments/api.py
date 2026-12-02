@@ -155,11 +155,7 @@ def ingest_receipt_from_bot(payload: BotReceiptIngestRequest) -> BotReceiptInges
     button_url = res.button_url
     if button_url is None and res.receipt_id:
         try:
-            button_url = build_receipt_page_url(
-                res.receipt_id,
-                chat_id=payload.chat_id,
-                message_id=payload.message_id,
-            )
+            button_url = build_receipt_page_url(res.receipt_id)
         except Exception as exc:
             logger.debug("Could not build fallback receipt button_url: %s", exc)
 

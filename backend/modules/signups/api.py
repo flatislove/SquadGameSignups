@@ -4,9 +4,11 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 from backend.modules.signups.game_context import (
     ensure_game_open_for_signup,
     enrich_game_metadata,
@@ -37,9 +39,34 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/signups", tags=["signups"])
 
 
+class PlayerCreateSchema(BaseModel):
+    name: str
+    gender: str | None = "male"
+    telegram_username: str | None = None
+    telegram_id: int | None = None
+    chat_id: int | str | None = None
+
+
+class PlayerUpdateSchema(BaseModel):
+    name: str | None = None
+    gender: str | None = None
+    telegram_username: str | None = None
+    telegram_id: int | None = None
+    chat_id: int | str | None = None
+
+
 def _extract_tg_user_id(user: dict[str, Any]) -> int | None:
     raw = user.get("id") if user.get("id") is not None else user.get("telegram_id")
     return to_int_or_none(raw)
+
+
+async def _assert_chat_admin(tg_user_id: int | None, chat_id: int | str | None) -> None:
+    if tg_user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    norm_chat = to_int_or_none(chat_id)
+    ctx = await resolve_access_context(user_id=tg_user_id, chat_id=norm_chat)
+    if not ctx.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав")
 
 
 def _format_user_display_name(user: dict[str, Any], tg_user_id: int | None) -> str:
@@ -141,6 +168,129 @@ async def _rebalance_confirmed_and_reserve(db, game: dict[str, Any], game_id: st
                 .eq("id", rid)
                 .execute()
             )
+
+
+@router.get("/players")
+async def list_chat_players(
+    chat_id: int | str = Query(...),
+    user: dict = Depends(get_current_user),
+):
+    tg_user_id = _extract_tg_user_id(user)
+    await _assert_chat_admin(tg_user_id, chat_id)
+
+    norm_chat = to_int_or_none(chat_id)
+    if norm_chat is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректный chat_id")
+
+    db = get_db()
+    res = await run_db(
+        lambda: db.table("players")
+        .select("*")
+        .eq("chat_id", norm_chat)
+        .order("name", desc=False)
+        .execute()
+    )
+    return {"players": res.data or []}
+
+
+@router.post("/players")
+async def create_chat_player(
+    payload: PlayerCreateSchema,
+    user: dict = Depends(get_current_user),
+):
+    tg_user_id = _extract_tg_user_id(user)
+    await _assert_chat_admin(tg_user_id, payload.chat_id)
+
+    clean_name = (payload.name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Имя игрока обязательно")
+
+    norm_chat = to_int_or_none(payload.chat_id)
+    row_data: dict[str, Any] = {
+        "name": clean_name,
+        "gender": (payload.gender or "male").strip().lower(),
+    }
+    if norm_chat is not None:
+        row_data["chat_id"] = norm_chat
+    if payload.telegram_id is not None:
+        row_data["telegram_id"] = payload.telegram_id
+    if payload.telegram_username:
+        row_data["telegram_username"] = payload.telegram_username.strip().lstrip("@") or None
+
+    db = get_db()
+    created = await run_db(lambda: db.table("players").insert(row_data).execute())
+    if not created.data:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Не удалось добавить игрока",
+        )
+    return {"player": created.data[0]}
+
+
+@router.patch("/players/{player_id}")
+async def update_chat_player(
+    player_id: str,
+    payload: PlayerUpdateSchema,
+    user: dict = Depends(get_current_user),
+):
+    pid = (player_id or "").strip()
+    if not pid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректный player_id")
+
+    db = get_db()
+    existing = await run_db(lambda: db.table("players").select("*").eq("id", pid).limit(1).execute())
+    if not existing.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игрок не найден")
+
+    player_row = existing.data[0]
+    target_chat = payload.chat_id if payload.chat_id is not None else player_row.get("chat_id")
+    tg_user_id = _extract_tg_user_id(user)
+    await _assert_chat_admin(tg_user_id, target_chat)
+
+    updates: dict[str, Any] = {}
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Имя игрока обязательно")
+        updates["name"] = clean_name
+    if payload.gender is not None:
+        updates["gender"] = payload.gender.strip().lower()
+    if payload.telegram_username is not None:
+        updates["telegram_username"] = payload.telegram_username.strip().lstrip("@") or None
+    if payload.telegram_id is not None:
+        updates["telegram_id"] = payload.telegram_id
+    if payload.chat_id is not None:
+        norm_chat = to_int_or_none(payload.chat_id)
+        if norm_chat is not None:
+            updates["chat_id"] = norm_chat
+
+    if not updates:
+        return {"player": player_row}
+
+    updated = await run_db(lambda: db.table("players").update(updates).eq("id", pid).execute())
+    return {"player": updated.data[0] if updated.data else {**player_row, **updates}}
+
+
+@router.delete("/players/{player_id}")
+async def delete_chat_player(
+    player_id: str,
+    user: dict = Depends(get_current_user),
+):
+    pid = (player_id or "").strip()
+    if not pid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректный player_id")
+
+    db = get_db()
+    existing = await run_db(lambda: db.table("players").select("*").eq("id", pid).limit(1).execute())
+    if not existing.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игрок не найден")
+
+    player_row = existing.data[0]
+    tg_user_id = _extract_tg_user_id(user)
+    await _assert_chat_admin(tg_user_id, player_row.get("chat_id"))
+
+    await run_db(lambda: db.table("players").delete().eq("id", pid).execute())
+    return {"ok": True}
 
 
 @router.get("/status")

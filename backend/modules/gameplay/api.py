@@ -201,15 +201,17 @@ async def get_gameplay_state(
         if not game_row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
 
-        enriched_game, teams_res, lineups_res, signups_res = await asyncio.gather(
+        enriched_game, teams_res, lineups_res, signups_res, matches_res = await asyncio.gather(
             enrich_game_metadata(db, game_row),
             _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
             _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
             _db(lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at").execute()),
+            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
         )
         teams = teams_res.data or []
         lineups = lineups_res.data or []
         signups = signups_res.data or []
+        matches = matches_res.data or []
 
         player_ids: list[str] = []
         tg_ids: list[int] = []
@@ -313,12 +315,33 @@ async def get_gameplay_state(
             "teams": teams,
             "lineups": lineups,
             "players": players,
+            "matches": matches,
         }
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error loading gameplay state for game %s: %s", game_id, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/{game_id}/matches")
+async def list_game_matches(
+    game_id: str,
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    game_row = await _get_game_record(db, game_id)
+    if not game_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
+
+    res = await _db(
+        lambda: db.table("game_matches")
+        .select("*")
+        .eq("game_id", game_id)
+        .order("match_order", desc=False)
+        .execute()
+    )
+    return {"matches": res.data or []}
 
 
 @router.post("/teams")

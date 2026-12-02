@@ -107,7 +107,6 @@ def _resolve_team_participants(
             if sub_id:
                 participants.add(sub_id)
         else:
-            # Частичная замена: зачёт партии получает основной игрок, а не заменяющий
             if starter_id:
                 participants.add(starter_id)
             if credit_id:

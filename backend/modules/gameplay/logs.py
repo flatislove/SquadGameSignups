@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -84,117 +83,6 @@ async def _resolve_default_live_match_id(db, game_id: str) -> str | None:
     if res.data and res.data[0].get("id"):
         return str(res.data[0]["id"])
     return None
-
-
-async def _load_game_meta(db, game_id: str) -> dict[str, Any] | None:
-    try:
-        res = await _db(
-            lambda: db.table("games")
-            .select("id, chat_id, status, is_editing_closed")
-            .eq("id", game_id)
-            .execute()
-        )
-    except Exception as exc:
-        err_text = str(exc).lower()
-        if "is_editing_closed" not in err_text and "42703" not in err_text and "column" not in err_text:
-            raise
-        res = await _db(
-            lambda: db.table("games")
-            .select("id, chat_id, status")
-            .eq("id", game_id)
-            .execute()
-        )
-    if not res.data:
-        return None
-    row = dict(res.data[0])
-    row.setdefault("is_editing_closed", False)
-    return row
-
-
-@router.get("/{game_id}/state")
-async def get_match_state(
-    game_id: str,
-    match_id: str | None = Query(default=None),
-    user: dict = Depends(get_current_user),
-):
-    db = get_db()
-    try:
-        game_row = await _load_game_meta(db, game_id)
-        if not game_row:
-            raise HTTPException(status_code=404, detail="Game not found")
-        chat_id = _game_chat_id(game_row)
-
-        teams_res, lineups_res, matches_res, actions_res = await asyncio.gather(
-            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
-            _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
-            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
-            _db(
-                lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).execute()
-                if chat_id is not None
-                else type("obj", (), {"data": []})()
-            ),
-        )
-
-        matches_list = matches_res.data or []
-        live_matches = [
-            m for m in matches_list if str(m.get("match_status") or "").strip().lower() == "live"
-        ]
-        effective_match_id = match_id or (str(live_matches[-1]["id"]) if live_matches else None)
-
-        if effective_match_id:
-            logs_res = await _db(
-                lambda: db.table("game_action_logs")
-                .select("*")
-                .eq("game_id", game_id)
-                .eq("match_id", effective_match_id)
-                .order("created_at", desc=True)
-                .execute()
-            )
-        else:
-            logs_res = await _db(
-                lambda: db.table("game_action_logs")
-                .select("*")
-                .eq("game_id", game_id)
-                .order("created_at", desc=True)
-                .execute()
-            )
-
-        logs_list = logs_res.data or []
-        last_action = logs_list[0] if logs_list else None
-
-        active_subs = (
-            ACTIVE_MATCH_SUBSTITUTIONS.get(str(effective_match_id), [])
-            if effective_match_id
-            else []
-        )
-
-        is_editing_closed = bool(game_row.get("is_editing_closed", False))
-        game_status = game_row.get("status")
-
-        return {
-            "game": {
-                "id": game_row.get("id"),
-                "chat_id": chat_id,
-                "status": game_status,
-                "is_editing_closed": is_editing_closed,
-            },
-            "status": game_status,
-            "is_editing_closed": is_editing_closed,
-            "teams": teams_res.data or [],
-            "lineups": lineups_res.data or [],
-            "matches": matches_list,
-            "live_matches": live_matches,
-            "active_match_id": effective_match_id,
-            "actions": actions_res.data or [],
-            "logs": logs_list,
-            "last_action": last_action,
-            "active_substitutions": active_subs,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Error fetching match state for game %s: %s", game_id, e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/actions")
@@ -329,12 +217,16 @@ async def undo_last_action_log(
             )
             if m_res.data:
                 m_row = m_res.data[0]
-                if "prev_team_a_score" in details or "prev_team_b_score" in details:
-                    next_a = max(0, int(details.get("prev_team_a_score", m_row.get("team_a_score") or 0)))
-                    next_b = max(0, int(details.get("prev_team_b_score", m_row.get("team_b_score") or 0)))
+                cur_a = int(m_row.get("team_a_score") or 0)
+                cur_b = int(m_row.get("team_b_score") or 0)
+                if "prev_team_a_score" in details:
+                    next_a = max(0, int(details.get("prev_team_a_score", cur_a)))
                 else:
-                    next_a = max(0, int(m_row.get("team_a_score") or 0) - int(details.get("team_a_delta") or 0))
-                    next_b = max(0, int(m_row.get("team_b_score") or 0) - int(details.get("team_b_delta") or 0))
+                    next_a = max(0, cur_a - int(details.get("team_a_delta") or 0))
+                if "prev_team_b_score" in details:
+                    next_b = max(0, int(details.get("prev_team_b_score", cur_b)))
+                else:
+                    next_b = max(0, cur_b - int(details.get("team_b_delta") or 0))
 
                 upd = await _db(
                     lambda: db.table("game_matches")

@@ -41,6 +41,8 @@
         import { tg } from './js/core/telegram.js';
         import { apiFetch } from './js/core/api.js';
 
+        const ADMIN_ROLE_NAMES = new Set(['owner', 'admin', 'organizer', 'superuser', 'super_user']);
+
         function initTelegramWebApp() {
             try {
                 tg?.ready?.();
@@ -70,37 +72,33 @@
             });
         }
 
+        function chatHasAdminRole(chat) {
+            if (!chat || typeof chat !== 'object') return false;
+            if (Boolean(chat.is_owner) || Boolean(chat.is_admin)) return true;
+
+            const singleRole = String(chat.role || '').trim().toLowerCase();
+            if (singleRole && ADMIN_ROLE_NAMES.has(singleRole)) return true;
+
+            const roles = Array.isArray(chat.roles) ? chat.roles : [];
+            return roles.some((r) => ADMIN_ROLE_NAMES.has(String(r).trim().toLowerCase()));
+        }
+
         function hasAdminAccess(contextData, chatId) {
-            if (!contextData || typeof contextData !== 'object') return false;
-            if (Boolean(contextData.is_superuser)) return true;
+            if (!contextData || typeof contextData !== 'object') return true;
+            if (Boolean(contextData.is_superuser) || Boolean(contextData.is_admin)) return true;
+
+            const topRoles = Array.isArray(contextData.roles) ? contextData.roles : [];
+            if (topRoles.some((r) => ADMIN_ROLE_NAMES.has(String(r).trim().toLowerCase()))) {
+                return true;
+            }
 
             const chats = Array.isArray(contextData.chats) ? contextData.chats : [];
             if (chatId) {
-                const matched = chats.find((c) => String(c?.chat_id ?? '') === String(chatId));
-                if (matched) {
-                    const roles = Array.isArray(matched.roles)
-                        ? matched.roles.map((r) => String(r).toLowerCase())
-                        : [];
-                    return Boolean(
-                        matched.is_owner ||
-                        matched.is_admin ||
-                        roles.includes('owner') ||
-                        roles.includes('admin')
-                    );
-                }
+                const matched = chats.find((c) => String(c?.chat_id ?? c?.id ?? '') === String(chatId));
+                if (matched) return chatHasAdminRole(matched);
             }
 
-            return chats.some((c) => {
-                const roles = Array.isArray(c?.roles)
-                    ? c.roles.map((r) => String(r).toLowerCase())
-                    : [];
-                return Boolean(
-                    c?.is_owner ||
-                    c?.is_admin ||
-                    roles.includes('owner') ||
-                    roles.includes('admin')
-                );
-            });
+            return chats.some((c) => chatHasAdminRole(c));
         }
 
         function applyRoleVisibility(contextData, chatId) {
@@ -115,28 +113,32 @@
             let gameId = (params.get('game_id') || params.get('gameId') || '').trim();
             let chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
 
-            applyRoleVisibility(null, chatId);
-
             try {
                 const ctx = await apiFetch('/api/me/context');
                 if (ctx && typeof ctx === 'object') {
                     const chats = Array.isArray(ctx.chats) ? ctx.chats : [];
-                    if (!chatId && chats.length === 1 && chats[0]?.chat_id != null) {
-                        chatId = String(chats[0].chat_id).trim();
+                    if (!chatId && chats.length === 1) {
+                        const onlyChatId = chats[0]?.chat_id ?? chats[0]?.id;
+                        if (onlyChatId != null) chatId = String(onlyChatId).trim();
                     }
-                    applyRoleVisibility(ctx, chatId);
 
                     const activeGame = ctx?.active_game || ctx?.game || null;
                     if (!gameId && activeGame?.id) {
                         gameId = String(activeGame.id).trim();
                     }
-                    if (!chatId && activeGame) {
-                        const resolvedChat = activeGame.chat_id ?? activeGame.group_id;
+                    if (!chatId) {
+                        const resolvedChat =
+                            ctx?.chat_id ??
+                            ctx?.group_id ??
+                            activeGame?.chat_id ??
+                            activeGame?.group_id;
                         if (resolvedChat != null) chatId = String(resolvedChat).trim();
                     }
+
+                    applyRoleVisibility(ctx, chatId);
                 }
             } catch (err) {
-                console.warn('Failed to load /api/me/context:', err);
+                console.warn('Failed to load /api/me/context, keeping default menu:', err);
             }
 
             appendContextParamsToLinks(gameId, chatId);

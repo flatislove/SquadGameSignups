@@ -6,6 +6,7 @@ import { escapeHtml } from '../../core/ui.js';
 
 const GAME_PREFIX = 'game_';
 let controlsInitialized = false;
+let gameSelectBound = false;
 
 function readStartParam() {
     return typeof getStartParam === 'function'
@@ -31,6 +32,7 @@ function setClosedEditBanner(text) {
     }
     box.classList.add('is-visible');
     box.textContent = text;
+}
 
 async function resolveGameScoreboardMode(gameId, chatId) {
     let groupUseScoreboard = true;
@@ -54,7 +56,9 @@ async function resolveGameScoreboardMode(gameId, chatId) {
     let hasBoundDevice = false;
     try {
         const devRes = await apiFetch(`/api/scoreboard/devices?active_game_id=${encodeURIComponent(String(gameId))}`);
-        const devices = Array.isArray(devRes?.scoreboards) ? devRes.scoreboards : (Array.isArray(devRes) ? devRes : []);
+        const devices = Array.isArray(devRes?.scoreboards)
+            ? devRes.scoreboards
+            : (Array.isArray(devRes) ? devRes : []);
         hasBoundDevice = devices.length > 0;
     } catch (_) {
         hasBoundDevice = false;
@@ -117,8 +121,6 @@ function renderLiveMatchesBar(liveMatches, teams, onSelectMatch) {
             }
         });
     });
-}
-
 }
 
 async function loadAndSyncMatchLifecycle(gameId, preferredMatchId = null) {
@@ -184,7 +186,6 @@ async function loadAndSyncMatchLifecycle(gameId, preferredMatchId = null) {
 
     return selectedMatch;
 }
-
 
 function syncLinks(gameId, hasStartapp) {
     const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : '';
@@ -261,31 +262,38 @@ async function populateGameSelector() {
     selectorContainer?.classList.add('is-open');
     if (!sel) return;
 
-    const res = await apiFetch('/api/signups/my-games');
-    const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
-    if (games.length > 0) {
-        sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
-            const g = item.game || item;
-            const id = g.id || g.game_id;
-            const dateStr = g.date || 'Уточняется';
-            const rawStartTime = g.start_time ?? g.time_start ?? '';
-            const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
-            const locStr = g.venue_name || g.venue?.name || g.loc_name || g.title || `Игра #${id}`;
-            return `<option value="${escapeHtml(id)}">${escapeHtml(`${dateStr}${timeStr} — ${locStr}`)}</option>`;
-        }).join('');
-    } else {
-        sel.innerHTML = '<option value="">Нет доступных игр</option>';
+    try {
+        const res = await apiFetch('/api/signups/my-games');
+        const games = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
+        if (games.length > 0) {
+            sel.innerHTML = '<option value="">-- Выберите игру --</option>' + games.map((item) => {
+                const g = item.game || item;
+                const id = g.id || g.game_id;
+                const dateStr = g.date || 'Уточняется';
+                const rawStartTime = g.start_time ?? g.time_start ?? '';
+                const timeStr = rawStartTime ? ` ${rawStartTime}` : '';
+                const locStr = g.venue_name || g.venue?.name || g.loc_name || g.title || `Игра #${id}`;
+                return `<option value="${escapeHtml(id)}">${escapeHtml(`${dateStr}${timeStr} — ${locStr}`)}</option>`;
+            }).join('');
+        } else {
+            sel.innerHTML = '<option value="">Нет доступных игр</option>';
+        }
+    } catch (err) {
+        console.warn('Failed to load games for selector:', err);
+        sel.innerHTML = '<option value="">Ошибка загрузки списка игр</option>';
     }
 
-    sel.addEventListener('change', async (e) => {
-        const selectedId = e.target.value;
-        if (selectedId) {
+    if (!gameSelectBound) {
+        gameSelectBound = true;
+        sel.addEventListener('change', async (e) => {
+            const selectedId = String(e.target.value || '').trim();
+            if (!selectedId) return;
             const nextUrl = new URL(window.location.href);
             nextUrl.searchParams.set('game_id', selectedId);
             window.history.replaceState({}, '', nextUrl.toString());
             await activateGameMatch(selectedId, Boolean(window.HAS_STARTAPP));
-        }
-    });
+        });
+    }
 }
 
 async function init() {
@@ -298,7 +306,7 @@ async function init() {
             String(params.get('allow_closed_edit') || '').toLowerCase()
         );
 
-        const startParam = readStartParam();
+        const startParam = String(readStartParam() || '').trim();
         const hasStartapp = Boolean(
             (startParam && startParam.startsWith(GAME_PREFIX)) ||
             params.has('startapp') ||
@@ -306,7 +314,7 @@ async function init() {
         );
         window.HAS_STARTAPP = hasStartapp;
 
-        let gameId = params.get('game_id') || params.get('gameId');
+        let gameId = String(params.get('game_id') || params.get('gameId') || '').trim();
         if (!gameId && startParam && startParam.startsWith(GAME_PREFIX)) {
             gameId = startParam.slice(GAME_PREFIX.length).trim();
         }
@@ -332,4 +340,3 @@ if (document.readyState === 'loading') {
 } else {
     init();
 }
-

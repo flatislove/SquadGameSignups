@@ -68,14 +68,16 @@ function setFinishStatusIndicator(state, text) {
     const label = document.getElementById('finishStatusText');
     if (!box || !icon || !label) return;
 
-    box.classList.remove('is-success', 'is-error');
+    box.classList.remove('is-visible', 'is-success', 'is-error');
 
     if (!state) {
         box.style.display = 'none';
         label.textContent = '';
+        icon.textContent = '';
         return;
     }
 
+    box.classList.add('is-visible');
     box.style.display = 'flex';
     label.textContent = text;
 
@@ -83,33 +85,96 @@ function setFinishStatusIndicator(state, text) {
         box.classList.add('is-success');
         icon.textContent = '✓';
     } else {
+        box.classList.add('is-error');
+        icon.textContent = '✕';
+    }
+}
+
+function isConflictError(err) {
+    if (!err) return false;
+    if (err.status === 409 || err.statusCode === 409) return true;
+    const msg = String(err.message || err.detail || '');
+    return msg.includes('409') || /conflict|closed|cancelled/i.test(msg);
+}
+
+async function syncTeamsAndScoreToBackend(matchState) {
+    const leftTeam = matchState.teams?.[matchState.leftTeamIndex];
+    const rightTeam = matchState.teams?.[matchState.rightTeamIndex];
+    if (!matchState.matchId || !leftTeam?.id || !rightTeam?.id) return;
+    if (String(leftTeam.id) === String(rightTeam.id)) return;
+
+    try {
+        const updated = await apiFetch(
+            withClosedEditQuery(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`),
+            {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    team_a_id: String(leftTeam.id),
+                    team_b_id: String(rightTeam.id),
+                    team_a_score: matchState.scoreLeft ?? 0,
+                    team_b_score: matchState.scoreRight ?? 0,
+                    match_status: matchState.status || 'live',
+                    show_score_on_screen: isScoreboardActive(matchState),
+                    spawn_next_match: false,
+                }),
+            }
+        );
+        if (updated?.match) {
+            matchState.matches = (matchState.matches || []).map((m) =>
+                String(m.id) === String(matchState.matchId) ? updated.match : m
+            );
+        }
+    } catch (err) {
+        if (isConflictError(err)) {
+            console.warn('Match or game is locked (409 Conflict):', err);
+        } else {
+            console.error('Team side sync failed:', err);
+        }
+    }
+}
 
 function bindTeamSideButtons() {
     ['Left', 'Right'].forEach((side) => {
         const btn = document.getElementById(`btnTeamName${side}`);
-        if (!btn || btn.dataset.bound) return;
-        btn.dataset.bound = 'true';
-        btn.addEventListener('click', () => {
-            const matchState = getMatchState();
-            matchState.activeSide = side;
-            const select = document.getElementById('teamChangeSelect');
-            if (select) {
-                select.innerHTML = '';
-                const currentTeam = side === 'Left'
-                    ? matchState.teams?.[matchState.leftTeamIndex]
-                    : matchState.teams?.[matchState.rightTeamIndex];
-                (matchState.teams || []).forEach((t) => {
-                    const opt = document.createElement('option');
-                    opt.value = String(t.id);
-                    opt.textContent = t.name || 'Команда';
-                    if (currentTeam && String(t.id) === String(currentTeam.id)) {
-                        opt.selected = true;
-                    }
-                    select.appendChild(opt);
-                });
-            }
-            openModal('teamChangeModal');
-        });
+        if (btn && !btn.dataset.bound) {
+            btn.dataset.bound = 'true';
+            btn.addEventListener('click', () => {
+                const matchState = getMatchState();
+                matchState.activeSide = side;
+                const select = document.getElementById('teamChangeSelect');
+                if (select) {
+                    select.innerHTML = '';
+                    const currentTeam = side === 'Left'
+                        ? matchState.teams?.[matchState.leftTeamIndex]
+                        : matchState.teams?.[matchState.rightTeamIndex];
+                    (matchState.teams || []).forEach((t) => {
+                        const opt = document.createElement('option');
+                        opt.value = String(t.id);
+                        opt.textContent = t.name || 'Команда';
+                        if (currentTeam && String(t.id) === String(currentTeam.id)) {
+                            opt.selected = true;
+                        }
+                        select.appendChild(opt);
+                    });
+                }
+                openModal('teamChangeModal');
+            });
+        }
+
+        const sideSelect = document.getElementById(`selectTeam${side}`);
+        if (sideSelect && !sideSelect.dataset.boundSideSync) {
+            sideSelect.dataset.boundSideSync = 'true';
+            sideSelect.addEventListener('change', async () => {
+                const matchState = getMatchState();
+                const idx = parseInt(sideSelect.value, 10);
+                if (!Number.isNaN(idx) && matchState.teams?.[idx]) {
+                    if (side === 'Left') matchState.leftTeamIndex = idx;
+                    else matchState.rightTeamIndex = idx;
+                }
+                renderMatchUI();
+                await syncTeamsAndScoreToBackend(matchState);
+            });
+        }
     });
 
     const teamChangeConfirmBtn = document.getElementById('teamChangeConfirm');
@@ -130,56 +195,11 @@ function bindTeamSideButtons() {
                 matchState.rightTeamIndex = teamIdx;
             }
 
-            const leftTeam = matchState.teams?.[matchState.leftTeamIndex];
-            const rightTeam = matchState.teams?.[matchState.rightTeamIndex];
-
             renderMatchUI();
             closeModal('teamChangeModal');
-
-            if (matchState.matchId && leftTeam?.id && rightTeam?.id && String(leftTeam.id) !== String(rightTeam.id)) {
-                try {
-                    const updated = await apiFetch(
-                        withClosedEditQuery(`/api/match/matches/${encodeURIComponent(matchState.matchId)}/score`),
-                        {
-                            method: 'PATCH',
-                            body: JSON.stringify({
-                                team_a_id: String(leftTeam.id),
-                                team_b_id: String(rightTeam.id),
-                                team_a_score: matchState.scoreLeft ?? 0,
-                                team_b_score: matchState.scoreRight ?? 0,
-                                match_status: matchState.status || 'live',
-                                show_score_on_screen: isScoreboardActive(matchState),
-                                spawn_next_match: false,
-                            }),
-                        }
-                    );
-                    if (updated?.match) {
-                        matchState.matches = (matchState.matches || []).map((m) =>
-                            String(m.id) === String(matchState.matchId) ? updated.match : m
-                        );
-                    }
-                } catch (err) {
-                    if (isConflictError(err)) {
-                        console.warn('Match or game is locked (409 Conflict):', err);
-                    } else {
-                        console.error('Team side sync failed:', err);
-                    }
-                }
-            }
+            await syncTeamsAndScoreToBackend(matchState);
         });
     }
-}
-
-        box.classList.add('is-error');
-        icon.textContent = '✕';
-    }
-}
-
-function isConflictError(err) {
-    if (!err) return false;
-    if (err.status === 409 || err.statusCode === 409) return true;
-    const msg = String(err.message || err.detail || '');
-    return msg.includes('409') || /conflict|closed|cancelled/i.test(msg);
 }
 
 function bindUndoAndFinishButtons() {
@@ -249,7 +269,6 @@ function bindUndoAndFinishButtons() {
     }
 }
 
-
 function bindFinishConfirm() {
     const finishConfirmBtn = document.getElementById('finishConfirm');
     if (finishConfirmBtn && !finishConfirmBtn.dataset.bound) {
@@ -305,7 +324,7 @@ function bindFinishConfirm() {
                     matchState.status = nextMatch.match_status || 'live';
                     matchState.showScoreOnScreen = nextMatch.show_score_on_screen !== false;
                     window.CURRENT_MATCH_ID = String(nextMatch.id);
-                } else {
+                } else if (typeof createNewMatchForCurrentTeams === 'function') {
                     await createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' });
                 }
 
@@ -331,7 +350,6 @@ function bindFinishConfirm() {
         });
     }
 }
-
 
 export function initMatchControls(callbacksOrViewSetter = {}) {
     if (typeof callbacksOrViewSetter === 'function') {
@@ -368,7 +386,6 @@ export function initMatchControls(callbacksOrViewSetter = {}) {
     bindFinishConfirm();
     initMatchSwipeAndModals();
 }
-
 
 export function initMatchSwipeAndModals() {
     if (swipeAndModalsInitialized) return;
@@ -492,7 +509,6 @@ export function initMatchSwipeAndModals() {
     });
 }
 
-
 export function openReplaceModal(side) {
     const matchState = getMatchState();
     const sideIdx = side === 'Right' ? matchState.rightTeamIndex : matchState.leftTeamIndex;
@@ -592,4 +608,3 @@ async function updateScore(isLeft, delta) {
         }
     }
 }
-

@@ -11,12 +11,12 @@
         .closed-edit-banner {
             margin: 8px 0;
             padding: 10px 12px;
-            border-radius: 8px;
+            border-radius: var(--app-radius-md);
             font-size: 13px;
             display: none;
-            background: rgba(96, 165, 250, 0.14);
-            border: 1px solid rgba(96, 165, 250, 0.45);
-            color: #93c5fd;
+            background: var(--app-aqua-light);
+            border: 1px solid var(--app-border);
+            color: var(--app-aqua);
         }
         .closed-edit-banner.is-visible {
             display: block;
@@ -31,9 +31,9 @@
             gap: 12px;
             margin: 12px 0 16px;
             padding: 10px 12px;
-            border-radius: 10px;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(128, 128, 128, 0.22);
+            border-radius: var(--app-radius-md);
+            background: var(--app-surface);
+            border: 1px solid var(--app-border);
             cursor: pointer;
             user-select: none;
         }
@@ -41,6 +41,7 @@
             font-size: 13px;
             line-height: 1.35;
             flex: 1;
+            color: var(--app-text);
         }
         .sub-toggle-input {
             position: absolute;
@@ -54,7 +55,7 @@
             height: 24px;
             flex-shrink: 0;
             border-radius: 999px;
-            background: rgba(148, 163, 184, 0.35);
+            background: rgba(136, 153, 153, 0.35);
             transition: background-color 0.2s ease;
         }
         .sub-toggle-switch::after {
@@ -65,19 +66,35 @@
             width: 18px;
             height: 18px;
             border-radius: 50%;
-            background: #ffffff;
+            background: var(--app-text);
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
             transition: transform 0.2s ease;
         }
         .sub-toggle-input:checked + .sub-toggle-switch {
-            background: #22c55e;
+            background: var(--app-aqua);
         }
         .sub-toggle-input:checked + .sub-toggle-switch::after {
             transform: translateX(20px);
+            background: var(--app-accent-text);
         }
         .sub-toggle-input:focus-visible + .sub-toggle-switch {
-            outline: 2px solid #60a5fa;
+            outline: 2px solid var(--app-aqua);
             outline-offset: 2px;
+        }
+        .finish-status-badge {
+            display: none;
+            align-items: center;
+            gap: 8px;
+            margin: 10px 0 14px;
+            padding: 8px 12px;
+            border-radius: var(--app-radius-sm);
+            font-size: 13px;
+            background: var(--app-surface);
+            border: 1px solid var(--app-border);
+            color: var(--app-hint);
+        }
+        .finish-status-badge.is-visible {
+            display: flex;
         }
         @media (max-width: 480px) {
             .match-viewport {
@@ -224,8 +241,8 @@
                 <span id="finishTeamRightName">Команда 2</span>
             </div>
             <div class="finish-scores-row">
-                <input type="number" id="finishScoreLeft" class="finish-score-input" placeholder="Счёт слева" min="0">
-                <input type="number" id="finishScoreRight" class="finish-score-input" placeholder="Счёт справа" min="0">
+                <input type="number" id="finishScoreLeft" class="finish-score-input" placeholder="Счёт слева" min="0" inputmode="numeric">
+                <input type="number" id="finishScoreRight" class="finish-score-input" placeholder="Счёт справа" min="0" inputmode="numeric">
             </div>
             <div id="finishStatusBadge" class="finish-status-badge">
                 <span id="finishStatusIcon" class="finish-status-icon"></span>
@@ -238,6 +255,6 @@
         </div>
     </div>
 
-        <script type="module" src="js/features/gameplay/gameplay-page.js"></script>
+    <script type="module" src="js/features/gameplay/gameplay-page.js"></script>
 </body>
 </html>

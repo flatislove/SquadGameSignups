@@ -12,6 +12,7 @@ let selectedGameId = '';
 let selectedMatchId = '';
 let editingLogKey = null;
 let isAddingMatch = false;
+let isSubmittingMatch = false;
 let loadSeq = 0;
 
 let dayCache = {
@@ -53,6 +54,15 @@ function syncBackLink() {
 
 function setStatus(msg, isError = false) {
     const el = document.getElementById('editorStatus');
+    if (!el) return;
+    el.classList.remove('is-error', 'is-success');
+    if (!msg) {
+        el.textContent = '';
+        return;
+    }
+    el.classList.add(isError ? 'is-error' : 'is-success');
+    el.textContent = msg;
+}
 
 function getGameId(game) {
     for (const field of ['id', 'game_id', 'uuid']) {
@@ -190,16 +200,6 @@ function getLogsForMatch(matchId) {
         .filter((item) => item.matchId === target && !isSubstitutionAction(item.actionTitle));
 }
 
-    if (!el) return;
-    el.classList.remove('is-error', 'is-success');
-    if (!msg) {
-        el.textContent = '';
-        return;
-    }
-    el.classList.add(isError ? 'is-error' : 'is-success');
-    el.textContent = msg;
-}
-
 function renderDaysList() {
     const container = document.getElementById('editorDaysList');
     if (!container) return;
@@ -302,7 +302,6 @@ function renderMatchesList() {
 
     renderAddMatchBox();
 }
-
 
 function renderAddMatchBox() {
     const box = document.getElementById('editorAddMatchBox');
@@ -410,7 +409,6 @@ function renderSelectedMatchSection() {
     renderActivitiesList(selectedMatchId);
 }
 
-
 function renderActivitiesList(matchId) {
     const container = document.getElementById('editorActivitiesList');
     const countEl = document.getElementById('editorActivitiesCount');
@@ -505,7 +503,6 @@ function renderActivitiesList(matchId) {
     });
 }
 
-
 async function loadGameDay(gameId, preferredMatchId = '') {
     const seq = ++loadSeq;
     selectedGameId = String(gameId || '').trim();
@@ -567,9 +564,8 @@ async function loadGameDay(gameId, preferredMatchId = '') {
     }
 }
 
-
 async function handleSaveMatch() {
-    if (!selectedGameId || !selectedMatchId) return;
+    if (!selectedGameId || !selectedMatchId || isSubmittingMatch) return;
     const teamAId = String(document.getElementById('selectTeamA')?.value || '').trim();
     const teamBId = String(document.getElementById('selectTeamB')?.value || '').trim();
     const scoreA = Math.max(0, Number(document.getElementById('scoreTeamA')?.value ?? 0) || 0);
@@ -581,6 +577,7 @@ async function handleSaveMatch() {
         return;
     }
 
+    isSubmittingMatch = true;
     const btn = document.getElementById('btnSaveMatchScore');
     if (btn) btn.disabled = true;
     setStatus('', false);
@@ -619,12 +616,13 @@ async function handleSaveMatch() {
     } catch (err) {
         setStatus(err?.data?.detail || err?.message || 'Ошибка сохранения матча', true);
     } finally {
+        isSubmittingMatch = false;
         if (btn) btn.disabled = false;
     }
 }
 
 async function createMatchForDay() {
-    if (!selectedGameId) return;
+    if (!selectedGameId || isSubmittingMatch) return;
     const teamAId = String(document.getElementById('newMatchTeamA')?.value || '').trim();
     const teamBId = String(document.getElementById('newMatchTeamB')?.value || '').trim();
     const scoreA = Math.max(0, Number(document.getElementById('newMatchScoreA')?.value ?? 0) || 0);
@@ -634,6 +632,10 @@ async function createMatchForDay() {
         setStatus('Выберите две разные команды', true);
         return;
     }
+
+    isSubmittingMatch = true;
+    const confirmBtn = document.getElementById('btnConfirmAddMatch');
+    if (confirmBtn) confirmBtn.disabled = true;
 
     const nextOrder = (dayCache.matches || []).length + 1;
 
@@ -675,13 +677,17 @@ async function createMatchForDay() {
         setStatus('Матч добавлен в день', false);
     } catch (err) {
         setStatus(err?.data?.detail || err?.message || 'Не удалось добавить матч', true);
+    } finally {
+        isSubmittingMatch = false;
+        if (confirmBtn) confirmBtn.disabled = false;
     }
 }
 
 async function deleteMatchById(matchId) {
     const targetId = String(matchId || '').trim();
-    if (!targetId) return;
+    if (!targetId || isSubmittingMatch) return;
 
+    isSubmittingMatch = true;
     try {
         await apiFetch(
             `/api/match/matches/${encodeURIComponent(targetId)}${getEditQuery(false)}`,
@@ -697,9 +703,10 @@ async function deleteMatchById(matchId) {
         setStatus('Матч удалён', false);
     } catch (err) {
         setStatus(err?.data?.detail || err?.message || 'Не удалось удалить матч', true);
+    } finally {
+        isSubmittingMatch = false;
     }
 }
-
 
 async function updateActivityItem(matchId, item, nextActionType) {
     try {
@@ -754,10 +761,9 @@ async function loadGames() {
         const res = await apiFetch('/api/signups/my-games');
         const raw = Array.isArray(res) ? res : (Array.isArray(res?.games) ? res.games : []);
         const all = raw.map((item) => item?.game || item).filter(Boolean);
-        const filtered = chatId
+        gamesCache = chatId
             ? all.filter((g) => String(g.chat_id ?? g.group_id ?? '') === chatId)
             : all;
-        gamesCache = filtered.length ? filtered : all;
 
         renderDaysList();
 
@@ -791,4 +797,3 @@ document.addEventListener('DOMContentLoaded', () => {
 
     loadGames();
 });
-

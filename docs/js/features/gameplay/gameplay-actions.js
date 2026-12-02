@@ -14,12 +14,40 @@ export function withClosedEditQuery(url) {
     return `${url}${sep}allow_closed_edit=true`;
 }
 
+async function createLiveMatchFallback(matchState) {
+    if (!matchState?.gameId) return null;
+    const teams = Array.isArray(matchState.teams) ? matchState.teams : [];
+    const teamAId = teams[0]?.id ?? null;
+    const teamBId = teams[1]?.id ?? null;
+
+    try {
+        const res = await apiFetch(
+            withClosedEditQuery(`/api/match/${encodeURIComponent(String(matchState.gameId))}/ensure-live`),
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    match_status: 'live',
+                    team_a_id: teamAId,
+                    team_b_id: teamBId,
+                }),
+            }
+        );
+        const createdId = res?.match?.id || res?.match_id || null;
+        if (createdId) {
+            matchState.matchId = String(createdId);
+        }
+        return matchState.matchId || null;
+    } catch (err) {
+        console.error('Failed to ensure live match:', err);
+        return null;
+    }
+}
+
 export async function ensureActiveMatchId(matchState) {
-    if (matchState.matchId) return matchState.matchId;
+    if (!matchState) return null;
+    if (matchState.matchId) return String(matchState.matchId);
     if (!activeMatchCreationPromise) {
-        activeMatchCreationPromise = Promise.resolve(
-            createNewMatchForCurrentTeams(matchState, { matchStatus: 'live' })
-        ).finally(() => {
+        activeMatchCreationPromise = createLiveMatchFallback(matchState).finally(() => {
             activeMatchCreationPromise = null;
         });
     }
@@ -60,11 +88,11 @@ function getActionToneClass(polarity) {
 function applyActionToneStyle(btn, polarity) {
     if (polarity === 'pos') {
         btn.style.background = 'linear-gradient(135deg, #16a34a, #15803d)';
-        btn.style.borderColor = '#22c55e';
+        btn.style.borderColor = 'var(--app-pos, #4ade80)';
         btn.style.color = '#ffffff';
     } else if (polarity === 'neg') {
         btn.style.background = 'linear-gradient(135deg, #dc2626, #b91c1c)';
-        btn.style.borderColor = '#ef4444';
+        btn.style.borderColor = 'var(--app-neg, #f87171)';
         btn.style.color = '#ffffff';
     }
 }
@@ -75,7 +103,6 @@ function getActionWeight(a) {
     const numW = Number(rawW);
     return Number.isNaN(numW) ? null : numW;
 }
-
 
 export function openActionModal(playerId, playerName) {
     const nameEl = document.getElementById('actionPlayerName');
@@ -91,7 +118,7 @@ export function openActionModal(playerId, playerName) {
         ? matchState.actions.filter((a) => !isSubstitutionAction(a))
         : [];
 
-    const actions = rawActions.sort((a, b) => {
+    const actions = [...rawActions].sort((a, b) => {
         const wa = getActionWeight(a);
         const wb = getActionWeight(b);
         if (wa === null && wb === null) return 0;
@@ -132,7 +159,7 @@ export function openActionModal(playerId, playerName) {
 
 export async function logAction(playerId, playerName, actionType, weight) {
     const matchState = getMatchState();
-    if (!matchState.gameId) return;
+    if (!matchState?.gameId) return;
 
     const activeMatchId = matchState.matchId || await ensureActiveMatchId(matchState);
     if (!activeMatchId) {
@@ -140,16 +167,19 @@ export async function logAction(playerId, playerName, actionType, weight) {
         return;
     }
 
-    const numericId = Number(playerId);
+    const rawPlayerId = playerId != null && String(playerId).trim() !== ''
+        ? String(playerId).trim()
+        : null;
+    const numericId = rawPlayerId !== null ? Number(rawPlayerId) : NaN;
     const safeActorId =
-        playerId != null && String(playerId).trim() !== '' && Number.isSafeInteger(numericId)
+        rawPlayerId !== null && Number.isSafeInteger(numericId)
             ? numericId
             : null;
 
     const nowIso = new Date().toISOString();
     const payloadObj = {
         weight,
-        player_id: playerId != null ? String(playerId) : null,
+        player_id: rawPlayerId,
         player_name: playerName || null,
         match_id: String(activeMatchId),
         created_at: nowIso,
@@ -161,6 +191,8 @@ export async function logAction(playerId, playerName, actionType, weight) {
             body: JSON.stringify({
                 game_id: String(matchState.gameId),
                 match_id: String(activeMatchId),
+                action_id: null,
+                player_id: rawPlayerId,
                 action_type: actionType,
                 actor_id: safeActorId,
                 payload: payloadObj,
@@ -172,6 +204,7 @@ export async function logAction(playerId, playerName, actionType, weight) {
             match_id: String(activeMatchId),
             action_type: actionType,
             actor_id: safeActorId,
+            player_id: rawPlayerId,
             payload: payloadObj,
             created_at: nowIso,
         };

@@ -53,6 +53,11 @@ function getTeamSidesStorageKey(gameId, matchId) {
 
 function getLineupOverridesStorageKey(gameId, matchId) {
     return `${LINEUP_OVERRIDES_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
+
+function getSubstitutionStackStorageKey(gameId, matchId) {
+    return `${SUBSTITUTION_STACK_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
+}
 
 export function matchesPlayerIdentifier(signup, pidStr) {
     if (!signup || !pidStr) return false;
@@ -101,12 +106,6 @@ export function findActionTitleById(actionId) {
     const aidStr = String(actionId);
     const found = (matchState.actions || []).find((a) => a.id != null && String(a.id) === aidStr);
     return found?.title || found?.action_type || found?.name || '';
-}
-
-}
-
-function getSubstitutionStackStorageKey(gameId, matchId) {
-    return `${SUBSTITUTION_STACK_STORAGE_PREFIX}:${String(gameId || '')}:${String(matchId || 'active')}`;
 }
 
 export function saveTeamSidesOverride(gameId, matchId, teamAId, teamBId) {
@@ -203,7 +202,6 @@ export function clearPersistedOverrides(gameId, matchId) {
     }
 }
 
-
 export function applySubstitutionOverride({
     teamId,
     outPlayerId,
@@ -273,7 +271,6 @@ export function undoLastSubstitutionOverride() {
     notifyStateChange();
     return true;
 }
-
 
 export async function syncMatchTeamsToBackend(state = matchState) {
     if (!state?.matchId || !Array.isArray(state.teams) || state.teams.length < 2) return null;
@@ -360,7 +357,6 @@ export function mergeRecentLogs(serverLogs, prevLogs, activeMatchId) {
     }
     return result;
 }
-
 
 function applyTeamIdsToIndices(teamAId, teamBId) {
     if (teamAId) {
@@ -479,4 +475,3 @@ export function getLineupForTeam(teamId) {
 
     return result;
 }
-

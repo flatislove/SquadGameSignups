@@ -31,19 +31,24 @@ export {
     getLineupForTeam,
 } from './gameplay-state.js';
 
+let viewLoadSeq = 0;
+
 registerStateChangeHandler(() => {
     renderMatchUI();
 });
 
 export async function setActiveMatchId(matchId) {
+    const seq = ++viewLoadSeq;
     const matchState = getMatchState();
     const nextId = matchId ? String(matchId) : null;
     const found = (matchState.matches || []).find((m) => String(m.id) === nextId);
+
     if (found) {
         applyMatchRecord(found);
     } else {
         matchState.matchId = nextId;
     }
+
     matchState.matchLineupOverrides = loadSavedOverrides(matchState.gameId, matchState.matchId);
     matchState.substitutionStack = loadSubstitutionStack(matchState.gameId, matchState.matchId);
     matchState.logs = filterLogsForActiveMatch(matchState.logs, matchState.matchId);
@@ -53,12 +58,18 @@ export async function setActiveMatchId(matchId) {
     if (matchState.gameId && matchState.matchId) {
         try {
             const stateRes = await apiFetch(
-                withClosedEdit(`/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`)
+                withClosedEdit(
+                    `/api/match/${encodeURIComponent(matchState.gameId)}/state?match_id=${encodeURIComponent(matchState.matchId)}`
+                )
             );
+            if (seq !== viewLoadSeq) return;
+
             if (Array.isArray(stateRes?.lineups)) {
                 matchState.lineups = stateRes.lineups;
             }
-            const rawLogs = Array.isArray(stateRes?.logs) ? stateRes.logs : [];
+            const rawLogs = Array.isArray(stateRes?.logs)
+                ? stateRes.logs
+                : (Array.isArray(stateRes?.action_logs) ? stateRes.action_logs : []);
             matchState.logs = mergeRecentLogs(rawLogs, [], matchState.matchId);
             matchState.lastAction = matchState.logs[0] || null;
             renderMatchUI();
@@ -69,9 +80,11 @@ export async function setActiveMatchId(matchId) {
 }
 
 export async function initMatchView(gameId, preferredMatchId = null) {
+    const seq = ++viewLoadSeq;
     const matchState = getMatchState();
     const isSameGame = String(matchState.gameId) === String(gameId);
     matchState.gameId = gameId;
+
     const titleEl = document.getElementById('matchGameTitle');
     if (titleEl) titleEl.textContent = 'Загрузка...';
 
@@ -85,6 +98,8 @@ export async function initMatchView(gameId, preferredMatchId = null) {
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state${query}`),
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => ({})),
         ]);
+
+        if (seq !== viewLoadSeq) return;
 
         const gameObj = statusRes?.game || stateRes?.game || {};
         matchState.gameStatus = String(gameObj.status || 'open').toLowerCase();
@@ -138,6 +153,8 @@ export async function initMatchView(gameId, preferredMatchId = null) {
             }
         }
 
+        if (seq !== viewLoadSeq) return;
+
         const savedOverrides = loadSavedOverrides(matchState.gameId, matchState.matchId);
         const currentOverrides = isSameGame && matchState.matchLineupOverrides
             ? matchState.matchLineupOverrides
@@ -183,7 +200,6 @@ export async function initMatchView(gameId, preferredMatchId = null) {
     }
 }
 
-
 function syncTeamSelectors() {
     const matchState = getMatchState();
     const leftSel = document.getElementById('selectTeamLeft');
@@ -206,7 +222,9 @@ function syncTeamSelectors() {
     rightSel.value = String(matchState.rightTeamIndex);
 
     leftSel.onchange = async () => {
-        matchState.leftTeamIndex = Number(leftSel.value) || 0;
+        const nextIdx = Number(leftSel.value) || 0;
+        if (nextIdx === matchState.leftTeamIndex) return;
+        matchState.leftTeamIndex = nextIdx;
         renderMatchUI();
         try {
             await syncMatchTeamsToBackend(matchState);
@@ -214,8 +232,11 @@ function syncTeamSelectors() {
             console.error('Left team selector sync failed:', err);
         }
     };
+
     rightSel.onchange = async () => {
-        matchState.rightTeamIndex = Number(rightSel.value) || 0;
+        const nextIdx = Number(rightSel.value) || 0;
+        if (nextIdx === matchState.rightTeamIndex) return;
+        matchState.rightTeamIndex = nextIdx;
         renderMatchUI();
         try {
             await syncMatchTeamsToBackend(matchState);
@@ -243,10 +264,11 @@ function syncMatchSelector() {
     }).join('');
 
     matchSel.onchange = async () => {
-        await setActiveMatchId(matchSel.value);
+        if (matchSel.value && String(matchSel.value) !== String(matchState.matchId || '')) {
+            await setActiveMatchId(matchSel.value);
+        }
     };
 }
-
 
 export function renderMatchUI() {
     const matchState = getMatchState();
@@ -265,8 +287,8 @@ export function renderMatchUI() {
     setElementText('teamRightLabel', rightName);
     setElementText('teamLeftTitle', leftName);
     setElementText('teamRightTitle', rightName);
-    setElementText('scoreLeft', matchState.scoreLeft);
-    setElementText('scoreRight', matchState.scoreRight);
+    setElementText('scoreLeft', matchState.scoreLeft ?? 0);
+    setElementText('scoreRight', matchState.scoreRight ?? 0);
 
     renderPlayersColumn('playersLeft', leftTeam.id);
     renderPlayersColumn('playersRight', rightTeam.id);
@@ -292,9 +314,11 @@ function renderPlayersColumn(containerId, teamId) {
         btn.type = 'button';
         btn.className = 'match-player-btn';
         btn.textContent = pl.name;
-        btn.dataset.playerId = pl.player_id;
+        btn.dataset.playerId = String(pl.player_id ?? '');
         btn.addEventListener('click', () => {
-            import('./gameplay-controls.js').then((m) => m.openActionModal(pl.player_id, pl.name));
+            import('./gameplay-controls.js')
+                .then((m) => m.openActionModal(pl.player_id, pl.name))
+                .catch((err) => console.error('Failed to open action modal:', err));
         });
         container.appendChild(btn);
     });
@@ -302,13 +326,21 @@ function renderPlayersColumn(containerId, teamId) {
 
 function formatTimeOnly(rawDate) {
     if (!rawDate) {
-        return new Date().toTimeString().slice(0, 5);
+        return new Date().toLocaleTimeString('ru-RU', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        });
     }
 
     const str = String(rawDate).trim();
     const parsed = new Date(str);
     if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toTimeString().slice(0, 5);
+        return parsed.toLocaleTimeString('ru-RU', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        });
     }
 
     const timeMatch = str.match(/(?:T|\s|^)(\d{1,2}:\d{2})(?::\d{2})?/);
@@ -392,4 +424,3 @@ function renderLog() {
         })
         .join('');
 }
-

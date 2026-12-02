@@ -19,9 +19,9 @@
 .editor-card {
     margin-bottom: 14px;
     padding: 12px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(128, 128, 128, 0.2);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface);
+    border: 1px solid var(--app-border);
 }
 
 .editor-section-head {
@@ -49,15 +49,15 @@
 }
 
 .editor-status.is-error {
-    color: #ff6b6b;
+    color: var(--app-neg);
 }
 
 .editor-status.is-success {
-    color: #4ade80;
+    color: var(--app-pos);
 }
 
 .editor-muted {
-    opacity: 0.72;
+    color: var(--app-hint);
     font-size: 13px;
 }
 
@@ -73,14 +73,15 @@
     justify-content: space-between;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid rgba(128, 128, 128, 0.22);
-    background: rgba(255, 255, 255, 0.03);
+    border-radius: var(--app-radius-sm);
+    border: 1px solid var(--app-border);
+    background: rgba(255, 255, 255, 0.02);
+    transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .editor-row-card.is-active {
-    border-color: #60a5fa;
-    background: rgba(59, 130, 246, 0.14);
+    border-color: var(--app-aqua);
+    background: var(--app-aqua-light);
 }
 
 .editor-row-trigger {
@@ -104,19 +105,26 @@
 
 .editor-row-sub {
     font-size: 12px;
-    opacity: 0.75;
+    color: var(--app-hint);
 }
 
 .editor-btn-sm {
     padding: 6px 10px;
-    border-radius: 7px;
-    border: 1px solid rgba(128, 128, 128, 0.35);
-    background: rgba(255, 255, 255, 0.07);
-    color: inherit;
+    border-radius: var(--app-radius-sm);
+    border: 1px solid var(--app-border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--app-text);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.editor-btn-sm:hover:not(:disabled) {
+    background: var(--app-aqua-light);
+    border-color: var(--app-aqua);
+    color: var(--app-text);
 }
 
 .editor-btn-sm:disabled {
@@ -125,23 +133,35 @@
 }
 
 .editor-btn-sm.editor-btn-primary {
-    background: #2563eb;
-    border-color: #3b82f6;
-    color: #fff;
+    background: var(--app-accent);
+    border-color: var(--app-accent);
+    color: var(--app-accent-text);
+}
+
+.editor-btn-sm.editor-btn-primary:hover:not(:disabled) {
+    background: var(--app-accent-hover);
+    border-color: var(--app-accent-hover);
+    color: var(--app-accent-text);
 }
 
 .editor-btn-sm.editor-btn-danger {
-    background: rgba(239, 68, 68, 0.16);
-    border-color: rgba(239, 68, 68, 0.45);
-    color: #fca5a5;
+    background: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: var(--app-neg);
+}
+
+.editor-btn-sm.editor-btn-danger:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.24);
+    border-color: var(--app-neg);
+    color: var(--app-neg);
 }
 
 .editor-add-box {
     margin-top: 10px;
     padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px dashed rgba(96, 165, 250, 0.5);
-    background: rgba(59, 130, 246, 0.06);
+    border-radius: var(--app-radius-sm);
+    border: 1px dashed var(--app-aqua);
+    background: var(--app-aqua-light);
 }
 
 .editor-teams-grid {
@@ -162,7 +182,7 @@
 .editor-score-sep {
     text-align: center;
     font-weight: 700;
-    opacity: 0.8;
+    color: var(--app-hint);
     padding-top: 18px;
 }
 
@@ -179,9 +199,9 @@
 
 .editor-activity-card {
     padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid rgba(128, 128, 128, 0.2);
-    background: rgba(255, 255, 255, 0.025);
+    border-radius: var(--app-radius-sm);
+    border: 1px solid var(--app-border);
+    background: rgba(255, 255, 255, 0.02);
 }
 
 .editor-activity-top {
@@ -205,7 +225,7 @@
 .editor-activity-edit-box {
     margin-top: 8px;
     padding-top: 8px;
-    border-top: 1px dashed rgba(128, 128, 128, 0.25);
+    border-top: 1px dashed var(--app-border);
     display: flex;
     flex-direction: column;
     gap: 8px;

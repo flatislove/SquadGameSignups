@@ -8,8 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from backend.api.match_common import DEFAULT_ACTION_POINTS, _check_chat_admin, _db, _game_chat_id
-from backend.api.match_rating import (
+from backend.modules.gameplay.common import DEFAULT_ACTION_POINTS, _check_chat_admin, _db, _game_chat_id
+from backend.modules.gameplay.rating import (
     DEFAULT_MU,
     DEFAULT_SIGMA,
     _extract_match_substitutions,
@@ -418,3 +418,4 @@ async def finish_closed_day_edit(
         "trueskill": recalc_summary,
         "recalculated_subsequent_days": recalculated_later_days,
     }
+

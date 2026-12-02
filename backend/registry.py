@@ -6,9 +6,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI
 
-from backend.api.match_live import router as match_live_router
-from backend.api.reports import router as reports_router
-from backend.api.scoreboard import router as scoreboard_router
+from backend.modules.gameplay.router import router as match_live_router
+from backend.modules.reports.router import router as reports_router
+from backend.modules.gameplay.router import router as scoreboard_router
 from backend.core.auth import get_current_user, is_superuser
 from backend.core.db import get_db
 from backend.modules.announcements.api import router as announcements_router

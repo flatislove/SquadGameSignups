@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from backend.api.match_common import _check_chat_admin, _db, _game_chat_id
+from .common import _check_chat_admin, _db, _game_chat_id
 from backend.core.auth import get_current_user
 from backend.core.config import settings
 from backend.core.db import get_db

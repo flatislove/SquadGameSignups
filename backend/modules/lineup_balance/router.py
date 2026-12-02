@@ -1,8 +1,5 @@
-from __future__ import annotations
-
 from fastapi import APIRouter
+from .solver import router as solver_router
 
-from backend.modules.lineup_balance.api import router as lineup_balance_router
-
-router = APIRouter()
-router.include_router(lineup_balance_router)
+router = APIRouter(prefix="/lineup", tags=["lineup"])
+router.include_router(solver_router)

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from backend.api.match_common import (
+from backend.modules.gameplay.common import (
     ACTIVE_MATCH_SUBSTITUTIONS,
     VALID_MATCH_STATUSES,
     _db,

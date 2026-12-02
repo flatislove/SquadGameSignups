@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
-from backend.api.match_common import _db
+from backend.modules.gameplay.common import _db
 from backend.core.db import get_db
 
 router = APIRouter(tags=["day-report"])
@@ -238,3 +238,4 @@ async def get_day_report_png(game_id: str, download: bool = Query(default=False)
         status_code=501,
         detail="Подключите рендерер PNG (Playwright/Pillow) в get_day_report_png",
     )
+

@@ -6,6 +6,15 @@ const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 const userBadgeEl = document.querySelector("[data-user-badge]");
 const groupSelectEl = document.getElementById("groupSelect");
 
+function decodeText(val) {
+  if (!val || typeof val !== "string") return val;
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return val;
+  }
+}
+
 function getInitialGroupId() {
   const state = store.getState();
   if (state.chatId !== undefined && state.chatId !== null) {
@@ -42,12 +51,15 @@ function applySelectedGroup(rawId) {
 function syncMeProfileToStore(me) {
   if (!me || typeof me !== "object") return;
   const currentUser = store.getState().user || {};
+  const decodedFirst = decodeText(me.first_name) || decodeText(me.full_name) || currentUser.first_name || "User";
+  const decodedFull = decodeText(me.full_name) || currentUser.full_name || null;
+
   const nextUser = {
     ...currentUser,
     id: me.id != null ? Number(me.id) : currentUser.id || 0,
     username: me.username ?? currentUser.username ?? null,
-    first_name: me.first_name || me.full_name || currentUser.first_name || "User",
-    full_name: me.full_name || currentUser.full_name || null,
+    first_name: decodedFirst,
+    full_name: decodedFull,
     role: me.role || currentUser.role || "player",
     is_superuser:
       typeof me.is_superuser === "boolean"
@@ -59,14 +71,20 @@ function syncMeProfileToStore(me) {
 
 function renderUserBadge(me) {
   if (!userBadgeEl) return;
-  if (me && (me.full_name || me.username || me.id)) {
-    userBadgeEl.textContent = me.full_name || me.username || `ID: ${me.id}`;
+  const decodedFull = decodeText(me?.full_name);
+  const decodedFirst = decodeText(me?.first_name);
+
+  if (me && (decodedFull || me.username || decodedFirst || me.id)) {
+    userBadgeEl.textContent = decodedFull || me.username || decodedFirst || `ID: ${me.id}`;
     return;
   }
   const tgUser = store.getState().user;
   if (tgUser && tgUser.id && tgUser.id !== 0) {
     userBadgeEl.textContent =
-      tgUser.full_name || tgUser.username || tgUser.first_name || `ID: ${tgUser.id}`;
+      decodeText(tgUser.full_name) ||
+      tgUser.username ||
+      decodeText(tgUser.first_name) ||
+      `ID: ${tgUser.id}`;
     return;
   }
   userBadgeEl.textContent = "Гость / режим просмотра";
@@ -90,7 +108,7 @@ function renderGroupOptions(groups, preferredId) {
     const value = String(group.chat_id);
     const opt = document.createElement("option");
     opt.value = value;
-    opt.textContent = group.title || `Чат ${group.chat_id}`;
+    opt.textContent = decodeText(group.title) || `Чат ${group.chat_id}`;
     if (preferredId && value === String(preferredId)) {
       opt.selected = true;
       matched = true;
@@ -105,10 +123,15 @@ function renderGroupOptions(groups, preferredId) {
 
 function bindMenuLinks() {
   document.querySelectorAll("a[data-route-link]").forEach((link) => {
-    link.addEventListener("click", () => {
+    link.addEventListener("click", (e) => {
       const route = link.dataset.routeLink;
+      const href = link.getAttribute("href");
       if (route) {
         store.setState({ route });
+      }
+      if (href) {
+        e.preventDefault();
+        window.location.assign(href);
       }
     });
   });

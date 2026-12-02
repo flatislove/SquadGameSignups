@@ -7,6 +7,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from backend.core.auth import get_current_user
+from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 from backend.modules.gameplay.common import (
     ACTIVE_MATCH_SUBSTITUTIONS,
     DEFAULT_ACTION_POINTS,
@@ -16,9 +19,6 @@ from backend.modules.gameplay.common import (
     _game_chat_id,
     _resolve_action_id,
 )
-from backend.core.auth import get_current_user
-from backend.core.db import get_db
-from backend.core.permissions import resolve_access_context
 
 router = APIRouter(tags=["match-logs"])
 logger = logging.getLogger(__name__)
@@ -359,15 +359,13 @@ async def create_or_update_community_action(
     action_id: str | None = None,
     user: dict = Depends(get_current_user),
 ):
-    db = get_db()
-    user_id = user.get("id")
-
     clean_title = payload.title.strip()
     if not clean_title:
         raise HTTPException(status_code=422, detail="Action title must not be empty")
 
     await _require_chat_admin_access(payload.chat_id, user)
 
+    db = get_db()
     points_val = payload.points if payload.points is not None else DEFAULT_ACTION_POINTS
     data = {
         "chat_id": payload.chat_id,
@@ -383,7 +381,7 @@ async def create_or_update_community_action(
             if not existing_res.data:
                 raise HTTPException(status_code=404, detail="Community action not found")
             existing_chat_id = existing_res.data[0].get("chat_id")
-            if existing_chat_id is not None:
+            if existing_chat_id is not None and int(existing_chat_id) != int(payload.chat_id):
                 await _require_chat_admin_access(existing_chat_id, user)
 
             res = await _db(
@@ -405,7 +403,6 @@ async def create_or_update_community_action(
 @router.delete("/community-actions/{action_id}")
 async def delete_community_action(action_id: str, user: dict = Depends(get_current_user)):
     db = get_db()
-
     try:
         action_res = await _db(
             lambda: db.table("community_actions").select("*").eq("id", action_id).execute()

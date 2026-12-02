@@ -31,14 +31,18 @@ async def _db(fn):
     return await asyncio.to_thread(fn)
 
 
-def _game_chat_id(game: dict) -> int | None:
-    raw = game.get("chat_id")
-    if raw is None:
+def _parse_int_or_none(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
         return None
     try:
-        return int(raw)
+        return int(str(raw).strip())
     except (TypeError, ValueError):
         return None
+
+
+def _game_chat_id(game: dict[str, Any]) -> int | None:
+    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    return _parse_int_or_none(raw)
 
 
 async def _get_game_record(db, game_id: str) -> dict[str, Any] | None:
@@ -69,50 +73,54 @@ async def _get_game_chat_id(db, game_id: str) -> int | None:
 
 
 async def _check_chat_admin(chat_id: int | None, user_id: int | None) -> bool:
-    if is_superuser(user_id):
+    uid = _parse_int_or_none(user_id)
+    cid = _parse_int_or_none(chat_id)
+    if is_superuser(uid):
         return True
-    if user_id is not None:
+    if uid is not None:
         try:
-            ctx = await resolve_access_context(user_id=int(user_id), chat_id=chat_id)
+            ctx = await resolve_access_context(user_id=uid, chat_id=cid)
             if ctx.is_admin:
                 return True
         except Exception as exc:
-            logger.debug("resolve_access_context admin check fallback for user %s: %s", user_id, exc)
+            logger.debug("resolve_access_context admin check fallback for user %s: %s", uid, exc)
     bot = getattr(telegram_gateway, "_bot", None)
-    if not chat_id or user_id is None or not bot:
+    if not cid or uid is None or not bot:
         return False
     try:
-        return bool(await verify_chat_admin(bot, int(chat_id), int(user_id)))
+        return bool(await verify_chat_admin(bot, cid, uid))
     except Exception as e:
-        logger.warning("Failed to check admin rights for user %s in chat %s: %s", user_id, chat_id, e)
+        logger.warning("Failed to check admin rights for user %s in chat %s: %s", uid, cid, e)
         return False
 
 
 async def _check_game_stats_access(game: dict[str, Any], user_id: int | None) -> bool:
-    if user_id is None:
+    uid = _parse_int_or_none(user_id)
+    if uid is None:
         return False
-    if is_superuser(user_id):
+    if is_superuser(uid):
         return True
     game_id = str(game.get("id") or "")
     chat_id = _game_chat_id(game)
     try:
         ctx = await resolve_access_context(
-            user_id=int(user_id),
+            user_id=uid,
             game_id=game_id or None,
             chat_id=chat_id,
         )
         if ctx.is_stats:
             return True
     except Exception as exc:
-        logger.debug("resolve_access_context stats check fallback for user %s: %s", user_id, exc)
-    return await _check_chat_admin(chat_id, user_id)
+        logger.debug("resolve_access_context stats check fallback for user %s: %s", uid, exc)
+    return await _check_chat_admin(chat_id, uid)
 
 
 async def _check_game_admin_by_id(db, game_id: str, user_id: int | None) -> bool:
-    if is_superuser(user_id):
+    uid = _parse_int_or_none(user_id)
+    if is_superuser(uid):
         return True
     chat_id = await _get_game_chat_id(db, game_id)
-    return await _check_chat_admin(chat_id, user_id)
+    return await _check_chat_admin(chat_id, uid)
 
 
 async def _ensure_game_writable(

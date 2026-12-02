@@ -5,7 +5,9 @@ const RELOAD_DELAY_MS = 800;
 
 let selectedGameId = null;
 let currentSettingsGameId = null;
+let currentSettingsTeams = [];
 let isSavingTeams = false;
+let saveButtonInitialized = false;
 
 function withClosedEdit(url) {
     if (!window.ALLOW_CLOSED_EDIT) return url;
@@ -23,6 +25,34 @@ function formatTimeHm(rawTime) {
     return val;
 }
 
+function getSignupPlayerKey(player) {
+    if (!player || typeof player !== 'object') return '';
+    const nestedUser = player.user || {};
+    const nestedPlayer = player.player || {};
+    const val =
+        player.user_id ??
+        player.telegram_id ??
+        player.player_id ??
+        nestedUser.id ??
+        nestedPlayer.id ??
+        player.id;
+    return val != null ? String(val).trim() : '';
+}
+
+function signupMatchesKey(signup, key) {
+    if (!signup || !key) return false;
+    const k = String(key).trim();
+    const candidates = [
+        signup.user_id,
+        signup.telegram_id,
+        signup.player_id,
+        signup.id,
+        signup.user?.id,
+        signup.player?.id,
+    ];
+    return candidates.some((c) => c != null && String(c).trim() === k);
+}
+
 function getPlayerDisplayName(player) {
     const nested = player?.user || {};
     return (
@@ -32,7 +62,7 @@ function getPlayerDisplayName(player) {
         player?.username ||
         nested.first_name ||
         nested.username ||
-        `Игрок ${player?.user_id ?? player?.player_id ?? ''}`
+        `Игрок ${getSignupPlayerKey(player)}`
     );
 }
 
@@ -106,6 +136,8 @@ export function initGameSection() {
             if (target) target.classList.add('is-open');
         });
     });
+
+    wireSaveButton();
 }
 
 async function loadGamesForDropdown() {
@@ -204,7 +236,12 @@ export async function loadGameSettings(gameId) {
         const playerTeamMap = {};
         lineups.forEach((l) => {
             if (l.player_id != null && l.team_id != null) {
-                playerTeamMap[String(l.player_id)] = String(l.team_id);
+                const rawPid = String(l.player_id).trim();
+                const matchedSignup = signups.find((s) => signupMatchesKey(s, rawPid));
+                const canonicalKey = matchedSignup ? getSignupPlayerKey(matchedSignup) : rawPid;
+                if (canonicalKey) {
+                    playerTeamMap[canonicalKey] = String(l.team_id);
+                }
             }
         });
 
@@ -216,6 +253,7 @@ export async function loadGameSettings(gameId) {
                 { id: 'new_3', name: 'Команда 3', _new: true },
             ];
         }
+        currentSettingsTeams = teamsToRender;
 
         renderTeams(teamsContainer, teamsToRender, signups, playerTeamMap);
         renderPlayers(playersList, signups, playerTeamMap);
@@ -223,8 +261,6 @@ export async function loadGameSettings(gameId) {
 
         const commActions = await import('./community-actions.js');
         commActions.renderActions(actionsList, actions);
-
-        wireSaveButton(gameId, teamsToRender);
         commActions.wireAddActionButton(gameId);
     } catch (err) {
         console.error('Failed to load game settings:', err);
@@ -297,11 +333,11 @@ function renderTeams(container, teams, signups, playerTeamMap) {
         zone.classList.add('drop-zone');
 
         const teamPlayers = signups.filter((s) => {
-            const sUid = s.user_id != null ? String(s.user_id) : null;
-            return sUid && playerTeamMap[sUid] === teamIdStr;
+            const pKey = getSignupPlayerKey(s);
+            return pKey && playerTeamMap[pKey] === teamIdStr;
         });
         teamPlayers.forEach((p) => {
-            zone.appendChild(createPlayerCard(p.user_id, getPlayerDisplayName(p), teamIdStr));
+            zone.appendChild(createPlayerCard(getSignupPlayerKey(p), getPlayerDisplayName(p), teamIdStr));
         });
 
         teamEl.appendChild(zone);
@@ -317,8 +353,8 @@ function renderPlayers(container, signups, playerTeamMap) {
 
     const assignedPlayerIds = new Set(Object.keys(playerTeamMap));
     const unassigned = signups.filter((s) => {
-        const sUid = s.user_id != null ? String(s.user_id) : null;
-        return sUid && !assignedPlayerIds.has(sUid);
+        const pKey = getSignupPlayerKey(s);
+        return pKey && !assignedPlayerIds.has(pKey);
     });
 
     if (unassigned.length === 0) {
@@ -334,12 +370,12 @@ function renderPlayers(container, signups, playerTeamMap) {
     container.appendChild(label);
 
     unassigned.forEach((p) => {
-        container.appendChild(createPlayerCard(p.user_id, getPlayerDisplayName(p), ''));
+        container.appendChild(createPlayerCard(getSignupPlayerKey(p), getPlayerDisplayName(p), ''));
     });
 }
 
 function createPlayerCard(playerId, name, teamId) {
-    const pidStr = String(playerId);
+    const pidStr = String(playerId || '');
     const tidStr = teamId ? String(teamId) : '';
 
     const card = document.createElement('div');
@@ -432,13 +468,14 @@ function setupDropZones() {
     });
 }
 
-function wireSaveButton(gameId, teamsToRender) {
+function wireSaveButton() {
+    if (saveButtonInitialized) return;
     const saveBtn = document.getElementById('btnSaveTeams');
     if (!saveBtn) return;
-    const newBtn = saveBtn.cloneNode(true);
-    saveBtn.parentNode.replaceChild(newBtn, saveBtn);
-    newBtn.disabled = isSavingTeams;
-    newBtn.addEventListener('click', () => saveTeamsAndLineups(gameId, teamsToRender, newBtn));
+    saveButtonInitialized = true;
+    saveBtn.addEventListener('click', () => {
+        saveTeamsAndLineups(currentSettingsGameId, currentSettingsTeams, saveBtn);
+    });
 }
 
 async function saveTeamsAndLineups(gameId, teamsToRender, saveBtnEl = null) {

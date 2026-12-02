@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import logging
 from typing import Any
@@ -7,6 +8,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from backend.core.auth import get_current_user
+from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 from backend.modules.gameplay.common import (
     ACTIVE_MATCH_SUBSTITUTIONS,
     VALID_MATCH_STATUSES,
@@ -14,9 +18,7 @@ from backend.modules.gameplay.common import (
     _ensure_game_writable,
     _resolve_set_credit_player,
 )
-from backend.core.auth import get_current_user
-from backend.core.db import get_db
-from backend.core.permissions import resolve_access_context
+from backend.modules.signups.game_context import enrich_game_metadata
 
 router = APIRouter(tags=["match-lifecycle"])
 logger = logging.getLogger(__name__)
@@ -61,6 +63,16 @@ class MatchFinishSchema(BaseModel):
 
 class MatchScreenToggleSchema(BaseModel):
     show_score_on_screen: bool
+
+
+def _game_chat_id(game: dict[str, Any]) -> int | None:
+    raw = game.get("chat_id") if game.get("chat_id") is not None else game.get("group_id")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 async def _require_match_stats_access(game_id: str, user: dict[str, Any]) -> None:
@@ -218,6 +230,85 @@ async def _spawn_next_live_match(
         show_score_on_screen=screen_flag,
         match_status="live",
     )
+
+
+async def _apply_match_completion_side_effects(
+    db,
+    match_id: str,
+    match_row: dict[str, Any],
+    spawn_next_match: bool,
+    next_team_a_id: str | None,
+    next_team_b_id: str | None,
+    show_score_on_screen: bool | None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    finalized = await _finalize_match_substitutions(db, match_id, match_row)
+    next_match = None
+    if spawn_next_match:
+        next_match = await _spawn_next_live_match(
+            db=db,
+            finished_match=finalized,
+            next_team_a_id=next_team_a_id,
+            next_team_b_id=next_team_b_id,
+            show_score_on_screen=show_score_on_screen,
+        )
+    return finalized, next_match
+
+
+@router.get("/{game_id}/state")
+async def get_match_state(
+    game_id: str,
+    match_id: str | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    try:
+        game_res = await _db(lambda: db.table("games").select("*").eq("id", game_id).limit(1).execute())
+        if not game_res.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Игра не найдена")
+
+        game_row = game_res.data[0]
+        chat_id = _game_chat_id(game_row)
+
+        enriched_game, teams_res, matches_res, lineups_res, logs_res = await asyncio.gather(
+            enrich_game_metadata(db, game_row),
+            _db(lambda: db.table("game_teams").select("*").eq("game_id", game_id).order("created_at").execute()),
+            _db(lambda: db.table("game_matches").select("*").eq("game_id", game_id).order("match_order").execute()),
+            _db(lambda: db.table("game_lineups").select("*").eq("game_id", game_id).execute()),
+            _db(lambda: db.table("game_action_logs").select("*").eq("game_id", game_id).order("created_at", desc=True).execute()),
+        )
+
+        actions: list[dict[str, Any]] = []
+        if chat_id is not None:
+            actions_res = await _db(
+                lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).execute()
+            )
+            actions = actions_res.data or []
+
+        matches = matches_res.data or []
+        logs = logs_res.data or []
+        if match_id:
+            target_match_id = str(match_id)
+            filtered_logs = [
+                row for row in logs
+                if row.get("match_id") is not None and str(row.get("match_id")) == target_match_id
+            ]
+            if filtered_logs:
+                logs = filtered_logs
+
+        return {
+            "success": True,
+            "game": enriched_game,
+            "teams": teams_res.data or [],
+            "matches": matches,
+            "lineups": lineups_res.data or [],
+            "actions": actions,
+            "logs": logs,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error loading match state for game %s: %s", game_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/{game_id}/matches")
@@ -425,13 +516,7 @@ async def update_match_score(
         await _require_match_stats_access(game_id, user)
         await _ensure_game_writable(db, game_id, user_id, allow_closed_edit=allow_closed_edit)
 
-        current_status = str(match_obj.get("match_status") or "").strip().lower()
-        if current_status == "finished":
-            raise HTTPException(
-                status_code=409,
-                detail="Завершённый матч нельзя перезаписать; создайте новый матч",
-            )
-
+        prev_status = str(match_obj.get("match_status") or "").strip().lower()
         update_data: dict[str, Any] = {
             "team_a_score": max(0, payload.team_a_score),
             "team_b_score": max(0, payload.team_b_score),
@@ -465,7 +550,7 @@ async def update_match_score(
                 raise HTTPException(status_code=422, detail=f"Invalid match_status: {payload.match_status}")
             update_data["match_status"] = status_val
             if status_val == "finished":
-                became_finished = True
+                became_finished = prev_status != "finished"
                 if not match_obj.get("finished_at"):
                     update_data["finished_at"] = datetime.now(timezone.utc).isoformat()
             else:
@@ -475,20 +560,20 @@ async def update_match_score(
         if not res.data:
             raise HTTPException(status_code=500, detail="Failed to update match score")
 
-        finished_match = res.data[0]
+        updated_match = res.data[0]
         next_match = None
         if became_finished:
-            finished_match = await _finalize_match_substitutions(db, match_id, finished_match)
-            if payload.spawn_next_match:
-                next_match = await _spawn_next_live_match(
-                    db=db,
-                    finished_match=finished_match,
-                    next_team_a_id=payload.next_team_a_id,
-                    next_team_b_id=payload.next_team_b_id,
-                    show_score_on_screen=payload.show_score_on_screen,
-                )
+            updated_match, next_match = await _apply_match_completion_side_effects(
+                db=db,
+                match_id=match_id,
+                match_row=updated_match,
+                spawn_next_match=payload.spawn_next_match,
+                next_team_a_id=payload.next_team_a_id,
+                next_team_b_id=payload.next_team_b_id,
+                show_score_on_screen=payload.show_score_on_screen,
+            )
 
-        return {"success": True, "match": finished_match, "next_match": next_match}
+        return {"success": True, "match": updated_match, "next_match": next_match}
     except HTTPException:
         raise
     except Exception as e:
@@ -532,17 +617,15 @@ async def finish_match(
 
         res = await _db(lambda: db.table("game_matches").update(update_data).eq("id", match_id).execute())
         finished_match = res.data[0] if res.data else {**match_obj, **update_data}
-        finished_match = await _finalize_match_substitutions(db, match_id, finished_match)
-
-        next_match = None
-        if payload.spawn_next_match:
-            next_match = await _spawn_next_live_match(
-                db=db,
-                finished_match=finished_match,
-                next_team_a_id=payload.next_team_a_id,
-                next_team_b_id=payload.next_team_b_id,
-                show_score_on_screen=payload.show_score_on_screen,
-            )
+        finished_match, next_match = await _apply_match_completion_side_effects(
+            db=db,
+            match_id=match_id,
+            match_row=finished_match,
+            spawn_next_match=payload.spawn_next_match,
+            next_team_a_id=payload.next_team_a_id,
+            next_team_b_id=payload.next_team_b_id,
+            show_score_on_screen=payload.show_score_on_screen,
+        )
 
         return {"success": True, "match": finished_match, "next_match": next_match}
     except HTTPException:

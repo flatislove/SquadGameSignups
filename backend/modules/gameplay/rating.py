@@ -9,6 +9,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
+from backend.core.auth import get_current_user
+from backend.core.db import get_db
+from backend.core.permissions import resolve_access_context
 from backend.modules.gameplay.common import (
     ACTIVE_MATCH_SUBSTITUTIONS,
     DEFAULT_ACTION_POINTS,
@@ -17,9 +20,6 @@ from backend.modules.gameplay.common import (
     _game_chat_id,
     _resolve_set_credit_player,
 )
-from backend.core.auth import get_current_user
-from backend.core.db import get_db
-from backend.core.permissions import resolve_access_context
 
 router = APIRouter(tags=["match-rating"])
 logger = logging.getLogger(__name__)
@@ -38,7 +38,12 @@ async def _require_rating_stats_access(game_id: str, user: dict[str, Any]) -> No
     raw_user_id = user.get("id")
     if raw_user_id is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
-    ctx = await resolve_access_context(user_id=int(raw_user_id), game_id=str(game_id))
+    try:
+        uid = int(raw_user_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user id") from exc
+
+    ctx = await resolve_access_context(user_id=uid, game_id=str(game_id))
     if not ctx.is_stats:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -130,6 +135,47 @@ def _compute_action_points_for_match(
         weight = actions_by_id.get(aid_str, DEFAULT_ACTION_POINTS)
         points_by_player[pid_str] = round(points_by_player.get(pid_str, 0.0) + float(weight), 4)
     return points_by_player
+
+
+def _compute_next_player_state(
+    *,
+    is_winner: bool,
+    mu: float,
+    sigma: float,
+    gp: int,
+    wins: int,
+    c: float,
+    v_val: float,
+    w_val: float,
+    match_id: str,
+    action_pts: float,
+    now_iso: str,
+) -> tuple[float, float, int, int, dict[str, Any]]:
+    prior_sigma = math.sqrt(sigma ** 2 + DYNAMICS_FACTOR ** 2)
+    sigma_scale = math.sqrt(max(1.0 - (prior_sigma ** 2 / (c ** 2)) * w_val, 0.05))
+    new_sigma = max(0.5, prior_sigma * sigma_scale)
+    new_gp = gp + 1
+
+    if is_winner:
+        new_mu = mu + (prior_sigma ** 2 / c) * v_val
+        new_wins = wins + 1
+        result_label = "win"
+    else:
+        new_mu = max(0.0, mu - (prior_sigma ** 2 / c) * v_val)
+        new_wins = wins
+        result_label = "loss"
+
+    snapshot = {
+        "match_id": match_id,
+        "result": result_label,
+        "mu_before": round(mu, 4),
+        "mu_after": round(new_mu, 4),
+        "sigma_before": round(sigma, 4),
+        "sigma_after": round(new_sigma, 4),
+        "action_points": action_pts,
+        "updated_at": now_iso,
+    }
+    return new_mu, new_sigma, new_gp, new_wins, snapshot
 
 
 async def _update_player_rating_row(
@@ -245,24 +291,25 @@ async def recalculate_match_rating(
     now_iso = datetime.now(timezone.utc).isoformat()
     updated_players: list[dict[str, Any]] = []
 
-    for pid in winners:
-        mu, sigma, gp, wins = win_stats[pid]
-        prior_sigma = math.sqrt(sigma ** 2 + DYNAMICS_FACTOR ** 2)
-        new_mu = mu + (prior_sigma ** 2 / c) * v_val
-        new_sigma = max(0.5, prior_sigma * math.sqrt(max(1.0 - (prior_sigma ** 2 / (c ** 2)) * w_val, 0.05)))
-        new_gp = gp + 1
-        new_wins = wins + 1
+    participants_plan: list[tuple[str, bool, tuple[float, float, int, int]]] = (
+        [(pid, True, win_stats[pid]) for pid in winners]
+        + [(pid, False, lose_stats[pid]) for pid in losers]
+    )
 
-        snapshot = {
-            "match_id": match_id,
-            "result": "win",
-            "mu_before": round(mu, 4),
-            "mu_after": round(new_mu, 4),
-            "sigma_before": round(sigma, 4),
-            "sigma_after": round(new_sigma, 4),
-            "action_points": action_points.get(pid, 0.0),
-            "updated_at": now_iso,
-        }
+    for pid, is_winner, (mu, sigma, gp, wins) in participants_plan:
+        new_mu, new_sigma, new_gp, new_wins, snapshot = _compute_next_player_state(
+            is_winner=is_winner,
+            mu=mu,
+            sigma=sigma,
+            gp=gp,
+            wins=wins,
+            c=c,
+            v_val=v_val,
+            w_val=w_val,
+            match_id=match_id,
+            action_pts=action_points.get(pid, 0.0),
+            now_iso=now_iso,
+        )
 
         if pid in players_by_id:
             await _update_player_rating_row(db, pid, new_mu, new_sigma, new_gp, new_wins=new_wins)
@@ -272,51 +319,6 @@ async def recalculate_match_rating(
                 "sigma": new_sigma,
                 "games_played": new_gp,
                 "wins": new_wins,
-            }
-
-        if chat_id is not None:
-            await _db(
-                lambda pid=pid, snapshot=snapshot: db.table("player_ratings")
-                .upsert(
-                    {
-                        "chat_id": chat_id,
-                        "player_id": pid,
-                        "last_played_at": now_iso,
-                        "rating_recalculated": True,
-                        "rating_snapshot": snapshot,
-                    },
-                    on_conflict="chat_id,player_id",
-                )
-                .execute()
-            )
-
-        updated_players.append({"player_id": pid, **snapshot})
-
-    for pid in losers:
-        mu, sigma, gp, wins = lose_stats[pid]
-        prior_sigma = math.sqrt(sigma ** 2 + DYNAMICS_FACTOR ** 2)
-        new_mu = max(0.0, mu - (prior_sigma ** 2 / c) * v_val)
-        new_sigma = max(0.5, prior_sigma * math.sqrt(max(1.0 - (prior_sigma ** 2 / (c ** 2)) * w_val, 0.05)))
-        new_gp = gp + 1
-
-        snapshot = {
-            "match_id": match_id,
-            "result": "loss",
-            "mu_before": round(mu, 4),
-            "mu_after": round(new_mu, 4),
-            "sigma_before": round(sigma, 4),
-            "sigma_after": round(new_sigma, 4),
-            "action_points": action_points.get(pid, 0.0),
-            "updated_at": now_iso,
-        }
-
-        if pid in players_by_id:
-            await _update_player_rating_row(db, pid, new_mu, new_sigma, new_gp, new_wins=wins)
-            players_by_id[pid] = {
-                **players_by_id[pid],
-                "mu": new_mu,
-                "sigma": new_sigma,
-                "games_played": new_gp,
             }
 
         if chat_id is not None:

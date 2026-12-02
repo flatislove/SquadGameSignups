@@ -41,7 +41,17 @@
         import { tg } from './js/core/telegram.js';
         import { apiFetch } from './js/core/api.js';
 
-        const ADMIN_ROLE_NAMES = new Set(['owner', 'admin', 'organizer', 'superuser', 'super_user']);
+        const ADMIN_ROLE_NAMES = new Set([
+            'owner',
+            'admin',
+            'administrator',
+            'organizer',
+            'moderator',
+            'stats',
+            'manager',
+            'superuser',
+            'super_user',
+        ]);
 
         function initTelegramWebApp() {
             try {
@@ -74,18 +84,29 @@
 
         function chatHasAdminRole(chat) {
             if (!chat || typeof chat !== 'object') return false;
-            if (Boolean(chat.is_owner) || Boolean(chat.is_admin)) return true;
+            if (Boolean(chat.is_owner) || Boolean(chat.is_admin) || Boolean(chat.is_stats)) return true;
 
             const singleRole = String(chat.role || '').trim().toLowerCase();
             if (singleRole && ADMIN_ROLE_NAMES.has(singleRole)) return true;
 
             const roles = Array.isArray(chat.roles) ? chat.roles : [];
-            return roles.some((r) => ADMIN_ROLE_NAMES.has(String(r).trim().toLowerCase()));
+            if (roles.some((r) => ADMIN_ROLE_NAMES.has(String(r).trim().toLowerCase()))) {
+                return true;
+            }
+
+            const perms = Array.isArray(chat.permissions) ? chat.permissions : [];
+            return perms.some((p) => ADMIN_ROLE_NAMES.has(String(p).trim().toLowerCase()));
         }
 
         function hasAdminAccess(contextData, chatId) {
             if (!contextData || typeof contextData !== 'object') return true;
-            if (Boolean(contextData.is_superuser) || Boolean(contextData.is_admin)) return true;
+            if (
+                Boolean(contextData.is_superuser) ||
+                Boolean(contextData.is_admin) ||
+                Boolean(contextData.is_stats)
+            ) {
+                return true;
+            }
 
             const topRoles = Array.isArray(contextData.roles) ? contextData.roles : [];
             if (topRoles.some((r) => ADMIN_ROLE_NAMES.has(String(r).trim().toLowerCase()))) {
@@ -95,7 +116,7 @@
             const chats = Array.isArray(contextData.chats) ? contextData.chats : [];
             if (chatId) {
                 const matched = chats.find((c) => String(c?.chat_id ?? c?.id ?? '') === String(chatId));
-                if (matched) return chatHasAdminRole(matched);
+                if (matched && chatHasAdminRole(matched)) return true;
             }
 
             return chats.some((c) => chatHasAdminRole(c));

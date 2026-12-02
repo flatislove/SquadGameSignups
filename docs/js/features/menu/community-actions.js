@@ -5,6 +5,8 @@ import { getCurrentSettingsGameId, loadGameSettings } from './game-settings.js';
 const DEFAULT_ACTION_WEIGHT = 1.0;
 
 let isSubmittingAction = false;
+let activeActionGameId = null;
+let addActionInitialized = false;
 
 function showSettingsError(errorEl, message) {
     if (!errorEl) return;
@@ -77,16 +79,30 @@ export function renderActions(container, actions) {
 }
 
 export function wireAddActionButton(gameId) {
+    activeActionGameId = gameId || getCurrentSettingsGameId() || null;
+    if (addActionInitialized) return;
+
     const addBtn = document.getElementById('btnAddAction');
+    const titleInput = document.getElementById('newActionTitle');
     if (!addBtn) return;
-    const newBtn = addBtn.cloneNode(true);
-    addBtn.parentNode.replaceChild(newBtn, addBtn);
-    newBtn.addEventListener('click', () => addCommunityAction(gameId, newBtn));
+
+    addActionInitialized = true;
+    addBtn.addEventListener('click', () => {
+        addCommunityAction(activeActionGameId || getCurrentSettingsGameId(), addBtn);
+    });
+
+    titleInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            addCommunityAction(activeActionGameId || getCurrentSettingsGameId(), addBtn);
+        }
+    });
 }
 
 async function addCommunityAction(gameId, addBtnEl = null) {
     if (isSubmittingAction) return;
 
+    const targetGameId = gameId || getCurrentSettingsGameId();
     const titleInput = document.getElementById('newActionTitle');
     const weightInput = document.getElementById('newActionWeight');
     const errorEl = document.getElementById('gameSettingsError');
@@ -100,7 +116,7 @@ async function addCommunityAction(gameId, addBtnEl = null) {
         return;
     }
 
-    if (!gameId) {
+    if (!targetGameId) {
         showSettingsError(errorEl, 'Не выбран матч для добавления действия');
         return;
     }
@@ -110,19 +126,22 @@ async function addCommunityAction(gameId, addBtnEl = null) {
     if (addBtnEl) addBtnEl.disabled = true;
 
     try {
-        const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`);
+        const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(targetGameId)}`);
         const game = statusRes?.game || {};
-        const chatId = game.chat_id ?? game.group_id;
-        if (!chatId) {
+        const rawChatId = game.chat_id ?? game.group_id;
+        const parsedChatId = rawChatId != null ? Number(rawChatId) : NaN;
+        if (rawChatId == null || Number.isNaN(parsedChatId)) {
             throw new Error('Не удалось определить chat_id игры');
         }
+
         await apiFetch('/api/match/community-actions', {
             method: 'POST',
-            body: JSON.stringify({ chat_id: chatId, title, points: pointsVal }),
+            body: JSON.stringify({ chat_id: parsedChatId, title, points: pointsVal }),
         });
+
         if (titleInput) titleInput.value = '';
         if (weightInput) weightInput.value = '';
-        await loadGameSettings(gameId);
+        await loadGameSettings(targetGameId);
     } catch (err) {
         console.error('Failed to add community action:', err);
         showSettingsError(errorEl, `Ошибка добавления действия: ${err?.message || ''}`);

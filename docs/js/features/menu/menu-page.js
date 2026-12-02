@@ -48,7 +48,10 @@ export function initNavigation() {
     });
 
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
+        if (e.key !== 'Escape') return;
+        const tag = e.target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (document.querySelector('.section-view.is-open')) {
             closeAllSections();
         }
     });
@@ -154,7 +157,7 @@ function initMySignups() {
             }
 
             if (myList) {
-                myList.className = '';
+                myList.className = 'signups-list';
                 myList.innerHTML = games.map(renderSignupCard).join('');
             }
         } catch (err) {

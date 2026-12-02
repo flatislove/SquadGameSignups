@@ -71,27 +71,36 @@
 .live-banner-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    flex-shrink: 0;
 }
 
 .game-link-btn {
     padding: 5px 9px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.08);
-    color: #f3f4f6;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.08));
+    color: var(--tg-theme-text-color, #f3f4f6);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     line-height: 1.2;
+    transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.game-link-btn:hover {
+    opacity: 0.9;
+}
+
+.game-link-btn:active {
+    transform: scale(0.98);
 }
 
 .reports-card {
     margin-bottom: 14px;
     padding: 12px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--tg-theme-secondary-bg-color, rgba(255, 255, 255, 0.04));
     border: 1px solid rgba(128, 128, 128, 0.2);
 }
 
@@ -130,6 +139,7 @@
 .reports-table-wrap {
     width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .reports-summary-table {
@@ -169,10 +179,16 @@
     margin-bottom: 10px;
 }
 
+@media (max-width: 340px) {
+    .player-metrics-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 .player-metric-box {
     padding: 8px 10px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--tg-theme-bg-color, rgba(255, 255, 255, 0.03));
     border: 1px solid rgba(128, 128, 128, 0.15);
 }
 

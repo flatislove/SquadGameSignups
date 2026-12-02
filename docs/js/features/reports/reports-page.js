@@ -3,6 +3,7 @@ import { apiFetch } from '../../core/api.js';
 import { tg } from '../../core/telegram.js';
 
 let lastRenderedGameId = null;
+let bannerRequestSeq = 0;
 
 function getBackendOrigin() {
     const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -104,6 +105,7 @@ async function updateLiveBannerForGame(gameId) {
     const banner = document.getElementById('liveBannerCard');
     if (!banner) return;
 
+    const reqId = ++bannerRequestSeq;
     const cleanId = String(gameId || '').trim();
     bindBannerActions(cleanId);
 
@@ -114,6 +116,8 @@ async function updateLiveBannerForGame(gameId) {
 
     try {
         const res = await apiFetch(`/api/match/${encodeURIComponent(cleanId)}/matches`);
+        if (reqId !== bannerRequestSeq) return;
+
         const matches = Array.isArray(res?.matches) ? res.matches : [];
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
         if (!liveMatch) {
@@ -122,6 +126,7 @@ async function updateLiveBannerForGame(gameId) {
         }
         banner.classList.add('is-active');
     } catch (_) {
+        if (reqId !== bannerRequestSeq) return;
         banner.classList.remove('is-active');
     }
 }
@@ -131,6 +136,7 @@ async function syncGameUiIfChanged() {
     const currentVal = String(selectEl?.value || '').trim();
     if (currentVal === lastRenderedGameId) return;
     lastRenderedGameId = currentVal;
+    setReportStatus('');
     await updateLiveBannerForGame(currentVal);
 }
 

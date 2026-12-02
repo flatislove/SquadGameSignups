@@ -15,6 +15,7 @@ let dayTeamsStandings = [];
 let playerReportData = null;
 let contextRequestSeq = 0;
 let playerRequestSeq = 0;
+let bannerRequestSeq = 0;
 
 function getBackendOrigin() {
     const base = String(CONFIG?.API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -54,6 +55,16 @@ async function copyLink(text) {
     document.body.removeChild(ta);
 }
 
+function showStatus(msg, isError = false) {
+    const el = document.getElementById('statusMessage');
+    if (!el) return;
+    el.classList.remove('is-error', 'is-success');
+    if (msg) {
+        el.classList.add(isError ? 'is-error' : 'is-success');
+    }
+    el.textContent = msg || '';
+}
+
 function bindLiveBannerButtons(gameId) {
     const cleanId = String(gameId || '').trim();
     const openBtn = document.getElementById('btnReportOpenLive');
@@ -89,6 +100,7 @@ function bindLiveBannerButtons(gameId) {
 }
 
 async function syncLiveBanner(gameId) {
+    const reqId = ++bannerRequestSeq;
     const banner = document.getElementById('liveBannerCard');
     const cleanId = String(gameId || '').trim();
 
@@ -103,6 +115,7 @@ async function syncLiveBanner(gameId) {
 
     try {
         const res = await apiFetch(`/api/match/${encodeURIComponent(cleanId)}/matches`);
+        if (reqId !== bannerRequestSeq) return;
         const matches = Array.isArray(res?.matches) ? res.matches : [];
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
         if (!liveMatch) {
@@ -111,6 +124,7 @@ async function syncLiveBanner(gameId) {
         }
         banner.classList.add('is-active');
     } catch (_) {
+        if (reqId !== bannerRequestSeq) return;
         banner.classList.remove('is-active');
     }
 }
@@ -233,16 +247,6 @@ async function lookupPlayerByTelegramId(tgId, groupId = null) {
     return null;
 }
 
-function showStatus(msg, isError = false) {
-    const el = document.getElementById('statusMessage');
-    if (!el) return;
-    el.classList.remove('is-error', 'is-success');
-    if (msg) {
-        el.classList.add(isError ? 'is-error' : 'is-success');
-    }
-    el.textContent = msg;
-}
-
 function syncBackLink() {
     const backBtn = document.getElementById('reportsBackBtn');
     if (!backBtn) return;
@@ -291,6 +295,7 @@ async function loadGames() {
     const sel = document.getElementById('reportGameSelect');
     if (!sel) return;
 
+    showStatus('');
     const params = new URLSearchParams(window.location.search);
     const presetGameId = params.get('game_id') || params.get('gameId') || '';
 
@@ -339,16 +344,11 @@ async function loadPlayerReport() {
     if (reqId !== playerRequestSeq) return;
     resolvedPlayerRecord = foundPlayer;
 
-    if (!foundPlayer) {
-        playerReportData = null;
-        return;
-    }
-
     const periodParams = new URLSearchParams({
         telegram_id: String(currentTelegramUser.id),
         period,
     });
-    if (foundPlayer.id) {
+    if (foundPlayer?.id) {
         periodParams.set('player_id', String(foundPlayer.id));
     }
     if (period === 'day' && currentGameId) {
@@ -365,6 +365,7 @@ async function loadGameReportContext(gameId) {
     const params = new URLSearchParams(window.location.search);
     const queryChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
 
+    showStatus('');
     await syncLiveBanner(gameId);
 
     if (!gameId) {
@@ -594,7 +595,7 @@ function renderPlayerMetricsPanel() {
 
     if (!periodContainer) return;
 
-    if (!currentTelegramUser?.id || !resolvedPlayerRecord || !playerReportData) {
+    if (!currentTelegramUser?.id || !playerReportData) {
         periodContainer.innerHTML = `
             <div class="reports-muted">
                 Нет данных по игроку. Имя в Telegram: <strong>${escapeHtml(tgDisplayName)}</strong>

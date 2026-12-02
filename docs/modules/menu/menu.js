@@ -3,8 +3,8 @@ import { store } from "../../app/store.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
-const userBadgeEl = document.querySelector("[data-user-badge]");
-const groupSelectEl = document.getElementById("groupSelect");
+let userBadgeEl = null;
+let groupSelectEl = null;
 
 function decodeText(val) {
   if (!val || typeof val !== "string") return val;
@@ -27,7 +27,7 @@ function getInitialGroupId() {
   }
 }
 
-function applySelectedGroup(rawId, { resetContextIfChanged = true } = {}) {
+function applySelectedGroup(rawId, { resetContext = false } = {}) {
   const numericId = rawId !== "" && rawId !== null && rawId !== undefined ? Number(rawId) : null;
   const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
   const prevChatId = store.getState().chatId ?? null;
@@ -44,7 +44,7 @@ function applySelectedGroup(rawId, { resetContextIfChanged = true } = {}) {
   }
 
   const patch = { chatId: validId };
-  if (groupChanged && resetContextIfChanged) {
+  if (resetContext && groupChanged) {
     patch.gameId = null;
     patch.matchId = null;
   }
@@ -143,6 +143,9 @@ function bindMenuLinks() {
 }
 
 async function initMenu() {
+  userBadgeEl = document.querySelector("[data-user-badge]");
+  groupSelectEl = document.getElementById("groupSelect");
+
   bindMenuLinks();
 
   try {
@@ -173,10 +176,10 @@ async function initMenu() {
       return;
     }
 
-    applySelectedGroup(groupSelectEl.value, { resetContextIfChanged: true });
+    applySelectedGroup(groupSelectEl.value, { resetContext: false });
 
     groupSelectEl.addEventListener("change", () => {
-      applySelectedGroup(groupSelectEl.value, { resetContextIfChanged: true });
+      applySelectedGroup(groupSelectEl.value, { resetContext: true });
     });
   } catch (err) {
     if (userBadgeEl) {
@@ -186,4 +189,8 @@ async function initMenu() {
   }
 }
 
-initMenu();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initMenu, { once: true });
+} else {
+  initMenu();
+}

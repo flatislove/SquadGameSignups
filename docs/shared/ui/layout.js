@@ -1,14 +1,5 @@
 import { store } from "../../app/store.js";
 
-const NAV_ITEMS = [
-  { id: "games", label: "Игры" },
-  { id: "matches", label: "Матчи" },
-  { id: "players", label: "Игроки и рейтинг" },
-  { id: "groups", label: "Группы и залы" },
-  { id: "scoreboard", label: "Табло" },
-  { id: "payments", label: "Баланс и чеки" },
-];
-
 export function escapeHtml(val) {
   return String(val ?? "")
     .replaceAll("&", "&amp;")
@@ -18,36 +9,75 @@ export function escapeHtml(val) {
     .replaceAll("'", "&#39;");
 }
 
+export function navigateToMenu() {
+  try {
+    window.location.assign("./menu.html");
+  } catch {
+    window.location.href = "./menu.html";
+  }
+}
+
 export function bindLayoutEvents(rootEl) {
   if (!rootEl || rootEl.dataset.layoutBound === "1") return;
   rootEl.dataset.layoutBound = "1";
 
-  rootEl.addEventListener("click", (event) => {
-    const btn = event.target.closest("button[data-route]");
-    if (!btn || !rootEl.contains(btn)) return;
+  rootEl.addEventListener(
+    "click",
+    (event) => {
+      const backEl = event.target.closest('[data-back-menu], [data-route="menu"]');
+      if (!backEl || !rootEl.contains(backEl)) return;
 
-    const targetRoute = btn.dataset.route;
-    if (!targetRoute) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") {
+        event.stopImmediatePropagation();
+      }
+      navigateToMenu();
+    },
+    true
+  );
 
-    if (targetRoute === "menu") {
-      window.location.href = "./menu.html";
-      return;
-    }
+  rootEl.addEventListener("change", (event) => {
+    const gameSelect = event.target.closest("#activeGameSelect");
+    if (!gameSelect || !rootEl.contains(gameSelect)) return;
 
+    const nextGameId = gameSelect.value ? gameSelect.value : null;
     store.setState({
-      route: targetRoute,
+      gameId: nextGameId,
+      matchId: null,
       bannerError: null,
       bannerInfo: null,
     });
   });
 }
 
-export function renderLayout(state) {
-  const navHtml = NAV_ITEMS.map(
-    (item) =>
-      `<button type="button" class="${state.route === item.id ? "primary active" : ""}" data-route="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`
-  ).join("");
+export function renderActiveGamesBar(games = [], activeGameId = null) {
+  if (!Array.isArray(games) || games.length === 0) {
+    return `<span class="muted">Нет актуальных игр</span>`;
+  }
 
+  const options = games
+    .map((game) => {
+      const id = String(game.id ?? game.game_id ?? "");
+      const label =
+        game.title ||
+        game.name ||
+        game.date ||
+        game.scheduled_at ||
+        `Игра #${id.slice(0, 6)}`;
+      const selected = activeGameId != null && String(activeGameId) === id ? " selected" : "";
+      return `<option value="${escapeHtml(id)}"${selected}>${escapeHtml(label)}</option>`;
+    })
+    .join("");
+
+  return `
+    <select id="activeGameSelect" class="header-game-select" aria-label="Выбор актуальной игры">
+      ${options}
+    </select>
+  `;
+}
+
+export function renderLayout(state = {}) {
   const banners = [
     state.bannerError
       ? `<div class="card card--error">${escapeHtml(state.bannerError)}</div>`
@@ -57,21 +87,20 @@ export function renderLayout(state) {
       : "",
   ].join("");
 
-  const chatLabel = state.chatId != null && state.chatId !== "" ? String(state.chatId) : "все";
-  const gameLabel =
-    state.gameId != null && state.gameId !== "" ? String(state.gameId).slice(0, 8) : "—";
+  const activeGamesHtml = renderActiveGamesBar(state.activeGames || state.games || [], state.gameId);
 
   return `
-    <header>
+    <header class="app-header">
       <div class="header-brand">
-        <button type="button" class="btn-back-menu" data-route="menu" aria-label="Вернуться в меню">
+        <button type="button" class="btn-back-menu" data-back-menu data-route="menu" aria-label="Вернуться в меню">
           <span class="btn-back-menu__icon" aria-hidden="true">←</span>
           <span>Меню</span>
         </button>
         <strong>Volleyball Platform</strong>
-        <span class="muted">chat_id: ${escapeHtml(chatLabel)} | game_id: ${escapeHtml(gameLabel)}</span>
       </div>
-      <nav>${navHtml}</nav>
+      <div id="active-games-bar" class="header-games" aria-label="Актуальные игры сообщества">
+        ${activeGamesHtml}
+      </div>
     </header>
     <main>
       ${banners}

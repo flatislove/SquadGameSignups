@@ -11,10 +11,19 @@ const VALID_ROUTES = new Set([
   "payments",
 ]);
 
+let renderScheduled = false;
+
 function runRenderRoute() {
+  if (renderScheduled) return;
+  renderScheduled = true;
+
   Promise.resolve()
-    .then(() => renderRoute())
+    .then(() => {
+      renderScheduled = false;
+      return renderRoute();
+    })
     .catch((err) => {
+      renderScheduled = false;
       console.error("[MiniApp renderRoute failed]", err);
     });
 }
@@ -66,13 +75,10 @@ function boot() {
   tg?.ready?.();
   tg?.expand?.();
 
-  const routeChanged = syncRouteFromHash();
-  const userChanged = syncTelegramUser();
-
   store.subscribe(runRenderRoute);
-  if (!routeChanged && !userChanged) {
-    runRenderRoute();
-  }
+  syncRouteFromHash();
+  syncTelegramUser();
+  runRenderRoute();
 }
 
 if (document.readyState === "loading") {

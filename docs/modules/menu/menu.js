@@ -80,14 +80,56 @@ function renderGroupOptions(groups, preferredId) {
   }
 }
 
+function renderMenuDebugBanner() {
+  if (!document.body) return;
+
+  const existing = document.getElementById("tg-menu-debug-banner");
+  const user = store.getState().user;
+
+  if (user && Number(user.id) > 0) {
+    existing?.remove();
+    return;
+  }
+
+  const tg = window.Telegram?.WebApp;
+  const info = {
+    hasTg: Boolean(tg),
+    initDataLen: tg?.initData ? tg.initData.length : 0,
+    unsafeId: tg?.initDataUnsafe?.user?.id ?? null,
+    storeId: user?.id ?? 0,
+  };
+
+  const banner = existing || document.createElement("div");
+  banner.id = "tg-menu-debug-banner";
+  banner.style.cssText =
+    "position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#2b1616;color:#ffd6d6;border:1px solid #ff6b6b;padding:8px 10px;border-radius:8px;font:12px/1.4 monospace;";
+  banner.textContent =
+    `TG debug -> hasTg:${info.hasTg} initDataLen:${info.initDataLen} unsafeId:${info.unsafeId} storeId:${info.storeId}`;
+
+  if (!existing) {
+    document.body.appendChild(banner);
+  }
+}
+
 async function initMenu() {
   try {
+    const tg = window.Telegram?.WebApp;
+    tg?.ready?.();
+    tg?.expand?.();
+
+    if (typeof store.refreshTelegramUser === "function") {
+      store.refreshTelegramUser();
+    }
+
+    renderMenuDebugBanner();
+
     const [me, groupsData] = await Promise.all([
       apiRequest("/api/players/me").catch(() => null),
       apiRequest("/api/groups").catch(() => ({ groups: [] })),
     ]);
 
     renderUserBadge(me);
+    renderMenuDebugBanner();
 
     if (!groupSelectEl) return;
 
@@ -109,6 +151,7 @@ async function initMenu() {
     if (userBadgeEl) {
       userBadgeEl.textContent = "Ошибка загрузки меню";
     }
+    renderMenuDebugBanner();
     console.error("Menu init failed:", err);
   }
 }

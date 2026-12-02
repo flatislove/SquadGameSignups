@@ -40,7 +40,6 @@ function applySelectedGroup(rawId, { resetContext = false } = {}) {
       localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
     }
   } catch {
-    // игнорируем ошибки доступа к localStorage
   }
 
   const patch = { chatId: validId };

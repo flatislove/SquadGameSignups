@@ -1,5 +1,5 @@
 import { store } from "./store.js";
-import { renderLayout, escapeHtml } from "../shared/ui/layout.js";
+import { renderLayout } from "../shared/ui/layout.js";
 import { emptyState } from "../shared/ui/components.js";
 import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
@@ -40,7 +40,7 @@ export async function renderRoute() {
     root.innerHTML = renderLayout(errState);
     const errContentEl = document.getElementById("route-content");
     if (errContentEl) {
-      errContentEl.innerHTML = emptyState(escapeHtml(message));
+      errContentEl.innerHTML = emptyState(message);
     }
   }
 }

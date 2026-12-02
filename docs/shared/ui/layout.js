@@ -10,6 +10,39 @@ const NAV_ITEMS = [
   { id: "payments", label: "Баланс и чеки" },
 ];
 
+export function escapeHtml(val) {
+  return String(val ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function bindLayoutEvents(rootEl) {
+  if (!rootEl || rootEl.dataset.layoutBound === "1") return;
+  rootEl.dataset.layoutBound = "1";
+
+  rootEl.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-route]");
+    if (!btn || !rootEl.contains(btn)) return;
+
+    const targetRoute = btn.dataset.route;
+    if (!targetRoute) return;
+
+    if (targetRoute === "menu") {
+      window.location.href = "./menu.html";
+      return;
+    }
+
+    store.setState({
+      route: targetRoute,
+      bannerError: null,
+      bannerInfo: null,
+    });
+  });
+}
+
 export function renderLayout(state) {
   const navHtml = NAV_ITEMS.map(
     (item) =>
@@ -29,25 +62,6 @@ export function renderLayout(state) {
   const gameLabel =
     state.gameId != null && state.gameId !== "" ? String(state.gameId).slice(0, 8) : "—";
 
-  requestAnimationFrame(() => {
-    document.querySelectorAll("button[data-route]").forEach((btn) => {
-      if (btn.dataset.bound === "1") return;
-      btn.dataset.bound = "1";
-      btn.addEventListener("click", () => {
-        const targetRoute = btn.dataset.route;
-        if (targetRoute === "menu") {
-          window.location.href = "./menu.html";
-          return;
-        }
-        store.setState({
-          route: targetRoute,
-          bannerError: null,
-          bannerInfo: null,
-        });
-      });
-    });
-  });
-
   return `
     <header>
       <div class="row">
@@ -61,13 +75,4 @@ export function renderLayout(state) {
       <div id="route-content"></div>
     </main>
   `;
-}
-
-export function escapeHtml(val) {
-  return String(val ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

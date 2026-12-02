@@ -50,7 +50,7 @@ export async function renderGamesView(container) {
         .map((g) => {
           const canSignup = isAuthenticated(user) && g.status !== "cancelled";
           const signupBtn = canSignup
-            ? `<button data-signup-game="${escapeHtml(g.id)}">Записаться</button>`
+            ? `<button type="button" data-signup-game="${escapeHtml(g.id)}">Записаться</button>`
             : "";
           const editBadge = canEditGame(user, g) ? badge("Редактор", "ok") : "";
 
@@ -66,7 +66,7 @@ export async function renderGamesView(container) {
                 <div class="row">
                   <span class="muted">${escapeHtml(formatMoney(g.entry_fee))}</span>
                   ${signupBtn}
-                  <button class="primary" data-open-match="${escapeHtml(g.id)}" data-chat="${escapeHtml(g.chat_id)}">К матчам</button>
+                  <button type="button" class="primary" data-open-match="${escapeHtml(g.id)}" data-chat="${escapeHtml(g.chat_id)}">К матчам</button>
                 </div>
               </div>
             </div>`;
@@ -90,6 +90,8 @@ export async function renderGamesView(container) {
     btn.addEventListener("click", async () => {
       const gameId = btn.dataset.signupGame;
       const currentUser = store.getState().user;
+      if (!gameId) return;
+
       btn.disabled = true;
       try {
         await gamesApi.upsertSignup({
@@ -99,7 +101,8 @@ export async function renderGamesView(container) {
         });
         const signupsRes = await gamesApi.listSignups(gameId).catch(() => null);
         const count = Array.isArray(signupsRes?.signups) ? signupsRes.signups.length : null;
-        const infoEl = targetContainer.querySelector(`[data-signups-for="${gameId}"]`);
+        const safeId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(gameId) : gameId;
+        const infoEl = targetContainer.querySelector(`[data-signups-for="${safeId}"]`);
         if (infoEl && count !== null) {
           infoEl.textContent = `Записано игроков: ${count}`;
         }

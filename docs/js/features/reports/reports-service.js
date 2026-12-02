@@ -475,6 +475,48 @@ async function loadGameReportContext(gameId) {
     }
 }
 
+const lineupModal = document.createElement('div');
+lineupModal.id = 'lineupModal';
+lineupModal.className = 'modal-backdrop';
+lineupModal.innerHTML = `
+    <div class="modal-box">
+        <h3 class="edit-modal-title" id="lineupModalTitle">Состав команды</h3>
+        <div id="lineupModalContent" style="max-height: 300px; overflow-y: auto;"></div>
+        <div class="modal-footer"><button type="button" id="closeLineupModal">Закрыть</button></div>
+    </div>
+`;
+document.body.appendChild(lineupModal);
+
+const closeLineupModalBtn = document.getElementById('closeLineupModal');
+if (closeLineupModalBtn) {
+    closeLineupModalBtn.onclick = () => {
+        lineupModal.classList.remove('is-open');
+    };
+}
+
+lineupModal.addEventListener('click', (e) => {
+    if (e.target === lineupModal) {
+        lineupModal.classList.remove('is-open');
+    }
+});
+
+function openLineupModal(teamName, players) {
+    const titleEl = document.getElementById('lineupModalTitle');
+    const contentEl = document.getElementById('lineupModalContent');
+    if (titleEl) titleEl.textContent = teamName || 'Состав команды';
+    if (contentEl) {
+        const list = Array.isArray(players) ? players : [];
+        contentEl.innerHTML = list.length
+            ? list.map((p) => `
+                <div style="padding: 6px 0; border-bottom: 1px solid var(--settings-border);">
+                    ${escapeHtml(p?.name || p?.user_name || 'Игрок')}
+                </div>
+            `).join('')
+            : '<div class="reports-muted">Состав не указан</div>';
+    }
+    lineupModal.classList.add('is-open');
+}
+
 function renderDayTeamsPanel() {
     const container = document.getElementById('dayTeamsReportContainer');
     if (!container) return;
@@ -494,17 +536,23 @@ function renderDayTeamsPanel() {
         const diffLabel = diff > 0 ? `+${diff}` : String(diff);
         const wdl = `${Number(team.wins ?? 0)}/${Number(team.draws ?? 0)}/${Number(team.losses ?? 0)}`;
         const scoreDiff = `${escapeHtml(diffLabel)} (${Number(team.goals_for ?? 0)}:${Number(team.goals_against ?? 0)})`;
-        const rosterText = Array.isArray(team.players) && team.players.length
-            ? team.players.map((pl) => escapeHtml(pl.name || (pl.id ? `Игрок (${String(pl.id).slice(0, 8)})` : 'Игрок'))).join(', ')
-            : '—';
+        const teamName = escapeHtml(team.name || 'Команда');
 
         return `
             <tr>
-                <td><strong>${idx + 1}. ${escapeHtml(team.name || 'Команда')}</strong></td>
+                <td>
+                    <button
+                        type="button"
+                        class="team-lineup-trigger"
+                        data-team-index="${idx}"
+                        style="background:none; border:none; padding:0; color:var(--settings-accent); cursor:pointer; text-decoration:underline; font-weight:700; text-align:left;"
+                    >
+                        ${idx + 1}. ${teamName}
+                    </button>
+                </td>
                 <td><strong>${Number(team.points ?? 0)}</strong></td>
                 <td>${escapeHtml(wdl)}</td>
                 <td>${scoreDiff}</td>
-                <td class="roster-cell">${rosterText}</td>
             </tr>
         `;
     }).join('');
@@ -518,13 +566,21 @@ function renderDayTeamsPanel() {
                         <th>Очки</th>
                         <th>В/Н/П</th>
                         <th>Разница</th>
-                        <th class="roster-col">Состав</th>
                     </tr>
                 </thead>
                 <tbody>${rowsHtml}</tbody>
             </table>
         </div>
     `;
+
+    container.querySelectorAll('.team-lineup-trigger').forEach((btn) => {
+        btn.onclick = () => {
+            const idx = Number(btn.dataset.teamIndex);
+            const team = dayTeamsStandings[idx];
+            if (!team) return;
+            openLineupModal(team.name || 'Команда', team.players || []);
+        };
+    });
 }
 
 function renderPlayerMetricsPanel() {

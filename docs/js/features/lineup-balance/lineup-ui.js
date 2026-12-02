@@ -109,6 +109,9 @@ function createPlayerCard(player, playerIdx) {
     const handle = document.createElement('span');
     handle.className = 'player-drag-handle';
     handle.textContent = '⋮⋮';
+    handle.style.cursor = 'grab';
+    handle.style.padding = '4px';
+    handle.style.touchAction = 'none';
 
     const nameEl = document.createElement('span');
     nameEl.className = 'player-name-label';

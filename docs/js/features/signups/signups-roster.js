@@ -107,16 +107,19 @@ export function normalizeRoster(signupsList, playerLimit) {
     };
 }
 
-function createPlayerRow(player, indexLabel, isAdmin, showPayButton = true) {
+function createPlayerRow(player, indexLabel, isAdmin, slotStatus, showPayButton = true) {
     const item = document.createElement('div');
     item.className = 'player-item';
 
+    const isMain = slotStatus === 'main';
     const signupRowId = resolveSignupRowId(player) || resolveIdentityKey(player);
     const displayName = formatPlayerDisplayName(player.user_name || player.name);
-    const paid = isItemPaid(player);
-    const paidClass = paid ? 'player-name-paid' : 'player-name-unpaid';
+    const paid = isMain && isItemPaid(player);
+    const paidClass = isMain
+        ? (paid ? 'player-name-paid' : 'player-name-unpaid')
+        : '';
 
-    const payBtnHtml = (isAdmin && showPayButton)
+    const payBtnHtml = (isAdmin && isMain && showPayButton)
         ? `<button type="button" class="btn-secondary btn-sm toggle-pay" data-id="${escapeHtml(signupRowId)}" data-paid="${!paid}" title="Отметить / снять оплату как администратор">${paid ? '↩️' : '💳'}</button>`
         : '';
 
@@ -145,7 +148,7 @@ function createPlayerRow(player, indexLabel, isAdmin, showPayButton = true) {
     return item;
 }
 
-function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, withDivider = false, showPayButton = true) {
+function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, slotStatus, withDivider = false, showPayButton = true) {
     if (!playersList.length) return;
 
     if (withDivider) {
@@ -165,7 +168,7 @@ function appendRosterGroup(container, titleText, playersList, prefix, isAdmin, w
     }
 
     playersList.forEach((player, idx) => {
-        container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin, showPayButton));
+        container.appendChild(createPlayerRow(player, `${prefix}${idx + 1}`, isAdmin, slotStatus, showPayButton));
     });
 }
 
@@ -178,8 +181,10 @@ export function renderRosterSection({
     if (!container) return;
     container.innerHTML = '';
 
-    const playerLimit = getEffectivePlayerLimit(data);
-    const roster = normalizeRoster(data?.signups, playerLimit);
+    const safeData = data && typeof data === 'object' ? data : {};
+    const isAdmin = Boolean(safeData.is_admin);
+    const playerLimit = getEffectivePlayerLimit(safeData);
+    const roster = normalizeRoster(safeData.signups, playerLimit);
     const allSignups = [...roster.main, ...roster.reserve];
 
     if (roster.main.length === 0 && roster.reserve.length === 0) {
@@ -187,8 +192,8 @@ export function renderRosterSection({
         return;
     }
 
-    appendRosterGroup(container, 'Основной состав', roster.main, '#', Boolean(data.is_admin), false, true);
-    appendRosterGroup(container, 'Резерв', roster.reserve, 'Р', Boolean(data.is_admin), true, false);
+    appendRosterGroup(container, 'Основной состав', roster.main, '#', isAdmin, 'main', false, true);
+    appendRosterGroup(container, 'Резерв', roster.reserve, 'Р', isAdmin, 'reserve', true, false);
 
     container.querySelectorAll('.toggle-pay').forEach((btn) => {
         btn.onclick = async () => {

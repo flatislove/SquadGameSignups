@@ -569,7 +569,8 @@
     font-size: 14px;
     cursor: grab;
     user-select: none;
-    touch-action: none;
+    touch-action: none; /* Блокировка скролла при касании элемента */
+    -webkit-user-drag: element; /* Явное указание на draggable */
     box-sizing: border-box;
 }
 

@@ -4,6 +4,7 @@ import { renderRoute } from "./router.js";
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 const VALID_ROUTES = new Set([
+  "settings",
   "games",
   "matches",
   "players",

@@ -1,6 +1,7 @@
 import { store } from "./store.js";
 import { renderLayout, bindLayoutEvents } from "../shared/ui/layout.js";
 import { emptyState } from "../shared/ui/components.js";
+import { renderSettingsView } from "../modules/settings/view.js";
 import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
 import { renderGamesView } from "../modules/games/view.js";
@@ -9,6 +10,7 @@ import { renderScoreboardView } from "../modules/scoreboard/view.js";
 import { renderPaymentsView } from "../modules/payments/view.js";
 
 const ROUTES = {
+  settings: renderSettingsView,
   groups: renderGroupsView,
   players: renderPlayersView,
   games: renderGamesView,

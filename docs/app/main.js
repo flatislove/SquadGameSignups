@@ -11,6 +11,14 @@ const VALID_ROUTES = new Set([
   "payments",
 ]);
 
+function runRenderRoute() {
+  Promise.resolve()
+    .then(() => renderRoute())
+    .catch((err) => {
+      console.error("[MiniApp renderRoute failed]", err);
+    });
+}
+
 function syncRouteFromHash() {
   const match = (window.location.hash || "").match(/^#\/([a-zA-Z0-9_-]+)/);
   const candidate = match?.[1];
@@ -61,9 +69,9 @@ function boot() {
   const routeChanged = syncRouteFromHash();
   const userChanged = syncTelegramUser();
 
-  store.subscribe(renderRoute);
+  store.subscribe(runRenderRoute);
   if (!routeChanged && !userChanged) {
-    renderRoute();
+    runRenderRoute();
   }
 }
 

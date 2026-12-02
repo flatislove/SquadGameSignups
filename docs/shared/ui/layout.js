@@ -1,7 +1,6 @@
 import { store } from "../../app/store.js";
 
 const NAV_ITEMS = [
-  { id: "menu", label: "Меню" },
   { id: "games", label: "Игры" },
   { id: "matches", label: "Матчи" },
   { id: "players", label: "Игроки и рейтинг" },
@@ -64,7 +63,11 @@ export function renderLayout(state) {
 
   return `
     <header>
-      <div class="row">
+      <div class="header-brand">
+        <button type="button" class="btn-back-menu" data-route="menu" aria-label="Вернуться в меню">
+          <span class="btn-back-menu__icon" aria-hidden="true">←</span>
+          <span>Меню</span>
+        </button>
         <strong>Volleyball Platform</strong>
         <span class="muted">chat_id: ${escapeHtml(chatLabel)} | game_id: ${escapeHtml(gameLabel)}</span>
       </div>

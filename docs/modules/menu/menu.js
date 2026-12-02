@@ -27,9 +27,11 @@ function getInitialGroupId() {
   }
 }
 
-function applySelectedGroup(rawId) {
+function applySelectedGroup(rawId, { resetContextIfChanged = true } = {}) {
   const numericId = rawId !== "" && rawId !== null && rawId !== undefined ? Number(rawId) : null;
   const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
+  const prevChatId = store.getState().chatId ?? null;
+  const groupChanged = prevChatId !== validId;
 
   try {
     if (validId !== null) {
@@ -41,17 +43,20 @@ function applySelectedGroup(rawId) {
     // игнорируем ошибки доступа к localStorage
   }
 
-  store.setState({
-    chatId: validId,
-    gameId: null,
-    matchId: null,
-  });
+  const patch = { chatId: validId };
+  if (groupChanged && resetContextIfChanged) {
+    patch.gameId = null;
+    patch.matchId = null;
+  }
+
+  store.setState(patch);
 }
 
 function syncMeProfileToStore(me) {
   if (!me || typeof me !== "object") return;
   const currentUser = store.getState().user || {};
-  const decodedFirst = decodeText(me.first_name) || decodeText(me.full_name) || currentUser.first_name || "User";
+  const decodedFirst =
+    decodeText(me.first_name) || decodeText(me.full_name) || currentUser.first_name || "User";
   const decodedFull = decodeText(me.full_name) || currentUser.full_name || null;
 
   const nextUser = {
@@ -168,10 +173,10 @@ async function initMenu() {
       return;
     }
 
-    applySelectedGroup(groupSelectEl.value);
+    applySelectedGroup(groupSelectEl.value, { resetContextIfChanged: true });
 
     groupSelectEl.addEventListener("change", () => {
-      applySelectedGroup(groupSelectEl.value);
+      applySelectedGroup(groupSelectEl.value, { resetContextIfChanged: true });
     });
   } catch (err) {
     if (userBadgeEl) {

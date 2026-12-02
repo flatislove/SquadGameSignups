@@ -1,4 +1,5 @@
 const STORAGE_KEY = "vb_platform_state_v1";
+const API_BASE_URL = "https://volleyballrender.onrender.com";
 
 function getTelegramUser() {
   const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
@@ -22,7 +23,7 @@ function getTelegramUser() {
 
 const initialState = {
   route: "games",
-  apiBaseUrl: window.API_BASE_URL || "",
+  apiBaseUrl: API_BASE_URL,
   user: getTelegramUser(),
   chatId: null,
   gameId: null,
@@ -42,7 +43,17 @@ function loadSaved() {
   }
 }
 
-const state = { ...initialState, ...loadSaved() };
+const saved = loadSaved();
+const savedUser = saved?.user && Number(saved.user.id) > 0 ? saved.user : null;
+const liveUser = getTelegramUser();
+
+const state = {
+  ...initialState,
+  ...saved,
+  apiBaseUrl: API_BASE_URL,
+  user: liveUser.id > 0 ? liveUser : savedUser || liveUser,
+};
+
 const listeners = new Set();
 
 function persist() {
@@ -51,7 +62,8 @@ function persist() {
       STORAGE_KEY,
       JSON.stringify({
         route: state.route,
-        apiBaseUrl: state.apiBaseUrl,
+        apiBaseUrl: API_BASE_URL,
+        user: state.user?.id > 0 ? state.user : null,
         chatId: state.chatId,
         gameId: state.gameId,
         matchId: state.matchId,
@@ -69,6 +81,9 @@ export const store = {
   },
   setState(patch) {
     Object.assign(state, patch);
+    if (patch && "apiBaseUrl" in patch && !patch.apiBaseUrl) {
+      state.apiBaseUrl = API_BASE_URL;
+    }
     persist();
     listeners.forEach((fn) => fn(state));
   },

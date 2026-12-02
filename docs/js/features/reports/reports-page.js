@@ -15,7 +15,7 @@ function buildLivePageUrl(gameId) {
 }
 
 function buildPngReportUrl(gameId) {
-    return `${getBackendOrigin()}/api/reports/day/${encodeURIComponent(String(gameId).trim())}/image.png`;
+    return `${getBackendOrigin()}/api/games/${encodeURIComponent(String(gameId).trim())}/report.png`;
 }
 
 function openExternalLink(url) {
@@ -67,11 +67,20 @@ function syncReportsBackLink() {
     backBtn.href = url.toString();
 }
 
-function bindBannerActions(gameId) {
+function setBannerButtonsDisabled(disabled) {
+    ['btnReportOpenLive', 'btnReportCopyLive', 'btnReportOpenPng'].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) btn.disabled = Boolean(disabled);
+    });
+}
+
+function bindBannerActions(gameId, isLive = false) {
     const cleanId = String(gameId || '').trim();
     const openBtn = document.getElementById('btnReportOpenLive');
     const copyBtn = document.getElementById('btnReportCopyLive');
     const pngBtn = document.getElementById('btnReportOpenPng');
+
+    setBannerButtonsDisabled(!cleanId || !isLive);
 
     if (!cleanId) {
         if (openBtn) openBtn.onclick = null;
@@ -107,9 +116,9 @@ async function updateLiveBannerForGame(gameId) {
 
     const reqId = ++bannerRequestSeq;
     const cleanId = String(gameId || '').trim();
-    bindBannerActions(cleanId);
 
     if (!cleanId) {
+        bindBannerActions('', false);
         banner.classList.remove('is-active');
         return;
     }
@@ -120,13 +129,12 @@ async function updateLiveBannerForGame(gameId) {
 
         const matches = Array.isArray(res?.matches) ? res.matches : [];
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
-        if (!liveMatch) {
-            banner.classList.remove('is-active');
-            return;
-        }
-        banner.classList.add('is-active');
+        const hasLive = Boolean(liveMatch);
+        bindBannerActions(cleanId, hasLive);
+        banner.classList.toggle('is-active', hasLive);
     } catch (_) {
         if (reqId !== bannerRequestSeq) return;
+        bindBannerActions(cleanId, false);
         banner.classList.remove('is-active');
     }
 }

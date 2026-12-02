@@ -27,7 +27,7 @@ function buildLivePageUrl(gameId) {
 }
 
 function buildPngReportUrl(gameId) {
-    return `${getBackendOrigin()}/api/reports/day/${encodeURIComponent(String(gameId).trim())}/image.png`;
+    return `${getBackendOrigin()}/api/games/${encodeURIComponent(String(gameId).trim())}/report.png`;
 }
 
 function openExternalLink(url) {
@@ -65,11 +65,16 @@ function showStatus(msg, isError = false) {
     el.textContent = msg || '';
 }
 
-function bindLiveBannerButtons(gameId) {
+function bindLiveBannerButtons(gameId, isLive = false) {
     const cleanId = String(gameId || '').trim();
+    const enabled = Boolean(cleanId && isLive);
     const openBtn = document.getElementById('btnReportOpenLive');
     const copyBtn = document.getElementById('btnReportCopyLive');
     const pngBtn = document.getElementById('btnReportOpenPng');
+
+    [openBtn, copyBtn, pngBtn].forEach((btn) => {
+        if (btn) btn.disabled = !enabled;
+    });
 
     if (!cleanId) {
         if (openBtn) openBtn.onclick = null;
@@ -104,12 +109,9 @@ async function syncLiveBanner(gameId) {
     const banner = document.getElementById('liveBannerCard');
     const cleanId = String(gameId || '').trim();
 
-    bindLiveBannerButtons(cleanId);
-
-    if (!banner) return;
-
     if (!cleanId) {
-        banner.classList.remove('is-active');
+        bindLiveBannerButtons('', false);
+        banner?.classList.remove('is-active');
         return;
     }
 
@@ -118,14 +120,13 @@ async function syncLiveBanner(gameId) {
         if (reqId !== bannerRequestSeq) return;
         const matches = Array.isArray(res?.matches) ? res.matches : [];
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
-        if (!liveMatch) {
-            banner.classList.remove('is-active');
-            return;
-        }
-        banner.classList.add('is-active');
+        const hasLive = Boolean(liveMatch);
+        bindLiveBannerButtons(cleanId, hasLive);
+        banner?.classList.toggle('is-active', hasLive);
     } catch (_) {
         if (reqId !== bannerRequestSeq) return;
-        banner.classList.remove('is-active');
+        bindLiveBannerButtons(cleanId, false);
+        banner?.classList.remove('is-active');
     }
 }
 
@@ -213,36 +214,35 @@ async function resolveCurrentTelegramUser() {
     return null;
 }
 
-async function lookupPlayerByTelegramId(tgId, groupId = null) {
+async function lookupPlayerByTelegramId(tgId) {
     if (!tgId) return null;
 
     const cleanTgId = String(tgId).trim();
-
-    const fromRoster = playersList.find((p) => {
+    const matchesPlayer = (p) => {
+        if (!p || typeof p !== 'object') return false;
         const pTg = p?.telegram_id != null ? String(p.telegram_id).trim() : '';
         const pUser = p?.user_id != null ? String(p.user_id).trim() : '';
         const pKey = p?.identity_key != null ? String(p.identity_key).trim() : '';
         return pTg === cleanTgId || pUser === cleanTgId || pKey === cleanTgId;
-    });
+    };
+
+    const fromRoster = playersList.find(matchesPlayer);
     if (fromRoster) return fromRoster;
 
-    const query = groupId ? `?chat_id=${encodeURIComponent(String(groupId))}` : '';
-    try {
-        const res = await apiFetch(`/api/signups/players${query}`);
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.players) ? res.players : []);
-        const matched = list.find((p) => {
-            const pTg = p?.telegram_id != null ? String(p.telegram_id).trim() : '';
-            const pUser = p?.user_id != null ? String(p.user_id).trim() : '';
-            return pTg === cleanTgId || pUser === cleanTgId;
-        });
-        if (matched) {
-            return {
-                ...matched,
-                id: resolveIdentityKey(matched),
-                name: matched.name || matched.user_name || formatTelegramDisplayName(currentTelegramUser),
-            };
-        }
-    } catch (_) {}
+    if (currentGameId) {
+        try {
+            const statusRes = await apiFetch(`/api/signups/status?game_id=${encodeURIComponent(String(currentGameId))}`);
+            const roster = statusRes?.signups || statusRes?.players || statusRes?.confirmed_players || [];
+            const matched = (Array.isArray(roster) ? roster : []).find(matchesPlayer);
+            if (matched) {
+                return {
+                    ...matched,
+                    id: resolveIdentityKey(matched),
+                    name: matched.user_name || matched.name || formatTelegramDisplayName(currentTelegramUser),
+                };
+            }
+        } catch (_) {}
+    }
 
     return null;
 }
@@ -340,7 +340,7 @@ async function loadPlayerReport() {
         return;
     }
 
-    const foundPlayer = await lookupPlayerByTelegramId(currentTelegramUser.id, currentGroupId);
+    const foundPlayer = await lookupPlayerByTelegramId(currentTelegramUser.id);
     if (reqId !== playerRequestSeq) return;
     resolvedPlayerRecord = foundPlayer;
 
@@ -381,18 +381,18 @@ async function loadGameReportContext(gameId) {
     }
 
     try {
-        const [signupRes, matchStateRes, dayRecordsRes, teamsStandings] = await Promise.all([
+        const [signupRes, matchStateRes, dayRecordsRes, liveReportData] = await Promise.all([
             apiFetch(`/api/signups/status?game_id=${encodeURIComponent(gameId)}`).catch(() => null),
             apiFetch(`/api/match/${encodeURIComponent(gameId)}/state`).catch(async () =>
                 apiFetch(`/api/gameplay/${encodeURIComponent(gameId)}/state`).catch(() => null)
             ),
             loadDayRecords(gameId, null).catch(() => null),
-            apiFetch(`/api/reports/day/${encodeURIComponent(gameId)}/teams`).catch(() => null),
+            apiFetch(`/api/games/${encodeURIComponent(gameId)}/live-report`).catch(() => null),
         ]);
 
         if (reqId !== contextRequestSeq) return;
 
-        const standings = Array.isArray(teamsStandings?.standings) ? teamsStandings.standings : [];
+        const standings = Array.isArray(liveReportData?.standings) ? liveReportData.standings : [];
         dayTeamsStandings = standings.map((team) => ({
             ...team,
             players: Array.isArray(team?.players)

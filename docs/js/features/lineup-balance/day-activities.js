@@ -3,7 +3,7 @@ import { escapeHtml } from '../../core/ui.js';
 
 function resolveActivityKey(item) {
     if (!item || typeof item !== 'object') return '';
-    for (const field of ['id', 'activity_id', 'code', 'slug']) {
+    for (const field of ['id', 'activity_id', 'activity_code', 'code', 'slug']) {
         const val = item[field];
         if (val !== undefined && val !== null && String(val).trim() !== '') {
             return String(val).trim();
@@ -39,12 +39,14 @@ export async function initGroupActivityCatalog(container, groupId) {
     container.innerHTML = '<div class="settings-placeholder">Загрузка справочника группы...</div>';
 
     try {
-        const data = await apiFetch(`/api/lineup-balance/groups/${encodeURIComponent(groupId)}/activities`);
+        const data = await apiFetch(`/api/lineup-balance/groups/${encodeURIComponent(String(groupId))}/activities`);
         const rawActivities = Array.isArray(data?.activities) ? data.activities : [];
-        const activities = rawActivities.map((act) => ({
-            ...act,
-            id: resolveActivityKey(act),
-        })).filter((act) => act.id);
+        const activities = rawActivities
+            .map((act) => ({
+                ...act,
+                id: resolveActivityKey(act),
+            }))
+            .filter((act) => act.id);
 
         container.innerHTML = `
             <div class="items-list" id="lbActivitiesList">
@@ -53,7 +55,7 @@ export async function initGroupActivityCatalog(container, groupId) {
                     : activities.map((act) => `
                         <div class="entity-row" data-act-id="${escapeHtml(act.id)}">
                             <div class="entity-main">
-                                <span class="entity-title">${escapeHtml(String(act.title ?? 'Активность'))}</span>
+                                <span class="entity-title">${escapeHtml(String(act.title ?? act.name ?? 'Активность'))}</span>
                                 <span class="entity-sub">Вес: ${escapeHtml(String(act.default_weight ?? 1.0))}</span>
                             </div>
                         </div>
@@ -67,21 +69,26 @@ export async function initGroupActivityCatalog(container, groupId) {
 }
 
 export async function loadDayRecords(gameId, matchId = null) {
-    if (!gameId) return { records: [], summary: { total_records: 0, total_weight: 0 } };
+    if (!gameId) {
+        return { records: [], summary: { total_records: 0, total_weight: 0 } };
+    }
+
     const qs = new URLSearchParams({ game_id: String(gameId) });
     if (matchId) qs.set('match_id', String(matchId));
+
     const res = await apiFetch(`/api/lineup-balance/day-records?${qs.toString()}`);
     const normalizedRecords = (Array.isArray(res?.records) ? res.records : []).map((rec) => ({
         ...rec,
         id: resolveRecordKey(rec),
         player_id: resolvePlayerKey(rec) || String(rec?.player_id || ''),
-        activity_id: resolveActivityKey({ id: rec?.activity_id, activity_code: rec?.activity_code }) || String(rec?.activity_id || ''),
+        activity_id: resolveActivityKey(rec) || String(rec?.activity_id || ''),
     }));
+
     return {
         records: normalizedRecords,
         summary: res?.summary && typeof res.summary === 'object'
             ? res.summary
-            : { total_records: 0, total_weight: 0 },
+            : { total_records: normalizedRecords.length, total_weight: 0 },
     };
 }
 
@@ -93,7 +100,9 @@ export function renderDayPlayerRecords(container, {
     records = [],
     summary = null,
     onUpdated,
-}) {
+} = {}) {
     if (!container) return;
-    container.innerHTML = `<div class="lb-day-panel"><div class="lb-muted">Записи за день</div></div>`;
+    const count = Array.isArray(records) ? records.length : 0;
+    const totalWeight = summary && summary.total_weight != null ? ` · вес: ${escapeHtml(String(summary.total_weight))}` : '';
+    container.innerHTML = `<div class="lb-day-panel"><div class="lb-muted">Записей за день: ${count}${totalWeight}</div></div>`;
 }

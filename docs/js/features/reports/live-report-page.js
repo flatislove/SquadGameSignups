@@ -33,7 +33,7 @@ function syncPngLink(gameId) {
         link.href = '#';
         return;
     }
-    link.href = `/api/reports/day/${encodeURIComponent(gameId)}/image.png`;
+    link.href = `/api/games/${encodeURIComponent(gameId)}/report.png`;
 }
 
 function trendBadge(trend) {
@@ -223,7 +223,7 @@ async function poll() {
     isFetching = true;
     try {
         const [reportRes, sbRes] = await Promise.all([
-            fetch(`/api/reports/day/${encodeURIComponent(gameId)}/live`, { cache: 'no-store' }),
+            fetch(`/api/games/${encodeURIComponent(gameId)}/live-report`, { cache: 'no-store' }),
             fetch(`/api/scoreboard/state?game_id=${encodeURIComponent(gameId)}`, { cache: 'no-store' }),
         ]);
         let reportData = null;

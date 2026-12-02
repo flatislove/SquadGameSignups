@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,6 +16,10 @@ from backend.modules.groups.bot_handlers import handle_my_chat_member_update
 from backend.registry import register_all_routers
 
 logger = logging.getLogger(__name__)
+
+ALLOWED_ORIGINS = [
+    "https://flatislove.github.io",
+]
 
 
 def _to_ns(value: Any) -> Any:
@@ -33,6 +38,22 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Volleyball Platform API", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=[
+        "Accept",
+        "Content-Type",
+        "X-User-Id",
+        "X-Username",
+        "X-First-Name",
+        "X-Telegram-Init-Data",
+    ],
+)
+
 register_all_routers(app)
 
 

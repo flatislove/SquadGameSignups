@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 async def handle_my_chat_member_update(update: Any, _context: Any = None) -> None:
+    """Сохраняет или обновляет группу в БД только когда бот стал администратором."""
     member = getattr(update, "my_chat_member", None)
     if member is None:
         return
@@ -18,7 +19,7 @@ async def handle_my_chat_member_update(update: Any, _context: Any = None) -> Non
         return
 
     new_member = getattr(member, "new_chat_member", None)
-    if getattr(new_member, "status", None) not in ("member", "administrator"):
+    if getattr(new_member, "status", None) != "administrator":
         return
 
     from_user = getattr(member, "from_user", None)
@@ -30,4 +31,4 @@ async def handle_my_chat_member_update(update: Any, _context: Any = None) -> Non
     }
 
     saved = await GroupsRepo().upsert_group(payload)
-    logger.info("Group saved to DB: chat_id=%s title=%s", saved.get("chat_id"), saved.get("title"))
+    logger.info("Admin group saved to DB: chat_id=%s title=%s", saved.get("chat_id"), saved.get("title"))

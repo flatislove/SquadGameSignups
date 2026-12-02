@@ -1,8 +1,9 @@
 import { store } from "./store.js";
 import { renderRoute } from "./router.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
 const VALID_ROUTES = new Set([
-  "menu",
   "games",
   "matches",
   "players",
@@ -12,6 +13,16 @@ const VALID_ROUTES = new Set([
 ]);
 
 let renderScheduled = false;
+let booted = false;
+
+function goToMenuPage() {
+  const menuUrl = new URL("./menu.html", window.location.href).toString();
+  try {
+    window.location.assign(menuUrl);
+  } catch {
+    window.location.href = menuUrl;
+  }
+}
 
 function runRenderRoute() {
   if (renderScheduled) return;
@@ -28,13 +39,42 @@ function runRenderRoute() {
     });
 }
 
+function syncStoredGroupId() {
+  const currentChatId = store.getState().chatId;
+  if (currentChatId !== undefined && currentChatId !== null && currentChatId !== "") {
+    return false;
+  }
+
+  try {
+    const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    if (!saved) return false;
+    const num = Number(saved);
+    if (Number.isFinite(num) && num !== 0) {
+      store.setState({ chatId: num });
+      return true;
+    }
+  } catch {
+    // игнорируем ошибки доступа к localStorage
+  }
+  return false;
+}
+
 function syncRouteFromHash() {
   const match = (window.location.hash || "").match(/^#\/([a-zA-Z0-9_-]+)/);
   const candidate = match?.[1];
-  if (candidate && VALID_ROUTES.has(candidate) && store.getState().route !== candidate) {
+
+  if (!candidate) return false;
+
+  if (candidate === "menu") {
+    goToMenuPage();
+    return true;
+  }
+
+  if (VALID_ROUTES.has(candidate) && store.getState().route !== candidate) {
     store.setState({ route: candidate });
     return true;
   }
+
   return false;
 }
 
@@ -70,12 +110,28 @@ function syncTelegramUser() {
   return false;
 }
 
+function bindTelegramBackButton(tg) {
+  const backButton = tg?.BackButton;
+  if (!backButton || backButton.__menuBound) return;
+
+  backButton.__menuBound = true;
+  backButton.show?.();
+  backButton.onClick?.(() => {
+    goToMenuPage();
+  });
+}
+
 function boot() {
+  if (booted) return;
+  booted = true;
+
   const tg = window.Telegram?.WebApp;
   tg?.ready?.();
   tg?.expand?.();
+  bindTelegramBackButton(tg);
 
   store.subscribe(runRenderRoute);
+  syncStoredGroupId();
   syncRouteFromHash();
   syncTelegramUser();
   runRenderRoute();

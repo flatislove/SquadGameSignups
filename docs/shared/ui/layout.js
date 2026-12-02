@@ -10,10 +10,11 @@ export function escapeHtml(val) {
 }
 
 export function navigateToMenu() {
+  const menuUrl = new URL("./menu.html", window.location.href).toString();
   try {
-    window.location.assign("./menu.html");
+    window.location.assign(menuUrl);
   } catch {
-    window.location.href = "./menu.html";
+    window.location.href = menuUrl;
   }
 }
 
@@ -41,7 +42,7 @@ export function bindLayoutEvents(rootEl) {
     const gameSelect = event.target.closest("#activeGameSelect");
     if (!gameSelect || !rootEl.contains(gameSelect)) return;
 
-    const nextGameId = gameSelect.value ? gameSelect.value : null;
+    const nextGameId = gameSelect.value || null;
     store.setState({
       gameId: nextGameId,
       matchId: null,

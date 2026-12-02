@@ -1,5 +1,5 @@
 import { store } from "./store.js";
-import { renderLayout } from "../shared/ui/layout.js";
+import { renderLayout, bindLayoutEvents } from "../shared/ui/layout.js";
 import { emptyState } from "../shared/ui/components.js";
 import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
@@ -28,6 +28,8 @@ export async function renderRoute() {
   const viewFn = ROUTES[state.route] || renderGamesView;
 
   root.innerHTML = renderLayout(state);
+  bindLayoutEvents(root);
+
   const contentEl = document.getElementById("route-content");
   if (!contentEl) return;
 
@@ -38,6 +40,8 @@ export async function renderRoute() {
     const message = err?.message || "Ошибка загрузки раздела";
     const errState = { ...store.getState(), bannerError: message, bannerInfo: null };
     root.innerHTML = renderLayout(errState);
+    bindLayoutEvents(root);
+
     const errContentEl = document.getElementById("route-content");
     if (errContentEl) {
       errContentEl.innerHTML = emptyState(message);

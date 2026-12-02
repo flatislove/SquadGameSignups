@@ -18,17 +18,19 @@ function parseUserFromInitData() {
   return null;
 }
 
-function getTelegramUser() {
+function getTelegramUser(existingUser = null) {
   const tgUser =
     window.Telegram?.WebApp?.initDataUnsafe?.user || parseUserFromInitData();
 
   if (tgUser && Number(tgUser.id) > 0) {
+    const id = Number(tgUser.id);
+    const sameId = existingUser && Number(existingUser.id) === id;
     return {
-      id: Number(tgUser.id),
+      id,
       username: tgUser.username || null,
       first_name: tgUser.first_name || "User",
-      is_superuser: false,
-      role: "player",
+      is_superuser: sameId ? Boolean(existingUser.is_superuser) : false,
+      role: sameId ? existingUser.role || "player" : "player",
     };
   }
 
@@ -53,7 +55,7 @@ function loadSaved() {
 
 const saved = loadSaved();
 const savedUser = saved?.user && Number(saved.user.id) > 0 ? saved.user : null;
-const liveUser = getTelegramUser();
+const liveUser = getTelegramUser(savedUser);
 const initialUser = liveUser.id > 0 ? liveUser : savedUser || liveUser;
 
 const initialState = {
@@ -101,15 +103,22 @@ export const store = {
     return state;
   },
   setState(patch) {
+    const prevRoute = state.route;
     Object.assign(state, patch);
     if (patch && "apiBaseUrl" in patch && !patch.apiBaseUrl) {
       state.apiBaseUrl = API_BASE_URL;
+    }
+    if (state.route !== prevRoute && typeof window !== "undefined") {
+      const targetHash = `#/${state.route}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
     }
     persist();
     listeners.forEach((fn) => fn(state));
   },
   refreshTelegramUser() {
-    const freshTg = getTelegramUser();
+    const freshTg = getTelegramUser(state.user);
     if (freshTg.id > 0) {
       this.setState({ user: freshTg });
       return true;

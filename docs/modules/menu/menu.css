@@ -35,6 +35,12 @@
   color: inherit;
 }
 
+.menu-group-select:focus-visible,
+.menu-card:focus-visible {
+  outline: 2px solid var(--accent, #3b82f6);
+  outline-offset: 2px;
+}
+
 .menu-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -71,4 +77,14 @@
 .menu-card__desc {
   font-size: 0.875rem;
   opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-card {
+    transition: none;
+  }
+
+  .menu-card:active {
+    transform: none;
+  }
 }

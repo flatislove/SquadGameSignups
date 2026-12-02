@@ -1,7 +1,15 @@
 import { store } from "./store.js";
 import { renderRoute } from "./router.js";
 
-const VALID_ROUTES = new Set(["games", "matches", "players", "groups", "scoreboard", "payments"]);
+const VALID_ROUTES = new Set([
+  "menu",
+  "games",
+  "matches",
+  "players",
+  "groups",
+  "scoreboard",
+  "payments",
+]);
 
 function syncRouteFromHash() {
   const match = (window.location.hash || "").match(/^#\/([a-zA-Z0-9_-]+)/);
@@ -22,14 +30,22 @@ function syncTelegramUser() {
   if (!tgUser?.id) return false;
 
   const currentUser = store.getState().user;
-  if (!currentUser || Number(currentUser.id) !== Number(tgUser.id)) {
+  const nextUsername = tgUser.username || null;
+  const nextFirstName = tgUser.first_name || "User";
+
+  if (
+    !currentUser ||
+    Number(currentUser.id) !== Number(tgUser.id) ||
+    currentUser.username !== nextUsername ||
+    currentUser.first_name !== nextFirstName
+  ) {
     store.setState({
       user: {
         id: Number(tgUser.id),
-        username: tgUser.username || null,
-        first_name: tgUser.first_name || "User",
-        is_superuser: false,
-        role: "player",
+        username: nextUsername,
+        first_name: nextFirstName,
+        is_superuser: Boolean(currentUser?.is_superuser),
+        role: currentUser?.role || "player",
       },
     });
     return true;

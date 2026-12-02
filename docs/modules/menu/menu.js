@@ -11,7 +11,11 @@ function getInitialGroupId() {
   if (state.chatId !== undefined && state.chatId !== null) {
     return String(state.chatId);
   }
-  return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
+  try {
+    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
 }
 
 function applySelectedGroup(rawId) {
@@ -35,6 +39,24 @@ function applySelectedGroup(rawId) {
   });
 }
 
+function syncMeProfileToStore(me) {
+  if (!me || typeof me !== "object") return;
+  const currentUser = store.getState().user || {};
+  const nextUser = {
+    ...currentUser,
+    id: me.id != null ? Number(me.id) : currentUser.id || 0,
+    username: me.username ?? currentUser.username ?? null,
+    first_name: me.first_name || me.full_name || currentUser.first_name || "User",
+    full_name: me.full_name || currentUser.full_name || null,
+    role: me.role || currentUser.role || "player",
+    is_superuser:
+      typeof me.is_superuser === "boolean"
+        ? me.is_superuser
+        : Boolean(currentUser.is_superuser),
+  };
+  store.setState({ user: nextUser });
+}
+
 function renderUserBadge(me) {
   if (!userBadgeEl) return;
   if (me && (me.full_name || me.username || me.id)) {
@@ -43,7 +65,8 @@ function renderUserBadge(me) {
   }
   const tgUser = store.getState().user;
   if (tgUser && tgUser.id && tgUser.id !== 0) {
-    userBadgeEl.textContent = tgUser.username || tgUser.first_name || `ID: ${tgUser.id}`;
+    userBadgeEl.textContent =
+      tgUser.full_name || tgUser.username || tgUser.first_name || `ID: ${tgUser.id}`;
     return;
   }
   userBadgeEl.textContent = "Гость / режим просмотра";
@@ -80,7 +103,20 @@ function renderGroupOptions(groups, preferredId) {
   }
 }
 
+function bindMenuLinks() {
+  document.querySelectorAll("a[data-route-link]").forEach((link) => {
+    link.addEventListener("click", () => {
+      const route = link.dataset.routeLink;
+      if (route) {
+        store.setState({ route });
+      }
+    });
+  });
+}
+
 async function initMenu() {
+  bindMenuLinks();
+
   try {
     const tg = window.Telegram?.WebApp;
     tg?.ready?.();
@@ -95,6 +131,7 @@ async function initMenu() {
       apiRequest("/api/groups").catch(() => ({ groups: [] })),
     ]);
 
+    syncMeProfileToStore(me);
     renderUserBadge(me);
 
     if (!groupSelectEl) return;

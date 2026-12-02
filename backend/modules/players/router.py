@@ -16,6 +16,30 @@ async def list_players(chat_id: int | None = Query(default=None), _: CurrentUser
     return {"players": await service.list_players(chat_id=chat_id)}
 
 
+@router.get("/me")
+async def get_me(user: CurrentUser = Depends(get_current_user)):
+    player = None
+    for method_name in ("get_by_telegram_id", "get_player_by_user_id", "get_by_user_id"):
+        getter = getattr(service, method_name, None)
+        if callable(getter):
+            try:
+                player = await getter(user.id)
+                break
+            except AppError:
+                player = None
+            except Exception:
+                break
+
+    return {
+        "id": user.id,
+        "username": user.username,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "is_superuser": user.is_superuser,
+        "player": player,
+    }
+
+
 @router.post("")
 async def create_player(payload: PlayerCreateSchema, user: CurrentUser = Depends(get_current_user)):
     try:

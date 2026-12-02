@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Создание анонса - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="css/match-and-menu.css">
+    <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/announce.css">
 </head>
 <body>
@@ -117,9 +117,9 @@
     </div>
 
     <script type="module">
-        import { tg, getStartParam } from './js/core/tg.js';
-        import { initVenues } from './js/modules/venues.js';
-        import { initAnnouncements } from './js/modules/announcements.js';
+        import { tg, getStartParam } from './js/core/telegram.js';
+        import { initVenues } from './js/features/venues/venues-page.js';
+        import { initAnnouncements } from './js/features/announcements/announcements-page.js';
 
         function resolveChatId(params) {
             const chatSelect = document.getElementById('chatSelect');

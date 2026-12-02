@@ -1,0 +1,679 @@
+:root {
+    --settings-surface: var(--tg-theme-secondary-bg-color, #1f2228);
+    --settings-card-bg: var(--tg-theme-bg-color, #121316);
+    --settings-text: var(--tg-theme-text-color, #ffffff);
+    --settings-accent: var(--tg-theme-button-color, #3390ec);
+    --settings-border: rgba(128, 128, 128, 0.22);
+    --settings-border-input: rgba(128, 128, 128, 0.35);
+    --settings-danger-bg: rgba(239, 68, 68, 0.16);
+    --settings-danger-border: rgba(248, 113, 113, 0.45);
+    --settings-danger-text: #f87171;
+    --settings-success-bg: rgba(74, 222, 128, 0.14);
+    --settings-success-border: rgba(74, 222, 128, 0.45);
+    --settings-success-text: #4ade80;
+    --settings-radius-lg: 12px;
+    --settings-radius-md: 8px;
+    --settings-radius-sm: 6px;
+}
+
+.settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 15px;
+}
+
+.settings-back-btn {
+    display: none;
+    text-decoration: none;
+}
+
+.settings-back-btn.is-visible {
+    display: inline-block;
+}
+
+.settings-title {
+    margin: 0;
+    font-size: 18px;
+    flex: 1;
+    text-align: center;
+}
+
+.settings-card {
+    background: var(--settings-surface);
+    border-radius: var(--settings-radius-lg);
+    padding: 14px;
+    margin-bottom: 14px;
+}
+
+.settings-card.is-hidden {
+    display: none;
+}
+
+.settings-group-field {
+    margin-bottom: 0;
+}
+
+.settings-group-label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.settings-group-select {
+    width: 100%;
+}
+
+.settings-status {
+    margin-bottom: 12px;
+    font-size: 14px;
+    text-align: center;
+    min-height: 20px;
+}
+
+.settings-status.is-error {
+    color: var(--settings-danger-text);
+}
+
+.settings-status.is-success {
+    color: var(--settings-success-text);
+}
+
+.settings-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.settings-menu-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: var(--settings-radius-md);
+    border: 1px solid var(--settings-border-input);
+    background: var(--settings-card-bg);
+    color: var(--settings-text);
+    font-size: 15px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.settings-menu-btn.is-hidden {
+    display: none;
+}
+
+.settings-menu-arrow {
+    opacity: 0.7;
+    font-size: 16px;
+}
+
+.settings-section-panel {
+    display: none;
+}
+
+.settings-section-panel.is-open {
+    display: block;
+}
+
+.settings-section-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.settings-section-top .section-title {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.btn-back-to-menu {
+    padding: 6px 10px;
+    border-radius: var(--settings-radius-md);
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.section-title {
+    margin: 0 0 10px 0;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.field-input,
+.field-select {
+    padding: 9px 10px;
+    border-radius: var(--settings-radius-md);
+    border: 1px solid var(--settings-border-input);
+    background: var(--settings-card-bg);
+    color: var(--settings-text);
+    font-size: 14px;
+    min-width: 0;
+}
+
+.field-grow {
+    flex: 2;
+    min-width: 140px;
+}
+
+.field-sm {
+    flex: 1;
+    min-width: 84px;
+}
+
+.settings-submit-btn {
+    width: 100%;
+    padding: 10px;
+    border-radius: var(--settings-radius-md);
+    font-weight: 600;
+}
+
+.settings-placeholder {
+    opacity: 0.7;
+    font-size: 13px;
+}
+
+.closed-day-meta {
+    margin-top: 8px;
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.closed-day-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.close-day-feedback {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--settings-radius-md);
+    font-size: 13px;
+    display: none;
+}
+
+.close-day-feedback.is-visible {
+    display: block;
+}
+
+.close-day-feedback.is-error {
+    background: var(--settings-danger-bg);
+    border: 1px solid var(--settings-danger-border);
+    color: var(--settings-danger-text);
+}
+
+.close-day-feedback.is-success {
+    background: var(--settings-success-bg);
+    border: 1px solid var(--settings-success-border);
+    color: var(--settings-success-text);
+}
+
+.items-list {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.entity-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: var(--settings-radius-md);
+    background: var(--settings-card-bg);
+    border: 1px solid var(--settings-border);
+    font-size: 13px;
+}
+
+.entity-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.entity-title {
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.entity-sub {
+    font-size: 12px;
+    opacity: 0.72;
+    word-break: break-word;
+}
+
+.entity-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.btn-mini {
+    padding: 5px 9px;
+    border-radius: var(--settings-radius-sm);
+    border: 1px solid var(--settings-border-input);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--settings-text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-mini-danger {
+    border-color: var(--settings-danger-border);
+    background: var(--settings-danger-bg);
+    color: var(--settings-danger-text);
+}
+
+.modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    padding: 14px;
+}
+
+.modal-backdrop.is-open {
+    display: flex;
+}
+
+.modal-box {
+    width: 100%;
+    max-width: 420px;
+    background: var(--settings-surface);
+    color: var(--settings-text);
+    border-radius: var(--settings-radius-lg);
+    padding: 16px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.edit-modal-title {
+    margin: 0 0 12px 0;
+    font-size: 16px;
+}
+
+.modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+
+.modal-field label {
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.modal-footer {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.modal-footer button {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: var(--settings-radius-md);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.field-input:focus-visible,
+.field-select:focus-visible,
+.btn-mini:focus-visible,
+.modal-footer button:focus-visible {
+    outline: 2px solid var(--settings-accent);
+    outline-offset: 2px;
+}:root {
+    --lineups-surface: var(--tg-theme-secondary-bg-color, #1b1d22);
+    --lineups-pill-surface: var(--tg-theme-secondary-bg-color, #1f2228);
+    --lineups-card-bg: var(--tg-theme-bg-color, #121316);
+    --lineups-text: var(--tg-theme-text-color, #ffffff);
+    --lineups-accent: var(--tg-theme-button-color, #3390ec);
+    --lineups-border: rgba(128, 128, 128, 0.22);
+    --lineups-border-strong: rgba(128, 128, 128, 0.35);
+    --lineups-drop-bg: rgba(51, 144, 236, 0.08);
+    --lineups-danger-bg: rgba(229, 83, 83, 0.16);
+    --lineups-danger-text: #ff6b6b;
+    --lineups-success-text: #4ade80;
+    --lineups-radius-lg: 12px;
+    --lineups-radius-md: 10px;
+    --lineups-radius-sm: 8px;
+}
+
+.lineups-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.lineups-title {
+    margin: 0;
+    font-size: 17px;
+    flex: 1;
+    text-align: center;
+}
+
+.lineups-topbar-spacer {
+    width: 66px;
+}
+
+.back-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    width: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    border-radius: 9px;
+    border: 1px solid var(--lineups-border);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.lineups-game-selector {
+    margin-bottom: 14px;
+}
+
+.lineups-game-selector.is-hidden {
+    display: none;
+}
+
+.lineups-game-select {
+    width: 100%;
+    padding: 8px;
+    border-radius: var(--lineups-radius-sm);
+    border: 1px solid var(--lineups-border-strong);
+    background: var(--lineups-card-bg);
+    color: var(--lineups-text);
+    box-sizing: border-box;
+}
+
+.lineups-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.btn-add-team {
+    flex: 1;
+    padding: 8px 12px;
+    margin: 0;
+    border-radius: var(--lineups-radius-md);
+    border: 1px dashed rgba(128, 128, 128, 0.45);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.btn-auto-split-icon {
+    width: 38px;
+    height: 36px;
+    flex: 0 0 38px;
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--lineups-radius-md);
+    border: 1px solid var(--lineups-border-strong);
+    background: var(--lineups-pill-surface);
+    color: var(--lineups-text);
+    font-size: 17px;
+    cursor: pointer;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+.lineups-status {
+    margin-bottom: 10px;
+    font-size: 13px;
+    min-height: 18px;
+}
+
+.lineups-status.is-error {
+    color: var(--lineups-danger-text);
+}
+
+.lineups-status.is-success {
+    color: var(--lineups-success-text);
+}
+
+.teams-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 8px;
+}
+
+@media (max-width: 600px) {
+    .teams-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.team-column {
+    background: var(--lineups-surface);
+    border: 1px solid var(--lineups-border);
+    border-radius: var(--lineups-radius-lg);
+    padding: 10px;
+    min-height: 150px;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.team-column.is-drop-target {
+    border-color: var(--lineups-accent);
+    background: var(--lineups-drop-bg);
+}
+
+.team-col-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.team-header-input {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 9px;
+    font-size: 15px;
+    font-weight: 700;
+    border: 1px solid var(--lineups-border-strong);
+    border-radius: var(--lineups-radius-sm);
+    background: var(--lineups-card-bg);
+    color: var(--lineups-text);
+    box-sizing: border-box;
+}
+
+.btn-remove-team {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    margin: 0;
+    border-radius: var(--lineups-radius-sm);
+    border: none;
+    background: var(--lineups-danger-bg);
+    color: var(--lineups-danger-text);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+.drop-zone {
+    min-height: 100px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.drop-zone-empty {
+    color: gray;
+    font-size: 13px;
+    padding: 10px 4px;
+    text-align: center;
+}
+
+.unassigned-empty {
+    color: gray;
+    font-size: 13px;
+    padding: 6px 2px;
+}
+
+.player-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--lineups-card-bg);
+    border: 1px solid var(--lineups-border);
+    padding: 9px 12px;
+    border-radius: var(--lineups-radius-sm);
+    font-size: 14px;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    box-sizing: border-box;
+}
+
+.player-item.is-selected {
+    outline: 2px solid var(--lineups-accent);
+    border-color: var(--lineups-accent);
+}
+
+.player-item:active {
+    cursor: grabbing;
+}
+
+.player-item.is-dragging {
+    opacity: 0.45;
+}
+
+.player-drag-handle {
+    opacity: 0.55;
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.player-name-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.unassigned-box {
+    margin-top: 14px;
+    background: var(--lineups-surface);
+    border: 1px solid var(--lineups-border);
+    border-radius: var(--lineups-radius-lg);
+    padding: 10px 12px;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.unassigned-box.is-drop-target {
+    border-color: var(--lineups-accent);
+    background: var(--lineups-drop-bg);
+}
+
+.unassigned-title {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+}
+
+.lineups-save-wrap {
+    margin-top: 18px;
+}
+
+.btn-save-lineups {
+    width: 100%;
+    padding: 12px;
+    border-radius: var(--lineups-radius-md);
+    font-weight: 700;
+    box-sizing: border-box;
+}
+
+.lineups-activities-section {
+    margin-top: 18px;
+    padding: 12px;
+    border-radius: var(--lineups-radius-md);
+    border: 1px solid var(--lineups-border);
+    background: var(--lineups-surface);
+    box-sizing: border-box;
+}
+
+.lineups-activities-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+
+.lineups-activities-title {
+    margin: 0;
+    font-size: 15px;
+}
+
+.lineups-activities-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+
+@media (min-width: 720px) {
+    .lineups-activities-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+.back-pill-btn:focus-visible,
+.lineups-game-select:focus-visible,
+.btn-add-team:focus-visible,
+.btn-auto-split-icon:focus-visible,
+.team-header-input:focus-visible,
+.btn-remove-team:focus-visible,
+.btn-save-lineups:focus-visible {
+    outline: 2px solid var(--lineups-accent);
+    outline-offset: 2px;
+}

@@ -1,4 +1,4 @@
-import { tg } from './tg.js';
+import { tg } from './telegram.js';
 import { CONFIG } from './config.js';
 
 export const API_BASE_URL = CONFIG.API_BASE_URL;

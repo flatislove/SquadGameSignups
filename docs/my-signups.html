@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Мои записи - Squad Game Signups</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="css/match-and-menu.css">
+    <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/my-signups.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
 
     <script type="module">
         import { apiFetch } from './js/core/api.js';
-        import { tg, getStartParam } from './js/core/tg.js';
+        import { tg, getStartParam } from './js/core/telegram.js';
         import { escapeHtml } from './js/core/ui.js';
 
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

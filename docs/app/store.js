@@ -1,5 +1,4 @@
 const STORAGE_KEY = "vb_platform_state_v1";
-const DEV_USER_ID_KEY = "vb_dev_user_id";
 const API_BASE_URL = "https://volleyballrender.onrender.com";
 
 function parseUserFromInitData() {
@@ -15,25 +14,6 @@ function parseUserFromInitData() {
     }
   } catch {
     // ignore malformed initData
-  }
-  return null;
-}
-
-function getDevOverrideUser() {
-  try {
-    const rawId = localStorage.getItem(DEV_USER_ID_KEY);
-    const numId = Number(rawId);
-    if (Number.isInteger(numId) && numId > 0) {
-      return {
-        id: numId,
-        username: null,
-        first_name: "Admin",
-        is_superuser: false,
-        role: "player",
-      };
-    }
-  } catch {
-    // ignore storage errors
   }
   return null;
 }
@@ -74,10 +54,7 @@ function loadSaved() {
 const saved = loadSaved();
 const savedUser = saved?.user && Number(saved.user.id) > 0 ? saved.user : null;
 const liveUser = getTelegramUser();
-const devUser = getDevOverrideUser();
-
-const initialUser =
-  liveUser.id > 0 ? liveUser : devUser || savedUser || liveUser;
+const initialUser = liveUser.id > 0 ? liveUser : savedUser || liveUser;
 
 const initialState = {
   route: "games",

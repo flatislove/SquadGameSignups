@@ -13,8 +13,17 @@ export const matchesApi = {
   createMatch(payload) {
     return apiRequest("/api/matches", { method: "POST", body: payload });
   },
+  updateMatch(matchId, payload) {
+    return apiRequest(`/api/matches/${matchId}`, { method: "PATCH", body: payload });
+  },
   updateScore(matchId, payload) {
     return apiRequest(`/api/matches/${matchId}/score`, { method: "PATCH", body: payload });
+  },
+  recalculateRatings(gameId, payload = {}) {
+    return apiRequest(`/api/matches/${gameId}/ratings/recalculate`, {
+      method: "POST",
+      body: payload,
+    });
   },
   createSubstitution(payload) {
     return apiRequest("/api/matches/substitutions", { method: "POST", body: payload });

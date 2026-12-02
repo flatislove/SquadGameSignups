@@ -30,8 +30,8 @@
   min-width: 200px;
   padding: 8px 12px;
   border-radius: 10px;
-  border: 1px solid currentColor;
-  background: transparent;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+  background: var(--panel, #171a21);
   color: inherit;
 }
 
@@ -47,9 +47,20 @@
   gap: 6px;
   padding: 16px;
   border-radius: 14px;
-  border: 1px solid rgba(128, 128, 128, 0.28);
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+  background: var(--panel, rgba(255, 255, 255, 0.02));
   text-decoration: none;
   color: inherit;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.menu-card:hover {
+  border-color: var(--accent, #3b82f6);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.menu-card:active {
+  transform: scale(0.99);
 }
 
 .menu-card__title {

@@ -52,4 +52,51 @@
  * @property {'pending'|'scheduled'|'live'|'finished'} match_status
  */
 
+/**
+ * @typedef {Object} Payment
+ * @property {string} id
+ * @property {string|null} game_id
+ * @property {string|null} player_id
+ * @property {number} amount
+ * @property {'pending'|'paid'|'failed'|'refunded'} status
+ * @property {string|null} receipt_url
+ * @property {string} created_at
+ */
+
+/**
+ * @typedef {Object} ScoreboardState
+ * @property {string|null} id
+ * @property {string|null} game_id
+ * @property {string|null} match_id
+ * @property {string} team_a_name
+ * @property {string} team_b_name
+ * @property {number} team_a_score
+ * @property {number} team_b_score
+ * @property {number} set_number
+ * @property {boolean} is_live
+ */
+
+/**
+ * @typedef {Object} AppUser
+ * @property {number} id
+ * @property {string|null} username
+ * @property {string} first_name
+ * @property {boolean} is_superuser
+ * @property {string} role
+ */
+
+export const MATCH_STATUS = {
+  PENDING: "pending",
+  SCHEDULED: "scheduled",
+  LIVE: "live",
+  FINISHED: "finished",
+};
+
+export const PAYMENT_STATUS = {
+  PENDING: "pending",
+  PAID: "paid",
+  FAILED: "failed",
+  REFUNDED: "refunded",
+};
+
 export {};

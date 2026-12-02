@@ -1,6 +1,7 @@
 import { store } from "../../app/store.js";
 
 const NAV_ITEMS = [
+  { id: "menu", label: "Меню" },
   { id: "games", label: "Игры" },
   { id: "matches", label: "Матчи" },
   { id: "players", label: "Игроки и рейтинг" },
@@ -12,7 +13,7 @@ const NAV_ITEMS = [
 export function renderLayout(state) {
   const navHtml = NAV_ITEMS.map(
     (item) =>
-      `<button class="${state.route === item.id ? "primary active" : ""}" data-route="${item.id}">${item.label}</button>`
+      `<button type="button" class="${state.route === item.id ? "primary active" : ""}" data-route="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`
   ).join("");
 
   const banners = [
@@ -24,20 +25,26 @@ export function renderLayout(state) {
       : "",
   ].join("");
 
-  setTimeout(() => {
+  const chatLabel = state.chatId != null && state.chatId !== "" ? String(state.chatId) : "все";
+  const gameLabel =
+    state.gameId != null && state.gameId !== "" ? String(state.gameId).slice(0, 8) : "—";
+
+  requestAnimationFrame(() => {
     document.querySelectorAll("button[data-route]").forEach((btn) => {
+      if (btn.dataset.bound === "1") return;
+      btn.dataset.bound = "1";
       btn.addEventListener("click", () => {
         store.clearBanners();
         store.setState({ route: btn.dataset.route });
       });
     });
-  }, 0);
+  });
 
   return `
     <header>
       <div class="row">
         <strong>Volleyball Platform</strong>
-        <span class="muted">chat_id: ${state.chatId ?? "все"} | game_id: ${state.gameId ? state.gameId.slice(0, 8) : "—"}</span>
+        <span class="muted">chat_id: ${escapeHtml(chatLabel)} | game_id: ${escapeHtml(gameLabel)}</span>
       </div>
       <nav>${navHtml}</nav>
     </header>

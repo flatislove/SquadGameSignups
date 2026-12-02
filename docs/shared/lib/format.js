@@ -1,3 +1,17 @@
+const MATCH_STATUS_LABELS = {
+  pending: "Ожидает",
+  scheduled: "Запланирован",
+  live: "Идёт",
+  finished: "Завершён",
+};
+
+const PAYMENT_STATUS_LABELS = {
+  pending: "На проверке",
+  paid: "Оплачено",
+  failed: "Отклонено",
+  refunded: "Возврат",
+};
+
 export function formatDate(isoDate) {
   if (!isoDate) return "-";
   const [y, m, d] = String(isoDate).split("-");
@@ -18,4 +32,29 @@ export function formatMoney(amount) {
 
 export function formatScore(a, b) {
   return `${Number(a || 0)} : ${Number(b || 0)}`;
+}
+
+export function formatRating(value, decimals = 1) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "-";
+  return num.toFixed(decimals);
+}
+
+export function formatPlayerName(player) {
+  if (!player) return "Игрок";
+  if (player.name) return String(player.name);
+  if (player.first_name) return String(player.first_name);
+  if (player.telegram_username) return `@${String(player.telegram_username).replace(/^@/, "")}`;
+  if (player.username) return `@${String(player.username).replace(/^@/, "")}`;
+  return `ID ${player.id || player.telegram_id || "-"}`;
+}
+
+export function formatMatchStatus(status) {
+  const key = String(status || "").toLowerCase();
+  return MATCH_STATUS_LABELS[key] || status || "-";
+}
+
+export function formatPaymentStatus(status) {
+  const key = String(status || "").toLowerCase();
+  return PAYMENT_STATUS_LABELS[key] || status || "-";
 }

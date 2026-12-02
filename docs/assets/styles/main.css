@@ -38,6 +38,7 @@ nav {
 }
 
 button,
+.btn,
 select,
 input {
   background: #1f2430;
@@ -48,17 +49,26 @@ input {
   font-size: 14px;
 }
 
-button {
+button,
+.btn {
   cursor: pointer;
 }
 
-button.primary {
+button:disabled,
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.primary,
+.btn--primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
 
-button.danger {
+button.danger,
+.btn--danger {
   background: var(--danger);
   border-color: var(--danger);
   color: #fff;
@@ -90,6 +100,29 @@ main {
   border-color: var(--ok);
 }
 
+.card__header {
+  margin-bottom: 8px;
+}
+
+.card__title {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.card__body {
+  display: block;
+}
+
+.card__footer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -119,10 +152,25 @@ main {
   border: 1px solid var(--border);
 }
 
+.badge--ok {
+  border-color: var(--ok);
+  color: #86efac;
+}
+
+.badge--danger {
+  border-color: var(--danger);
+  color: #fca5a5;
+}
+
 .score {
   font-size: 28px;
   font-weight: 700;
   margin: 8px 0;
+}
+
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
 }
 
 table {

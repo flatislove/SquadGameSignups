@@ -1,10 +1,51 @@
 import { store } from "../../app/store.js";
 import { groupsApi } from "./api.js";
+import { canManageGroup } from "../../shared/lib/permissions.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
 import { emptyState } from "../../shared/ui/components.js";
 
+function renderMapLink(mapLink) {
+  if (!mapLink) return "—";
+  const raw = String(mapLink).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    return `<a href="${escapeHtml(raw)}" target="_blank" rel="noopener noreferrer">Карта</a>`;
+  }
+  return escapeHtml(raw);
+}
+
+function renderAdminForms(user, activeChatId) {
+  if (!canManageGroup(user)) return "";
+
+  return `
+    <div class="card">
+      <h3>Добавить или обновить группу</h3>
+      <form id="groupForm" class="row">
+        <input type="number" name="chat_id" placeholder="chat_id" value="${escapeHtml(activeChatId ?? "")}" required />
+        <input type="text" name="title" placeholder="Название группы" required />
+        <label class="row muted">
+          <input type="checkbox" name="use_scoreboard" />
+          Табло
+        </label>
+        <button type="submit" class="primary">Сохранить группу</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>Добавить площадку</h3>
+      <form id="venueForm" class="row">
+        <input type="text" name="name" placeholder="Название зала" required />
+        <input type="text" name="map_link" placeholder="Ссылка на 2ГИС / карты" />
+        <button type="submit" class="primary">Добавить зал</button>
+      </form>
+    </div>
+  `;
+}
+
 export async function renderGroupsView(container) {
-  const { chatId } = store.getState();
+  const state = store.getState();
+  const { chatId, user } = state;
+
+  container.innerHTML = `<div class="card muted">Загрузка групп и площадок...</div>`;
 
   const [groupsRes, venuesRes] = await Promise.allSettled([
     groupsApi.listGroups(),
@@ -37,7 +78,7 @@ export async function renderGroupsView(container) {
       (v) => `
       <tr>
         <td>${escapeHtml(v.name)}</td>
-        <td class="muted">${escapeHtml(v.map_link || "—")}</td>
+        <td class="muted">${renderMapLink(v.map_link)}</td>
       </tr>`
     )
     .join("");
@@ -51,6 +92,7 @@ export async function renderGroupsView(container) {
 
   container.innerHTML = `
     ${partialError ? `<div class="card card--error">${escapeHtml(partialError)}</div>` : ""}
+    ${renderAdminForms(user, chatId)}
     <div class="card">
       <h3>Группы</h3>
       ${groups.length ? `<table><thead><tr><th>Название</th><th>chat_id</th><th>Табло</th><th></th></tr></thead><tbody>${groupRows}</tbody></table>` : emptyState("Группы не найдены")}
@@ -69,4 +111,50 @@ export async function renderGroupsView(container) {
       store.setInfo(`Выбрана группа ${selected}`);
     });
   });
+
+  const groupForm = container.querySelector("#groupForm");
+  if (groupForm) {
+    groupForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(groupForm);
+      const submitBtn = groupForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        await groupsApi.upsertGroup({
+          chat_id: Number(fd.get("chat_id")),
+          title: String(fd.get("title") || "").trim(),
+          settings: {
+            use_scoreboard: fd.get("use_scoreboard") === "on",
+          },
+        });
+        store.setInfo("Группа сохранена");
+        await renderGroupsView(container);
+      } catch (err) {
+        if (submitBtn) submitBtn.disabled = false;
+        store.setError(err?.message || "Не удалось сохранить группу");
+      }
+    });
+  }
+
+  const venueForm = container.querySelector("#venueForm");
+  if (venueForm) {
+    venueForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(venueForm);
+      const submitBtn = venueForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        await groupsApi.createVenue({
+          chat_id: store.getState().chatId,
+          name: String(fd.get("name") || "").trim(),
+          map_link: String(fd.get("map_link") || "").trim(),
+        });
+        store.setInfo("Площадка добавлена");
+        await renderGroupsView(container);
+      } catch (err) {
+        if (submitBtn) submitBtn.disabled = false;
+        store.setError(err?.message || "Не удалось добавить площадку");
+      }
+    });
+  }
 }

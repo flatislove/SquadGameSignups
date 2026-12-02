@@ -1,5 +1,6 @@
 import { store } from "./store.js";
-import { renderLayout } from "../shared/ui/layout.js";
+import { renderLayout, escapeHtml } from "../shared/ui/layout.js";
+import { emptyState } from "../shared/ui/components.js";
 import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
 import { renderGamesView } from "../modules/games/view.js";
@@ -16,10 +17,13 @@ const ROUTES = {
   payments: renderPaymentsView,
 };
 
+let activeRenderToken = 0;
+
 export async function renderRoute() {
   const root = document.getElementById("app");
   if (!root) return;
 
+  const token = ++activeRenderToken;
   const { route } = store.getState();
   const viewFn = ROUTES[route] || renderGamesView;
 
@@ -30,7 +34,13 @@ export async function renderRoute() {
   try {
     await viewFn(contentEl);
   } catch (err) {
-    store.setError(err?.message || "Ошибка загрузки раздела");
+    if (token !== activeRenderToken) return;
+    const message = err?.message || "Ошибка загрузки раздела";
+    store.setError(message);
     root.innerHTML = renderLayout(store.getState());
+    const errContentEl = document.getElementById("route-content");
+    if (errContentEl) {
+      errContentEl.innerHTML = emptyState(escapeHtml(message));
+    }
   }
 }

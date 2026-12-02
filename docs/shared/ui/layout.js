@@ -34,8 +34,16 @@ export function renderLayout(state) {
       if (btn.dataset.bound === "1") return;
       btn.dataset.bound = "1";
       btn.addEventListener("click", () => {
-        store.clearBanners();
-        store.setState({ route: btn.dataset.route });
+        const targetRoute = btn.dataset.route;
+        if (targetRoute === "menu") {
+          window.location.href = "./menu.html";
+          return;
+        }
+        store.setState({
+          route: targetRoute,
+          bannerError: null,
+          bannerInfo: null,
+        });
       });
     });
   });
@@ -60,5 +68,6 @@ export function escapeHtml(val) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

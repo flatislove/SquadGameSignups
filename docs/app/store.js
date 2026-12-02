@@ -25,10 +25,16 @@ function getTelegramUser(existingUser = null) {
   if (tgUser && Number(tgUser.id) > 0) {
     const id = Number(tgUser.id);
     const sameId = existingUser && Number(existingUser.id) === id;
+    const firstName = tgUser.first_name || "User";
+    const lastName = tgUser.last_name || null;
+    const fullName = [firstName, lastName].filter(Boolean).join(" ") || null;
+
     return {
       id,
       username: tgUser.username || null,
-      first_name: tgUser.first_name || "User",
+      first_name: firstName,
+      last_name: lastName,
+      full_name: fullName,
       is_superuser: sameId ? Boolean(existingUser.is_superuser) : false,
       role: sameId ? existingUser.role || "player" : "player",
     };
@@ -38,6 +44,8 @@ function getTelegramUser(existingUser = null) {
     id: 0,
     username: null,
     first_name: "Guest",
+    last_name: null,
+    full_name: null,
     is_superuser: false,
     role: "player",
   };
@@ -47,7 +55,8 @@ function loadSaved() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
   }
@@ -103,9 +112,10 @@ export const store = {
     return state;
   },
   setState(patch) {
+    if (!patch || typeof patch !== "object") return;
     const prevRoute = state.route;
     Object.assign(state, patch);
-    if (patch && "apiBaseUrl" in patch && !patch.apiBaseUrl) {
+    if ("apiBaseUrl" in patch && !patch.apiBaseUrl) {
       state.apiBaseUrl = API_BASE_URL;
     }
     if (state.route !== prevRoute && typeof window !== "undefined") {

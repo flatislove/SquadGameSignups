@@ -22,8 +22,17 @@ function toSafeHeaderValue(value) {
   if (value === undefined || value === null) return "";
   const str = String(value).trim();
   if (!str) return "";
-  // Заголовки Fetch допускают только байты <= 255; кириллицу безопасно кодируем
   return encodeURIComponent(str);
+}
+
+function formatErrorDetail(detail, status) {
+  if (!detail) return `HTTP ${status}`;
+  if (typeof detail === "string") return detail;
+  try {
+    return JSON.stringify(detail);
+  } catch {
+    return `HTTP ${status}`;
+  }
 }
 
 export async function apiRequest(path, { method = "GET", query = null, body = null, headers = {} } = {}) {
@@ -36,20 +45,23 @@ export async function apiRequest(path, { method = "GET", query = null, body = nu
 
   const safeUsername = toSafeHeaderValue(user?.username);
   const safeFirstName = toSafeHeaderValue(user?.first_name);
+  const safeInitData = toSafeHeaderValue(initData);
+
+  const hasBody = body !== null && normalizedMethod !== "GET";
 
   const reqHeaders = {
     Accept: "application/json",
-    ...(body !== null ? { "Content-Type": "application/json" } : {}),
+    ...(hasBody ? { "Content-Type": "application/json" } : {}),
     ...(hasValidUserId ? { "X-User-Id": String(userId) } : {}),
     ...(safeUsername ? { "X-Username": safeUsername } : {}),
     ...(safeFirstName ? { "X-First-Name": safeFirstName } : {}),
-    ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+    ...(safeInitData ? { "X-Telegram-Init-Data": safeInitData } : {}),
     ...headers,
   };
 
   const finalUrl = buildUrl(path, query);
   const dedupeKey =
-    normalizedMethod === "GET" && body === null
+    normalizedMethod === "GET" && !hasBody
       ? `${normalizedMethod}:${finalUrl}:${reqHeaders["X-User-Id"] || ""}`
       : null;
 
@@ -62,12 +74,12 @@ export async function apiRequest(path, { method = "GET", query = null, body = nu
       const res = await fetch(finalUrl, {
         method: normalizedMethod,
         headers: reqHeaders,
-        body: body !== null ? JSON.stringify(body) : undefined,
+        body: hasBody ? JSON.stringify(body) : undefined,
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.detail || `HTTP ${res.status}`);
+        throw new Error(formatErrorDetail(data?.detail, res.status));
       }
       return data;
     } finally {

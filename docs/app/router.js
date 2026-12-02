@@ -24,10 +24,10 @@ export async function renderRoute() {
   if (!root) return;
 
   const token = ++activeRenderToken;
-  const { route } = store.getState();
-  const viewFn = ROUTES[route] || renderGamesView;
+  const state = store.getState();
+  const viewFn = ROUTES[state.route] || renderGamesView;
 
-  root.innerHTML = renderLayout(store.getState());
+  root.innerHTML = renderLayout(state);
   const contentEl = document.getElementById("route-content");
   if (!contentEl) return;
 
@@ -36,8 +36,8 @@ export async function renderRoute() {
   } catch (err) {
     if (token !== activeRenderToken) return;
     const message = err?.message || "Ошибка загрузки раздела";
-    store.setError(message);
-    root.innerHTML = renderLayout(store.getState());
+    const errState = { ...store.getState(), bannerError: message, bannerInfo: null };
+    root.innerHTML = renderLayout(errState);
     const errContentEl = document.getElementById("route-content");
     if (errContentEl) {
       errContentEl.innerHTML = emptyState(escapeHtml(message));

@@ -23,17 +23,20 @@ function renderCreateGameForm(chatId) {
 }
 
 export async function renderGamesView(container) {
+  const targetContainer = container || document.getElementById("route-content");
+  if (!targetContainer) return;
+
   const state = store.getState();
   const { chatId, user } = state;
 
-  container.innerHTML = `<h3>Игровые дни</h3><div class="card muted">Загрузка...</div>`;
+  targetContainer.innerHTML = `<h3>Игровые дни</h3><div class="card muted">Загрузка...</div>`;
 
   let games = [];
   try {
     const data = await gamesApi.listGames(chatId);
     games = Array.isArray(data?.games) ? data.games : [];
   } catch (err) {
-    container.innerHTML = `
+    targetContainer.innerHTML = `
       <h3>Игровые дни</h3>
       <div class="card card--error">Не удалось загрузить игры: ${escapeHtml(err?.message || "ошибка сети")}</div>
     `;
@@ -71,9 +74,9 @@ export async function renderGamesView(container) {
         .join("")
     : emptyState("Игры не найдены");
 
-  container.innerHTML = `<h3>Игровые дни</h3>${createFormHtml}${listHtml}`;
+  targetContainer.innerHTML = `<h3>Игровые дни</h3>${createFormHtml}${listHtml}`;
 
-  container.querySelectorAll("button[data-open-match]").forEach((btn) => {
+  targetContainer.querySelectorAll("button[data-open-match]").forEach((btn) => {
     btn.addEventListener("click", () => {
       store.setState({
         gameId: btn.dataset.openMatch,
@@ -83,7 +86,7 @@ export async function renderGamesView(container) {
     });
   });
 
-  container.querySelectorAll("button[data-signup-game]").forEach((btn) => {
+  targetContainer.querySelectorAll("button[data-signup-game]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const gameId = btn.dataset.signupGame;
       const currentUser = store.getState().user;
@@ -96,19 +99,19 @@ export async function renderGamesView(container) {
         });
         const signupsRes = await gamesApi.listSignups(gameId).catch(() => null);
         const count = Array.isArray(signupsRes?.signups) ? signupsRes.signups.length : null;
-        const infoEl = container.querySelector(`[data-signups-for="${gameId}"]`);
+        const infoEl = targetContainer.querySelector(`[data-signups-for="${gameId}"]`);
         if (infoEl && count !== null) {
           infoEl.textContent = `Записано игроков: ${count}`;
         }
         btn.textContent = "Записан";
       } catch (err) {
         btn.disabled = false;
-        alert(err?.message || "Не удалось записаться на игру");
+        store.setError(err?.message || "Не удалось записаться на игру");
       }
     });
   });
 
-  const createForm = container.querySelector("#createGameForm");
+  const createForm = targetContainer.querySelector("#createGameForm");
   if (createForm) {
     createForm.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -124,10 +127,12 @@ export async function renderGamesView(container) {
           entry_fee: Number(fd.get("entry_fee") || 0),
           player_limit: Number(fd.get("player_limit") || 18),
         });
-        await renderGamesView(container);
+        store.setInfo("Игровой день создан");
+        const freshContainer = document.getElementById("route-content") || targetContainer;
+        await renderGamesView(freshContainer);
       } catch (err) {
         if (submitBtn) submitBtn.disabled = false;
-        alert(err?.message || "Не удалось создать игру");
+        store.setError(err?.message || "Не удалось создать игру");
       }
     });
   }

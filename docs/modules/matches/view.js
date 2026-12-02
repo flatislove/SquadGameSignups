@@ -6,19 +6,22 @@ import { badge, emptyState } from "../../shared/ui/components.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
 
 export async function renderMatchesView(container) {
+  const targetContainer = container || document.getElementById("route-content");
+  if (!targetContainer) return;
+
   const { gameId, matchId, user } = store.getState();
   if (!gameId) {
-    container.innerHTML = emptyState("Сначала выберите игру в разделе «Игры»");
+    targetContainer.innerHTML = emptyState("Сначала выберите игру в разделе «Игры»");
     return;
   }
 
-  container.innerHTML = `<div class="card muted">Загрузка состояния матчей...</div>`;
+  targetContainer.innerHTML = `<div class="card muted">Загрузка состояния матчей...</div>`;
 
   let stateData;
   try {
     stateData = await matchesApi.getState(gameId);
   } catch (err) {
-    container.innerHTML = `
+    targetContainer.innerHTML = `
       <div class="card card--error">Не удалось загрузить матчи: ${escapeHtml(err?.message || "ошибка сети")}</div>
     `;
     return;
@@ -35,7 +38,7 @@ export async function renderMatchesView(container) {
     null;
 
   if (!current) {
-    container.innerHTML = emptyState("Матчи по этой игре ещё не созданы");
+    targetContainer.innerHTML = emptyState("Матчи по этой игре ещё не созданы");
     return;
   }
 
@@ -62,13 +65,13 @@ export async function renderMatchesView(container) {
       </div>`
       : "";
 
-  container.innerHTML = `
+  targetContainer.innerHTML = `
     ${selectorHtml}
     <div class="card">
       <div class="row row--between">
         <div>
           <strong>Сет ${escapeHtml(current.set_number)}</strong>
-          ${badge(escapeHtml(formatMatchStatus(current.match_status)))}
+          ${badge(formatMatchStatus(current.match_status))}
         </div>
         <button type="button" id="btn-undo" ${!canEdit ? "disabled" : ""}>Отменить действие (Undo)</button>
       </div>
@@ -83,7 +86,9 @@ export async function renderMatchesView(container) {
     </div>
   `;
 
-  const actionButtons = Array.from(container.querySelectorAll("button[data-delta], #btn-finish, #btn-undo"));
+  const actionButtons = Array.from(
+    targetContainer.querySelectorAll("button[data-delta], #btn-finish, #btn-undo")
+  );
   const setButtonsDisabled = (disabled) => {
     actionButtons.forEach((b) => {
       b.disabled = disabled;
@@ -99,42 +104,45 @@ export async function renderMatchesView(container) {
         match_status: nextStatus,
       });
       store.setState({ matchId: current.id });
-      await renderMatchesView(container);
+      const freshContainer = document.getElementById("route-content") || targetContainer;
+      await renderMatchesView(freshContainer);
     } catch (err) {
       setButtonsDisabled(false);
       store.setError(err?.message || "Не удалось обновить счёт");
     }
   };
 
-  container.querySelectorAll("button[data-select-match]").forEach((btn) => {
+  targetContainer.querySelectorAll("button[data-select-match]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       store.setState({ matchId: btn.dataset.selectMatch });
-      await renderMatchesView(container);
+      const freshContainer = document.getElementById("route-content") || targetContainer;
+      await renderMatchesView(freshContainer);
     });
   });
 
-  container.querySelector('[data-delta="a"]')?.addEventListener("click", () =>
+  targetContainer.querySelector('[data-delta="a"]')?.addEventListener("click", () =>
     applyScore(Number(current.team_a_score || 0) + 1, Number(current.team_b_score || 0), "live")
   );
-  container.querySelector('[data-delta="a-"]')?.addEventListener("click", () =>
+  targetContainer.querySelector('[data-delta="a-"]')?.addEventListener("click", () =>
     applyScore(Number(current.team_a_score || 0) - 1, Number(current.team_b_score || 0))
   );
-  container.querySelector('[data-delta="b"]')?.addEventListener("click", () =>
+  targetContainer.querySelector('[data-delta="b"]')?.addEventListener("click", () =>
     applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) + 1, "live")
   );
-  container.querySelector('[data-delta="b-"]')?.addEventListener("click", () =>
+  targetContainer.querySelector('[data-delta="b-"]')?.addEventListener("click", () =>
     applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) - 1)
   );
-  container.querySelector("#btn-finish")?.addEventListener("click", () =>
+  targetContainer.querySelector("#btn-finish")?.addEventListener("click", () =>
     applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0), "finished")
   );
-  container.querySelector("#btn-undo")?.addEventListener("click", async () => {
+  targetContainer.querySelector("#btn-undo")?.addEventListener("click", async () => {
     setButtonsDisabled(true);
     try {
       await matchesApi.undoLastAction(gameId, current.id);
       store.setInfo("Последнее действие отменено");
       store.setState({ matchId: current.id });
-      await renderMatchesView(container);
+      const freshContainer = document.getElementById("route-content") || targetContainer;
+      await renderMatchesView(freshContainer);
     } catch (err) {
       setButtonsDisabled(false);
       store.setError(err?.message || "Не удалось отменить действие");

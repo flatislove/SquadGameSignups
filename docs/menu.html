@@ -9,28 +9,28 @@
 </head>
 <body>
     <div class="container">
-        <div class="menu-list">
-            <a href="match.html" class="menu-item">
+        <div class="menu-list" id="menuList">
+            <a href="match.html" class="menu-item" data-menu-key="match">
                 <span>🏆 Игра</span>
                 <span class="badge">Открыть</span>
             </a>
-            <a href="match-editor.html" class="menu-item">
+            <a href="match-editor.html" class="menu-item" data-menu-key="match-editor" data-role="admin">
                 <span>✏️ Редактор матчей</span>
                 <span class="badge">Открыть</span>
             </a>
-            <a href="my-signups.html" class="menu-item">
+            <a href="my-signups.html" class="menu-item" data-menu-key="signups">
                 <span>📋 Запись</span>
                 <span class="badge">Открыть</span>
             </a>
-            <a href="announce.html" class="menu-item">
+            <a href="announce.html" class="menu-item" data-menu-key="announce" data-role="admin">
                 <span>📢 Анонсы</span>
                 <span class="badge">Открыть</span>
             </a>
-            <a href="reports.html" class="menu-item">
+            <a href="reports.html" class="menu-item" data-menu-key="reports">
                 <span>📊 Отчёты</span>
                 <span class="badge">Открыть</span>
             </a>
-            <a href="settings.html" class="menu-item">
+            <a href="settings.html" class="menu-item" data-menu-key="settings" data-role="admin">
                 <span>⚙️ Настройки</span>
                 <span class="badge">Открыть</span>
             </a>
@@ -39,6 +39,7 @@
 
     <script type="module">
         import { tg } from './js/core/telegram.js';
+        import { apiFetch } from './js/core/api.js';
 
         function initTelegramWebApp() {
             try {
@@ -69,12 +70,53 @@
             });
         }
 
-        initTelegramWebApp();
+        function applyRoleVisibility(state) {
+            const roles = Array.isArray(state?.roles)
+                ? state.roles.map((r) => String(r).toLowerCase())
+                : Array.isArray(state?.context?.roles)
+                    ? state.context.roles.map((r) => String(r).toLowerCase())
+                    : [];
 
-        const params = new URLSearchParams(window.location.search);
-        const gameId = (params.get('game_id') || params.get('gameId') || '').trim();
-        const chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
-        appendContextParamsToLinks(gameId, chatId);
+            const isPrivileged =
+                Boolean(state?.is_superuser) ||
+                Boolean(state?.is_admin) ||
+                roles.includes('superuser') ||
+                roles.includes('super_user') ||
+                roles.includes('admin') ||
+                roles.includes('organizer');
+
+            document.querySelectorAll('[data-role="admin"]').forEach((el) => {
+                el.style.display = isPrivileged ? '' : 'none';
+            });
+        }
+
+        async function loadMenuContext() {
+            const params = new URLSearchParams(window.location.search);
+            let gameId = (params.get('game_id') || params.get('gameId') || '').trim();
+            let chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
+
+            try {
+                const state = await apiFetch('/api/v1/state').catch(() => apiFetch('/api/auth/me').catch(() => null));
+                if (state && typeof state === 'object') {
+                    applyRoleVisibility(state);
+                    const activeGame = state?.active_game || state?.game || null;
+                    if (!gameId && activeGame?.id) {
+                        gameId = String(activeGame.id).trim();
+                    }
+                    if (!chatId) {
+                        const resolvedChat = state?.chat_id || state?.group_id || activeGame?.chat_id || activeGame?.group_id;
+                        if (resolvedChat) chatId = String(resolvedChat).trim();
+                    }
+                }
+            } catch (err) {
+                console.warn('Failed to load menu context:', err);
+            }
+
+            appendContextParamsToLinks(gameId, chatId);
+        }
+
+        initTelegramWebApp();
+        loadMenuContext();
     </script>
 </body>
 </html>

@@ -88,6 +88,19 @@ function renderSignupCard(item) {
         : Boolean(item?.is_paid);
     const paidText = isPaid ? '💳 Оплачено' : '⏳ Не оплачено';
     const paidClass = isPaid ? 'signup-pay--paid' : 'signup-pay--unpaid';
+    const paidBadgeHtml = isReserve ? '' : `<span class="${paidClass}">${paidText}</span>`;
+
+    const rawGroupName = String(
+        g.chat_title ??
+        g.group_title ??
+        g.group_name ??
+        item?.chat_title ??
+        item?.group_title ??
+        ''
+    ).trim();
+    const groupHtml = rawGroupName
+        ? `<div class="signup-card-group">👥 ${escapeHtml(rawGroupName)}</div>`
+        : '';
 
     const dateStr = escapeHtml(g.date || 'Уточняется');
     const formattedStartTime = formatTimeHm(g.start_time ?? g.time_start);
@@ -97,10 +110,11 @@ function renderSignupCard(item) {
 
     const cardInner = `
         <div class="signup-card-date">📅 ${dateStr}${timeStr}</div>
+        ${groupHtml}
         <div class="signup-card-venue">📍 ${locStr}</div>
         <div class="signup-card-meta">
             <span class="${statusClass}">${statusText}</span>
-            <span class="${paidClass}">${paidText}</span>
+            ${paidBadgeHtml}
         </div>
     `;
 

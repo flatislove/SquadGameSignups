@@ -11,13 +11,17 @@
     --app-bg: #121616;
     --app-text: #f0f4f4;
     --app-hint: #889999;
-    --app-border: rgba(47, 211, 197, 0.2);
-    
+    --app-border: rgba(47, 211, 197, 0.22);
+
     --app-paid: var(--app-aqua);
     --app-unpaid: #e07a5f;
     --app-pos: #4ade80;
     --app-neg: #f87171;
-    --app-accent-text: #000000;
+    --app-accent-text: #071312;
+
+    /* Backward-compatible aliases */
+    --settings-accent: var(--app-accent);
+    --settings-border: var(--app-border);
 
     --app-radius-sm: 6px;
     --app-radius-md: 10px;
@@ -34,17 +38,34 @@ body {
 button {
     background-color: var(--app-accent);
     color: var(--app-accent-text);
-    transition: background 0.2s ease;
+    transition: background-color 0.2s ease, opacity 0.2s ease;
 }
 
-button:hover {
+button:hover:not(:disabled) {
     background-color: var(--app-accent-hover);
+    color: var(--app-text);
+}
+
+button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+:focus-visible {
+    outline: 2px solid var(--app-aqua);
+    outline-offset: 2px;
 }
 
 .player-item {
+    background-color: var(--app-surface);
     border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
 }
 
 .player-name-paid {
     color: var(--app-paid);
+}
+
+.player-name-unpaid {
+    color: var(--app-unpaid);
 }

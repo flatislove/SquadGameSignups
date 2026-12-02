@@ -3,6 +3,32 @@ import { renderRoute } from "./router.js";
 
 const VALID_ROUTES = new Set(["games", "matches", "players", "groups", "scoreboard", "payments"]);
 
+function showFatalError(text) {
+  try {
+    let box = document.getElementById("tg-fatal-error");
+    if (!box) {
+      box = document.createElement("pre");
+      box.id = "tg-fatal-error";
+      box.style.cssText =
+        "position:fixed;left:8px;right:8px;top:8px;max-height:55vh;z-index:10000;background:#1e1e1e;color:#ff8a80;border:1px solid #ff5252;padding:10px;border-radius:8px;font:12px/1.4 monospace;white-space:pre-wrap;overflow:auto;";
+      (document.body || document.documentElement).appendChild(box);
+    }
+    box.textContent = text;
+  } catch {
+    // ignore DOM errors during early boot
+  }
+}
+
+window.addEventListener("error", (event) => {
+  const details = event?.error?.stack || `${event.message || "Unknown error"} (${event.filename || ""}:${event.lineno || ""})`;
+  showFatalError(`JS Error:\n${details}`);
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event?.reason?.stack || event?.reason?.message || String(event?.reason || "Unhandled rejection");
+  showFatalError(`Promise Rejection:\n${reason}`);
+});
+
 function syncRouteFromHash() {
   const match = (window.location.hash || "").match(/^#\/([a-zA-Z0-9_-]+)/);
   const candidate = match?.[1];
@@ -79,6 +105,8 @@ function syncTelegramUser() {
 }
 
 function renderAuthDebugBanner() {
+  if (!document.body) return;
+
   const existing = document.getElementById("tg-auth-debug-banner");
   const user = store.getState().user;
 
@@ -108,11 +136,15 @@ function renderAuthDebugBanner() {
 }
 
 function handleRender() {
-  renderRoute();
+  try {
+    renderRoute();
+  } catch (err) {
+    showFatalError(`Render Error:\n${err?.stack || err?.message || String(err)}`);
+  }
   renderAuthDebugBanner();
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+function boot() {
   const tg = window.Telegram?.WebApp;
   tg?.ready?.();
   tg?.expand?.();
@@ -124,6 +156,12 @@ window.addEventListener("DOMContentLoaded", () => {
   if (!routeChanged && !userChanged) {
     handleRender();
   }
-});
+}
+
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", boot, { once: true });
+} else {
+  boot();
+}
 
 window.addEventListener("hashchange", syncRouteFromHash);

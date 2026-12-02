@@ -1,0 +1,63 @@
+.menu-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.menu-title {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.menu-subtitle {
+  margin: 4px 0 0;
+  opacity: 0.75;
+  font-size: 0.9rem;
+}
+
+.menu-group-select {
+  min-width: 200px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+}
+
+.menu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.menu-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  text-decoration: none;
+  color: inherit;
+}
+
+.menu-card__title {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+
+.menu-card__desc {
+  font-size: 0.875rem;
+  opacity: 0.8;
+}

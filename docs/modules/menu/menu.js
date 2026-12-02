@@ -1,57 +1,109 @@
-import { apiGet } from "../../shared/api/client.js";
+import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
+
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 const userBadgeEl = document.querySelector("[data-user-badge]");
 const groupSelectEl = document.getElementById("groupSelect");
 
+function getInitialGroupId() {
+  const state = store.getState();
+  if (state.chatId !== undefined && state.chatId !== null) {
+    return String(state.chatId);
+  }
+  return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
+}
+
+function applySelectedGroup(rawId) {
+  const numericId = rawId !== "" && rawId !== null && rawId !== undefined ? Number(rawId) : null;
+  const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
+
+  try {
+    if (validId !== null) {
+      localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
+    } else {
+      localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+    }
+  } catch {
+    // игнорируем ошибки доступа к localStorage
+  }
+
+  store.setState({
+    chatId: validId,
+    gameId: null,
+    matchId: null,
+  });
+}
+
+function renderUserBadge(me) {
+  if (!userBadgeEl) return;
+  if (me && (me.full_name || me.username || me.id)) {
+    userBadgeEl.textContent = me.full_name || me.username || `ID: ${me.id}`;
+    return;
+  }
+  const tgUser = store.getState().user;
+  if (tgUser && tgUser.id && tgUser.id !== 0) {
+    userBadgeEl.textContent = tgUser.username || tgUser.first_name || `ID: ${tgUser.id}`;
+    return;
+  }
+  userBadgeEl.textContent = "Гость / режим просмотра";
+}
+
+function renderGroupOptions(groups, preferredId) {
+  if (!groupSelectEl) return;
+
+  groupSelectEl.innerHTML = "";
+
+  if (!groups.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Группы не найдены";
+    groupSelectEl.appendChild(opt);
+    return;
+  }
+
+  let matched = false;
+  for (const group of groups) {
+    const value = String(group.chat_id);
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = group.title || `Чат ${group.chat_id}`;
+    if (preferredId && value === String(preferredId)) {
+      opt.selected = true;
+      matched = true;
+    }
+    groupSelectEl.appendChild(opt);
+  }
+
+  if (!matched) {
+    groupSelectEl.value = String(groups[0].chat_id);
+  }
+}
+
 async function initMenu() {
   try {
     const [me, groupsData] = await Promise.all([
-      apiGet("/api/players/me").catch(() => null),
-      apiGet("/api/groups").catch(() => ({ groups: [] })),
+      apiRequest("/api/players/me").catch(() => null),
+      apiRequest("/api/groups").catch(() => ({ groups: [] })),
     ]);
 
-    if (me && userBadgeEl) {
-      userBadgeEl.textContent = me.full_name || me.username || `ID: ${me.id}`;
-    } else if (userBadgeEl) {
-      userBadgeEl.textContent = "Гость / режим просмотра";
-    }
+    renderUserBadge(me);
+
+    if (!groupSelectEl) return;
 
     const groups = Array.isArray(groupsData?.groups) ? groupsData.groups : [];
-    const currentGroupId = store.getState().activeGroupId ?? localStorage.getItem("activeGroupId");
+    const currentGroupId = getInitialGroupId();
 
-    groupSelectEl.innerHTML = "";
+    renderGroupOptions(groups, currentGroupId);
+
     if (!groups.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "Группы не найдены";
-      groupSelectEl.appendChild(opt);
       return;
     }
 
-    for (const group of groups) {
-      const opt = document.createElement("option");
-      opt.value = String(group.chat_id);
-      opt.textContent = group.title || `Чат ${group.chat_id}`;
-      if (String(group.chat_id) === String(currentGroupId)) {
-        opt.selected = true;
-      }
-      groupSelectEl.appendChild(opt);
-    }
-
-    const selectedValue = groupSelectEl.value || String(groups[0].chat_id);
-    groupSelectEl.value = selectedValue;
-    localStorage.setItem("activeGroupId", selectedValue);
-    if (typeof store.setActiveGroup === "function") {
-      store.setActiveGroup(Number(selectedValue));
-    }
+    applySelectedGroup(groupSelectEl.value);
 
     groupSelectEl.addEventListener("change", () => {
-      const nextId = groupSelectEl.value;
-      localStorage.setItem("activeGroupId", nextId);
-      if (typeof store.setActiveGroup === "function") {
-        store.setActiveGroup(nextId ? Number(nextId) : null);
-      }
+      applySelectedGroup(groupSelectEl.value);
     });
   } catch (err) {
     if (userBadgeEl) {

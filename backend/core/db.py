@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Callable, TypeVar
 
 from supabase import Client, create_client
@@ -14,7 +15,20 @@ _client: Client | None = None
 def get_db() -> Client:
     global _client
     if _client is None:
-        _client = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+        supabase_url = (
+            getattr(settings, "SUPABASE_URL", None)
+            or os.getenv("SUPABASE_URL")
+            or ""
+        ).strip()
+        supabase_key = (
+            getattr(settings, "SUPABASE_SERVICE_KEY", None)
+            or getattr(settings, "SUPABASE_KEY", None)
+            or os.getenv("SUPABASE_SERVICE_KEY")
+            or os.getenv("SUPABASE_KEY")
+            or ""
+        ).strip()
+
+        _client = create_client(supabase_url, supabase_key)
     return _client
 
 

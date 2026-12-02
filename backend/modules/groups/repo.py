@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+from typing import Any
+
+from backend.core.db import db_exec, get_db
+
+
+class GroupsRepo:
+    async def list_groups(self) -> list[dict[str, Any]]:
+        db = get_db()
+        res = await db_exec(lambda: db.table("groups").select("*").order("title").execute())
+        return res.data or []
+
+    async def get_group(self, chat_id: int) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(lambda: db.table("groups").select("*").eq("chat_id", chat_id).limit(1).execute())
+        return res.data[0] if res.data else None
+
+    async def upsert_group(self, payload: dict[str, Any]) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(lambda: db.table("groups").upsert(payload, on_conflict="chat_id").execute())
+        return res.data[0] if res.data else payload
+
+    async def list_venues(self, chat_id: int | None = None) -> list[dict[str, Any]]:
+        db = get_db()
+        if chat_id is not None:
+            res = await db_exec(lambda: db.table("venues").select("*").eq("chat_id", chat_id).order("name").execute())
+        else:
+            res = await db_exec(lambda: db.table("venues").select("*").order("name").execute())
+        return res.data or []
+
+    async def create_venue(self, payload: dict[str, Any]) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(lambda: db.table("venues").insert(payload).execute())
+        return res.data[0] if res.data else payload

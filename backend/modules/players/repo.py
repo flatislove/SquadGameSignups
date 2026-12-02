@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from typing import Any
+
+from backend.core.db import db_exec, get_db
+
+
+class PlayersRepo:
+    async def list_players(self, chat_id: int | None = None) -> list[dict[str, Any]]:
+        db = get_db()
+        if chat_id is not None:
+            res = await db_exec(lambda: db.table("players").select("*").eq("chat_id", chat_id).order("name").execute())
+        else:
+            res = await db_exec(lambda: db.table("players").select("*").order("name").execute())
+        return res.data or []
+
+    async def get_player(self, player_id: str) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(lambda: db.table("players").select("*").eq("id", player_id).limit(1).execute())
+        return res.data[0] if res.data else None
+
+    async def create_player(self, payload: dict[str, Any]) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(lambda: db.table("players").insert(payload).execute())
+        return res.data[0] if res.data else payload
+
+    async def list_ratings(self, chat_id: int) -> list[dict[str, Any]]:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("player_ratings").select("*").eq("chat_id", chat_id).order("mu", desc=True).execute()
+        )
+        return res.data or []

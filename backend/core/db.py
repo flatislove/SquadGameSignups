@@ -1,47 +1,38 @@
-import logging
-import threading
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable, TypeVar
+
 from supabase import Client, create_client
 
 from backend.core.config import settings
 
-logger = logging.getLogger(__name__)
-_db_lock = threading.Lock()
-
-
-class SupabaseManager:
-    client: Client | None = None
-
-
-db_manager = SupabaseManager()
-
-
-def init_db(force: bool = False) -> None:
-    if db_manager.client is not None and not force:
-        return
-
-    with _db_lock:
-        if db_manager.client is not None and not force:
-            return
-
-        supabase_url = (settings.SUPABASE_URL or "").strip()
-        supabase_key = (settings.SUPABASE_SERVICE_KEY or "").strip()
-        if not supabase_url or not supabase_key:
-            raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be configured")
-
-        try:
-            client = create_client(supabase_url, supabase_key)
-            if client is None:
-                raise RuntimeError("create_client returned None")
-            db_manager.client = client
-            logger.info("Supabase client initialized successfully.")
-        except Exception as e:
-            logger.error("Failed to initialize Supabase client: %s", e)
-            raise
+T = TypeVar("T")
+_client: Client | None = None
 
 
 def get_db() -> Client:
-    if db_manager.client is None:
-        init_db()
-    if db_manager.client is None:
-        raise RuntimeError("Supabase client is not initialized")
-    return db_manager.client
+    global _client
+    if _client is None:
+        _client = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
+    return _client
+
+
+async def db_exec(fn: Callable[[], T]) -> T:
+    return await asyncio.to_thread(fn)
+
+
+def parse_int_or_none(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def safe_str(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    val = str(raw).strip()
+    return val if val else None

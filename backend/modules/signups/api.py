@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.core.auth import get_current_user
 from backend.core.db import get_db
@@ -141,6 +141,64 @@ async def _rebalance_confirmed_and_reserve(db, game: dict[str, Any], game_id: st
                 .eq("id", rid)
                 .execute()
             )
+
+
+@router.get("/status")
+async def get_signup_status(
+    game_id: str = Query(..., min_length=1),
+    user: dict = Depends(get_current_user),
+):
+    db = get_db()
+    game = await _load_game_or_404(db, game_id)
+    gid = str(game["id"])
+    enriched_game = await enrich_game_metadata(db, game)
+
+    signups_res = await run_db(
+        lambda: db.table("signups")
+        .select("*")
+        .eq("game_id", gid)
+        .neq("signup_status", "cancelled")
+        .order("created_at", desc=False)
+        .execute()
+    )
+    items = await enrich_signups(db, gid, signups_res.data or [])
+
+    confirmed = [s for s in items if normalize_signup_status(s.get("signup_status")) == "confirmed"]
+    reserve = [s for s in items if normalize_signup_status(s.get("signup_status")) == "reserve"]
+
+    tg_user_id = _extract_tg_user_id(user)
+    player_ids: set[str] = set()
+    if tg_user_id is not None:
+        p_res = await run_db(
+            lambda: db.table("players").select("id").eq("telegram_id", tg_user_id).execute()
+        )
+        for p in p_res.data or []:
+            if p.get("id"):
+                player_ids.add(str(p["id"]))
+
+    my_signup: dict[str, Any] | None = None
+    for s in items:
+        pid = str(s.get("player_id") or "").strip()
+        uid = to_int_or_none(s.get("telegram_id") if s.get("telegram_id") is not None else s.get("user_id"))
+        if (pid and pid in player_ids) or (tg_user_id is not None and uid == tg_user_id):
+            my_signup = s
+            break
+
+    is_admin = await check_game_admin(game, tg_user_id)
+    limit = game_player_limit(game)
+
+    return {
+        "game": enriched_game,
+        "signups": items,
+        "confirmed": confirmed,
+        "reserve": reserve,
+        "confirmed_count": len(confirmed),
+        "reserve_count": len(reserve),
+        "player_limit": limit,
+        "my_signup": my_signup,
+        "is_signed_up": my_signup is not None,
+        "is_admin": is_admin,
+    }
 
 
 @router.get("/my-games")

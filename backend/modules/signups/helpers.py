@@ -207,12 +207,13 @@ async def find_player_by_telegram(db, tg_user_id: int, chat_id: int | None) -> d
                 .select("*")
                 .eq("telegram_id", uid)
                 .eq("chat_id", cid)
+                .limit(1)
                 .execute()
             )
             if res.data:
                 return res.data[0]
         res_any = await run_db(
-            lambda: db.table("players").select("*").eq("telegram_id", uid).execute()
+            lambda: db.table("players").select("*").eq("telegram_id", uid).limit(1).execute()
         )
         if res_any.data:
             return res_any.data[0]
@@ -341,9 +342,29 @@ async def check_game_admin(game: dict, user_id: int | None) -> bool:
     if is_superuser(uid):
         return True
     chat_id = game_chat_id(game)
+    if not chat_id or uid is None:
+        return False
+
+    try:
+        db = get_db()
+        role_res = await run_db(
+            lambda: db.table("chat_user_roles")
+            .select("role")
+            .eq("chat_id", chat_id)
+            .eq("user_id", uid)
+            .limit(1)
+            .execute()
+        )
+        if role_res.data:
+            role_val = str(role_res.data[0].get("role") or "").strip().lower()
+            if role_val in ("owner", "admin"):
+                return True
+    except Exception as e:
+        logger.debug("Failed to check DB role for user %s in chat %s: %s", uid, chat_id, e)
+
     gateway = _get_telegram_gateway()
     bot = getattr(gateway, "_bot", None)
-    if not chat_id or uid is None or not bot:
+    if not bot:
         return False
     try:
         return bool(await verify_chat_admin(bot, chat_id, uid))
@@ -361,6 +382,7 @@ async def _hydrate_announcement_game_data(db, game: dict[str, Any]) -> dict[str,
                 lambda: db.table("venues")
                 .select("name, map_link")
                 .eq("id", venue_id)
+                .limit(1)
                 .execute()
             )
             if v_res.data:
@@ -377,7 +399,7 @@ async def _hydrate_announcement_game_data(db, game: dict[str, Any]) -> dict[str,
 async def sync_announcement_message(game_id: str) -> None:
     db = get_db()
     try:
-        game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).execute())
+        game_res = await run_db(lambda: db.table("games").select("*").eq("id", game_id).limit(1).execute())
         if not game_res.data:
             return
         game = game_res.data[0]

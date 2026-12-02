@@ -38,8 +38,37 @@ def _normalize_payment_status(raw: str | None) -> str | None:
     return val
 
 
+def _clean_optional_username(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = str(raw).strip().lstrip("@")
+    return cleaned or None
+
+
+def _resolve_effective_payment_status(
+    payment_status: str | None,
+    is_paid: bool | None,
+    default: str | None = None,
+) -> str | None:
+    if payment_status is not None:
+        return payment_status
+    if is_paid is True:
+        return "approved"
+    if is_paid is False:
+        return "unpaid"
+    return default
+
+
 class SignupSchema(BaseModel):
     game_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("game_id")
+    @classmethod
+    def validate_game_id(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("game_id обязателен")
+        return cleaned
 
 
 class PlayerCreateOrUpdateSchema(BaseModel):
@@ -75,10 +104,7 @@ class PlayerCreateOrUpdateSchema(BaseModel):
     @field_validator("telegram_username")
     @classmethod
     def clean_username(cls, v: str | None) -> str | None:
-        if not v:
-            return None
-        cleaned = v.strip().lstrip("@")
-        return cleaned or None
+        return _clean_optional_username(v)
 
 
 class AdminAddSignupSchema(BaseModel):
@@ -90,6 +116,30 @@ class AdminAddSignupSchema(BaseModel):
     telegram_username: str | None = Field(default=None, max_length=128)
     is_paid: bool = False
     payment_status: str | None = Field(default=None, max_length=32)
+
+    @field_validator("game_id")
+    @classmethod
+    def validate_game_id(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("game_id обязателен")
+        return cleaned
+
+    @field_validator("player_id")
+    @classmethod
+    def clean_player_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
 
     @field_validator("telegram_id")
     @classmethod
@@ -106,15 +156,20 @@ class AdminAddSignupSchema(BaseModel):
     @field_validator("telegram_username")
     @classmethod
     def clean_optional_username(cls, v: str | None) -> str | None:
-        if not v:
-            return None
-        cleaned = v.strip().lstrip("@")
-        return cleaned or None
+        return _clean_optional_username(v)
 
     @field_validator("payment_status")
     @classmethod
     def validate_payment_status(cls, v: str | None) -> str | None:
         return _normalize_payment_status(v)
+
+    def effective_payment_status(self) -> str:
+        resolved = _resolve_effective_payment_status(
+            self.payment_status,
+            self.is_paid,
+            default="unpaid",
+        )
+        return resolved or "unpaid"
 
 
 class TogglePaySchema(BaseModel):
@@ -126,7 +181,17 @@ class TogglePaySchema(BaseModel):
     def validate_payment_status(cls, v: str | None) -> str | None:
         return _normalize_payment_status(v)
 
+    def effective_payment_status(self) -> str | None:
+        return _resolve_effective_payment_status(
+            self.payment_status,
+            self.is_paid,
+            default=None,
+        )
+
 
 class AdminRemoveSignupSchema(BaseModel):
     refund_to_deposit: bool | None = None
     return_to_deposit: bool | None = None
+
+    def should_refund_to_deposit(self) -> bool:
+        return bool(self.refund_to_deposit) or bool(self.return_to_deposit)

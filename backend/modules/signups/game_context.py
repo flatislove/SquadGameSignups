@@ -192,6 +192,17 @@ async def enrich_game_metadata(db, game: dict[str, Any]) -> dict[str, Any]:
     return enriched
 
 
+async def _set_signup_payment_status(db, signup_id: str, payment_status: str) -> None:
+    if payment_status not in VALID_PAYMENT_STATUSES:
+        return
+    await run_db(
+        lambda: db.table("signups")
+        .update({"payment_status": payment_status})
+        .eq("id", str(signup_id))
+        .execute()
+    )
+
+
 async def refund_signup_deposit_if_charged(
     *,
     db,
@@ -263,7 +274,7 @@ async def refund_signup_deposit_if_charged(
         else:
             return None
 
-    new_balance = await run_db(
+    return await run_db(
         lambda: refund_deposit_transaction(
             chat_id=chat_id,
             player_id=pid,
@@ -273,7 +284,6 @@ async def refund_signup_deposit_if_charged(
             notes=notes or f"Возврат за отмену записи в игре {gid}",
         )
     )
-    return new_balance
 
 
 async def try_charge_deposit_for_signup(
@@ -298,7 +308,7 @@ async def try_charge_deposit_for_signup(
     if entry_fee <= 0 or not signup_id or not player_id:
         return normalized_payment
 
-    chat_id = game_chat_id(game)
+    chat_id = to_int_or_none(game_chat_id(game))
     if chat_id is None:
         return normalized_payment
 
@@ -313,16 +323,11 @@ async def try_charge_deposit_for_signup(
             )
         )
     except InsufficientDepositError as exc:
-        await run_db(
-            lambda: db.table("signups")
-            .update({"payment_status": "unpaid"})
-            .eq("id", str(signup_id))
-            .execute()
-        )
+        await _set_signup_payment_status(db, str(signup_id), "unpaid")
         if strict_insufficient:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
+                detail=str(exc) or "Недостаточно средств на депозите",
             ) from exc
         return "unpaid"
 
@@ -340,12 +345,7 @@ async def try_charge_deposit_for_signup(
         reported_status = str(charge_res.get("payment_status") or "").strip().lower() or None
 
     if charged:
-        await run_db(
-            lambda: db.table("signups")
-            .update({"payment_status": "approved"})
-            .eq("id", str(signup_id))
-            .execute()
-        )
+        await _set_signup_payment_status(db, str(signup_id), "approved")
         return "approved"
 
     refreshed = await run_db(
@@ -359,6 +359,7 @@ async def try_charge_deposit_for_signup(
                 detail="Недостаточно средств на депозите",
             )
         return resolved
+
     if reported_status in VALID_PAYMENT_STATUSES:
         if reported_status == "unpaid" and strict_insufficient:
             raise HTTPException(
@@ -366,4 +367,5 @@ async def try_charge_deposit_for_signup(
                 detail="Недостаточно средств на депозите",
             )
         return reported_status
+
     return normalized_payment

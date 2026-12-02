@@ -70,23 +70,43 @@
             });
         }
 
-        function applyRoleVisibility(state) {
-            const roles = Array.isArray(state?.roles)
-                ? state.roles.map((r) => String(r).toLowerCase())
-                : Array.isArray(state?.context?.roles)
-                    ? state.context.roles.map((r) => String(r).toLowerCase())
+        function hasAdminAccess(contextData, chatId) {
+            if (!contextData || typeof contextData !== 'object') return false;
+            if (Boolean(contextData.is_superuser)) return true;
+
+            const chats = Array.isArray(contextData.chats) ? contextData.chats : [];
+            if (chatId) {
+                const matched = chats.find((c) => String(c?.chat_id ?? '') === String(chatId));
+                if (matched) {
+                    const roles = Array.isArray(matched.roles)
+                        ? matched.roles.map((r) => String(r).toLowerCase())
+                        : [];
+                    return Boolean(
+                        matched.is_owner ||
+                        matched.is_admin ||
+                        roles.includes('owner') ||
+                        roles.includes('admin')
+                    );
+                }
+            }
+
+            return chats.some((c) => {
+                const roles = Array.isArray(c?.roles)
+                    ? c.roles.map((r) => String(r).toLowerCase())
                     : [];
+                return Boolean(
+                    c?.is_owner ||
+                    c?.is_admin ||
+                    roles.includes('owner') ||
+                    roles.includes('admin')
+                );
+            });
+        }
 
-            const isPrivileged =
-                Boolean(state?.is_superuser) ||
-                Boolean(state?.is_admin) ||
-                roles.includes('superuser') ||
-                roles.includes('super_user') ||
-                roles.includes('admin') ||
-                roles.includes('organizer');
-
+        function applyRoleVisibility(contextData, chatId) {
+            const canManage = hasAdminAccess(contextData, chatId);
             document.querySelectorAll('[data-role="admin"]').forEach((el) => {
-                el.style.display = isPrivileged ? '' : 'none';
+                el.style.display = canManage ? '' : 'none';
             });
         }
 
@@ -95,21 +115,28 @@
             let gameId = (params.get('game_id') || params.get('gameId') || '').trim();
             let chatId = (params.get('chat_id') || params.get('chatId') || '').trim();
 
+            applyRoleVisibility(null, chatId);
+
             try {
-                const state = await apiFetch('/api/v1/state').catch(() => apiFetch('/api/auth/me').catch(() => null));
-                if (state && typeof state === 'object') {
-                    applyRoleVisibility(state);
-                    const activeGame = state?.active_game || state?.game || null;
+                const ctx = await apiFetch('/api/me/context');
+                if (ctx && typeof ctx === 'object') {
+                    const chats = Array.isArray(ctx.chats) ? ctx.chats : [];
+                    if (!chatId && chats.length === 1 && chats[0]?.chat_id != null) {
+                        chatId = String(chats[0].chat_id).trim();
+                    }
+                    applyRoleVisibility(ctx, chatId);
+
+                    const activeGame = ctx?.active_game || ctx?.game || null;
                     if (!gameId && activeGame?.id) {
                         gameId = String(activeGame.id).trim();
                     }
-                    if (!chatId) {
-                        const resolvedChat = state?.chat_id || state?.group_id || activeGame?.chat_id || activeGame?.group_id;
-                        if (resolvedChat) chatId = String(resolvedChat).trim();
+                    if (!chatId && activeGame) {
+                        const resolvedChat = activeGame.chat_id ?? activeGame.group_id;
+                        if (resolvedChat != null) chatId = String(resolvedChat).trim();
                     }
                 }
             } catch (err) {
-                console.warn('Failed to load menu context:', err);
+                console.warn('Failed to load /api/me/context:', err);
             }
 
             appendContextParamsToLinks(gameId, chatId);

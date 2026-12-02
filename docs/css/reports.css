@@ -33,14 +33,6 @@
     display: flex;
 }
 
-.live-banner-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    flex: 1 1 auto;
-}
-
 .live-banner-badge {
     display: inline-flex;
     align-items: center;
@@ -74,20 +66,6 @@
         transform: scale(0.95);
         box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
     }
-}
-
-.live-banner-link {
-    font-size: 13px;
-    font-weight: 600;
-    color: #93c5fd;
-    text-decoration: underline;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-    background: none;
-    border: none;
-    padding: 0;
 }
 
 .live-banner-actions {

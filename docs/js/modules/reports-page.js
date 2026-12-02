@@ -102,15 +102,13 @@ function bindBannerActions(gameId) {
 
 async function updateLiveBannerForGame(gameId) {
     const banner = document.getElementById('liveBannerCard');
-    const linkBtn = document.getElementById('liveBannerLinkBtn');
-    if (!banner || !linkBtn) return;
+    if (!banner) return;
 
     const cleanId = String(gameId || '').trim();
     bindBannerActions(cleanId);
 
     if (!cleanId) {
         banner.classList.remove('is-active');
-        linkBtn.onclick = null;
         return;
     }
 
@@ -120,12 +118,8 @@ async function updateLiveBannerForGame(gameId) {
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
         if (!liveMatch) {
             banner.classList.remove('is-active');
-            linkBtn.onclick = null;
             return;
         }
-        const liveUrl = buildLivePageUrl(cleanId);
-        linkBtn.textContent = `/live/${cleanId}`;
-        linkBtn.onclick = () => openExternalLink(liveUrl);
         banner.classList.add('is-active');
     } catch (_) {
         banner.classList.remove('is-active');

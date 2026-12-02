@@ -6,6 +6,8 @@ import { loadDayRecords } from '../roster/day_activities.js';
 
 let currentGameId = null;
 let currentGroupId = null;
+let currentTelegramUser = null;
+let resolvedPlayerRecord = null;
 let playersList = [];
 let catalogList = [];
 let allDayRecords = [];
@@ -88,16 +90,14 @@ function bindLiveBannerButtons(gameId) {
 
 async function syncLiveBanner(gameId) {
     const banner = document.getElementById('liveBannerCard');
-    const linkBtn = document.getElementById('liveBannerLinkBtn');
     const cleanId = String(gameId || '').trim();
 
     bindLiveBannerButtons(cleanId);
 
-    if (!banner || !linkBtn) return;
+    if (!banner) return;
 
     if (!cleanId) {
         banner.classList.remove('is-active');
-        linkBtn.onclick = null;
         return;
     }
 
@@ -107,12 +107,8 @@ async function syncLiveBanner(gameId) {
         const liveMatch = matches.find((m) => String(m?.match_status || m?.status || '').toLowerCase() === 'live');
         if (!liveMatch) {
             banner.classList.remove('is-active');
-            linkBtn.onclick = null;
             return;
         }
-        const liveUrl = buildLivePageUrl(cleanId);
-        linkBtn.textContent = `/live/${cleanId}`;
-        linkBtn.onclick = () => openExternalLink(liveUrl);
         banner.classList.add('is-active');
     } catch (_) {
         banner.classList.remove('is-active');
@@ -160,6 +156,81 @@ function getGameLabel(game, fallbackId = '') {
     const venue = game.venue_name || game.venue?.name || game.game_title || game.title || (id ? `Игра #${id}` : 'Игра');
     const score = game.current_score ? `счёт ${game.current_score}` : '';
     return [dateStr, groupTitle, venue, score].filter(Boolean).join(' · ') || (id ? `Игра #${id}` : 'Игра');
+}
+
+function formatTelegramDisplayName(tgUser) {
+    if (!tgUser || typeof tgUser !== 'object') return 'Пользователь Telegram';
+    const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ').trim();
+    const uname = tgUser.username ? `@${String(tgUser.username).replace(/^@+/, '')}` : '';
+    if (fullName && uname) return `${fullName} (${uname})`;
+    if (fullName) return fullName;
+    if (uname) return uname;
+    if (tgUser.id) return `ID ${tgUser.id}`;
+    return 'Пользователь Telegram';
+}
+
+async function resolveCurrentTelegramUser() {
+    const rawTgUser = tg?.initDataUnsafe?.user || window.Telegram?.WebApp?.initDataUnsafe?.user || null;
+    if (rawTgUser?.id) {
+        return {
+            id: String(rawTgUser.id).trim(),
+            username: rawTgUser.username ? String(rawTgUser.username).trim() : '',
+            first_name: rawTgUser.first_name ? String(rawTgUser.first_name).trim() : '',
+            last_name: rawTgUser.last_name ? String(rawTgUser.last_name).trim() : '',
+        };
+    }
+
+    for (const path of ['/api/auth/me', '/api/users/me']) {
+        try {
+            const me = await apiFetch(path);
+            const u = me?.user || me;
+            const tgId = u?.telegram_id ?? u?.tg_id ?? u?.id;
+            if (tgId) {
+                return {
+                    id: String(tgId).trim(),
+                    username: u?.username || u?.telegram_username || '',
+                    first_name: u?.first_name || u?.name || '',
+                    last_name: u?.last_name || '',
+                };
+            }
+        } catch (_) {}
+    }
+
+    return null;
+}
+
+async function lookupPlayerByTelegramId(tgId, groupId = null) {
+    if (!tgId) return null;
+
+    const cleanTgId = String(tgId).trim();
+
+    const fromRoster = playersList.find((p) => {
+        const pTg = p?.telegram_id != null ? String(p.telegram_id).trim() : '';
+        const pUser = p?.user_id != null ? String(p.user_id).trim() : '';
+        const pKey = p?.identity_key != null ? String(p.identity_key).trim() : '';
+        return pTg === cleanTgId || pUser === cleanTgId || pKey === cleanTgId;
+    });
+    if (fromRoster) return fromRoster;
+
+    const query = groupId ? `?chat_id=${encodeURIComponent(String(groupId))}` : '';
+    try {
+        const res = await apiFetch(`/api/signups/players${query}`);
+        const list = Array.isArray(res) ? res : (Array.isArray(res?.players) ? res.players : []);
+        const matched = list.find((p) => {
+            const pTg = p?.telegram_id != null ? String(p.telegram_id).trim() : '';
+            const pUser = p?.user_id != null ? String(p.user_id).trim() : '';
+            return pTg === cleanTgId || pUser === cleanTgId;
+        });
+        if (matched) {
+            return {
+                ...matched,
+                id: resolveIdentityKey(matched),
+                name: matched.name || matched.user_name || formatTelegramDisplayName(currentTelegramUser),
+            };
+        }
+    } catch (_) {}
+
+    return null;
 }
 
 function showStatus(msg, isError = false) {
@@ -243,6 +314,8 @@ async function loadGames() {
         } else {
             syncBackLink();
             await syncLiveBanner('');
+            await loadPlayerReport();
+            renderPanels();
         }
     } catch (err) {
         showStatus('Не удалось загрузить игры: ' + (err?.message || 'ошибка'), true);
@@ -251,22 +324,33 @@ async function loadGames() {
 
 async function loadPlayerReport() {
     const reqId = ++playerRequestSeq;
-    const playerSel = document.getElementById('reportPlayerSelect');
     const periodSel = document.getElementById('reportPeriodSelect');
-    const selectedPlayerId = playerSel?.value || '';
     const period = periodSel?.value || 'all';
 
-    if (!selectedPlayerId) {
+    if (!currentTelegramUser?.id) {
         if (reqId === playerRequestSeq) {
+            resolvedPlayerRecord = null;
             playerReportData = null;
         }
         return;
     }
 
+    const foundPlayer = await lookupPlayerByTelegramId(currentTelegramUser.id, currentGroupId);
+    if (reqId !== playerRequestSeq) return;
+    resolvedPlayerRecord = foundPlayer;
+
+    if (!foundPlayer) {
+        playerReportData = null;
+        return;
+    }
+
     const periodParams = new URLSearchParams({
-        player_id: selectedPlayerId,
+        telegram_id: String(currentTelegramUser.id),
         period,
     });
+    if (foundPlayer.id) {
+        periodParams.set('player_id', String(foundPlayer.id));
+    }
     if (period === 'day' && currentGameId) {
         periodParams.set('game_id', currentGameId);
     }
@@ -278,7 +362,6 @@ async function loadPlayerReport() {
 
 async function loadGameReportContext(gameId) {
     const reqId = ++contextRequestSeq;
-    const playerSel = document.getElementById('reportPlayerSelect');
     const params = new URLSearchParams(window.location.search);
     const queryChatId = (params.get('chat_id') || params.get('chatId') || '').trim();
 
@@ -290,7 +373,6 @@ async function loadGameReportContext(gameId) {
         catalogList = [];
         allDayRecords = [];
         dayTeamsStandings = [];
-        if (playerSel) playerSel.innerHTML = '<option value="">Выберите игрока</option>';
         syncBackLink();
         await loadPlayerReport();
         if (reqId === contextRequestSeq) renderPanels();
@@ -354,24 +436,13 @@ async function loadGameReportContext(gameId) {
                 ? `Игрок #${p.telegram_id}`
                 : `Игрок (${key.slice(0, 8)})`;
             dedupedPlayers.push({
+                ...p,
                 id: key,
                 identity_key: key,
                 name: p?.user_name || p?.name || fallbackName,
             });
         });
         playersList = dedupedPlayers;
-
-        if (playerSel) {
-            const prevPlayerId = playerSel.value;
-            playerSel.innerHTML = '<option value="">-- Выберите игрока --</option>' + playersList.map((p) => {
-                const selected = p.id === prevPlayerId ? 'selected' : '';
-                return `<option value="${escapeHtml(p.id)}" ${selected}>${escapeHtml(p.name)}</option>`;
-            }).join('');
-            const hasPrev = playersList.some((p) => p.id === prevPlayerId);
-            if (!hasPrev && playersList.length > 0) {
-                playerSel.value = playersList[0].id;
-            }
-        }
 
         if (currentGroupId) {
             const catRes = await apiFetch(
@@ -456,17 +527,23 @@ function renderDayTeamsPanel() {
     `;
 }
 
-function renderPlayerMetricsPanel(selectedPlayerId) {
+function renderPlayerMetricsPanel() {
+    const badgeEl = document.getElementById('currentPlayerBadge');
     const periodContainer = document.getElementById('playerMetricsContainer');
-    if (!periodContainer) return;
+    const tgDisplayName = formatTelegramDisplayName(currentTelegramUser);
 
-    if (!selectedPlayerId) {
-        periodContainer.innerHTML = '<div class="reports-muted">Выберите игрока для просмотра статистики</div>';
-        return;
+    if (badgeEl) {
+        badgeEl.innerHTML = `Telegram: <strong>${escapeHtml(tgDisplayName)}</strong>`;
     }
 
-    if (!playerReportData) {
-        periodContainer.innerHTML = '<div class="reports-muted">Нет данных по выбранному игроку</div>';
+    if (!periodContainer) return;
+
+    if (!currentTelegramUser?.id || !resolvedPlayerRecord || !playerReportData) {
+        periodContainer.innerHTML = `
+            <div class="reports-muted">
+                Нет данных по игроку. Имя в Telegram: <strong>${escapeHtml(tgDisplayName)}</strong>
+            </div>
+        `;
         return;
     }
 
@@ -581,11 +658,8 @@ function renderActivitiesMatrixPanel() {
 }
 
 function renderPanels() {
-    const playerSel = document.getElementById('reportPlayerSelect');
-    const selectedPlayerId = playerSel?.value || '';
-
     renderDayTeamsPanel();
-    renderPlayerMetricsPanel(selectedPlayerId);
+    renderPlayerMetricsPanel();
     renderActivitiesMatrixPanel();
 }
 
@@ -593,17 +667,14 @@ async function init() {
     tg?.ready?.();
     tg?.expand?.();
     syncBackLink();
+    currentTelegramUser = await resolveCurrentTelegramUser();
+    renderPlayerMetricsPanel();
     await syncLiveBanner('');
 
     document.getElementById('reportGameSelect')?.addEventListener('change', async (e) => {
         currentGameId = e.target.value || null;
         syncBackLink();
         await loadGameReportContext(currentGameId);
-    });
-
-    document.getElementById('reportPlayerSelect')?.addEventListener('change', async () => {
-        await loadPlayerReport();
-        renderPanels();
     });
 
     document.getElementById('reportPeriodSelect')?.addEventListener('change', async () => {

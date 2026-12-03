@@ -33,14 +33,9 @@
         userLabel: "Загрузка...",
         userNameClass: "",
         userNameStyle: "",
+        roleTitle: "Роль в группе: Участник",
         groups: [],
         selectedGroupId: "",
-        roleBadge: {
-          icon: "bi-person-fill",
-          label: "Участник",
-          title: "Роль в группе: Участник",
-          variant: "text-body-secondary",
-        },
         navItems: [],
         init() {},
         onGroupChange() {},
@@ -100,7 +95,7 @@
           <span class="text-body-secondary fw-semibold small text-nowrap flex-shrink-0">Пользователь:</span>
 
           <div
-            class="d-flex align-items-center justify-content-end gap-2 flex-grow-1 min-w-0"
+            class="d-flex align-items-center justify-content-end flex-grow-1 min-w-0"
             data-user-badge
             aria-live="polite"
           >
@@ -112,24 +107,13 @@
             </template>
 
             <template x-if="!loadingProfile">
-              <div class="d-flex align-items-center justify-content-end gap-2 w-100 min-w-0">
-                <span
-                  class="fw-semibold text-truncate"
-                  :class="userNameClass"
-                  :style="userNameStyle"
-                  :title="userLabel"
-                  x-text="userLabel"
-                ></span>
-                <span
-                  class="badge rounded-pill bg-body border d-inline-flex align-items-center gap-1 px-2 py-1 text-nowrap flex-shrink-0"
-                  :class="roleBadge.variant"
-                  :title="roleBadge.title"
-                  :aria-label="roleBadge.title"
-                >
-                  <i class="bi" :class="roleBadge.icon" aria-hidden="true"></i>
-                  <span class="small fw-medium" x-text="roleBadge.label"></span>
-                </span>
-              </div>
+              <span
+                class="fw-semibold text-truncate"
+                :class="userNameClass"
+                :style="userNameStyle"
+                :title="roleTitle"
+                x-text="userLabel"
+              ></span>
             </template>
           </div>
         </div>

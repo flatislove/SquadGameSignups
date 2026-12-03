@@ -60,7 +60,7 @@ function extractRoleFromMapOrList(source, chatId) {
   return null;
 }
 
-function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleData = null) {
+function resolveRoleState(group = null, me = null, groupsData = null, groupRoleData = null) {
   const chatId = group?.chat_id ?? group?.id ?? null;
 
   const fromGroupRoleEndpoint =
@@ -104,10 +104,10 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
   if (["creator", "owner", "founder", "владелец", "создатель"].includes(normalized)) {
     return {
       key: "owner",
-      icon: "bi-star-fill",
       label: "Владелец",
       title: "Роль в группе: Владелец",
-      variant: "text-warning",
+      nameClass: "",
+      nameStyle: "color: #a855f7;",
     };
   }
 
@@ -118,10 +118,10 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
   ) {
     return {
       key: "admin",
-      icon: "bi-shield-lock-fill",
       label: "Админ",
       title: "Роль в группе: Администратор",
-      variant: "text-info",
+      nameClass: "text-success",
+      nameStyle: "",
     };
   }
 
@@ -129,53 +129,29 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
     const cleanLabel = decodeText(rawRole) || "Модератор";
     return {
       key: "moderator",
-      icon: "bi-person-badge-fill",
       label: cleanLabel,
       title: `Роль в группе: ${cleanLabel}`,
-      variant: "text-success",
+      nameClass: "",
+      nameStyle: "",
     };
   }
 
   if (["guest", "гость"].includes(normalized)) {
     return {
       key: "guest",
-      icon: "bi-person",
       label: "Гость",
       title: "Роль в группе: Гость",
-      variant: "text-body-secondary",
+      nameClass: "",
+      nameStyle: "",
     };
   }
 
   return {
     key: "member",
-    icon: "bi-person-fill",
     label: "Участник",
     title: "Роль в группе: Участник",
-    variant: "text-body-secondary",
-  };
-}
-
-function getUserNameColorConfig(roleBadge) {
-  const roleKey = String(roleBadge?.key || "").trim().toLowerCase();
-  const label = String(roleBadge?.label || "").trim().toLowerCase();
-
-  if (roleKey === "owner" || label === "владелец") {
-    return {
-      className: "",
-      style: "color: #a855f7;",
-    };
-  }
-
-  if (roleKey === "admin" || label === "админ" || label === "администратор") {
-    return {
-      className: "text-success",
-      style: "",
-    };
-  }
-
-  return {
-    className: "",
-    style: "",
+    nameClass: "",
+    nameStyle: "",
   };
 }
 
@@ -283,12 +259,12 @@ export function menuApp() {
     userLabel: "Загрузка...",
     userNameClass: "",
     userNameStyle: "",
+    roleTitle: "Роль в группе: Участник",
     currentProfile: null,
     groupsMeta: null,
     groups: [],
     selectedGroupId: "",
     roleByChatId: {},
-    roleBadge: resolveRoleBadge(null, null, null, null),
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
@@ -296,28 +272,28 @@ export function menuApp() {
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
     ],
 
-    updateRoleBadge() {
+    updateRoleDisplay() {
       const chatKey = String(this.selectedGroupId || "");
       const activeGroup =
         this.groups.find((g) => String(g.chat_id) === chatKey) || null;
       const groupRoleData = chatKey ? this.roleByChatId[chatKey] || null : null;
 
-      this.roleBadge = resolveRoleBadge(
+      const roleState = resolveRoleState(
         activeGroup,
         this.currentProfile || store.getState().user,
         this.groupsMeta,
         groupRoleData
       );
 
-      const nameColor = getUserNameColorConfig(this.roleBadge);
-      this.userNameClass = nameColor.className;
-      this.userNameStyle = nameColor.style;
+      this.userNameClass = roleState.nameClass;
+      this.userNameStyle = roleState.nameStyle;
+      this.roleTitle = roleState.title;
     },
 
     async refreshGroupRole(chatId) {
       const chatKey = String(chatId || "").trim();
       if (!chatKey) {
-        this.updateRoleBadge();
+        this.updateRoleDisplay();
         return;
       }
 
@@ -334,7 +310,7 @@ export function menuApp() {
       } catch (err) {
         console.warn("Failed to refresh group role:", err);
       } finally {
-        this.updateRoleBadge();
+        this.updateRoleDisplay();
       }
     },
 
@@ -375,11 +351,11 @@ export function menuApp() {
         if (!this.groups.length) {
           this.selectedGroupId = "";
           applySelectedGroup("", { resetContext: false });
-          this.updateRoleBadge();
+          this.updateRoleDisplay();
         } else {
           this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
-          this.updateRoleBadge();
+          this.updateRoleDisplay();
           await this.refreshGroupRole(this.selectedGroupId);
         }
       } catch (err) {
@@ -393,7 +369,7 @@ export function menuApp() {
 
     async onGroupChange() {
       applySelectedGroup(this.selectedGroupId, { resetContext: true });
-      this.updateRoleBadge();
+      this.updateRoleDisplay();
       await this.refreshGroupRole(this.selectedGroupId);
     },
 

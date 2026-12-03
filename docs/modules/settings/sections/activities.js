@@ -1,7 +1,6 @@
 import { apiRequest } from "../../../shared/api/client.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
-import { settingsService } from "../service.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 let activitiesComponentRegistered = false;
@@ -63,19 +62,9 @@ function extractActivitiesList(response) {
 }
 
 async function fetchActivities(chatId) {
-  if (typeof settingsService?.listActivities === "function") {
-    const res = await settingsService.listActivities({ chatId });
-    if (res && typeof res === "object" && "ok" in res) {
-      if (!res.ok) throw new Error(res.error || "Не удалось загрузить активности");
-      return res.data;
-    }
-    return res;
-  }
-  if (typeof apiRequest === "function") {
-    const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
-    return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
-  }
-  return [];
+  if (typeof apiRequest !== "function") return [];
+  const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+  return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
 }
 
 function createActivitiesSectionFactory() {
@@ -208,48 +197,30 @@ function createActivitiesSectionFactory() {
         const isEditing =
           this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
 
-        const payload = {
+        const apiBody = {
           title: cleanTitle,
           points: cleanPoints,
-          name: cleanTitle,
-          weight: cleanPoints,
         };
         if (chatId !== null) {
-          payload.chat_id = chatId;
-        }
-        if (isEditing) {
-          payload.editingActivityId = this.editingId;
+          apiBody.chat_id = chatId;
         }
 
         this.submitting = true;
         try {
-          let savedActivity = null;
-          if (typeof settingsService?.saveActivity === "function") {
-            const res = await settingsService.saveActivity(payload, { chatId });
-            if (!res?.ok) {
-              throw new Error(res?.error || "Не удалось сохранить активность");
-            }
-            savedActivity = res.data;
-          } else if (typeof apiRequest === "function") {
-            const apiBody = {
-              ...(chatId !== null ? { chat_id: chatId } : {}),
-              title: cleanTitle,
-              points: cleanPoints,
-            };
-            const response = isEditing
-              ? await apiRequest(
-                  `/api/groups/activities/${encodeURIComponent(String(this.editingId))}`,
-                  { method: "PATCH", body: apiBody }
-                )
-              : await apiRequest("/api/groups/activities", {
-                  method: "POST",
-                  body: apiBody,
-                });
-            savedActivity =
-              response?.activity && typeof response.activity === "object"
-                ? response.activity
-                : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
-          }
+          const response = isEditing
+            ? await apiRequest(
+                `/api/groups/activities/${encodeURIComponent(String(this.editingId))}`,
+                { method: "PATCH", body: apiBody }
+              )
+            : await apiRequest("/api/groups/activities", {
+                method: "POST",
+                body: apiBody,
+              });
+
+          const savedActivity =
+            response?.activity && typeof response.activity === "object"
+              ? response.activity
+              : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
 
           this.editingId = null;
           this.name = "";
@@ -260,7 +231,7 @@ function createActivitiesSectionFactory() {
 
           window.dispatchEvent(
             new CustomEvent("settings:action", {
-              detail: { action: "save-activity", payload: savedActivity || payload },
+              detail: { action: "save-activity", payload: savedActivity },
             })
           );
         } catch (err) {

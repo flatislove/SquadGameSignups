@@ -22,6 +22,7 @@ const ROUTES = {
 };
 
 let activeRenderToken = 0;
+let lastRenderedSignature = null;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -38,11 +39,14 @@ function syncAlpineRouteContext(routeName, state) {
 
   const appStore = typeof alpine.store === "function" ? alpine.store("app") : null;
   if (appStore) {
-    appStore.route = routeName;
-    appStore.chatId = state?.chatId ?? null;
-    appStore.gameId = state?.gameId ?? null;
-    appStore.matchId = state?.matchId ?? null;
-    appStore.user = state?.user || null;
+    if (appStore.route !== routeName) appStore.route = routeName;
+    const nextChatId = state?.chatId ?? null;
+    if (appStore.chatId !== nextChatId) appStore.chatId = nextChatId;
+    const nextGameId = state?.gameId ?? null;
+    if (appStore.gameId !== nextGameId) appStore.gameId = nextGameId;
+    const nextMatchId = state?.matchId ?? null;
+    if (appStore.matchId !== nextMatchId) appStore.matchId = nextMatchId;
+    if (state?.user) appStore.user = state.user;
   }
 }
 
@@ -67,14 +71,26 @@ function renderBootstrapFallbackError(message) {
   `;
 }
 
-export async function renderRoute() {
+export async function renderRoute({ force = false } = {}) {
   const root = document.getElementById("app");
   if (!root) return;
 
-  const token = ++activeRenderToken;
-  const state = store.getState();
+  const state = store.getState() || {};
   const routeKey = ROUTES[state.route] ? state.route : "games";
   const viewFn = ROUTES[routeKey];
+
+  const signature = JSON.stringify({
+    route: routeKey,
+    chatId: state.chatId ?? null,
+    userId: state.user?.id ?? 0,
+  });
+
+  if (!force && signature === lastRenderedSignature && root.dataset.activeRoute === routeKey) {
+    return;
+  }
+
+  lastRenderedSignature = signature;
+  const token = ++activeRenderToken;
 
   syncAlpineRouteContext(routeKey, state);
 

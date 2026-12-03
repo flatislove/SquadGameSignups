@@ -18,9 +18,12 @@ const VALID_ROUTES = new Set([
 
 let renderScheduled = false;
 let booted = false;
+let lastObservedRoute = null;
+let lastObservedChatId = null;
 
 function goToMenuPage() {
   const menuUrl = new URL("./menu.html", window.location.href).toString();
+  if (window.location.href === menuUrl) return;
   try {
     window.location.assign(menuUrl);
   } catch {
@@ -38,7 +41,7 @@ function syncAlpineStore() {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.store !== "function") return;
 
-  const state = store.getState();
+  const state = store.getState() || {};
   const snapshot = {
     ready: booted,
     route: state.route || null,
@@ -57,9 +60,12 @@ function syncAlpineStore() {
         return;
       }
       if (VALID_ROUTES.has(nextRoute)) {
-        store.setState({ route: nextRoute });
-        if (window.location.hash !== `#/${nextRoute}`) {
-          window.location.hash = `#/${nextRoute}`;
+        if (store.getState().route !== nextRoute) {
+          store.setState({ route: nextRoute });
+        }
+        const targetHash = `#/${nextRoute}`;
+        if (window.location.hash !== targetHash) {
+          window.location.hash = targetHash;
         }
       }
     },
@@ -67,17 +73,20 @@ function syncAlpineStore() {
       const validId = normalizeChatId(nextChatId);
       const prevId = normalizeChatId(store.getState().chatId);
       try {
-        if (validId !== null) {
+        const prevSaved = normalizeChatId(localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY));
+        if (validId !== null && prevSaved !== validId) {
           localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
-        } else {
+        } else if (validId === null && prevSaved !== null) {
           localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
         }
       } catch {
         // игнорируем ошибки доступа к localStorage
       }
 
+      if (prevId === validId) return;
+
       const patch = { chatId: validId };
-      if (resetContext && prevId !== validId) {
+      if (resetContext) {
         patch.gameId = null;
         patch.matchId = null;
       }
@@ -89,17 +98,23 @@ function syncAlpineStore() {
   });
 
   if (appStore) {
-    Object.assign(appStore, snapshot);
+    Object.keys(snapshot).forEach((key) => {
+      if (appStore[key] !== snapshot[key]) {
+        appStore[key] = snapshot[key];
+      }
+    });
   }
 }
 
 function renderReportsViewIfNeeded() {
-  const currentRoute = store.getState().route;
+  const currentRoute = (store.getState() || {}).route;
   if (currentRoute !== "reports") return;
 
   const appEl = document.getElementById("app");
   if (!appEl) return;
 
+  if (appEl.dataset.reportsRendered === "1") return;
+  appEl.dataset.reportsRendered = "1";
   appEl.innerHTML = renderReportsTemplate();
 
   const alpine = window.Alpine;
@@ -108,21 +123,21 @@ function renderReportsViewIfNeeded() {
   }
 }
 
-function runRenderRoute() {
+function runRenderRoute({ force = false } = {}) {
   syncAlpineStore();
 
   if (renderScheduled) return;
   renderScheduled = true;
 
   Promise.resolve()
-    .then(() => {
+    .then(async () => {
       renderScheduled = false;
-      const result = renderRoute();
+      const appEl = document.getElementById("app");
+      if (appEl && (store.getState() || {}).route !== "reports") {
+        delete appEl.dataset.reportsRendered;
+      }
+      await renderRoute({ force });
       renderReportsViewIfNeeded();
-      return result;
-    })
-    .then(() => {
-      syncAlpineStore();
     })
     .catch((err) => {
       renderScheduled = false;
@@ -130,8 +145,27 @@ function runRenderRoute() {
     });
 }
 
+function handleStoreUpdate() {
+  const state = store.getState() || {};
+  const nextRoute = state.route || null;
+  const nextChatId = normalizeChatId(state.chatId);
+
+  const routeChanged = nextRoute !== lastObservedRoute;
+  const chatChanged = nextChatId !== lastObservedChatId;
+
+  lastObservedRoute = nextRoute;
+  lastObservedChatId = nextChatId;
+
+  syncAlpineStore();
+
+  if (routeChanged || chatChanged) {
+    runRenderRoute();
+  }
+}
+
 function syncStoredGroupId() {
-  const currentChatId = normalizeChatId(store.getState().chatId);
+  const state = store.getState() || {};
+  const currentChatId = normalizeChatId(state.chatId);
   if (currentChatId !== null) {
     return false;
   }
@@ -163,7 +197,8 @@ function syncRouteFromHash() {
     return true;
   }
 
-  if (VALID_ROUTES.has(candidate) && store.getState().route !== candidate) {
+  const currentRoute = (store.getState() || {}).route;
+  if (VALID_ROUTES.has(candidate) && currentRoute !== candidate) {
     store.setState({ route: candidate });
     return true;
   }
@@ -180,7 +215,7 @@ function syncTelegramUser() {
   const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
   if (!tgUser?.id) return false;
 
-  const currentUser = store.getState().user;
+  const currentUser = (store.getState() || {}).user;
   const nextUsername = tgUser.username || null;
   const nextFirstName = tgUser.first_name || "User";
 
@@ -227,11 +262,16 @@ function boot() {
   syncStoredGroupId();
   syncRouteFromHash();
   syncTelegramUser();
+
+  const initialState = store.getState() || {};
+  lastObservedRoute = initialState.route || null;
+  lastObservedChatId = normalizeChatId(initialState.chatId);
+
   syncAlpineStore();
   startAlpineOnce();
 
-  store.subscribe(runRenderRoute);
-  runRenderRoute();
+  store.subscribe(handleStoreUpdate);
+  runRenderRoute({ force: true });
 }
 
 document.addEventListener("alpine:init", () => {

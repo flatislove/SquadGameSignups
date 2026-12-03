@@ -112,38 +112,71 @@ export function registerVenuesAlpineData(draft, state = {}) {
     error: "",
     statusMessage: "",
     _currentChatId: initialChatId,
+    _inflightPromise: null,
+    _inflightChatId: null,
+    _initialized: false,
     _unsubscribeStore: null,
 
-    async loadVenues(targetChatId = undefined, { silent = false } = {}) {
+    async loadVenues(targetChatId = undefined, { silent = false, force = false } = {}) {
       const chatId =
-        targetChatId !== undefined ? resolveChatId(targetChatId) : resolveChatId(initialChatId);
-      this._currentChatId = chatId;
+        targetChatId !== undefined
+          ? resolveChatId(targetChatId)
+          : resolveChatId(this._currentChatId ?? initialChatId);
 
       if (chatId === null) {
+        this._currentChatId = null;
         this.venues = [];
-        return;
+        this.loadingVenues = false;
+        this.refreshingVenues = false;
+        return [];
+      }
+
+      if (
+        !force &&
+        this._inflightPromise &&
+        String(this._inflightChatId) === String(chatId)
+      ) {
+        return this._inflightPromise;
       }
 
       const hasExisting = this.venues.length > 0;
       if (!silent && !hasExisting) {
         this.loadingVenues = true;
+        this.refreshingVenues = false;
       } else {
         this.refreshingVenues = true;
+        this.loadingVenues = false;
       }
 
-      try {
-        const res = await groupsApi.listVenues(chatId);
-        const list = extractVenuesList(res);
-        this.venues = normalizeVenues(list);
-      } catch (err) {
-        console.warn("Failed to load venues:", err);
-      } finally {
-        this.loadingVenues = false;
-        this.refreshingVenues = false;
-      }
+      this._inflightChatId = chatId;
+      const promise = (async () => {
+        try {
+          const res = await groupsApi.listVenues(chatId);
+          const list = extractVenuesList(res);
+          this._currentChatId = chatId;
+          this.venues = normalizeVenues(list);
+          return this.venues;
+        } catch (err) {
+          console.warn("Failed to load venues:", err);
+          return this.venues;
+        } finally {
+          if (String(this._inflightChatId) === String(chatId)) {
+            this._inflightPromise = null;
+            this._inflightChatId = null;
+          }
+          this.loadingVenues = false;
+          this.refreshingVenues = false;
+        }
+      })();
+
+      this._inflightPromise = promise;
+      return promise;
     },
 
     init() {
+      if (this._initialized) return;
+      this._initialized = true;
+
       hideUnavailableGamesNotices(document.body);
 
       const chatId = resolveChatId(initialChatId);
@@ -154,7 +187,6 @@ export function registerVenuesAlpineData(draft, state = {}) {
         this._unsubscribeStore();
       }
       this._unsubscribeStore = store.subscribe(() => {
-        hideUnavailableGamesNotices(document.body);
         const nextChatId = resolveChatId(initialChatId);
         if (String(nextChatId) !== String(this._currentChatId)) {
           this.loadVenues(nextChatId);
@@ -163,6 +195,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
     },
 
     destroy() {
+      this._initialized = false;
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
@@ -244,7 +277,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
         this.mapUrl = "";
         this.statusMessage = isEditing ? "Площадка обновлена" : "Площадка добавлена";
 
-        await this.loadVenues(activeChatId, { silent: true });
+        await this.loadVenues(activeChatId, { silent: true, force: true });
 
         window.dispatchEvent(
           new CustomEvent("settings:action", {
@@ -276,7 +309,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
         }
         this.statusMessage = "Площадка удалена";
         const activeChatId = resolveChatId(this._currentChatId ?? initialChatId);
-        await this.loadVenues(activeChatId, { silent: true });
+        await this.loadVenues(activeChatId, { silent: true, force: true });
       } catch (err) {
         this.error = err?.message || "Не удалось удалить площадку";
         console.error("Failed to delete venue:", err);
@@ -362,18 +395,20 @@ export function renderVenuesSection(draft, state = {}) {
           </div>
         </div>
         <div class="card-body">
-          <template x-if="loadingVenues && venues.length === 0">
-            <div class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small">
-              <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-              <span>Загрузка площадок...</span>
-            </div>
-          </template>
+          <div
+            class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small"
+            x-show="loadingVenues && venues.length === 0"
+          >
+            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span>Загрузка площадок...</span>
+          </div>
 
-          <template x-if="!loadingVenues && venues.length === 0">
-            <div class="text-center text-body-secondary py-2 small">
-              Площадки пока не добавлены
-            </div>
-          </template>
+          <div
+            class="text-center text-body-secondary py-2 small"
+            x-show="!loadingVenues && !refreshingVenues && venues.length === 0"
+          >
+            Площадки пока не добавлены
+          </div>
 
           <div class="list-group list-group-flush" x-show="venues.length > 0">
             <template x-for="(v, idx) in venues" :key="String(v.id ?? v.venue_id ?? idx)">

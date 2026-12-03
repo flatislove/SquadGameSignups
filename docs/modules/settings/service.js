@@ -113,6 +113,9 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!draftAnn.date) fieldErrors.annDate = "Укажите дату игры";
       if (!draftAnn.startTime) fieldErrors.annStartTime = "Укажите время начала";
       if (!draftAnn.endTime) fieldErrors.annEndTime = "Укажите время окончания";
+      if (draftAnn.startTime && draftAnn.endTime && String(draftAnn.endTime) <= String(draftAnn.startTime)) {
+        fieldErrors.annEndTime = "Время окончания должно быть позже времени начала";
+      }
 
       const entryFee =
         draftAnn.price === "" || draftAnn.price == null ? 0 : toOptionalNumber(draftAnn.price);
@@ -153,6 +156,7 @@ export function createSettingsService(gateway = settingsGateway) {
         payment_details: String(draftAnn.organizerRequisites || "").trim(),
         status: publish ? "open" : "draft",
         payment_reminders: reminders,
+        target_chat_ids: [resolvedChatId],
       };
 
       try {
@@ -167,11 +171,25 @@ export function createSettingsService(gateway = settingsGateway) {
         const gameId = gameObj?.id ?? gameObj?.game_id ?? draftAnn.editingId ?? null;
 
         let announcementResult = null;
-        if (publish && gameId) {
-          announcementResult = await gateway.publishAnnouncement(gameId, {
-            chat_id: resolvedChatId,
-            payment_reminders: reminders,
-          });
+        if (gameId) {
+          if (typeof gateway.saveAnnouncement === "function") {
+            const annRes = await gateway.saveAnnouncement(gameId, {
+              target_chat_ids: [resolvedChatId],
+              publish_mode: "immediate",
+              publish_at: null,
+              status: publish ? "published" : "draft",
+              payment_reminders: reminders,
+            });
+            announcementResult = annRes?.announcement || annRes;
+          }
+
+          if (publish && typeof gateway.publishAnnouncement === "function") {
+            const pubRes = await gateway.publishAnnouncement(gameId, {
+              chat_id: resolvedChatId,
+              payment_reminders: reminders,
+            });
+            announcementResult = pubRes?.announcement || pubRes || announcementResult;
+          }
         }
 
         return ok({ game: gameObj, announcement: announcementResult });

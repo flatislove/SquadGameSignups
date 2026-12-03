@@ -168,6 +168,35 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "save-announcement" || action === "publish-announcement") {
+        if (action === "save-announcement" && detail.handled) {
+          const savedGame = detail.game && typeof detail.game === "object" ? detail.game : null;
+          const nextGameId = savedGame?.id ?? savedGame?.game_id ?? this.draft.announcements.editingId;
+          if (savedGame || nextGameId) {
+            const prevGames = Array.isArray(latest.games) ? latest.games : [];
+            const nextGames =
+              savedGame && nextGameId
+                ? (() => {
+                    const exists = prevGames.some(
+                      (g) => String(g?.id ?? g?.game_id) === String(nextGameId)
+                    );
+                    return exists
+                      ? prevGames.map((g) =>
+                          String(g?.id ?? g?.game_id) === String(nextGameId)
+                            ? { ...g, ...savedGame }
+                            : g
+                        )
+                      : [savedGame, ...prevGames];
+                  })()
+                : prevGames;
+            store.setState({
+              ...(nextGameId ? { gameId: nextGameId } : {}),
+              ...(savedGame ? { game: savedGame } : {}),
+              games: nextGames,
+            });
+          }
+          return;
+        }
+
         const publish = action === "publish-announcement";
         await runServiceAction(
           () =>

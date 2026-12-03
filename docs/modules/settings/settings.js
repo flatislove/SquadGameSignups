@@ -129,17 +129,46 @@ export function createReminderItem(day = "", time = "") {
   };
 }
 
+function resolveGroupSettingsSource(state = {}) {
+  const rawSettings =
+    state.group?.settings && typeof state.group.settings === "object"
+      ? state.group.settings
+      : state.groupConfig?.settings && typeof state.groupConfig.settings === "object"
+        ? state.groupConfig.settings
+        : state.settings && typeof state.settings === "object"
+          ? state.settings
+          : {};
+  return { ...DEFAULT_GROUP_SETTINGS, ...rawSettings };
+}
+
+export function createInitialAnnouncementsDraft(state = {}) {
+  const safeState = state && typeof state === "object" ? state : {};
+  const grp = resolveGroupSettingsSource(safeState);
+  const ann =
+    safeState.announcements && typeof safeState.announcements === "object"
+      ? safeState.announcements
+      : {};
+
+  return {
+    editingId: ann.editingId ?? null,
+    date: ann.date ?? "",
+    startTime: ann.startTime ?? grp.start_time ?? "",
+    endTime: ann.endTime ?? grp.end_time ?? "",
+    venueId: ann.venueId ?? grp.venue_id ?? "",
+    price: ann.price ?? grp.base_price ?? "",
+    spotsLimit: ann.spotsLimit ?? grp.spots_count ?? DEFAULT_GROUP_SETTINGS.spots_count,
+    organizerName: ann.organizerName ?? grp.organizer ?? "",
+    organizerRequisites: ann.organizerRequisites ?? grp.requisites ?? "",
+    reminders:
+      Array.isArray(ann.reminders) && ann.reminders.length > 0
+        ? ann.reminders
+        : [createReminderItem()],
+  };
+}
+
 export function createInitialGroupConfigDraft(state = {}) {
   const safeState = state && typeof state === "object" ? state : {};
-  const rawSettings =
-    safeState.group?.settings && typeof safeState.group.settings === "object"
-      ? safeState.group.settings
-      : safeState.groupConfig?.settings && typeof safeState.groupConfig.settings === "object"
-        ? safeState.groupConfig.settings
-        : safeState.settings && typeof safeState.settings === "object"
-          ? safeState.settings
-          : {};
-  const merged = { ...DEFAULT_GROUP_SETTINGS, ...rawSettings };
+  const merged = resolveGroupSettingsSource(safeState);
   const cfg =
     safeState.groupConfig && typeof safeState.groupConfig === "object" ? safeState.groupConfig : {};
 
@@ -189,18 +218,7 @@ function resolveInitialScoreboardFlag(state = {}) {
 export function createInitialSettingsDraft(state = {}) {
   const safeState = state && typeof state === "object" ? state : {};
   return {
-    announcements: {
-      editingId: null,
-      date: "",
-      startTime: "",
-      endTime: "",
-      venueId: "",
-      price: "",
-      spotsLimit: DEFAULT_GROUP_SETTINGS.spots_count,
-      organizerName: "",
-      organizerRequisites: "",
-      reminders: [createReminderItem()],
-    },
+    announcements: createInitialAnnouncementsDraft(safeState),
     gameDay: {
       confirmCloseId: null,
       selectedGameDayId: null,
@@ -232,6 +250,9 @@ export function ensureSettingsAlpineStore(initialState = {}) {
     if (!existing.draft) {
       existing.draft = createInitialSettingsDraft(initialState);
     } else {
+      if (!existing.draft.announcements) {
+        existing.draft.announcements = createInitialAnnouncementsDraft(initialState);
+      }
       if (!existing.draft.groupConfig) {
         existing.draft.groupConfig = createInitialGroupConfigDraft(initialState);
       }

@@ -255,14 +255,39 @@ export function createSettingsGateway(deps = {}) {
         "Обновление игры не поддерживается текущим API"
       );
     },
+    getAnnouncement(gameId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      if (typeof games?.getAnnouncement === "function") {
+        return games.getAnnouncement(resolvedGameId);
+      }
+      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
+        method: "GET",
+      });
+    },
+    saveAnnouncement(gameId = undefined, payload = {}) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      const body = payload && typeof payload === "object" ? payload : {};
+      if (typeof games?.saveAnnouncement === "function") {
+        return games.saveAnnouncement(resolvedGameId, body);
+      }
+      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
+        method: "POST",
+        body,
+      });
+    },
     publishAnnouncement(gameId = undefined, payload = {}) {
       const resolvedGameId = resolveStoreValue(gameId, "gameId");
-      return callOrThrow(
-        games,
-        "publishAnnouncement",
-        [resolvedGameId, payload],
-        "Публикация анонса не поддерживается текущим API"
-      );
+      if (typeof games?.publishAnnouncement === "function") {
+        return games.publishAnnouncement(resolvedGameId, payload);
+      }
+      const body = payload && typeof payload === "object" ? payload : {};
+      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
+        method: "POST",
+        body: {
+          ...body,
+          status: body.status || "published",
+        },
+      });
     },
 
     // Players

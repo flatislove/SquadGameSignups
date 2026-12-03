@@ -3,41 +3,13 @@ import { store } from "../../app/store.js";
 const ACTIVE_SECTION_STORAGE_KEY = "settingsActiveSection";
 
 export const SETTINGS_SECTIONS = [
-  {
-    id: "announcements",
-    title: "Анонсы",
-    desc: "Публикация в группу, время, площадка, стоимость и любое число напоминаний",
-  },
-  {
-    id: "game_day",
-    title: "Игровой день",
-    desc: "Активные игры с закрытием по подтверждению, закрытые дни и список игр дня",
-  },
-  {
-    id: "scoreboard",
-    title: "Табло",
-    desc: "Включение или отключение использования табло",
-  },
-  {
-    id: "group_config",
-    title: "Настройки группы",
-    desc: "Базовая стоимость, время окончания, организатор и реквизиты",
-  },
-  {
-    id: "players",
-    title: "Игроки",
-    desc: "Добавление и редактирование участников, @username и Telegram ID",
-  },
-  {
-    id: "activities",
-    title: "Активности",
-    desc: "База активностей группы: название и вес",
-  },
-  {
-    id: "venues",
-    title: "Площадки",
-    desc: "Добавление и редактирование площадок: название и ссылка на карте",
-  },
+  { id: "announcements", title: "Анонсы" },
+  { id: "game_day", title: "Игровой день" },
+  { id: "scoreboard", title: "Табло" },
+  { id: "group_config", title: "Настройки группы" },
+  { id: "players", title: "Игроки" },
+  { id: "activities", title: "Активности" },
+  { id: "venues", title: "Площадки" },
 ];
 
 const SECTION_IDS = new Set(SETTINGS_SECTIONS.map((s) => s.id));
@@ -88,27 +60,27 @@ export function setActiveSettingsSection(sectionId) {
   return normalized;
 }
 
-export function createReminderItem(minutesBefore = 60) {
+export function createReminderItem(day = "", time = "") {
   return {
     id: `rem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    minutesBefore: Number(minutesBefore) || 60,
+    day,
+    time,
   };
 }
 
 export function createInitialSettingsDraft(state = {}) {
-  const defaultChatId = state.chatId ?? "";
-
   return {
     announcements: {
       editingId: null,
-      chatId: defaultChatId,
       date: "",
       startTime: "",
       endTime: "",
       venueId: "",
       price: "",
       spotsLimit: 18,
-      reminders: [createReminderItem(120)],
+      organizerName: "",
+      organizerRequisites: "",
+      reminders: [createReminderItem()],
     },
     gameDay: {
       confirmCloseId: null,
@@ -122,6 +94,9 @@ export function createInitialSettingsDraft(state = {}) {
       endTime: "",
       organizer: "",
       requisites: "",
+      spotsCount: 18,
+      startTime: "",
+      venueId: "",
     },
     players: {
       editingPlayerId: null,

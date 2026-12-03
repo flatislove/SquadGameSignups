@@ -2,16 +2,17 @@ export function renderScoreboardSection(draft) {
   const d = draft.scoreboard;
   return `
     <section class="settings-card">
-      <label class="settings-toggle">
-        <span class="settings-toggle__text">
-          <span class="settings-toggle__title">Использовать табло</span>
+      <label class="settings-switch-row">
+        <span class="settings-switch-row__label">Использовать табло</span>
+        <span class="settings-switch">
+          <input
+            type="checkbox"
+            class="settings-switch__input"
+            name="useScoreboard"
+            ${d.useScoreboard ? "checked" : ""}
+          />
+          <span class="settings-switch__slider" aria-hidden="true"></span>
         </span>
-        <input
-          type="checkbox"
-          class="settings-toggle__checkbox"
-          name="useScoreboard"
-          ${d.useScoreboard ? "checked" : ""}
-        />
       </label>
     </section>
   `;

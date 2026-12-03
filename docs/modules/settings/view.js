@@ -40,7 +40,6 @@ function renderMenuCards() {
         data-open-section="${escapeHtml(sec.id)}"
       >
         <span class="settings-menu-card__title">${escapeHtml(sec.title)}</span>
-        <span class="settings-menu-card__desc">${escapeHtml(sec.desc)}</span>
       </button>
     `
   ).join("");
@@ -143,11 +142,19 @@ export async function renderSettingsView(containerEl) {
       else if (name === "annEndTime") draft.announcements.endTime = target.value;
       else if (name === "annPrice") draft.announcements.price = target.value;
       else if (name === "annSpotsLimit") draft.announcements.spotsLimit = target.value;
-      else if (target.dataset.reminderMinutes) {
-        const remId = target.dataset.reminderMinutes;
+      else if (name === "annOrganizerName") draft.announcements.organizerName = target.value;
+      else if (name === "annOrganizerRequisites") draft.announcements.organizerRequisites = target.value;
+      else if (target.dataset.reminderDay) {
+        const remId = target.dataset.reminderDay;
         const item = draft.announcements.reminders.find((r) => r.id === remId);
-        if (item) item.minutesBefore = target.value;
+        if (item) item.day = target.value;
+      } else if (target.dataset.reminderTime) {
+        const remId = target.dataset.reminderTime;
+        const item = draft.announcements.reminders.find((r) => r.id === remId);
+        if (item) item.time = target.value;
       } else if (name === "cfgBasePrice") draft.groupConfig.basePrice = target.value;
+      else if (name === "cfgSpotsCount") draft.groupConfig.spotsCount = target.value;
+      else if (name === "cfgStartTime") draft.groupConfig.startTime = target.value;
       else if (name === "cfgEndTime") draft.groupConfig.endTime = target.value;
       else if (name === "cfgOrganizer") draft.groupConfig.organizer = target.value;
       else if (name === "cfgRequisites") draft.groupConfig.requisites = target.value;
@@ -162,12 +169,18 @@ export async function renderSettingsView(containerEl) {
 
     onFieldChange(target) {
       const name = target.name;
-      if (name === "annChatId") {
-        draft.announcements.chatId = target.value;
-        draft.announcements.venueId = "";
-        paint();
+      if (target.dataset.reminderDay) {
+        const remId = target.dataset.reminderDay;
+        const item = draft.announcements.reminders.find((r) => r.id === remId);
+        if (item) item.day = target.value;
+      } else if (target.dataset.reminderTime) {
+        const remId = target.dataset.reminderTime;
+        const item = draft.announcements.reminders.find((r) => r.id === remId);
+        if (item) item.time = target.value;
       } else if (name === "annVenueId") {
         draft.announcements.venueId = target.value;
+      } else if (name === "cfgVenueId") {
+        draft.groupConfig.venueId = target.value;
       } else if (name === "useScoreboard") {
         draft.scoreboard.useScoreboard = Boolean(target.checked);
         store.setState({ useScoreboard: draft.scoreboard.useScoreboard });
@@ -176,7 +189,7 @@ export async function renderSettingsView(containerEl) {
 
     onAction(action, btn) {
       if (action === "add-reminder") {
-        draft.announcements.reminders.push(createReminderItem(30));
+        draft.announcements.reminders.push(createReminderItem());
         paint();
       } else if (action === "remove-reminder") {
         const remId = btn.dataset.reminderId;

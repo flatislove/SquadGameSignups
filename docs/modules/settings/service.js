@@ -1,0 +1,302 @@
+import { settingsGateway } from "./gateway.js";
+import {
+  isAuthenticated,
+  canManageGroup,
+  canEditGame,
+  canManageScoreboard,
+} from "../../shared/lib/permissions.js";
+
+function ok(data = null) {
+  return { ok: true, data, error: null, fieldErrors: {} };
+}
+
+function fail(error, fieldErrors = {}) {
+  return { ok: false, data: null, error, fieldErrors };
+}
+
+function toOptionalNumber(value) {
+  if (value === "" || value === null || value === undefined) return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function toOptionalInt(value) {
+  if (value === "" || value === null || value === undefined) return null;
+  const num = Number(value);
+  return Number.isInteger(num) ? num : NaN;
+}
+
+function normalizeUsername(raw) {
+  const cleaned = String(raw || "").trim().replace(/^@+/, "");
+  return cleaned || null;
+}
+
+export function createSettingsService(gateway = settingsGateway) {
+  return {
+    // 1. Announcements
+    async saveAnnouncement(draftAnn = {}, { chatId, user, publish = false } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageGroup(user)) return fail("Недостаточно прав для управления анонсами");
+
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!resolvedChatId || resolvedChatId <= 0) {
+        return fail("Не выбран чат/группа (chat_id)");
+      }
+
+      const fieldErrors = {};
+      if (!draftAnn.date) fieldErrors.annDate = "Укажите дату игры";
+      if (!draftAnn.startTime) fieldErrors.annStartTime = "Укажите время начала";
+      if (!draftAnn.endTime) fieldErrors.annEndTime = "Укажите время окончания";
+
+      const entryFee = draftAnn.price === "" || draftAnn.price == null ? 0 : toOptionalNumber(draftAnn.price);
+      if (Number.isNaN(entryFee) || entryFee < 0) {
+        fieldErrors.annPrice = "Стоимость должна быть неотрицательным числом";
+      }
+
+      const playerLimit =
+        draftAnn.spotsLimit === "" || draftAnn.spotsLimit == null
+          ? 18
+          : toOptionalInt(draftAnn.spotsLimit);
+      if (Number.isNaN(playerLimit) || playerLimit <= 0) {
+        fieldErrors.annSpotsLimit = "Лимит мест должен быть больше 0";
+      }
+
+      if (Object.keys(fieldErrors).length > 0) {
+        return fail("Проверьте заполненные поля анонса", fieldErrors);
+      }
+
+      const reminders = Array.isArray(draftAnn.reminders)
+        ? draftAnn.reminders
+            .map((r) => ({
+              day: String(r?.day || "").trim(),
+              time: String(r?.time || "").trim(),
+            }))
+            .filter((r) => r.day || r.time)
+        : [];
+
+      const gamePayload = {
+        chat_id: resolvedChatId,
+        venue_id: draftAnn.venueId || null,
+        date: draftAnn.date,
+        start_time: draftAnn.startTime,
+        end_time: draftAnn.endTime,
+        entry_fee: entryFee,
+        player_limit: playerLimit,
+        organizer_name: String(draftAnn.organizerName || "").trim(),
+        payment_details: String(draftAnn.organizerRequisites || "").trim(),
+        status: publish ? "open" : "draft",
+        payment_reminders: reminders,
+      };
+
+      try {
+        let savedGame;
+        if (draftAnn.editingId) {
+          savedGame = await gateway.updateGame(draftAnn.editingId, gamePayload);
+        } else {
+          savedGame = await gateway.createGame(gamePayload);
+        }
+
+        const gameObj = savedGame?.game || savedGame;
+        const gameId = gameObj?.id ?? gameObj?.game_id ?? draftAnn.editingId ?? null;
+
+        let announcementResult = null;
+        if (publish && gameId) {
+          announcementResult = await gateway.publishAnnouncement(gameId, {
+            chat_id: resolvedChatId,
+            payment_reminders: reminders,
+          });
+        }
+
+        return ok({ game: gameObj, announcement: announcementResult });
+      } catch (err) {
+        return fail(err?.message || "Не удалось сохранить анонс");
+      }
+    },
+
+    // 2. Game Day
+    async closeGameDay(gameId, { chatId, user, game = null } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (game && !canEditGame(user, game)) {
+        return fail("Недостаточно прав или игра уже недоступна для изменения");
+      }
+      if (!game && !canManageGroup(user)) {
+        return fail("Недостаточно прав для закрытия игрового дня");
+      }
+      if (!gameId) return fail("Не выбран игровой день");
+
+      try {
+        const updated = await gateway.updateGame(gameId, {
+          chat_id: toOptionalInt(chatId),
+          status: "closed",
+        });
+        return ok(updated?.game || updated);
+      } catch (err) {
+        return fail(err?.message || "Не удалось закрыть игровой день");
+      }
+    },
+
+    // 3. Scoreboard
+    async toggleScoreboard(enabled, { scoreboardId = null, gameId = null, user, game = null } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageScoreboard(user, game)) {
+        return fail("Недостаточно прав для управления табло");
+      }
+
+      const active = Boolean(enabled);
+
+      try {
+        if (!scoreboardId) {
+          return ok({ useScoreboard: active, device: null });
+        }
+
+        const deviceRes =
+          active && gameId
+            ? await gateway.bindScoreboardGame(scoreboardId, gameId)
+            : await gateway.unbindScoreboardGame(scoreboardId);
+
+        return ok({
+          useScoreboard: active,
+          device: deviceRes?.scoreboard || deviceRes,
+        });
+      } catch (err) {
+        return fail(err?.message || "Не удалось обновить состояние табло");
+      }
+    },
+
+    // 4. Group Config
+    async saveGroupConfig(draftCfg = {}, { chatId, user, groupTitle = null, existingSettings = {} } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageGroup(user)) return fail("Недостаточно прав для изменения настроек группы");
+
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!resolvedChatId || resolvedChatId <= 0) {
+        return fail("Не выбран чат/группа (chat_id)");
+      }
+
+      const fieldErrors = {};
+      const basePrice =
+        draftCfg.basePrice === "" || draftCfg.basePrice == null
+          ? null
+          : toOptionalNumber(draftCfg.basePrice);
+      if (Number.isNaN(basePrice) || (basePrice !== null && basePrice < 0)) {
+        fieldErrors.cfgBasePrice = "Базовая цена должна быть неотрицательным числом";
+      }
+
+      const spotsCount =
+        draftCfg.spotsCount === "" || draftCfg.spotsCount == null
+          ? null
+          : toOptionalInt(draftCfg.spotsCount);
+      if (Number.isNaN(spotsCount) || (spotsCount !== null && spotsCount <= 0)) {
+        fieldErrors.cfgSpotsCount = "Количество мест должно быть больше 0";
+      }
+
+      if (Object.keys(fieldErrors).length > 0) {
+        return fail("Проверьте параметры группы", fieldErrors);
+      }
+
+      const mergedSettings = {
+        use_scoreboard: false,
+        ...(existingSettings && typeof existingSettings === "object" ? existingSettings : {}),
+        base_price: basePrice,
+        spots_count: spotsCount,
+        start_time: draftCfg.startTime || null,
+        end_time: draftCfg.endTime || null,
+        venue_id: draftCfg.venueId || null,
+        organizer: String(draftCfg.organizer || "").trim(),
+        requisites: String(draftCfg.requisites || "").trim(),
+      };
+
+      const payload = {
+        chat_id: resolvedChatId,
+        ...(groupTitle ? { title: groupTitle } : {}),
+        settings: mergedSettings,
+      };
+
+      try {
+        const res = await gateway.updateGroup(resolvedChatId, payload);
+        return ok(res?.group || res);
+      } catch (err) {
+        return fail(err?.message || "Не удалось сохранить настройки группы");
+      }
+    },
+
+    // 5. Players
+    async savePlayer(draftPlayer = {}, { chatId, user } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageGroup(user)) return fail("Недостаточно прав для управления игроками");
+
+      const name = String(draftPlayer.name || "").trim();
+      if (!name) {
+        return fail("Укажите имя игрока", { playerName: "Обязательное поле" });
+      }
+
+      const tgId = toOptionalInt(draftPlayer.telegramId);
+      if (Number.isNaN(tgId)) {
+        return fail("Telegram ID должен быть числом", { playerTelegramId: "Некорректный ID" });
+      }
+
+      const payload = {
+        chat_id: toOptionalInt(chatId),
+        name,
+        telegram_username: normalizeUsername(draftPlayer.username),
+        telegram_id: tgId,
+        gender: draftPlayer.gender || "unknown",
+      };
+
+      try {
+        const res = draftPlayer.editingPlayerId
+          ? await gateway.updatePlayer(draftPlayer.editingPlayerId, payload)
+          : await gateway.createPlayer(payload);
+        return ok(res?.player || res);
+      } catch (err) {
+        return fail(err?.message || "Не удалось сохранить игрока");
+      }
+    },
+
+    // 6. Activities (точка расширения под community_actions / отдельный API)
+    async saveActivity(draftActivity = {}, { chatId, user } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageGroup(user)) return fail("Недостаточно прав для управления активностями");
+
+      const title = String(draftActivity.name || "").trim();
+      if (!title) {
+        return fail("Укажите название активности", { actName: "Обязательное поле" });
+      }
+
+      const points = toOptionalNumber(draftActivity.weight);
+      if (Number.isNaN(points)) {
+        return fail("Вес/баллы активности должны быть числом", { actWeight: "Некорректное число" });
+      }
+
+      return fail("Сохранение активностей пока не подключено к бэкенд-API");
+    },
+
+    // 7. Venues
+    async saveVenue(draftVenue = {}, { chatId, user } = {}) {
+      if (!isAuthenticated(user)) return fail("Требуется авторизация");
+      if (!canManageGroup(user)) return fail("Недостаточно прав для управления площадками");
+
+      const name = String(draftVenue.name || "").trim();
+      if (!name) {
+        return fail("Укажите название площадки", { venueName: "Обязательное поле" });
+      }
+
+      const payload = {
+        chat_id: toOptionalInt(chatId),
+        name,
+        map_link: String(draftVenue.mapUrl || "").trim(),
+      };
+
+      try {
+        const res = draftVenue.editingVenueId && typeof gateway.updateVenue === "function"
+          ? await gateway.updateVenue(draftVenue.editingVenueId, payload)
+          : await gateway.createVenue(payload);
+        return ok(res?.venue || res);
+      } catch (err) {
+        return fail(err?.message || "Не удалось сохранить площадку");
+      }
+    },
+  };
+}
+
+export const settingsService = createSettingsService();

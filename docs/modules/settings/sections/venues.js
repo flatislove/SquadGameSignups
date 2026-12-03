@@ -99,8 +99,7 @@ function createVenuesSectionFactory() {
       name: initialDraft.name ?? "",
       mapUrl: initialDraft.map_link ?? initialDraft.mapUrl ?? initialDraft.map_url ?? "",
       venues: [],
-      loadingVenues: false,
-      refreshingVenues: false,
+      isLoading: false,
       submitting: false,
       deletingId: null,
       error: "",
@@ -113,12 +112,7 @@ function createVenuesSectionFactory() {
       _initialized: false,
       _unsubscribeStore: null,
 
-      setIdleFlags() {
-        this.loadingVenues = false;
-        this.refreshingVenues = false;
-      },
-
-      async loadVenues(targetChatId = undefined, { silent = false, force = false } = {}) {
+      async loadVenues(targetChatId = undefined, { force = false } = {}) {
         const chatId =
           targetChatId !== undefined
             ? resolveChatId(targetChatId)
@@ -130,7 +124,7 @@ function createVenuesSectionFactory() {
           this._inflightPromise = null;
           this._inflightChatId = null;
           this.venues = [];
-          this.setIdleFlags();
+          this.isLoading = false;
           return [];
         }
 
@@ -139,7 +133,7 @@ function createVenuesSectionFactory() {
           this._loadedChatId !== null &&
           String(this._loadedChatId) === String(chatId)
         ) {
-          this.setIdleFlags();
+          this.isLoading = false;
           return this.venues;
         }
 
@@ -151,16 +145,9 @@ function createVenuesSectionFactory() {
           return this._inflightPromise;
         }
 
-        const hasExisting = Array.isArray(this.venues) && this.venues.length > 0;
-        if (!silent && !hasExisting) {
-          this.loadingVenues = true;
-          this.refreshingVenues = false;
-        } else {
-          this.refreshingVenues = true;
-          this.loadingVenues = false;
-        }
-
+        this.isLoading = true;
         this._inflightChatId = chatId;
+
         const promise = (async () => {
           try {
             const res = await groupsApi.listVenues(chatId);
@@ -168,17 +155,19 @@ function createVenuesSectionFactory() {
             this._currentChatId = chatId;
             this._loadedChatId = chatId;
             this.venues = normalizeVenues(list);
+            this.isLoading = false;
             return this.venues;
           } catch (err) {
             console.warn("Failed to load venues:", err);
             this._loadedChatId = chatId;
+            this.isLoading = false;
             return this.venues;
           } finally {
             if (this._inflightPromise === promise) {
               this._inflightPromise = null;
               this._inflightChatId = null;
             }
-            this.setIdleFlags();
+            this.isLoading = false;
           }
         })();
 
@@ -189,7 +178,7 @@ function createVenuesSectionFactory() {
       init() {
         if (this._initialized) return;
         this._initialized = true;
-        this.setIdleFlags();
+        this.isLoading = false;
 
         hideUnavailableGamesNotices(document.body);
 
@@ -220,7 +209,7 @@ function createVenuesSectionFactory() {
         this._initialized = false;
         this._inflightPromise = null;
         this._inflightChatId = null;
-        this.setIdleFlags();
+        this.isLoading = false;
         if (typeof this._unsubscribeStore === "function") {
           this._unsubscribeStore();
           this._unsubscribeStore = null;
@@ -302,7 +291,7 @@ function createVenuesSectionFactory() {
           this.mapUrl = "";
           this.statusMessage = isEditing ? "Площадка обновлена" : "Площадка добавлена";
 
-          await this.loadVenues(activeChatId, { silent: true, force: true });
+          await this.loadVenues(activeChatId, { force: true });
 
           window.dispatchEvent(
             new CustomEvent("settings:action", {
@@ -334,7 +323,7 @@ function createVenuesSectionFactory() {
           }
           this.statusMessage = "Площадка удалена";
           const activeChatId = resolveChatId(this._currentChatId);
-          await this.loadVenues(activeChatId, { silent: true, force: true });
+          await this.loadVenues(activeChatId, { force: true });
         } catch (err) {
           this.error = err?.message || "Не удалось удалить площадку";
           console.error("Failed to delete venue:", err);
@@ -421,7 +410,7 @@ export function renderVenuesSection() {
       <section class="card bg-body-tertiary border rounded-4">
         <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
-          <div class="d-flex align-items-center gap-2 text-body-secondary small" x-show="refreshingVenues">
+          <div class="d-flex align-items-center gap-2 text-body-secondary small" x-show="isLoading && venues.length > 0">
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
             <span>Обновление...</span>
           </div>
@@ -429,7 +418,7 @@ export function renderVenuesSection() {
         <div class="card-body">
           <div
             class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small"
-            x-show="loadingVenues && venues.length === 0"
+            x-show="isLoading && venues.length === 0"
           >
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
             <span>Загрузка площадок...</span>
@@ -437,7 +426,7 @@ export function renderVenuesSection() {
 
           <div
             class="text-center text-body-secondary py-2 small"
-            x-show="!loadingVenues && !refreshingVenues && venues.length === 0"
+            x-show="!isLoading && venues.length === 0"
           >
             Площадки пока не добавлены
           </div>

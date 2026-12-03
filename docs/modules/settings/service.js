@@ -81,6 +81,10 @@ function resolveContext(ctx = {}) {
   };
 }
 
+function hasValidChatId(chatId) {
+  return typeof chatId === "number" && Number.isInteger(chatId) && chatId !== 0;
+}
+
 export function createSettingsService(gateway = settingsGateway) {
   const service = {
     // 1. Announcements
@@ -90,7 +94,7 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления анонсами");
 
       const resolvedChatId = toOptionalInt(chatId);
-      if (!resolvedChatId || resolvedChatId <= 0) {
+      if (!hasValidChatId(resolvedChatId)) {
         return fail("Не выбран чат/группа (chat_id)");
       }
 
@@ -184,7 +188,7 @@ export function createSettingsService(gateway = settingsGateway) {
 
       try {
         const updated = await gateway.updateGame(targetGameId, {
-          ...(resolvedChatId && resolvedChatId > 0 ? { chat_id: resolvedChatId } : {}),
+          ...(hasValidChatId(resolvedChatId) ? { chat_id: resolvedChatId } : {}),
           status: "closed",
         });
         return ok(updated?.game || updated);
@@ -229,7 +233,7 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!canManageGroup(user)) return fail("Недостаточно прав для изменения настроек группы");
 
       const resolvedChatId = toOptionalInt(chatId);
-      if (!resolvedChatId || resolvedChatId <= 0) {
+      if (!hasValidChatId(resolvedChatId)) {
         return fail("Не выбран чат/группа (chat_id)");
       }
 
@@ -287,7 +291,7 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления игроками");
 
       const resolvedChatId = toOptionalInt(chatId);
-      if (!resolvedChatId || resolvedChatId <= 0) {
+      if (!hasValidChatId(resolvedChatId)) {
         return fail("Не выбран чат/группа (chat_id)");
       }
 
@@ -319,7 +323,7 @@ export function createSettingsService(gateway = settingsGateway) {
       }
     },
 
-    // 6. Activities (точка расширения под community_actions / отдельный API)
+    // 6. Activities
     async saveActivity(draftActivity = {}, ctx = {}) {
       const { user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
@@ -339,25 +343,41 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 7. Venues
+    async listVenues(ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      try {
+        const res =
+          typeof gateway.listVenues === "function"
+            ? await gateway.listVenues(hasValidChatId(resolvedChatId) ? resolvedChatId : undefined)
+            : [];
+        const list = Array.isArray(res) ? res : Array.isArray(res?.venues) ? res.venues : [];
+        return ok(list);
+      } catch (err) {
+        return fail(err?.message || "Не удалось загрузить список площадок");
+      }
+    },
+
     async saveVenue(draftVenue = {}, ctx = {}) {
       const { chatId, user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления площадками");
 
       const resolvedChatId = toOptionalInt(chatId);
-      if (!resolvedChatId || resolvedChatId <= 0) {
+      if (!hasValidChatId(resolvedChatId)) {
         return fail("Не выбран чат/группа (chat_id)");
       }
 
-      const name = String(draftVenue.name || "").trim();
+      const name = String(draftVenue.name || draftVenue.venueName || "").trim();
       if (!name) {
         return fail("Укажите название площадки", { venueName: "Обязательное поле" });
       }
 
+      const rawMapLink = draftVenue.map_link ?? draftVenue.mapUrl ?? draftVenue.venueMapUrl ?? "";
       const payload = {
         chat_id: resolvedChatId,
         name,
-        map_link: normalizeMapUrl(draftVenue.mapUrl),
+        map_link: normalizeMapUrl(rawMapLink),
       };
 
       try {

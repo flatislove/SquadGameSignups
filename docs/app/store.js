@@ -82,6 +82,9 @@ const initialState = {
   apiBaseUrl: API_BASE_URL,
   user: initialUser,
   chatId: null,
+  groupRole: "member",
+  groupRoleLabel: "Участник",
+  canManageGroupUi: false,
   gameId: null,
   matchId: null,
   scoreboardId: null,
@@ -108,6 +111,9 @@ function persist() {
         apiBaseUrl: API_BASE_URL,
         user: state.user && Number(state.user.id) > 0 ? state.user : null,
         chatId: state.chatId,
+        groupRole: state.groupRole,
+        groupRoleLabel: state.groupRoleLabel,
+        canManageGroupUi: Boolean(state.canManageGroupUi),
         gameId: state.gameId,
         matchId: state.matchId,
         scoreboardId: state.scoreboardId,
@@ -156,6 +162,9 @@ function pushSnapshotToAlpine(nextState) {
         if (resetContext && prevId !== validId) {
           patch.gameId = null;
           patch.matchId = null;
+          patch.groupRole = "member";
+          patch.groupRoleLabel = "Участник";
+          patch.canManageGroupUi = false;
         }
         store.setState(patch);
       },

@@ -3,6 +3,7 @@ import { store } from "../../app/store.js";
 import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+const GROUP_ROLES_STORAGE_KEY = "activeGroupRoles";
 
 function decodeText(val) {
   if (!val || typeof val !== "string") return val;
@@ -22,6 +23,29 @@ function getInitialGroupId() {
     return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
   } catch {
     return "";
+  }
+}
+
+function readCachedGroupRoles() {
+  try {
+    const raw = localStorage.getItem(GROUP_ROLES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedGroupRole(chatId, roleData) {
+  const key = String(chatId || "").trim();
+  if (!key || !roleData) return;
+  try {
+    const current = readCachedGroupRoles();
+    current[key] = roleData;
+    localStorage.setItem(GROUP_ROLES_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // игнорируем недоступность localStorage
   }
 }
 
@@ -108,6 +132,7 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
       title: "Роль в группе: Владелец",
       nameClass: "",
       nameStyle: "color: #a855f7;",
+      canManageUi: true,
     };
   }
 
@@ -122,6 +147,7 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
       title: "Роль в группе: Администратор",
       nameClass: "text-success",
       nameStyle: "",
+      canManageUi: true,
     };
   }
 
@@ -133,6 +159,7 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
       title: `Роль в группе: ${cleanLabel}`,
       nameClass: "",
       nameStyle: "",
+      canManageUi: false,
     };
   }
 
@@ -143,6 +170,7 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
       title: "Роль в группе: Гость",
       nameClass: "",
       nameStyle: "",
+      canManageUi: false,
     };
   }
 
@@ -152,7 +180,39 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
     title: "Роль в группе: Участник",
     nameClass: "",
     nameStyle: "",
+    canManageUi: false,
   };
+}
+
+function syncRoleToGlobalState(chatId, roleState) {
+  const validChatId = chatId || null;
+  const rolePatch = {
+    chatId: validChatId,
+    groupRole: roleState.key,
+    groupRoleLabel: roleState.label,
+    canManageGroupUi: roleState.canManageUi,
+  };
+
+  store.setState(rolePatch);
+
+  const alpineApp = ensureAlpineStore("app");
+  if (alpineApp) {
+    alpineApp.chatId = validChatId;
+    alpineApp.groupRole = roleState.key;
+    alpineApp.groupRoleLabel = roleState.label;
+    alpineApp.canManageGroupUi = roleState.canManageUi;
+  }
+
+  if (validChatId) {
+    writeCachedGroupRole(validChatId, {
+      key: roleState.key,
+      label: roleState.label,
+      title: roleState.title,
+      nameClass: roleState.nameClass,
+      nameStyle: roleState.nameStyle,
+      canManageUi: roleState.canManageUi,
+    });
+  }
 }
 
 function applySelectedGroup(rawId, { resetContext = false } = {}) {
@@ -277,17 +337,28 @@ export function menuApp() {
       const activeGroup =
         this.groups.find((g) => String(g.chat_id) === chatKey) || null;
       const groupRoleData = chatKey ? this.roleByChatId[chatKey] || null : null;
+      const cachedRole = chatKey ? readCachedGroupRoles()[chatKey] || null : null;
 
-      const roleState = resolveRoleState(
+      let roleState = resolveRoleState(
         activeGroup,
         this.currentProfile || store.getState().user,
         this.groupsMeta,
         groupRoleData
       );
 
+      if (!groupRoleData && !activeGroup && cachedRole) {
+        roleState = { ...roleState, ...cachedRole };
+      }
+
       this.userNameClass = roleState.nameClass;
       this.userNameStyle = roleState.nameStyle;
       this.roleTitle = roleState.title;
+
+      const numericChatId = chatKey ? Number(chatKey) : null;
+      syncRoleToGlobalState(
+        Number.isFinite(numericChatId) && numericChatId !== 0 ? numericChatId : null,
+        roleState
+      );
     },
 
     async refreshGroupRole(chatId) {

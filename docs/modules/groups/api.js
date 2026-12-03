@@ -52,7 +52,11 @@ export const groupsApi = {
   },
   listVenues(chatId = undefined) {
     const resolvedChatId = resolveChatId(chatId);
-    return apiRequest("/api/groups/venues", { query: { chat_id: resolvedChatId } });
+    const options =
+      resolvedChatId !== null && resolvedChatId !== undefined
+        ? { query: { chat_id: resolvedChatId } }
+        : undefined;
+    return apiRequest("/api/groups/venues", options);
   },
   createVenue(payload) {
     return apiRequest("/api/groups/venues", { method: "POST", body: payload });

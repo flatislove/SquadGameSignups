@@ -5,15 +5,34 @@ import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js"
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 function getActiveChatId() {
+  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
+  if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
+    return String(alpineChatId);
+  }
+
   const state = store.getState();
   if (state.chatId !== undefined && state.chatId !== null && state.chatId !== "") {
     return String(state.chatId);
   }
+
   try {
     return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
   } catch {
     return "";
   }
+}
+
+function getActiveRoleState() {
+  const alpineApp = window.Alpine?.store?.("app");
+  const state = store.getState() || {};
+  const role = alpineApp?.groupRole ?? state.groupRole ?? "member";
+  const roleLabel = alpineApp?.groupRoleLabel ?? state.groupRoleLabel ?? "Участник";
+  const canManageUi = Boolean(
+    alpineApp?.canManageGroupUi ??
+      state.canManageGroupUi ??
+      ["owner", "admin"].includes(String(role).toLowerCase())
+  );
+  return { role, roleLabel, canManageUi };
 }
 
 function formatDateRu(value) {
@@ -41,9 +60,18 @@ function formatWinrate(stats) {
   return `${((wins / games) * 100).toFixed(1)}%`;
 }
 
+function extractReportPayload(data) {
+  if (!data || typeof data !== "object") return {};
+  if (data.report && typeof data.report === "object") return data.report;
+  if (data.data && typeof data.data === "object" && !Array.isArray(data.data)) return data.data;
+  return data;
+}
+
 function normalizeRosters(data) {
-  if (Array.isArray(data?.rosters) && data.rosters.length) {
-    return data.rosters.map((roster, idx) => ({
+  const source = extractReportPayload(data);
+
+  if (Array.isArray(source?.rosters) && source.rosters.length) {
+    return source.rosters.map((roster, idx) => ({
       name: roster.team_name || roster.name || roster.title || `Команда ${idx + 1}`,
       players: Array.isArray(roster.players)
         ? roster.players
@@ -53,17 +81,17 @@ function normalizeRosters(data) {
     }));
   }
 
-  if (Array.isArray(data?.lineups) && data.lineups.length) {
-    return data.lineups.map((roster, idx) => ({
+  if (Array.isArray(source?.lineups) && source.lineups.length) {
+    return source.lineups.map((roster, idx) => ({
       name: roster.team_name || roster.name || roster.title || `Команда ${idx + 1}`,
       players: Array.isArray(roster.players) ? roster.players : [],
     }));
   }
 
-  if (Array.isArray(data?.players) && data.players.length) {
+  if (Array.isArray(source?.players) && source.players.length) {
     const grouped = new Map();
-    for (const p of data.players) {
-      const teamName = p.team_name || p.team || "Без команды";
+    for (const p of source.players) {
+      const teamName = p.team_name || p.team_title || p.team || "Без команды";
       if (!grouped.has(teamName)) {
         grouped.set(teamName, []);
       }
@@ -87,7 +115,14 @@ export function renderReportsTemplate() {
       x-init="init()"
     >
       <div class="d-flex align-items-center justify-content-between gap-2">
-        <h1 class="h4 fw-bold mb-0">Отчеты</h1>
+        <div class="d-flex align-items-center gap-2">
+          <h1 class="h4 fw-bold mb-0">Отчеты</h1>
+          <span
+            class="badge text-bg-secondary small"
+            x-show="roleLabel"
+            x-text="roleLabel"
+          ></span>
+        </div>
         <button
           type="button"
           class="btn btn-outline-secondary btn-sm"
@@ -205,7 +240,7 @@ export function renderReportsTemplate() {
                           <template x-for="(player, idx) in gameReport.players" :key="player.id ?? player.user_id ?? idx">
                             <tr>
                               <td x-text="player.name || player.full_name || player.first_name || ('Игрок ' + (idx + 1))"></td>
-                              <td x-text="player.team_name || player.team || '—'"></td>
+                              <td x-text="player.team_name || player.team_title || player.team || '—'"></td>
                               <td class="text-end" x-text="player.points ?? player.rating ?? player.score ?? '—'"></td>
                             </tr>
                           </template>
@@ -289,11 +324,15 @@ export async function renderReportsView(container) {
 export function reportsApp() {
   return {
     chatId: "",
+    role: "member",
+    roleLabel: "Участник",
+    canManageGroupUi: false,
     loadingSummary: false,
     loadingGames: false,
     loadingGameReport: false,
     error: "",
     gameReportError: "",
+    _unsubscribeStore: null,
 
     personalStats: {
       visits: 0,
@@ -314,14 +353,51 @@ export function reportsApp() {
       return formatDateRu(val);
     },
 
-    async init() {
-      this.chatId = getActiveChatId();
+    syncRoleFromGlobal() {
+      const roleState = getActiveRoleState();
+      this.role = roleState.role;
+      this.roleLabel = roleState.roleLabel;
+      this.canManageGroupUi = roleState.canManageUi;
+    },
+
+    async reloadForChat(nextChatId) {
+      this.chatId = String(nextChatId || "");
+      this.syncRoleFromGlobal();
+      this.selectedGameId = null;
+      this.gameReportError = "";
+      this.gameReport = { title: "", players: [], teams: [], rosters: [] };
+
       if (!this.chatId) {
         this.error = "Не выбрана группа";
+        this.games = [];
         return;
       }
 
+      this.error = "";
       await Promise.all([this.loadPersonalSummary(), this.loadGamesList()]);
+    },
+
+    async init() {
+      this.syncRoleFromGlobal();
+      await this.reloadForChat(getActiveChatId());
+
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        this.syncRoleFromGlobal();
+        const nextChatId = getActiveChatId();
+        if (nextChatId !== this.chatId) {
+          this.reloadForChat(nextChatId);
+        }
+      });
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
     },
 
     async loadPersonalSummary() {
@@ -380,15 +456,17 @@ export function reportsApp() {
         const data = await apiRequest(`/api/games/${gameId}/report`, {
           query: { chat_id: this.chatId },
         });
+        const payload = extractReportPayload(data);
 
         this.gameReport = {
           title:
+            payload?.title ||
             data?.title ||
             game?.title ||
             `Игра #${gameId}${game?.date ? ` (${formatDateRu(game.date)})` : ""}`,
-          players: Array.isArray(data?.players) ? data.players : [],
-          teams: Array.isArray(data?.teams) ? data.teams : [],
-          rosters: normalizeRosters(data),
+          players: Array.isArray(payload?.players) ? payload.players : [],
+          teams: Array.isArray(payload?.teams) ? payload.teams : [],
+          rosters: normalizeRosters(payload),
         };
       } catch (err) {
         this.gameReportError = "Не удалось загрузить отчёт по игре";

@@ -1,4 +1,5 @@
 import { apiRequest } from "../../../shared/api/client.js";
+import { groupsApi } from "../../groups/api.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
@@ -16,6 +17,12 @@ function isSafeHttpUrl(rawUrl) {
 }
 
 function resolveChatId(fallbackChatId = null) {
+  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
+  if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
+    const num = Number(alpineChatId);
+    if (Number.isFinite(num) && num !== 0) return num;
+  }
+
   const stateChatId = store.getState()?.chatId;
   if (stateChatId !== undefined && stateChatId !== null && stateChatId !== "") {
     const num = Number(stateChatId);
@@ -56,6 +63,13 @@ function normalizeVenues(list) {
   return list.map((v, idx) => normalizeVenueItem(v, idx));
 }
 
+function extractVenuesList(response) {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.venues)) return response.venues;
+  if (Array.isArray(response?.items)) return response.items;
+  return [];
+}
+
 export function registerVenuesAlpineData(draft, state = {}) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
@@ -69,8 +83,56 @@ export function registerVenuesAlpineData(draft, state = {}) {
     name: initialDraft.name ?? "",
     mapUrl: initialDraft.map_link ?? initialDraft.mapUrl ?? initialDraft.map_url ?? "",
     venues: [...normalizedVenues],
+    loadingVenues: false,
     submitting: false,
     error: "",
+    _currentChatId: initialChatId,
+    _unsubscribeStore: null,
+
+    async loadVenues(targetChatId = undefined) {
+      const chatId =
+        targetChatId !== undefined ? resolveChatId(targetChatId) : resolveChatId(initialChatId);
+      this._currentChatId = chatId;
+
+      if (chatId === null) {
+        this.venues = [];
+        return;
+      }
+
+      this.loadingVenues = true;
+      try {
+        const res = await groupsApi.listVenues(chatId);
+        const list = extractVenuesList(res);
+        this.venues = normalizeVenues(list);
+      } catch (err) {
+        console.warn("Failed to load venues:", err);
+      } finally {
+        this.loadingVenues = false;
+      }
+    },
+
+    init() {
+      const chatId = resolveChatId(initialChatId);
+      this._currentChatId = chatId;
+      this.loadVenues(chatId);
+
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        const nextChatId = resolveChatId(initialChatId);
+        if (String(nextChatId) !== String(this._currentChatId)) {
+          this.loadVenues(nextChatId);
+        }
+      });
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
+    },
 
     resetVenue() {
       this.name = "";
@@ -92,7 +154,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
 
       const rawMapUrl = String(this.mapUrl || "").trim();
       const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
-      const activeChatId = resolveChatId(initialChatId);
+      const activeChatId = resolveChatId(this._currentChatId ?? initialChatId);
 
       const requestBody = {
         name: cleanName,
@@ -141,7 +203,7 @@ export function renderVenuesSection(draft, state = {}) {
   registerVenuesAlpineData(draft, state);
 
   return `
-    <div class="d-flex flex-column gap-3" x-data="settingsVenuesSection()">
+    <div class="d-flex flex-column gap-3" x-data="settingsVenuesSection()" x-init="init()">
       <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveVenue()">
         <div class="card-body d-flex flex-column gap-3">
           <template x-if="error">
@@ -204,7 +266,13 @@ export function renderVenuesSection(draft, state = {}) {
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
         </div>
         <div class="card-body">
-          <template x-if="venues.length === 0">
+          <template x-if="loadingVenues && venues.length === 0">
+            <div class="text-center text-body-secondary py-2 small">
+              Загрузка площадок...
+            </div>
+          </template>
+
+          <template x-if="!loadingVenues && venues.length === 0">
             <div class="text-center text-body-secondary py-2 small">
               Площадки пока не добавлены
             </div>

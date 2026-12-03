@@ -164,8 +164,6 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
           Object.assign(this.draft.players, detail.payload);
         } else if (action === "save-activity") {
           Object.assign(this.draft.activities, detail.payload);
-        } else if (action === "save-venue") {
-          Object.assign(this.draft.venues, detail.payload);
         }
       }
 
@@ -358,21 +356,14 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "save-venue") {
-        await runServiceAction(
-          () =>
-            settingsService.saveVenue(this.draft.venues, {
-              chatId,
-              user,
-            }),
-          {
-            successMessage: "Площадка сохранена",
-            onSuccess: (savedVenue) => {
-              const prevVenues = Array.isArray(latest.venues) ? latest.venues : [];
-              this.draft.venues = createInitialSettingsDraft({}).venues;
-              store.setState({ venues: [...prevVenues, savedVenue].filter(Boolean) });
-            },
-          }
-        );
+        const savedVenue =
+          detail.payload && typeof detail.payload === "object" ? detail.payload : null;
+        this.draft.venues = createInitialSettingsDraft({}).venues;
+        if (savedVenue) {
+          const prevVenues = Array.isArray(latest.venues) ? latest.venues : [];
+          store.setState({ venues: [...prevVenues, savedVenue] });
+        }
+        store.clearBanners();
       }
     },
   }));

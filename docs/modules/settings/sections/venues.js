@@ -166,6 +166,7 @@ function createVenuesSectionFactory() {
             return this.venues;
           } catch (err) {
             console.warn("Failed to load venues:", err);
+            this._loadedChatId = chatId;
             return this.venues;
           } finally {
             if (String(this._inflightChatId) === String(chatId)) {

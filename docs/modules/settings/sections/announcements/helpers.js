@@ -207,9 +207,7 @@ export function buildAnnouncementInitialValues(draft, state) {
     ? dAnn.reminders
     : Array.isArray(sAnn.reminders)
       ? sAnn.reminders
-      : Array.isArray(gSettings.payment_reminders)
-        ? gSettings.payment_reminders
-        : [];
+      : [];
 
   const rawPublishAt = pickFirst(
     [dAnn, sAnn, gSettings],

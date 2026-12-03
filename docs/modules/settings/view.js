@@ -261,6 +261,10 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       if (action === "toggle-scoreboard") {
         const enabled = Boolean(detail.useScoreboard);
         this.draft.scoreboard.useScoreboard = enabled;
+        if (detail.handled) {
+          store.setState({ useScoreboard: enabled });
+          return;
+        }
         await runServiceAction(
           () =>
             settingsService.toggleScoreboard(enabled, {

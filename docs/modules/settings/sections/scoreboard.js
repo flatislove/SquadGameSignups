@@ -1,3 +1,22 @@
+import { apiRequest } from "../../../shared/api/client.js";
+import { store } from "../../../app/store.js";
+
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function resolveChatId() {
+  const state = store.getState() || {};
+  const raw = state.chatId ?? (() => {
+    try {
+      return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
+}
+
 function resolveInitialUseScoreboard(draft, state) {
   const draftVal = draft?.scoreboard?.useScoreboard;
   if (draftVal !== undefined && draftVal !== null) {
@@ -21,18 +40,57 @@ export function registerScoreboardAlpineData(draft, state = {}) {
 
   alpine.data("settingsScoreboardSection", () => ({
     useScoreboard: initialUseScoreboard,
+    saving: false,
+    error: "",
 
-    onToggle() {
+    async onToggle() {
       const enabled = Boolean(this.useScoreboard);
-      this.useScoreboard = enabled;
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: {
-            action: "toggle-scoreboard",
+      const prev = !enabled;
+      this.error = "";
+      this.saving = true;
+
+      const chatId = resolveChatId();
+      const latestState = store.getState() || {};
+
+      try {
+        if (typeof apiRequest === "function" && chatId !== null) {
+          await apiRequest(`/api/groups/${encodeURIComponent(String(chatId))}/settings`, {
+            method: "PATCH",
+            body: {
+              use_scoreboard: enabled,
+              useScoreboard: enabled,
+            },
+          });
+        }
+
+        if (typeof store?.setState === "function") {
+          store.setState({
             useScoreboard: enabled,
-          },
-        })
-      );
+            scoreboard: {
+              ...(latestState.scoreboard && typeof latestState.scoreboard === "object"
+                ? latestState.scoreboard
+                : {}),
+              useScoreboard: enabled,
+            },
+          });
+        }
+
+        window.dispatchEvent(
+          new CustomEvent("settings:action", {
+            detail: {
+              action: "toggle-scoreboard",
+              useScoreboard: enabled,
+              handled: true,
+            },
+          })
+        );
+      } catch (err) {
+        this.useScoreboard = prev;
+        this.error = err?.message || "Не удалось обновить настройку табло";
+        console.error("Failed to toggle scoreboard:", err);
+      } finally {
+        this.saving = false;
+      }
     },
   }));
 }
@@ -41,23 +99,30 @@ export function renderScoreboardSection(draft, state = {}) {
   registerScoreboardAlpineData(draft, state);
 
   return `
-    <section class="card bg-body-tertiary border rounded-4" x-data="settingsScoreboardSection()">
-      <div class="card-body d-flex align-items-center justify-content-between gap-2 py-3">
-        <label class="form-check-label fw-semibold mb-0" for="settingsUseScoreboard">
-          Использовать табло
-        </label>
-        <div class="form-check form-switch mb-0">
-          <input
-            id="settingsUseScoreboard"
-            type="checkbox"
-            role="switch"
-            class="form-check-input"
-            name="useScoreboard"
-            x-model="useScoreboard"
-            @change="onToggle()"
-          />
+    <div class="d-flex flex-column gap-2" x-data="settingsScoreboardSection()">
+      <template x-if="error">
+        <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
+      </template>
+
+      <section class="card bg-body-tertiary border rounded-4">
+        <div class="card-body d-flex align-items-center justify-content-between gap-2 py-3">
+          <label class="form-check-label fw-semibold mb-0" for="settingsUseScoreboard">
+            Использовать табло
+          </label>
+          <div class="form-check form-switch mb-0">
+            <input
+              id="settingsUseScoreboard"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+              name="useScoreboard"
+              x-model="useScoreboard"
+              :disabled="saving"
+              @change="onToggle()"
+            />
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   `;
 }

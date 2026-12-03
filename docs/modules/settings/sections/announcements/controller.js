@@ -171,13 +171,7 @@ export function createAnnouncementsSectionFactory(getContext) {
           this.organizerRequisites = String(reqVal);
         }
 
-        if (
-          (overwriteExisting ||
-            this.reminders.length === 0 ||
-            (this.reminders.length === 1 && !this.reminders[0].day && !this.reminders[0].time)) &&
-          Array.isArray(settingsObj.payment_reminders) &&
-          settingsObj.payment_reminders.length > 0
-        ) {
+        if (overwriteExisting && Array.isArray(settingsObj.payment_reminders)) {
           this.reminders = normalizeReminders(settingsObj.payment_reminders);
         }
 

@@ -8,37 +8,37 @@ import {
   ensureSettingsAlpineStore,
 } from "./settings.js";
 import { settingsService } from "./service.js";
-import { renderAnnouncementsSection } from "./sections/announcements.js";
-import { renderGameDaySection } from "./sections/game-day.js";
-import { renderScoreboardSection } from "./sections/scoreboard.js";
-import { renderGroupConfigSection } from "./sections/group-config.js";
-import { renderPlayersSection } from "./sections/players.js";
-import { renderActivitiesSection } from "./sections/activities.js";
-import { renderVenuesSection } from "./sections/venues.js";
+import {
+  renderAnnouncementsSection,
+  registerAnnouncementsAlpineData,
+} from "./sections/announcements.js";
+import {
+  renderGameDaySection,
+  registerGameDayAlpineData,
+} from "./sections/game-day.js";
+import {
+  renderScoreboardSection,
+  registerScoreboardAlpineData,
+} from "./sections/scoreboard.js";
+import {
+  renderGroupConfigSection,
+  registerGroupConfigAlpineData,
+} from "./sections/group-config.js";
+import {
+  renderPlayersSection,
+  registerPlayersAlpineData,
+} from "./sections/players.js";
+import {
+  renderActivitiesSection,
+  registerActivitiesAlpineData,
+} from "./sections/activities.js";
+import {
+  renderVenuesSection,
+  registerVenuesAlpineData,
+} from "./sections/venues.js";
 
 function getSectionMeta(sectionId) {
   return SETTINGS_SECTIONS.find((s) => s.id === sectionId) || null;
-}
-
-function renderSectionBody(sectionId, draft, state) {
-  switch (sectionId) {
-    case "announcements":
-      return renderAnnouncementsSection(draft, state);
-    case "game_day":
-      return renderGameDaySection(draft, state);
-    case "scoreboard":
-      return renderScoreboardSection(draft, state);
-    case "group_config":
-      return renderGroupConfigSection(draft, state);
-    case "players":
-      return renderPlayersSection(draft, state);
-    case "activities":
-      return renderActivitiesSection(draft, state);
-    case "venues":
-      return renderVenuesSection(draft, state);
-    default:
-      return "";
-  }
 }
 
 async function runServiceAction(actionFn, { successMessage = null, onSuccess = null } = {}) {
@@ -353,7 +353,6 @@ export async function renderSettingsView(containerEl) {
   const draft = createInitialSettingsDraft(currentState);
   const activeSection = getActiveSettingsSection();
 
-  // Register all alpine components for sections
   registerAnnouncementsAlpineData(draft, currentState);
   registerGameDayAlpineData(draft, currentState);
   registerScoreboardAlpineData(draft, currentState);

@@ -131,7 +131,9 @@ function createVenuesSectionFactory() {
         if (
           !force &&
           this._loadedChatId !== null &&
-          String(this._loadedChatId) === String(chatId)
+          String(this._loadedChatId) === String(chatId) &&
+          !this.loadingVenues &&
+          !this.refreshingVenues
         ) {
           return this.venues;
         }

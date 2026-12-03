@@ -1,3 +1,9 @@
+import { apiRequest } from "../../shared/api/client.js";
+import { store } from "../../app/store.js";
+import { registerAlpineComponent } from "../../app/alpine.js";
+
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
 function isSafeHttpUrl(rawUrl) {
   const clean = String(rawUrl || "").trim();
   if (!clean) return false;
@@ -9,18 +15,45 @@ function isSafeHttpUrl(rawUrl) {
   }
 }
 
+function resolveChatId(fallbackChatId = null) {
+  const stateChatId = store.getState()?.chatId;
+  if (stateChatId !== undefined && stateChatId !== null && stateChatId !== "") {
+    const num = Number(stateChatId);
+    if (Number.isFinite(num) && num !== 0) return num;
+  }
+
+  try {
+    const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    if (saved) {
+      const num = Number(saved);
+      if (Number.isFinite(num) && num !== 0) return num;
+    }
+  } catch {
+    // игнорируем недоступность localStorage
+  }
+
+  if (fallbackChatId !== undefined && fallbackChatId !== null && fallbackChatId !== "") {
+    const num = Number(fallbackChatId);
+    if (Number.isFinite(num) && num !== 0) return num;
+  }
+
+  return null;
+}
+
+function normalizeVenueItem(v, idx = 0) {
+  const title = v?.name || v?.title || `Площадка #${idx + 1}`;
+  const rawUrl = v?.mapUrl || v?.map_url || "";
+  const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
+  return {
+    ...v,
+    _title: title,
+    _mapUrl: mapUrl,
+  };
+}
+
 function normalizeVenues(list) {
   if (!Array.isArray(list)) return [];
-  return list.map((v, idx) => {
-    const title = v?.name || v?.title || `Площадка #${idx + 1}`;
-    const rawUrl = v?.mapUrl || v?.map_url || "";
-    const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
-    return {
-      ...v,
-      _title: title,
-      _mapUrl: mapUrl,
-    };
-  });
+  return list.map((v, idx) => normalizeVenueItem(v, idx));
 }
 
 export function registerVenuesAlpineData(draft, state = {}) {
@@ -30,19 +63,19 @@ export function registerVenuesAlpineData(draft, state = {}) {
   const initialDraft =
     draft?.venues && typeof draft.venues === "object" ? draft.venues : {};
   const normalizedVenues = normalizeVenues(state?.venues);
-  const chatId =
-    state?.chatId !== undefined && state?.chatId !== null && state?.chatId !== ""
-      ? state.chatId
-      : null;
+  const initialChatId = resolveChatId(state?.chatId);
 
   alpine.data("settingsVenuesSection", () => ({
     name: initialDraft.name ?? "",
     mapUrl: initialDraft.mapUrl ?? initialDraft.map_url ?? "",
     venues: [...normalizedVenues],
+    submitting: false,
+    error: "",
 
     resetVenue() {
       this.name = "";
       this.mapUrl = "";
+      this.error = "";
       window.dispatchEvent(
         new CustomEvent("settings:action", {
           detail: { action: "reset-venue" },
@@ -50,39 +83,57 @@ export function registerVenuesAlpineData(draft, state = {}) {
       );
     },
 
-    saveVenue() {
+    async saveVenue() {
+      if (this.submitting) return;
+
+      this.error = "";
       const cleanName = String(this.name || "").trim();
       if (!cleanName) return;
 
       const rawMapUrl = String(this.mapUrl || "").trim();
       const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
+      const activeChatId = resolveChatId(initialChatId);
 
-      const payload = {
+      const requestBody = {
         name: cleanName,
-        mapUrl: safeMapUrl || null,
         map_url: safeMapUrl || null,
       };
-      if (chatId !== null) {
-        payload.chat_id = chatId;
+      if (activeChatId !== null) {
+        requestBody.chat_id = activeChatId;
       }
 
-      this.venues = [
-        ...this.venues,
-        {
-          ...payload,
-          _title: cleanName,
-          _mapUrl: safeMapUrl,
-        },
-      ];
+      this.submitting = true;
+      try {
+        const response = await apiRequest("/api/groups/venues", {
+          method: "POST",
+          body: requestBody,
+        });
 
-      this.name = "";
-      this.mapUrl = "";
+        const createdVenue =
+          response?.venue && typeof response.venue === "object"
+            ? response.venue
+            : {
+                ...requestBody,
+                mapUrl: safeMapUrl || null,
+              };
 
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: { action: "save-venue", payload },
-        })
-      );
+        const normalizedCreated = normalizeVenueItem(createdVenue, this.venues.length);
+        this.venues = [...this.venues, normalizedCreated];
+
+        this.name = "";
+        this.mapUrl = "";
+
+        window.dispatchEvent(
+          new CustomEvent("settings:action", {
+            detail: { action: "save-venue", payload: createdVenue },
+          })
+        );
+      } catch (err) {
+        this.error = err?.message || "Не удалось сохранить площадку";
+        console.error("Failed to save venue:", err);
+      } finally {
+        this.submitting = false;
+      }
     },
   }));
 }
@@ -94,6 +145,10 @@ export function renderVenuesSection(draft, state = {}) {
     <div class="d-flex flex-column gap-3" x-data="settingsVenuesSection()">
       <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveVenue()">
         <div class="card-body d-flex flex-column gap-3">
+          <template x-if="error">
+            <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
+          </template>
+
           <div class="row g-2">
             <div class="col-12 col-sm-6">
               <label class="form-label small text-body-secondary mb-1" for="settingsVenueName">Название</label>
@@ -103,6 +158,7 @@ export function renderVenuesSection(draft, state = {}) {
                 class="form-control form-control-sm"
                 name="venueName"
                 x-model="name"
+                :disabled="submitting"
                 placeholder="Название площадки"
               />
             </div>
@@ -115,6 +171,7 @@ export function renderVenuesSection(draft, state = {}) {
                 class="form-control form-control-sm"
                 name="venueMapUrl"
                 x-model="mapUrl"
+                :disabled="submitting"
                 placeholder="https://..."
               />
             </div>
@@ -125,6 +182,7 @@ export function renderVenuesSection(draft, state = {}) {
               type="button"
               class="btn btn-outline-secondary btn-sm"
               data-settings-action="reset-venue"
+              :disabled="submitting"
               @click="resetVenue()"
             >
               Очистить
@@ -133,8 +191,10 @@ export function renderVenuesSection(draft, state = {}) {
               type="submit"
               class="btn btn-primary btn-sm px-3"
               data-settings-action="save-venue"
+              :disabled="submitting"
             >
-              Сохранить
+              <span x-show="!submitting">Сохранить</span>
+              <span x-show="submitting">Сохранение...</span>
             </button>
           </div>
         </div>
@@ -168,3 +228,5 @@ export function renderVenuesSection(draft, state = {}) {
     </div>
   `;
 }
+
+registerAlpineComponent("settingsVenuesSection", () => ({}));

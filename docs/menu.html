@@ -13,6 +13,11 @@
   <style>
     [x-cloak] { display: none !important; }
   </style>
+  <script>
+    window.deferLoadingAlpine = function (callback) {
+      window.__startAlpine = callback;
+    };
+  </script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 </head>
 <body class="bg-body text-body">

@@ -21,7 +21,7 @@
       }
     })();
 
-    function fatalFallbackState() {
+    window.fatalFallbackState = function () {
       return {
         hasFatalError: false,
         _bound: false,
@@ -32,7 +32,8 @@
           const trigger = (message, error) => {
             const appEl = document.getElementById("app");
             const appEmpty = !appEl || !appEl.textContent.trim();
-            if (appEmpty) {
+            const notMounted = !appEl || !appEl._x_dataStack;
+            if (appEmpty && notMounted) {
               this.hasFatalError = true;
             }
             console.error("[MiniApp error]", message || error || "Unknown error", error || "");
@@ -50,7 +51,7 @@
           window.location.reload();
         },
       };
-    }
+    };
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <script type="module" src="./app/main.js"></script>

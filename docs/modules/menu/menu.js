@@ -1,5 +1,6 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
+import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
@@ -48,7 +49,7 @@ function applySelectedGroup(rawId, { resetContext = false } = {}) {
 
   store.setState(patch);
 
-  const alpineApp = window.Alpine?.store?.("app");
+  const alpineApp = ensureAlpineStore("app");
   if (alpineApp) {
     alpineApp.chatId = validId;
     if (resetContext && groupChanged) {
@@ -80,7 +81,7 @@ function syncMeProfileToStore(me) {
 
   store.setState({ user: nextUser });
 
-  const alpineApp = window.Alpine?.store?.("app");
+  const alpineApp = ensureAlpineStore("app");
   if (alpineApp) {
     alpineApp.user = nextUser;
   }
@@ -190,7 +191,7 @@ export function menuApp() {
     navigate(route, href) {
       if (route) {
         store.setState({ route });
-        const alpineApp = window.Alpine?.store?.("app");
+        const alpineApp = ensureAlpineStore("app");
         if (alpineApp) {
           alpineApp.route = route;
         }
@@ -202,73 +203,4 @@ export function menuApp() {
   };
 }
 
-function registerMenuApp() {
-  if (typeof window === "undefined") return;
-  window.menuApp = menuApp;
-
-  const alpine = window.Alpine;
-  if (alpine && typeof alpine.data === "function") {
-    alpine.data("menuApp", menuApp);
-  }
-}
-
-function remountUnmountedMenuRoots() {
-  const alpine = window.Alpine;
-  if (!alpine || typeof alpine.initTree !== "function") return;
-
-  const roots = document.querySelectorAll('[data-app-root][x-data*="menuApp"]');
-  roots.forEach((el) => {
-    if (el._x_dataStack) return;
-    try {
-      if (typeof alpine.destroyTree === "function") {
-        alpine.destroyTree(el);
-      }
-    } catch {
-      // игнорируем ошибку очистки старого дерева
-    }
-    delete el._x_dataStack;
-    alpine.initTree(el);
-  });
-}
-
-function bootMenuApp() {
-  if (typeof window === "undefined") return;
-  registerMenuApp();
-
-  if (typeof window.__startAlpine === "function") {
-    const start = window.__startAlpine;
-    window.__startAlpine = null;
-    try {
-      start();
-    } catch (err) {
-      console.error("Alpine deferred start failed:", err);
-    }
-    remountUnmountedMenuRoots();
-    return;
-  }
-
-  if (window.Alpine?.version) {
-    remountUnmountedMenuRoots();
-  }
-}
-
-if (typeof window !== "undefined") {
-  registerMenuApp();
-  document.addEventListener("alpine:init", registerMenuApp);
-
-  const schedule = () => {
-    if (document.body) {
-      requestAnimationFrame(bootMenuApp);
-    } else {
-      document.addEventListener("DOMContentLoaded", () => requestAnimationFrame(bootMenuApp), {
-        once: true,
-      });
-    }
-  };
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", schedule, { once: true });
-  } else {
-    schedule();
-  }
-}
+registerAlpineComponent("menuApp", menuApp);

@@ -1,5 +1,6 @@
 import { store } from "./store.js";
 import { renderRoute } from "./router.js";
+import { ensureAlpineStore, startAlpineOnce } from "./alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
@@ -15,7 +16,6 @@ const VALID_ROUTES = new Set([
 
 let renderScheduled = false;
 let booted = false;
-let alpineStoreInitialized = false;
 
 function goToMenuPage() {
   const menuUrl = new URL("./menu.html", window.location.href).toString();
@@ -46,51 +46,46 @@ function syncAlpineStore() {
     user: state.user || null,
   };
 
-  if (!alpineStoreInitialized) {
-    alpine.store("app", {
-      ...snapshot,
-      setRoute(nextRoute) {
-        if (!nextRoute) return;
-        if (nextRoute === "menu") {
-          goToMenuPage();
-          return;
-        }
-        if (VALID_ROUTES.has(nextRoute)) {
-          store.setState({ route: nextRoute });
-          if (window.location.hash !== `#/${nextRoute}`) {
-            window.location.hash = `#/${nextRoute}`;
-          }
-        }
-      },
-      setChatId(nextChatId, { resetContext = true } = {}) {
-        const validId = normalizeChatId(nextChatId);
-        const prevId = normalizeChatId(store.getState().chatId);
-        try {
-          if (validId !== null) {
-            localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
-          } else {
-            localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
-          }
-        } catch {
-          // игнорируем ошибки доступа к localStorage
-        }
-
-        const patch = { chatId: validId };
-        if (resetContext && prevId !== validId) {
-          patch.gameId = null;
-          patch.matchId = null;
-        }
-        store.setState(patch);
-      },
-      goMenu() {
+  const appStore = ensureAlpineStore("app", {
+    ...snapshot,
+    setRoute(nextRoute) {
+      if (!nextRoute) return;
+      if (nextRoute === "menu") {
         goToMenuPage();
-      },
-    });
-    alpineStoreInitialized = true;
-    return;
-  }
+        return;
+      }
+      if (VALID_ROUTES.has(nextRoute)) {
+        store.setState({ route: nextRoute });
+        if (window.location.hash !== `#/${nextRoute}`) {
+          window.location.hash = `#/${nextRoute}`;
+        }
+      }
+    },
+    setChatId(nextChatId, { resetContext = true } = {}) {
+      const validId = normalizeChatId(nextChatId);
+      const prevId = normalizeChatId(store.getState().chatId);
+      try {
+        if (validId !== null) {
+          localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
+        } else {
+          localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+        }
+      } catch {
+        // игнорируем ошибки доступа к localStorage
+      }
 
-  const appStore = alpine.store("app");
+      const patch = { chatId: validId };
+      if (resetContext && prevId !== validId) {
+        patch.gameId = null;
+        patch.matchId = null;
+      }
+      store.setState(patch);
+    },
+    goMenu() {
+      goToMenuPage();
+    },
+  });
+
   if (appStore) {
     Object.assign(appStore, snapshot);
   }
@@ -210,11 +205,13 @@ function boot() {
   tg?.expand?.();
   bindTelegramBackButton(tg);
 
-  store.subscribe(runRenderRoute);
   syncStoredGroupId();
   syncRouteFromHash();
   syncTelegramUser();
   syncAlpineStore();
+  startAlpineOnce();
+
+  store.subscribe(runRenderRoute);
   runRenderRoute();
 }
 

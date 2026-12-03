@@ -21,28 +21,6 @@
       }
     })();
 
-    window.menuApp = window.menuApp || function () {
-      return {
-        loadingProfile: true,
-        loadingGroups: true,
-        userLabel: "Загрузка...",
-        groups: [],
-        selectedGroupId: "",
-        navItems: [],
-        init() {},
-        onGroupChange() {},
-        navigate() {},
-      };
-    };
-
-    window.deferLoadingAlpine = function (callback) {
-      window.__startAlpine = callback;
-      if (window.__menuModuleReady) {
-        window.__startAlpine = null;
-        callback();
-      }
-    };
-
     function menuFallbackState() {
       return {
         hasFatalError: false,
@@ -85,7 +63,7 @@
     x-init="init()"
     x-cloak
   >
-    <section class="card bg-body-tertiary border rounded-4" aria-label="Пользователь и группа">
+    <section class="card bg-body-tertiary border rounded-4 shadow-sm" aria-label="Пользователь и группа">
       <div class="card-body d-flex flex-column gap-2 py-3">
         <div class="d-flex align-items-center justify-content-between gap-3" style="min-height: 38px;">
           <span class="text-body-secondary fw-semibold small text-nowrap">Пользователь:</span>
@@ -134,14 +112,14 @@
       <template x-for="item in navItems" :key="item.route">
         <div class="col-12 col-sm-6">
           <a
-            class="card bg-body-tertiary border rounded-4 text-decoration-none h-100"
+            class="card bg-body-tertiary border rounded-4 text-decoration-none h-100 shadow-sm"
             :href="item.href"
             :data-route-link="item.route"
             @click.prevent="navigate(item.route, item.href)"
           >
             <div class="card-body d-flex align-items-center justify-content-between py-3 px-4">
-              <span class="fw-bold fs-6" x-text="item.title"></span>
-              <span class="text-body-secondary">›</span>
+              <span class="fw-bold fs-6 text-body" x-text="item.title"></span>
+              <span class="text-body-secondary" aria-hidden="true">›</span>
             </div>
           </a>
         </div>

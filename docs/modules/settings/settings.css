@@ -1,22 +1,15 @@
-/* Настройки — меню-карточки и окна разделов (Aqua Splash #85CED1) */
+/* Настройки — стили раздела (опираются на общие переменные из main.css) */
 
 .settings-view {
-  --aqua-accent: #85CED1;
-  --aqua-accent-strong: #67B8BC;
-  --aqua-accent-soft: rgba(133, 206, 209, 0.14);
-  --aqua-accent-border: rgba(133, 206, 209, 0.36);
-  --aqua-surface: rgba(18, 28, 34, 0.9);
-  --aqua-surface-elevated: rgba(25, 39, 47, 0.96);
-  --aqua-text: #EAF6F6;
-  --aqua-muted: #98B4B8;
-  --aqua-border: rgba(133, 206, 209, 0.18);
-  --aqua-danger: #E07A7A;
-  --aqua-danger-soft: rgba(224, 122, 122, 0.14);
+  --settings-surface: var(--panel);
+  --settings-surface-elevated: #1b242c;
+  --settings-accent-ink: var(--accent-ink);
+  --settings-danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
 
   display: flex;
   flex-direction: column;
   gap: 14px;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 /* Сетка кнопок-карточек в стиле главного меню */
@@ -29,30 +22,54 @@
 .settings-menu-card {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   text-align: left;
   width: 100%;
-  min-height: 58px;
+  min-height: 60px;
   padding: 15px 18px;
   border-radius: 16px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface-elevated);
-  color: var(--aqua-text);
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.16s ease, background-color 0.16s ease;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(135deg, var(--accent-soft) 0%, transparent 55%),
+    var(--settings-surface-elevated);
+  color: var(--text);
+  transition: transform 0.14s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.settings-menu-card:hover {
-  border-color: var(--aqua-accent);
-  background: var(--aqua-accent-soft);
+.settings-menu-card::after {
+  content: "›";
+  flex: 0 0 auto;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+  transition: transform 0.14s ease, color 0.16s ease;
+}
+
+.settings-menu-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  background:
+    linear-gradient(135deg, var(--accent-soft-strong) 0%, transparent 70%),
+    var(--settings-surface-elevated);
   transform: translateY(-1px);
+  box-shadow: 0 8px 22px -14px var(--accent);
+}
+
+.settings-menu-card:hover:not(:disabled)::after {
+  color: var(--accent);
+  transform: translateX(2px);
 }
 
 .settings-menu-card__title {
   font-size: 16px;
   font-weight: 700;
-  color: var(--aqua-text);
+  color: var(--text);
   line-height: 1.25;
+  transition: color 0.16s ease;
+}
+
+.settings-menu-card:hover:not(:disabled) .settings-menu-card__title {
+  color: var(--accent);
 }
 
 /* Шапка открытого раздела с кнопкой Назад */
@@ -61,49 +78,51 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 54px;
   padding: 10px 12px;
   border-radius: 14px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
 }
 
 .settings-topbar__title {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: var(--aqua-text);
+  color: var(--text);
+  line-height: 1.25;
 }
 
 .settings-back-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 0 0 auto;
   padding: 8px 12px;
   border-radius: 10px;
-  border: 1px solid var(--aqua-accent-border);
-  background: var(--aqua-accent-soft);
-  color: var(--aqua-text);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
-.settings-back-btn:hover {
-  background: var(--aqua-accent);
-  border-color: var(--aqua-accent);
-  color: #09171B;
+.settings-back-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--settings-accent-ink);
 }
 
 .settings-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 120px;
 }
 
 .settings-card {
-  background: var(--aqua-surface-elevated);
-  border: 1px solid var(--aqua-border);
+  background: var(--settings-surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 16px;
   padding: 14px;
   display: flex;
@@ -116,13 +135,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 28px;
 }
 
 .settings-card__title {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 .settings-grid {
@@ -140,27 +160,18 @@
 .settings-field__label {
   font-size: 12px;
   font-weight: 600;
-  color: var(--aqua-muted);
+  color: var(--muted);
 }
 
 .settings-input,
 .settings-select {
   width: 100%;
-  box-sizing: border-box;
   border-radius: 10px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
-  color: var(--aqua-text);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
+  color: var(--text);
   font-size: 14px;
   padding: 9px 11px;
-  outline: none;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.settings-input:focus,
-.settings-select:focus {
-  border-color: var(--aqua-accent);
-  box-shadow: 0 0 0 2px var(--aqua-accent-soft);
 }
 
 /* Переключатель (Switch) */
@@ -169,17 +180,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  min-height: 54px;
   padding: 12px 14px;
   border-radius: 14px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
   cursor: pointer;
 }
 
 .settings-switch-row__label {
   font-size: 15px;
   font-weight: 600;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 .settings-switch {
@@ -187,6 +199,9 @@
   display: inline-block;
   width: 48px;
   height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
   flex-shrink: 0;
 }
 
@@ -200,8 +215,8 @@
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: rgba(152, 180, 184, 0.25);
-  border: 1px solid var(--aqua-border);
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  border: 1px solid var(--border);
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
@@ -213,18 +228,18 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--aqua-text);
+  background: var(--text);
   transition: transform 0.2s ease, background-color 0.2s ease;
 }
 
 .settings-switch__input:checked + .settings-switch__slider {
-  background: var(--aqua-accent);
-  border-color: var(--aqua-accent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .settings-switch__input:checked + .settings-switch__slider::before {
   transform: translateX(20px);
-  background: #09171B;
+  background: var(--settings-accent-ink);
 }
 
 /* Динамический список напоминаний (день + время) */
@@ -257,47 +272,45 @@
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+  min-height: 36px;
 }
 
 .settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border-radius: 10px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
-  color: var(--aqua-text);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
   padding: 8px 14px;
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
-}
-
-.settings-btn:hover {
-  border-color: var(--aqua-accent);
-  background: var(--aqua-accent-soft);
 }
 
 .settings-btn--primary {
-  background: var(--aqua-accent);
-  border-color: var(--aqua-accent);
-  color: #09171B;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--settings-accent-ink);
 }
 
-.settings-btn--primary:hover {
-  background: var(--aqua-accent-strong);
-  border-color: var(--aqua-accent-strong);
-  color: #09171B;
+.settings-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, #ffffff);
+  border-color: color-mix(in srgb, var(--accent) 86%, #ffffff);
+  color: var(--settings-accent-ink);
 }
 
 .settings-btn--danger {
-  border-color: rgba(224, 122, 122, 0.4);
-  background: var(--aqua-danger-soft);
-  color: var(--aqua-danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: var(--settings-danger-soft);
+  color: var(--danger);
 }
 
-.settings-btn--danger:hover {
-  background: var(--aqua-danger);
-  border-color: var(--aqua-danger);
-  color: #09171B;
+.settings-btn--danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
 }
 
 .settings-cards-list {
@@ -313,8 +326,8 @@
   gap: 10px;
   padding: 12px;
   border-radius: 14px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
 }
 
 .settings-game-card__open {
@@ -326,18 +339,22 @@
   border: none;
   padding: 0;
   color: inherit;
-  cursor: pointer;
+}
+
+.settings-game-card__open:hover {
+  background: none;
+  border-color: transparent;
 }
 
 .settings-game-card__title {
   font-size: 15px;
   font-weight: 700;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 .settings-game-card__meta {
   font-size: 12px;
-  color: var(--aqua-muted);
+  color: var(--muted);
 }
 
 .settings-confirm-box {
@@ -348,16 +365,17 @@
   gap: 8px;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid rgba(224, 122, 122, 0.45);
-  background: var(--aqua-danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--settings-danger-soft);
   font-size: 12px;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 .settings-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 64px;
 }
 
 .settings-list-item {
@@ -365,10 +383,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 52px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid var(--aqua-border);
-  background: var(--aqua-surface);
+  border: 1px solid var(--border);
+  background: var(--settings-surface);
 }
 
 .settings-list-item__meta {
@@ -381,12 +400,12 @@
 .settings-list-item__title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--aqua-text);
+  color: var(--text);
 }
 
 .settings-list-item__sub {
   font-size: 12px;
-  color: var(--aqua-muted);
+  color: var(--muted);
 }
 
 .settings-badge {
@@ -396,17 +415,36 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  background: var(--aqua-accent-soft);
-  color: var(--aqua-accent);
-  border: 1px solid var(--aqua-accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
   white-space: nowrap;
 }
 
 .settings-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
   padding: 14px;
   border-radius: 12px;
-  border: 1px dashed var(--aqua-border);
-  color: var(--aqua-muted);
+  border: 1px dashed var(--border);
+  color: var(--muted);
   font-size: 13px;
   text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-menu-card,
+  .settings-menu-card::after,
+  .settings-menu-card__title,
+  .settings-switch__slider,
+  .settings-switch__slider::before {
+    transition: none;
+  }
+
+  .settings-menu-card:hover:not(:disabled),
+  .settings-menu-card:hover:not(:disabled)::after {
+    transform: none;
+  }
 }

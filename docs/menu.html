@@ -6,25 +6,30 @@
   <title>Меню — Волейбол</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./assets/styles/main.css" />
-  <link rel="stylesheet" href="./shared/ui/spinner.css" />
   <link rel="stylesheet" href="./modules/menu/menu.css" />
 </head>
 <body>
   <main class="menu-page" data-app-root>
-    <header class="menu-header">
-      <div class="menu-header__identity">
-        <h1 class="menu-title">Меню</h1>
-        <p class="menu-subtitle menu-subtitle--slot" data-user-badge aria-live="polite">
+    <section class="menu-meta-card" aria-label="Пользователь и группа">
+      <div class="menu-meta-row">
+        <span class="menu-meta-row__label">Пользователь:</span>
+        <span class="menu-meta-row__value" data-user-badge aria-live="polite">
           <span class="ph-loading-inline ph-loading-inline--sm">
             <span class="ph-spinner ph-spinner--sm" role="status" aria-label="Загрузка профиля">
               <span class="ph-spinner__ring"></span>
             </span>
-            <span class="ph-loading-inline__text">Загрузка профиля...</span>
+            <span class="ph-loading-inline__text">Загрузка...</span>
           </span>
-        </p>
+        </span>
       </div>
-      <select id="groupSelect" class="menu-group-select" aria-label="Выбор группы"></select>
-    </header>
+
+      <div class="menu-meta-row">
+        <label class="menu-meta-row__label" for="groupSelect">Группа:</label>
+        <div class="menu-meta-row__control">
+          <select id="groupSelect" class="menu-group-select" aria-label="Выбор группы"></select>
+        </div>
+      </div>
+    </section>
 
     <section class="menu-grid" aria-label="Разделы">
       <a class="menu-card" href="./index.html#/games" data-route-link="games">

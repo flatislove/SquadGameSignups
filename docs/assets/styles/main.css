@@ -17,7 +17,9 @@
   --ok: #22c55e;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -313,4 +315,103 @@ tbody tr.is-highlighted {
     var(--accent-soft) 70%,
     transparent 100%
   );
+}
+
+/* --- Общий спиннер и состояния загрузки (без сдвига макета) --- */
+
+.ph-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.ph-spinner--sm {
+  width: 14px;
+  height: 14px;
+}
+
+.ph-spinner--lg {
+  width: 28px;
+  height: 28px;
+}
+
+.ph-spinner__ring {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  animation:
+    ph-spin 0.75s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+    ph-pulse 1.6s ease-in-out infinite;
+}
+
+.ph-loading-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  line-height: 1.25;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.ph-loading-inline--sm {
+  gap: 6px;
+  min-height: 18px;
+  font-size: 0.85em;
+}
+
+.ph-loading-inline--lg {
+  gap: 10px;
+  min-height: 28px;
+  font-size: 1em;
+}
+
+.ph-loading-inline__text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slot-stable {
+  min-height: 22px;
+  line-height: 22px;
+  display: inline-flex;
+  align-items: center;
+}
+
+@keyframes ph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ph-pulse {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .ph-spinner__ring {
+    animation: none;
+    opacity: 0.85;
+  }
 }

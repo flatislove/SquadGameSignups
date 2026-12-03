@@ -6,6 +6,7 @@ const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 let userBadgeEl = null;
 let groupSelectEl = null;
+let isGroupSelectBound = false;
 
 function decodeText(val) {
   if (!val || typeof val !== "string") return val;
@@ -41,6 +42,7 @@ function applySelectedGroup(rawId, { resetContext = false } = {}) {
       localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
     }
   } catch {
+    // игнорируем недоступность localStorage
   }
 
   const patch = { chatId: validId };
@@ -74,7 +76,26 @@ function syncMeProfileToStore(me) {
   store.setState({ user: nextUser });
 }
 
-function renderLoadingBadge(text = "Загрузка профиля...") {
+function formatUserLabel(profile) {
+  if (!profile || typeof profile !== "object") return "";
+  const fullName = decodeText(profile.full_name);
+  const firstName = decodeText(profile.first_name);
+  const displayName = fullName || firstName || "";
+  const username = profile.username ? `@${String(profile.username).replace(/^@/, "")}` : "";
+
+  if (displayName && username) {
+    return `${displayName} (${username})`;
+  }
+  if (displayName || username) {
+    return displayName || username;
+  }
+  if (profile.id && Number(profile.id) !== 0) {
+    return `ID: ${profile.id}`;
+  }
+  return "";
+}
+
+function renderLoadingBadge(text = "Загрузка...") {
   if (!userBadgeEl) return;
   userBadgeEl.innerHTML = renderLoadingState(text, { size: "sm" });
 }
@@ -87,23 +108,21 @@ function renderLoadingGroupsPlaceholder() {
 
 function renderUserBadge(me) {
   if (!userBadgeEl) return;
-  const decodedFull = decodeText(me?.full_name);
-  const decodedFirst = decodeText(me?.first_name);
 
-  if (me && (decodedFull || me.username || decodedFirst || me.id)) {
-    userBadgeEl.textContent = decodedFull || me.username || decodedFirst || `ID: ${me.id}`;
+  const fromApi = formatUserLabel(me);
+  if (fromApi) {
+    userBadgeEl.textContent = fromApi;
     return;
   }
+
   const tgUser = store.getState().user;
-  if (tgUser && tgUser.id && tgUser.id !== 0) {
-    userBadgeEl.textContent =
-      decodeText(tgUser.full_name) ||
-      tgUser.username ||
-      decodeText(tgUser.first_name) ||
-      `ID: ${tgUser.id}`;
+  const fromStore = formatUserLabel(tgUser);
+  if (fromStore) {
+    userBadgeEl.textContent = fromStore;
     return;
   }
-  userBadgeEl.textContent = "Гость / режим просмотра";
+
+  userBadgeEl.textContent = "Гость";
 }
 
 function renderGroupOptions(groups, preferredId) {
@@ -140,8 +159,20 @@ function renderGroupOptions(groups, preferredId) {
   }
 }
 
+function bindGroupSelect() {
+  if (!groupSelectEl || isGroupSelectBound) return;
+  isGroupSelectBound = true;
+
+  groupSelectEl.addEventListener("change", () => {
+    applySelectedGroup(groupSelectEl.value, { resetContext: true });
+  });
+}
+
 function bindMenuLinks() {
   document.querySelectorAll("a[data-route-link]").forEach((link) => {
+    if (link.dataset.menuLinkBound === "1") return;
+    link.dataset.menuLinkBound = "1";
+
     link.addEventListener("click", (e) => {
       const route = link.dataset.routeLink;
       const href = link.getAttribute("href");
@@ -161,7 +192,8 @@ async function initMenu() {
   groupSelectEl = document.getElementById("groupSelect");
 
   bindMenuLinks();
-  renderLoadingBadge("Загрузка профиля...");
+  bindGroupSelect();
+  renderLoadingBadge("Загрузка...");
   renderLoadingGroupsPlaceholder();
 
   try {
@@ -189,20 +221,17 @@ async function initMenu() {
     renderGroupOptions(groups, currentGroupId);
 
     if (!groups.length) {
+      applySelectedGroup("", { resetContext: false });
       return;
     }
 
     applySelectedGroup(groupSelectEl.value, { resetContext: false });
-
-    groupSelectEl.addEventListener("change", () => {
-      applySelectedGroup(groupSelectEl.value, { resetContext: true });
-    });
   } catch (err) {
     if (groupSelectEl) {
       groupSelectEl.disabled = false;
     }
     if (userBadgeEl) {
-      userBadgeEl.textContent = "Ошибка загрузки меню";
+      userBadgeEl.textContent = "Ошибка загрузки";
     }
     console.error("Menu init failed:", err);
   }

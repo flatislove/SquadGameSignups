@@ -34,12 +34,16 @@ function buildSectionStorageKey(chatId = resolveCurrentChatId()) {
 function syncAlpineSettingsStore(patch) {
   if (typeof window === "undefined") return;
   const appStore = window.Alpine?.store?.("app");
-  if (appStore && "settingsSection" in patch) {
+  if (appStore && "settingsSection" in patch && appStore.settingsSection !== patch.settingsSection) {
     appStore.settingsSection = patch.settingsSection;
   }
   const settingsStore = window.Alpine?.store?.("settings");
   if (settingsStore) {
-    Object.assign(settingsStore, patch);
+    Object.keys(patch).forEach((key) => {
+      if (settingsStore[key] !== patch[key]) {
+        settingsStore[key] = patch[key];
+      }
+    });
   }
 }
 
@@ -130,7 +134,7 @@ function resolveInitialScoreboardFlag(state = {}) {
 
 export function createInitialSettingsDraft(state = {}) {
   const safeState = state && typeof state === "object" ? state : {};
-  const draft = {
+  return {
     announcements: {
       editingId: null,
       date: "",
@@ -176,9 +180,6 @@ export function createInitialSettingsDraft(state = {}) {
       mapUrl: "",
     },
   };
-
-  syncAlpineSettingsStore({ draft });
-  return draft;
 }
 
 export function ensureSettingsAlpineStore(initialState = {}) {
@@ -190,6 +191,9 @@ export function ensureSettingsAlpineStore(initialState = {}) {
   if (existing) {
     if (!Array.isArray(existing.sections)) {
       existing.sections = SETTINGS_SECTIONS;
+    }
+    if (!existing.draft) {
+      existing.draft = createInitialSettingsDraft(initialState);
     }
     if (typeof existing.selectSection !== "function") {
       existing.selectSection = function selectSection(sectionId) {

@@ -4,6 +4,7 @@ import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+const MIN_RELOAD_INTERVAL_MS = 1000;
 let venuesComponentRegistered = false;
 
 function isSafeHttpUrl(rawUrl) {
@@ -116,6 +117,7 @@ function createVenuesSectionFactory() {
       _loadedChatId: null,
       _inflightPromise: null,
       _inflightChatId: null,
+      _lastLoadStartedAt: 0,
       _initialized: false,
       _unsubscribeStore: null,
 
@@ -136,8 +138,8 @@ function createVenuesSectionFactory() {
 
         if (
           !force &&
-          String(this._loadedChatId) === String(chatId) &&
-          this.venues.length > 0
+          this._loadedChatId !== null &&
+          String(this._loadedChatId) === String(chatId)
         ) {
           return this.venues;
         }
@@ -149,6 +151,12 @@ function createVenuesSectionFactory() {
         ) {
           return this._inflightPromise;
         }
+
+        const now = Date.now();
+        if (!force && now - this._lastLoadStartedAt < MIN_RELOAD_INTERVAL_MS) {
+          return this.venues;
+        }
+        this._lastLoadStartedAt = now;
 
         const hasExisting = this.venues.length > 0;
         if (!silent && !hasExisting) {

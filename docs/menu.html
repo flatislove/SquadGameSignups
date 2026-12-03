@@ -21,6 +21,20 @@
       }
     })();
 
+    window.menuApp = function () {
+      return {
+        loadingProfile: true,
+        loadingGroups: true,
+        userLabel: "Загрузка...",
+        groups: [],
+        selectedGroupId: "",
+        navItems: [],
+        init() {},
+        onGroupChange() {},
+        navigate() {},
+      };
+    };
+
     function menuFallbackState() {
       return {
         hasFatalError: false,

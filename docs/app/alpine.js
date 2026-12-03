@@ -15,19 +15,6 @@ function flushComponents() {
   }
 }
 
-export function registerAlpineComponent(name, factory) {
-  if (typeof window === "undefined" || !name || typeof factory !== "function") return;
-
-  window[name] = factory;
-  const alpine = getAlpine();
-
-  if (alpine && typeof alpine.data === "function") {
-    alpine.data(name, factory);
-  } else {
-    pendingComponents.push({ name, factory });
-  }
-}
-
 export function ensureAlpineStore(name, initialValue = {}) {
   if (typeof window === "undefined" || !name) return null;
   const alpine = getAlpine();
@@ -43,9 +30,41 @@ export function ensureAlpineStore(name, initialValue = {}) {
   return alpine.store(name);
 }
 
+export function remountAlpineRoots(selector = "[data-app-root]") {
+  const alpine = getAlpine();
+  if (!alpine || typeof alpine.initTree !== "function") return;
+
+  document.querySelectorAll(selector).forEach((el) => {
+    try {
+      if (typeof alpine.destroyTree === "function") {
+        alpine.destroyTree(el);
+      }
+    } catch {
+      // игнорируем ошибку очистки неподключённого дерева
+    }
+    delete el._x_dataStack;
+    alpine.initTree(el);
+  });
+}
+
+export function registerAlpineComponent(name, factory) {
+  if (typeof window === "undefined" || !name || typeof factory !== "function") return;
+
+  window[name] = factory;
+  const alpine = getAlpine();
+
+  if (alpine && typeof alpine.data === "function") {
+    alpine.data(name, factory);
+    if (started || alpine.version) {
+      remountAlpineRoots();
+    }
+  } else {
+    pendingComponents.push({ name, factory });
+  }
+}
+
 export function startAlpineOnce() {
   if (typeof window === "undefined" || started) return;
-
   const alpine = getAlpine();
   if (!alpine) return;
 
@@ -67,9 +86,7 @@ export function startAlpineOnce() {
   }
 
   started = true;
-  if (typeof alpine.initTree === "function" && document.body) {
-    alpine.initTree(document.body);
-  }
+  remountAlpineRoots();
 }
 
 function bootstrap() {
@@ -92,14 +109,14 @@ function bootstrap() {
     { once: true }
   );
 
-  const scheduleStart = () => {
+  const onReady = () => {
     requestAnimationFrame(() => startAlpineOnce());
   };
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", scheduleStart, { once: true });
+    document.addEventListener("DOMContentLoaded", onReady, { once: true });
   } else {
-    scheduleStart();
+    onReady();
   }
 }
 

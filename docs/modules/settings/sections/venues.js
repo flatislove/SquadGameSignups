@@ -1,6 +1,6 @@
-import { apiRequest } from "../../shared/api/client.js";
-import { store } from "../../app/store.js";
-import { registerAlpineComponent } from "../../app/alpine.js";
+import { apiRequest } from "../shared/api/client.js";
+import { store } from "../app/store.js";
+import { registerAlpineComponent } from "../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 

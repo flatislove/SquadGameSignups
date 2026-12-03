@@ -42,6 +42,20 @@ function buildSectionStorageKey(chatId = resolveCurrentChatId()) {
   return chatId ? `${ACTIVE_SECTION_STORAGE_KEY}:${chatId}` : ACTIVE_SECTION_STORAGE_KEY;
 }
 
+function clearStoredSections(chatId = resolveCurrentChatId()) {
+  try {
+    const scopedKey = buildSectionStorageKey(chatId);
+    localStorage.removeItem(scopedKey);
+    localStorage.removeItem(ACTIVE_SECTION_STORAGE_KEY);
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(scopedKey);
+      sessionStorage.removeItem(ACTIVE_SECTION_STORAGE_KEY);
+    }
+  } catch {
+    // игнорируем недоступность хранилищ
+  }
+}
+
 function syncAlpineSettingsStore(patch) {
   if (typeof window === "undefined") return;
   const appStore = window.Alpine?.store?.("app");
@@ -106,8 +120,7 @@ export function setActiveSettingsSection(sectionId) {
       localStorage.setItem(scopedKey, normalized);
       localStorage.setItem(ACTIVE_SECTION_STORAGE_KEY, normalized);
     } else {
-      localStorage.removeItem(scopedKey);
-      localStorage.removeItem(ACTIVE_SECTION_STORAGE_KEY);
+      clearStoredSections();
     }
   } catch {
     // игнорируем недоступность localStorage
@@ -119,6 +132,15 @@ export function setActiveSettingsSection(sectionId) {
 
   syncAlpineSettingsStore({ activeSection: normalized, settingsSection: normalized });
   return normalized;
+}
+
+export function resetSettingsNavigation() {
+  clearStoredSections();
+  if (store.getState()?.settingsSection !== null) {
+    store.setState({ settingsSection: null });
+  }
+  syncAlpineSettingsStore({ activeSection: null, settingsSection: null });
+  return null;
 }
 
 export function createReminderItem(day = "", time = "") {

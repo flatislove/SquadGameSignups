@@ -74,6 +74,16 @@ export function createGameDaySectionFactory(getContext) {
         );
       },
 
+      _refreshCatalogsFromStore() {
+        const latest = store?.getState?.() || {};
+        if (Array.isArray(latest.activities)) {
+          this.availableActivities = latest.activities;
+        }
+        if (Array.isArray(latest.players)) {
+          this.availablePlayers = latest.players;
+        }
+      },
+
       _refreshMatchMeta(match) {
         const timeRange = [match.startTime, match.endTime].filter(Boolean).join(" – ");
         const actCount = Array.isArray(match.activities) ? match.activities.length : 0;
@@ -133,6 +143,18 @@ export function createGameDaySectionFactory(getContext) {
         );
       },
 
+      handleStepBack(event) {
+        if (this.matchModalOpen && !this.savingMatch) {
+          event?.preventDefault?.();
+          this.closeMatchModal();
+          return;
+        }
+        if (this.activitiesModalOpen && !this.savingActivities) {
+          event?.preventDefault?.();
+          this.closeActivitiesModal();
+        }
+      },
+
       askCloseGame(gid) {
         this.confirmCloseId = String(gid);
         window.dispatchEvent(
@@ -176,6 +198,7 @@ export function createGameDaySectionFactory(getContext) {
       // --- Попап редактирования матча ---
       openEditMatchModal(match) {
         if (!match) return;
+        this._refreshCatalogsFromStore();
         this.matchError = "";
         this.editingMatchId = String(match.id);
         this.matchTitle = match.title || "";
@@ -199,6 +222,14 @@ export function createGameDaySectionFactory(getContext) {
         const cleanTitle = String(this.matchTitle || "").trim();
         if (!cleanTitle) {
           this.matchError = "Укажите название матча";
+          return;
+        }
+        if (
+          this.matchStartTime &&
+          this.matchEndTime &&
+          String(this.matchEndTime) <= String(this.matchStartTime)
+        ) {
+          this.matchError = "Время окончания должно быть позже времени начала";
           return;
         }
 
@@ -255,6 +286,7 @@ export function createGameDaySectionFactory(getContext) {
       // --- Попап редактирования активностей в матче ---
       openMatchActivitiesModal(match) {
         if (!match) return;
+        this._refreshCatalogsFromStore();
         this.activitiesError = "";
         this.activeMatchId = String(match.id);
         this.matchActivitiesDraft = Array.isArray(match.activities)

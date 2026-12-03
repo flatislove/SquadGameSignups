@@ -34,7 +34,7 @@ function goToMenuPage() {
 function normalizeChatId(rawId) {
   if (rawId === undefined || rawId === null || rawId === "") return null;
   const num = Number(rawId);
-  return Number.isFinite(num) && num !== 0 ? num : null;
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
 }
 
 function syncAlpineStore() {
@@ -239,6 +239,18 @@ function syncTelegramUser() {
   return false;
 }
 
+function handleBackAction() {
+  const stepBackEvent = new CustomEvent("shell:step-back", {
+    cancelable: true,
+    detail: { source: "telegram-back-button" },
+  });
+  window.dispatchEvent(stepBackEvent);
+  if (stepBackEvent.defaultPrevented) {
+    return;
+  }
+  goToMenuPage();
+}
+
 function bindTelegramBackButton(tg) {
   const backButton = tg?.BackButton;
   if (!backButton || backButton.__menuBound) return;
@@ -246,7 +258,7 @@ function bindTelegramBackButton(tg) {
   backButton.__menuBound = true;
   backButton.show?.();
   backButton.onClick?.(() => {
-    goToMenuPage();
+    handleBackAction();
   });
 }
 
@@ -267,8 +279,8 @@ function boot() {
   lastObservedRoute = initialState.route || null;
   lastObservedChatId = normalizeChatId(initialState.chatId);
 
-  syncAlpineStore();
   startAlpineOnce();
+  syncAlpineStore();
 
   store.subscribe(handleStoreUpdate);
   runRenderRoute({ force: true });

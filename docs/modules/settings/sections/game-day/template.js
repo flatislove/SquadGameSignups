@@ -1,6 +1,11 @@
 export function renderGameDayTemplate() {
   return `
-    <div class="d-flex flex-column gap-3" x-data="settingsGameDaySection()">
+    <div
+      class="d-flex flex-column gap-3"
+      x-data="settingsGameDaySection()"
+      @shell:step-back.window="handleStepBack($event)"
+      @keydown.escape.window="if (matchModalOpen) closeMatchModal(); else if (activitiesModalOpen) closeActivitiesModal();"
+    >
       <template x-if="selectedGameDayId !== null">
         <section class="card bg-body-tertiary border rounded-4">
           <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between gap-2 pt-3 pb-2">
@@ -158,6 +163,8 @@ export function renderGameDayTemplate() {
       <!-- Попап редактирования матча -->
       <template x-if="matchModalOpen">
         <div
+          role="dialog"
+          aria-modal="true"
           class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
           style="background: rgba(0, 0, 0, 0.55); z-index: 1055;"
           @click.self="closeMatchModal()"
@@ -220,6 +227,8 @@ export function renderGameDayTemplate() {
       <!-- Попап редактирования активностей в матче -->
       <template x-if="activitiesModalOpen">
         <div
+          role="dialog"
+          aria-modal="true"
           class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
           style="background: rgba(0, 0, 0, 0.55); z-index: 1055;"
           @click.self="closeActivitiesModal()"

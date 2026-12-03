@@ -1,4 +1,5 @@
 import { apiRequest } from "../../../shared/api/client.js";
+import { settingsGateway } from "../gateway.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
@@ -16,6 +17,10 @@ function toValidChatId(value) {
 function resolveChatId(fallbackChatId = null) {
   const fromFallback = toValidChatId(fallbackChatId);
   if (fromFallback !== null) return fromFallback;
+
+  const alpineChatId =
+    typeof window !== "undefined" ? toValidChatId(window.Alpine?.store?.("app")?.chatId) : null;
+  if (alpineChatId !== null) return alpineChatId;
 
   const fromState = toValidChatId(store.getState()?.chatId);
   if (fromState !== null) return fromState;
@@ -62,6 +67,9 @@ function extractActivitiesList(response) {
 }
 
 async function fetchActivities(chatId) {
+  if (typeof settingsGateway?.listActivities === "function") {
+    return settingsGateway.listActivities(chatId ?? undefined);
+  }
   if (typeof apiRequest !== "function") return [];
   const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
   return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
@@ -93,6 +101,12 @@ function createActivitiesSectionFactory() {
 
       _isMounted() {
         return Boolean(this.$root && this.$root.isConnected);
+      },
+
+      _clearForm() {
+        this.editingId = null;
+        this.name = "";
+        this.weight = 1;
       },
 
       activityTitle(act, idx) {
@@ -173,9 +187,7 @@ function createActivitiesSectionFactory() {
       },
 
       resetActivity() {
-        this.editingId = null;
-        this.name = "";
-        this.weight = 1;
+        this._clearForm();
         this.error = "";
         this.statusMessage = "";
         window.dispatchEvent(
@@ -196,7 +208,9 @@ function createActivitiesSectionFactory() {
         const chatId = resolveChatId(this._activeChatId);
 
         try {
-          if (typeof apiRequest === "function") {
+          if (typeof settingsGateway?.deleteActivity === "function") {
+            await settingsGateway.deleteActivity(activityId, chatId ?? undefined);
+          } else if (typeof apiRequest === "function") {
             const query =
               chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
             await apiRequest(
@@ -206,9 +220,7 @@ function createActivitiesSectionFactory() {
           }
 
           if (String(this.editingId) === String(activityId)) {
-            this.editingId = null;
-            this.name = "";
-            this.weight = 1;
+            this._clearForm();
           }
 
           this.activities = this.activities.filter(
@@ -238,12 +250,27 @@ function createActivitiesSectionFactory() {
         this.error = "";
         this.statusMessage = "";
         const cleanTitle = String(this.name || "").trim();
-        if (!cleanTitle) return;
+        if (!cleanTitle) {
+          this.error = "Укажите название активности";
+          return;
+        }
 
-        const cleanPoints = normalizePoints(this.weight, 1);
+        const rawWeight = this.weight;
+        if (
+          rawWeight !== "" &&
+          rawWeight !== null &&
+          rawWeight !== undefined &&
+          !Number.isFinite(Number(rawWeight))
+        ) {
+          this.error = "Вес активности должен быть числом";
+          return;
+        }
+
+        const cleanPoints = normalizePoints(rawWeight, 1);
         const chatId = resolveChatId(this._activeChatId);
         const isEditing =
           this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+        const editingActivityId = this.editingId;
 
         const apiBody = {
           title: cleanTitle,
@@ -255,24 +282,31 @@ function createActivitiesSectionFactory() {
 
         this.submitting = true;
         try {
-          const response = isEditing
-            ? await apiRequest(
-                `/api/groups/activities/${encodeURIComponent(String(this.editingId))}`,
-                { method: "PATCH", body: apiBody }
-              )
-            : await apiRequest("/api/groups/activities", {
-                method: "POST",
-                body: apiBody,
-              });
+          let response;
+          if (isEditing) {
+            response =
+              typeof settingsGateway?.updateActivity === "function"
+                ? await settingsGateway.updateActivity(editingActivityId, apiBody)
+                : await apiRequest(
+                    `/api/groups/activities/${encodeURIComponent(String(editingActivityId))}`,
+                    { method: "PATCH", body: apiBody }
+                  );
+          } else {
+            response =
+              typeof settingsGateway?.createActivity === "function"
+                ? await settingsGateway.createActivity(apiBody)
+                : await apiRequest("/api/groups/activities", {
+                    method: "POST",
+                    body: apiBody,
+                  });
+          }
 
           const savedActivity =
             response?.activity && typeof response.activity === "object"
               ? response.activity
-              : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
+              : { ...(isEditing ? { id: editingActivityId } : {}), ...apiBody };
 
-          this.editingId = null;
-          this.name = "";
-          this.weight = 1;
+          this._clearForm();
           this.statusMessage = isEditing ? "Активность обновлена" : "Активность добавлена";
 
           await this.loadActivities(chatId);

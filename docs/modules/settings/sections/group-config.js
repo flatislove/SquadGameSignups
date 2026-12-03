@@ -1,4 +1,5 @@
 import { apiRequest } from "../../../shared/api/client.js";
+import { settingsGateway } from "../gateway.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
@@ -16,6 +17,10 @@ function toValidChatId(value) {
 function resolveChatId(fallbackChatId = null) {
   const fromFallback = toValidChatId(fallbackChatId);
   if (fromFallback !== null) return fromFallback;
+
+  const alpineChatId =
+    typeof window !== "undefined" ? toValidChatId(window.Alpine?.store?.("app")?.chatId) : null;
+  if (alpineChatId !== null) return alpineChatId;
 
   const fromState = toValidChatId(store.getState()?.chatId);
   if (fromState !== null) return fromState;
@@ -78,11 +83,20 @@ function normalizeVenuesList(list, chatId = null) {
   }));
 }
 
+function extractVenues(response) {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.venues)) return response.venues;
+  if (Array.isArray(response?.items)) return response.items;
+  return [];
+}
+
 function buildConfigFromSources(draft, state) {
   const safeDraft = draft && typeof draft === "object" ? draft : {};
   const safeState = state && typeof state === "object" ? state : {};
-  const dCfg = safeDraft.groupConfig && typeof safeDraft.groupConfig === "object" ? safeDraft.groupConfig : {};
-  const sCfg = safeState.groupConfig && typeof safeState.groupConfig === "object" ? safeState.groupConfig : {};
+  const dCfg =
+    safeDraft.groupConfig && typeof safeDraft.groupConfig === "object" ? safeDraft.groupConfig : {};
+  const sCfg =
+    safeState.groupConfig && typeof safeState.groupConfig === "object" ? safeState.groupConfig : {};
   const gSettings =
     safeState.group?.settings && typeof safeState.group.settings === "object"
       ? safeState.group.settings
@@ -105,6 +119,37 @@ function buildConfigFromSources(draft, state) {
     organizer: String(pickField(sources, ["organizer"], "") ?? ""),
     requisites: String(pickField(sources, ["requisites"], "") ?? ""),
   };
+}
+
+async function fetchGroupSettings(chatId) {
+  if (typeof settingsGateway?.getGroupSettings === "function") {
+    return settingsGateway.getGroupSettings(chatId);
+  }
+  if (typeof apiRequest !== "function") return null;
+  return apiRequest(`/api/groups/${encodeURIComponent(String(chatId))}/settings`, {
+    method: "GET",
+  });
+}
+
+async function fetchGroupVenues(chatId) {
+  if (typeof settingsGateway?.listVenues === "function") {
+    return settingsGateway.listVenues(chatId);
+  }
+  if (typeof apiRequest !== "function") return [];
+  return apiRequest(`/api/groups/venues?chat_id=${encodeURIComponent(String(chatId))}`, {
+    method: "GET",
+  });
+}
+
+async function patchGroupSettings(chatId, apiSettings) {
+  if (typeof settingsGateway?.updateGroupSettings === "function") {
+    return settingsGateway.updateGroupSettings(chatId, { settings: apiSettings });
+  }
+  if (typeof apiRequest !== "function") return null;
+  return apiRequest(`/api/groups/${encodeURIComponent(String(chatId))}/settings`, {
+    method: "PATCH",
+    body: { settings: apiSettings },
+  });
 }
 
 function createGroupConfigSectionFactory() {
@@ -148,7 +193,7 @@ function createGroupConfigSectionFactory() {
             : resolveChatId(this._activeChatId);
 
         this._activeChatId = chatId;
-        if (chatId === null || typeof apiRequest !== "function") {
+        if (chatId === null) {
           this.venues = normalizeVenuesList(store.getState()?.venues, chatId);
           return;
         }
@@ -156,12 +201,8 @@ function createGroupConfigSectionFactory() {
         this.isLoading = true;
         try {
           const [settingsRes, venuesRes] = await Promise.allSettled([
-            apiRequest(`/api/groups/${encodeURIComponent(String(chatId))}/settings`, {
-              method: "GET",
-            }),
-            apiRequest(`/api/groups/venues?chat_id=${encodeURIComponent(String(chatId))}`, {
-              method: "GET",
-            }),
+            fetchGroupSettings(chatId),
+            fetchGroupVenues(chatId),
           ]);
 
           if (seq !== this._requestSeq || !this._isMounted()) return;
@@ -171,12 +212,7 @@ function createGroupConfigSectionFactory() {
           }
 
           if (venuesRes.status === "fulfilled") {
-            const list = Array.isArray(venuesRes.value)
-              ? venuesRes.value
-              : Array.isArray(venuesRes.value?.venues)
-                ? venuesRes.value.venues
-                : [];
-            this.venues = normalizeVenuesList(list, chatId);
+            this.venues = normalizeVenuesList(extractVenues(venuesRes.value), chatId);
           }
         } catch (err) {
           if (seq !== this._requestSeq || !this._isMounted()) return;
@@ -224,10 +260,38 @@ function createGroupConfigSectionFactory() {
         this.error = "";
         this.statusMessage = "";
 
+        const rawPrice = Number(this.basePrice);
+        if (
+          this.basePrice !== "" &&
+          this.basePrice !== null &&
+          this.basePrice !== undefined &&
+          (!Number.isFinite(rawPrice) || rawPrice < 0)
+        ) {
+          this.error = "Базовая стоимость должна быть неотрицательным числом";
+          return;
+        }
+
+        const rawSpots = Number(this.spotsCount);
+        if (
+          this.spotsCount !== "" &&
+          this.spotsCount !== null &&
+          this.spotsCount !== undefined &&
+          (!Number.isFinite(rawSpots) || Math.trunc(rawSpots) <= 0)
+        ) {
+          this.error = "Количество мест должно быть больше 0";
+          return;
+        }
+
         const basePrice = toNonNegativeNumber(this.basePrice, 0);
         const spotsCount = toPositiveInt(this.spotsCount, 18);
         const startTime = normalizeTimeValue(this.startTime) || null;
         const endTime = normalizeTimeValue(this.endTime) || null;
+
+        if (startTime && endTime && endTime <= startTime) {
+          this.error = "Время окончания должно быть позже времени начала";
+          return;
+        }
+
         const venueId = this.venueId ? String(this.venueId).trim() : null;
         const organizer = String(this.organizer || "").trim();
         const requisites = String(this.requisites || "").trim();
@@ -261,26 +325,23 @@ function createGroupConfigSectionFactory() {
 
         this.submitting = true;
         try {
-          const res = await apiRequest(
-            `/api/groups/${encodeURIComponent(String(chatId))}/settings`,
-            {
-              method: "PATCH",
-              body: { settings: apiSettings },
-            }
-          );
+          const res = await patchGroupSettings(chatId, apiSettings);
 
           const savedGroup = res?.group && typeof res.group === "object" ? res.group : null;
           const nextSettings =
             savedGroup?.settings && typeof savedGroup.settings === "object"
               ? savedGroup.settings
-              : apiSettings;
+              : res?.settings && typeof res.settings === "object"
+                ? res.settings
+                : apiSettings;
 
           this.applySettings(nextSettings);
           this.statusMessage = "Настройки группы сохранены";
 
           if (typeof store?.setState === "function") {
             const prevState = store.getState() || {};
-            const prevGroup = prevState.group && typeof prevState.group === "object" ? prevState.group : {};
+            const prevGroup =
+              prevState.group && typeof prevState.group === "object" ? prevState.group : {};
             store.setState({
               group: {
                 ...prevGroup,

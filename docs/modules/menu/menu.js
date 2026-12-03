@@ -18,7 +18,7 @@ function decodeText(val) {
 function normalizeChatId(rawId) {
   if (rawId === "" || rawId === null || rawId === undefined) return null;
   const num = Number(rawId);
-  return Number.isFinite(num) && num !== 0 ? num : null;
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
 }
 
 function getInitialGroupId() {
@@ -385,6 +385,7 @@ export function menuApp() {
     roleByChatId: {},
     _initialized: false,
     _roleSeq: 0,
+    _unsubscribeStore: null,
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
@@ -456,6 +457,20 @@ export function menuApp() {
       if (this._initialized) return;
       this._initialized = true;
 
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      if (typeof store?.subscribe === "function") {
+        this._unsubscribeStore = store.subscribe((nextState) => {
+          const storeChatId = normalizeChatId(nextState?.chatId);
+          const nextStr = storeChatId !== null ? String(storeChatId) : "";
+          if (nextStr !== String(this.selectedGroupId || "")) {
+            this.selectedGroupId = nextStr;
+            this.refreshGroupRole(nextStr);
+          }
+        });
+      }
+
       this.loadingProfile = true;
       this.loadingGroups = true;
 
@@ -495,7 +510,10 @@ export function menuApp() {
           applySelectedGroup("", { resetContext: false });
           this.updateRoleDisplay();
         } else {
-          this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
+          const nextSelected = String(matched ? matched.chat_id : this.groups[0].chat_id);
+          if (!this.selectedGroupId || matched) {
+            this.selectedGroupId = nextSelected;
+          }
           this.loadingGroups = false;
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
           await this.refreshGroupRole(this.selectedGroupId);

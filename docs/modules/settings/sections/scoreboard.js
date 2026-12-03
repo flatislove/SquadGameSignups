@@ -4,14 +4,21 @@ import { store } from "../../../app/store.js";
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 function resolveChatId() {
+  const alpineChatId =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.chatId : undefined;
   const state = store.getState() || {};
-  const raw = state.chatId ?? (() => {
-    try {
-      return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  })();
+  const raw =
+    alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== ""
+      ? alpineChatId
+      : state.chatId ??
+        (() => {
+          try {
+            return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+          } catch {
+            return null;
+          }
+        })();
+
   if (raw === undefined || raw === null || raw === "") return null;
   const num = Number(raw);
   return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
@@ -29,6 +36,10 @@ function resolveInitialUseScoreboard(draft, state) {
   if (state?.useScoreboard !== undefined && state?.useScoreboard !== null) {
     return Boolean(state.useScoreboard);
   }
+  const groupSettingsVal = state?.group?.settings?.use_scoreboard;
+  if (groupSettingsVal !== undefined && groupSettingsVal !== null) {
+    return Boolean(groupSettingsVal);
+  }
   return false;
 }
 
@@ -42,6 +53,14 @@ export function registerScoreboardAlpineData(draft, state = {}) {
     useScoreboard: initialUseScoreboard,
     saving: false,
     error: "",
+
+    init() {
+      const latest = store.getState() || {};
+      this.useScoreboard = resolveInitialUseScoreboard(
+        { scoreboard: { useScoreboard: latest.useScoreboard } },
+        latest
+      );
+    },
 
     async onToggle() {
       const enabled = Boolean(this.useScoreboard);
@@ -64,6 +83,8 @@ export function registerScoreboardAlpineData(draft, state = {}) {
         }
 
         if (typeof store?.setState === "function") {
+          const prevGroup =
+            latestState.group && typeof latestState.group === "object" ? latestState.group : {};
           store.setState({
             useScoreboard: enabled,
             scoreboard: {
@@ -71,6 +92,15 @@ export function registerScoreboardAlpineData(draft, state = {}) {
                 ? latestState.scoreboard
                 : {}),
               useScoreboard: enabled,
+            },
+            group: {
+              ...prevGroup,
+              settings: {
+                ...(prevGroup.settings && typeof prevGroup.settings === "object"
+                  ? prevGroup.settings
+                  : {}),
+                use_scoreboard: enabled,
+              },
             },
           });
         }

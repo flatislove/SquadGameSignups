@@ -11,6 +11,12 @@ function decodeField(val) {
   }
 }
 
+function normalizeChatId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") return null;
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
+}
+
 function parseUserFromInitData() {
   try {
     const rawInitData = window.Telegram?.WebApp?.initData;
@@ -84,10 +90,20 @@ function loadSaved() {
   }
 }
 
+function loadActiveGroupIdFromStorage() {
+  try {
+    return normalizeChatId(localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
 const saved = loadSaved();
 const savedUser = saved?.user && Number(saved.user.id) > 0 ? saved.user : null;
 const liveUser = getTelegramUser(savedUser);
 const initialUser = liveUser.id > 0 ? liveUser : savedUser || liveUser;
+const initialChatId =
+  normalizeChatId(saved?.chatId) ?? loadActiveGroupIdFromStorage();
 
 const initialState = {
   route: "games",
@@ -109,6 +125,7 @@ const state = {
   ...saved,
   apiBaseUrl: API_BASE_URL,
   user: initialUser,
+  chatId: initialChatId,
 };
 
 const listeners = new Set();
@@ -136,6 +153,86 @@ function persist() {
   }
 }
 
+export const store = {
+  getState() {
+    return state;
+  },
+  setState(patch) {
+    if (!patch || typeof patch !== "object") return;
+    const prevRoute = state.route;
+    let changed = false;
+
+    Object.keys(patch).forEach((key) => {
+      let nextVal = key === "apiBaseUrl" && !patch[key] ? API_BASE_URL : patch[key];
+      if (key === "chatId") {
+        nextVal = normalizeChatId(nextVal);
+      }
+      if (!isEqualValue(state[key], nextVal)) {
+        state[key] = nextVal;
+        changed = true;
+      }
+    });
+
+    if (!changed) return;
+
+    if (state.route !== prevRoute && typeof window !== "undefined") {
+      const targetHash = `#/${state.route}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+    }
+    persist();
+    listeners.forEach((fn) => fn(state));
+    if (!alpineBridgeBound && typeof window !== "undefined" && window.Alpine?.store) {
+      pushSnapshotToAlpine(state);
+    }
+  },
+  setChatId(chatId, { resetContext = true } = {}) {
+    const validId = normalizeChatId(chatId);
+    const prevId = normalizeChatId(state.chatId);
+    try {
+      if (validId !== null) {
+        localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
+      } else {
+        localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const patch = { chatId: validId };
+    if (resetContext && prevId !== validId) {
+      patch.gameId = null;
+      patch.matchId = null;
+      patch.groupRole = "member";
+      patch.groupRoleLabel = "Участник";
+      patch.canManageGroupUi = false;
+    }
+    this.setState(patch);
+  },
+  refreshTelegramUser() {
+    const freshTg = getTelegramUser(state.user);
+    if (freshTg.id > 0 && !isEqualValue(state.user, freshTg)) {
+      this.setState({ user: freshTg });
+      return true;
+    }
+    return false;
+  },
+  setError(msg) {
+    this.setState({ bannerError: msg, bannerInfo: null });
+  },
+  setInfo(msg) {
+    this.setState({ bannerInfo: msg, bannerError: null });
+  },
+  clearBanners() {
+    this.setState({ bannerError: null, bannerInfo: null });
+  },
+  subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+};
+
 function pushSnapshotToAlpine(nextState) {
   if (typeof window === "undefined") return;
   const alpine = window.Alpine;
@@ -156,29 +253,8 @@ function pushSnapshotToAlpine(nextState) {
         }
         store.setState({ route });
       },
-      setChatId(chatId, { resetContext = true } = {}) {
-        const numericId =
-          chatId !== undefined && chatId !== null && chatId !== "" ? Number(chatId) : null;
-        const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
-        const prevId = store.getState().chatId ?? null;
-        try {
-          if (validId !== null) {
-            localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
-          } else {
-            localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
-          }
-        } catch {
-          // ignore storage errors
-        }
-        const patch = { chatId: validId };
-        if (resetContext && prevId !== validId) {
-          patch.gameId = null;
-          patch.matchId = null;
-          patch.groupRole = "member";
-          patch.groupRoleLabel = "Участник";
-          patch.canManageGroupUi = false;
-        }
-        store.setState(patch);
+      setChatId(chatId, options) {
+        store.setChatId(chatId, options);
       },
       goMenu() {
         const menuUrl = new URL("./menu.html", window.location.href).toString();
@@ -228,57 +304,3 @@ if (typeof document !== "undefined") {
     document.addEventListener("DOMContentLoaded", () => pushSnapshotToAlpine(state), { once: true });
   }
 }
-
-export const store = {
-  getState() {
-    return state;
-  },
-  setState(patch) {
-    if (!patch || typeof patch !== "object") return;
-    const prevRoute = state.route;
-    let changed = false;
-
-    Object.keys(patch).forEach((key) => {
-      const nextVal = key === "apiBaseUrl" && !patch[key] ? API_BASE_URL : patch[key];
-      if (!isEqualValue(state[key], nextVal)) {
-        state[key] = nextVal;
-        changed = true;
-      }
-    });
-
-    if (!changed) return;
-
-    if (state.route !== prevRoute && typeof window !== "undefined") {
-      const targetHash = `#/${state.route}`;
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
-      }
-    }
-    persist();
-    listeners.forEach((fn) => fn(state));
-    if (!alpineBridgeBound && typeof window !== "undefined" && window.Alpine?.store) {
-      pushSnapshotToAlpine(state);
-    }
-  },
-  refreshTelegramUser() {
-    const freshTg = getTelegramUser(state.user);
-    if (freshTg.id > 0 && !isEqualValue(state.user, freshTg)) {
-      this.setState({ user: freshTg });
-      return true;
-    }
-    return false;
-  },
-  setError(msg) {
-    this.setState({ bannerError: msg, bannerInfo: null });
-  },
-  setInfo(msg) {
-    this.setState({ bannerInfo: msg, bannerError: null });
-  },
-  clearBanners() {
-    this.setState({ bannerError: null, bannerInfo: null });
-  },
-  subscribe(fn) {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  },
-};

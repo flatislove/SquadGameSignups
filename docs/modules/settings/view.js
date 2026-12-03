@@ -76,6 +76,22 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       return getSectionMeta(this.activeSection)?.title || "Настройки";
     },
 
+    _syncActiveSection(nextSection) {
+      const normalized = setActiveSettingsSection(nextSection);
+      this.activeSection = normalized;
+      const sStore = window.Alpine?.store?.("settings");
+      if (sStore) {
+        sStore.activeSection = normalized;
+      }
+      return normalized;
+    },
+
+    returnToMenu2() {
+      this.draft.gameDay.selectedGameDayId = null;
+      this.draft.gameDay.confirmCloseId = null;
+      this._syncActiveSection(null);
+    },
+
     init() {
       const latest = store.getState() || {};
       this._lastChatId = latest.chatId ?? null;
@@ -114,23 +130,21 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
     },
 
     selectSection(sectionId) {
-      const nextSection = setActiveSettingsSection(sectionId);
-      this.activeSection = nextSection;
       this.draft.gameDay.selectedGameDayId = null;
       this.draft.gameDay.confirmCloseId = null;
+      this._syncActiveSection(sectionId);
     },
 
     handleBack() {
-      if (this.activeSection === "game_day" && this.draft.gameDay.selectedGameDayId !== null) {
-        this.draft.gameDay.selectedGameDayId = null;
-        this.draft.gameDay.confirmCloseId = null;
-        return;
-      }
-      const nextSection = setActiveSettingsSection(null);
-      this.activeSection = nextSection;
-      const sStore = window.Alpine?.store?.("settings");
-      if (sStore) {
-        sStore.activeSection = null;
+      this.returnToMenu2();
+    },
+
+    handleShellBack(event) {
+      if (this.activeSection !== null && this.activeSection !== undefined) {
+        if (event && typeof event.preventDefault === "function") {
+          event.preventDefault();
+        }
+        this.returnToMenu2();
       }
     },
 
@@ -477,6 +491,7 @@ export async function renderSettingsView(containerEl) {
       x-data="settingsShellView()"
       x-init="init()"
       @settings:action.window="handleSectionEvent($event)"
+      @shell:step-back.window="handleShellBack($event)"
     >
       <template x-if="!activeSection">
         <div class="row g-2" aria-label="Разделы настроек">

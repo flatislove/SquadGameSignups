@@ -33,6 +33,12 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function normalizeChatId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") return null;
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
+}
+
 function syncAlpineRouteContext(routeName, state) {
   const alpine = window.Alpine;
   if (!alpine) return;
@@ -40,13 +46,23 @@ function syncAlpineRouteContext(routeName, state) {
   const appStore = typeof alpine.store === "function" ? alpine.store("app") : null;
   if (appStore) {
     if (appStore.route !== routeName) appStore.route = routeName;
-    const nextChatId = state?.chatId ?? null;
-    if (appStore.chatId !== nextChatId) appStore.chatId = nextChatId;
+    const nextChatId = normalizeChatId(state?.chatId);
+    if (normalizeChatId(appStore.chatId) !== nextChatId) appStore.chatId = nextChatId;
     const nextGameId = state?.gameId ?? null;
     if (appStore.gameId !== nextGameId) appStore.gameId = nextGameId;
     const nextMatchId = state?.matchId ?? null;
     if (appStore.matchId !== nextMatchId) appStore.matchId = nextMatchId;
     if (state?.user) appStore.user = state.user;
+  }
+}
+
+function destroyAlpineTree(el) {
+  const alpine = window.Alpine;
+  if (!el || !alpine || typeof alpine.destroyTree !== "function") return;
+  try {
+    alpine.destroyTree(el);
+  } catch {
+    // игнорируем ошибки при размонтировании узла
   }
 }
 
@@ -78,10 +94,11 @@ export async function renderRoute({ force = false } = {}) {
   const state = store.getState() || {};
   const routeKey = ROUTES[state.route] ? state.route : "games";
   const viewFn = ROUTES[routeKey];
+  const normalizedChatId = normalizeChatId(state.chatId);
 
   const signature = JSON.stringify({
     route: routeKey,
-    chatId: state.chatId ?? null,
+    chatId: normalizedChatId,
     userId: state.user?.id ?? 0,
   });
 
@@ -92,10 +109,11 @@ export async function renderRoute({ force = false } = {}) {
   lastRenderedSignature = signature;
   const token = ++activeRenderToken;
 
-  syncAlpineRouteContext(routeKey, state);
+  syncAlpineRouteContext(routeKey, { ...state, chatId: normalizedChatId });
 
+  destroyAlpineTree(root);
   root.dataset.activeRoute = routeKey;
-  root.innerHTML = renderLayout(state);
+  root.innerHTML = renderLayout({ ...state, chatId: normalizedChatId });
   bindLayoutEvents(root);
 
   const contentEl = document.getElementById("route-content");
@@ -110,10 +128,17 @@ export async function renderRoute({ force = false } = {}) {
     mountAlpineTree(root);
   } catch (err) {
     if (token !== activeRenderToken) return;
+    lastRenderedSignature = null;
     const message = err?.message || "Ошибка загрузки раздела";
-    const errState = { ...store.getState(), bannerError: message, bannerInfo: null };
+    const errState = {
+      ...store.getState(),
+      chatId: normalizedChatId,
+      bannerError: message,
+      bannerInfo: null,
+    };
 
     syncAlpineRouteContext(routeKey, errState);
+    destroyAlpineTree(root);
     root.innerHTML = renderLayout(errState);
     bindLayoutEvents(root);
 

@@ -102,6 +102,16 @@ function createShellLayoutFactory(state = {}) {
           event.stopImmediatePropagation();
         }
       }
+
+      const stepEvent = new CustomEvent("shell:step-back", {
+        cancelable: true,
+        detail: { source: "header-back" },
+      });
+      const notCancelled = window.dispatchEvent(stepEvent);
+      if (!notCancelled || stepEvent.defaultPrevented) {
+        return;
+      }
+
       navigateToMenu();
     },
 
@@ -169,7 +179,13 @@ export function bindLayoutEvents(root = document, handlers = {}) {
       if (typeof onMenuClick === "function") {
         onMenuClick(event);
       } else {
-        navigateToMenu();
+        const stepEvent = new CustomEvent("shell:step-back", {
+          cancelable: true,
+          detail: { source: "header-back" },
+        });
+        if (window.dispatchEvent(stepEvent)) {
+          navigateToMenu();
+        }
       }
       return;
     }
@@ -260,11 +276,11 @@ export function renderLayout(state = {}) {
               class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1"
               data-back-menu
               data-route="menu"
-              aria-label="Вернуться в меню"
+              aria-label="Назад"
               @click="goMenu($event)"
             >
               <span aria-hidden="true">←</span>
-              <span>Меню</span>
+              <span>Назад</span>
             </button>
             <span class="navbar-brand mb-0 h6 fw-bold">Volleyball Platform</span>
           </div>

@@ -12,6 +12,10 @@ export function resolveChatId(fallbackChatId = null) {
   const fromFallback = toValidChatId(fallbackChatId);
   if (fromFallback !== null) return fromFallback;
 
+  const alpineChatId =
+    typeof window !== "undefined" ? toValidChatId(window.Alpine?.store?.("app")?.chatId) : null;
+  if (alpineChatId !== null) return alpineChatId;
+
   const fromState = toValidChatId(store.getState()?.chatId);
   if (fromState !== null) return fromState;
 

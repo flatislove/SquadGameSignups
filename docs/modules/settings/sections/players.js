@@ -1,4 +1,5 @@
 import { apiRequest } from "../../../shared/api/client.js";
+import { settingsGateway } from "../gateway.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
@@ -102,6 +103,9 @@ function extractPlayersList(response) {
 }
 
 async function fetchPlayers(chatId) {
+  if (typeof settingsGateway?.listPlayers === "function") {
+    return settingsGateway.listPlayers(chatId ?? undefined);
+  }
   if (typeof apiRequest !== "function") return [];
   const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
   return apiRequest(`/api/players${query}`, { method: "GET" });
@@ -133,6 +137,14 @@ function createPlayersSectionFactory() {
 
       _isMounted() {
         return Boolean(this.$root && this.$root.isConnected);
+      },
+
+      _clearForm() {
+        this.editingId = null;
+        this.name = "";
+        this.username = "";
+        this.telegramId = "";
+        this.gender = "unknown";
       },
 
       async loadPlayers(explicitChatId = undefined) {
@@ -213,11 +225,7 @@ function createPlayersSectionFactory() {
       },
 
       resetPlayer() {
-        this.editingId = null;
-        this.name = "";
-        this.username = "";
-        this.telegramId = "";
-        this.gender = "unknown";
+        this._clearForm();
         this.error = "";
         this.statusMessage = "";
         window.dispatchEvent(
@@ -238,7 +246,9 @@ function createPlayersSectionFactory() {
         const chatId = resolveChatId(this._activeChatId);
 
         try {
-          if (typeof apiRequest === "function") {
+          if (typeof settingsGateway?.deletePlayer === "function") {
+            await settingsGateway.deletePlayer(playerId);
+          } else if (typeof apiRequest === "function") {
             const query =
               chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
             await apiRequest(
@@ -248,11 +258,7 @@ function createPlayersSectionFactory() {
           }
 
           if (String(this.editingId) === String(playerId)) {
-            this.editingId = null;
-            this.name = "";
-            this.username = "";
-            this.telegramId = "";
-            this.gender = "unknown";
+            this._clearForm();
           }
 
           this.players = normalizePlayers(
@@ -282,16 +288,26 @@ function createPlayersSectionFactory() {
         this.error = "";
         this.statusMessage = "";
         const cleanName = String(this.name || "").trim();
-        if (!cleanName) return;
+        if (!cleanName) {
+          this.error = "Укажите имя участника";
+          return;
+        }
+
+        const rawTgId = String(this.telegramId ?? "").trim();
+        const parsedTgId = parseTelegramId(rawTgId);
+        if (rawTgId && parsedTgId === null) {
+          this.error = "Некорректный Telegram ID";
+          return;
+        }
 
         const cleanUsername = String(this.username || "")
           .trim()
           .replace(/^@/, "");
-        const parsedTgId = parseTelegramId(this.telegramId);
         const cleanGender = normalizeGender(this.gender, "unknown");
         const chatId = resolveChatId(this._activeChatId);
         const isEditing =
           this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+        const editingPlayerId = this.editingId;
 
         const apiBody = {
           name: cleanName,
@@ -305,26 +321,31 @@ function createPlayersSectionFactory() {
 
         this.submitting = true;
         try {
-          const response = isEditing
-            ? await apiRequest(
-                `/api/players/${encodeURIComponent(String(this.editingId))}`,
-                { method: "PATCH", body: apiBody }
-              )
-            : await apiRequest("/api/players", {
-                method: "POST",
-                body: apiBody,
-              });
+          let response;
+          if (isEditing) {
+            response =
+              typeof settingsGateway?.updatePlayer === "function"
+                ? await settingsGateway.updatePlayer(editingPlayerId, apiBody)
+                : await apiRequest(
+                    `/api/players/${encodeURIComponent(String(editingPlayerId))}`,
+                    { method: "PATCH", body: apiBody }
+                  );
+          } else {
+            response =
+              typeof settingsGateway?.createPlayer === "function"
+                ? await settingsGateway.createPlayer(apiBody)
+                : await apiRequest("/api/players", {
+                    method: "POST",
+                    body: apiBody,
+                  });
+          }
 
           const savedPlayer =
             response?.player && typeof response.player === "object"
               ? response.player
-              : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
+              : { ...(isEditing ? { id: editingPlayerId } : {}), ...apiBody };
 
-          this.editingId = null;
-          this.name = "";
-          this.username = "";
-          this.telegramId = "";
-          this.gender = "unknown";
+          this._clearForm();
           this.statusMessage = isEditing ? "Участник обновлён" : "Участник добавлен";
 
           await this.loadPlayers(chatId);
@@ -449,7 +470,7 @@ export function renderPlayersSection(draft, state) {
           </div>
 
           <div class="list-group list-group-flush" x-show="!isLoading && players.length > 0">
-            <template x-for="(p, idx) in players" :key="String(p.id ?? p._telegramId ?? idx)">
+            <template x-for="(p, idx) in players" :key="String(p.id ?? p.player_id ?? idx)">
               <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2 px-0">
                 <div class="d-flex flex-column">
                   <span class="fw-semibold" x-text="p._title"></span>

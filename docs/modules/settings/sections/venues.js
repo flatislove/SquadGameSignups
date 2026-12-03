@@ -1,4 +1,4 @@
-import { apiRequest } from "../../../shared/api/client.js";
+import { settingsGateway } from "../gateway.js";
 import { groupsApi } from "../../groups/api.js";
 import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
@@ -12,14 +12,14 @@ function toValidChatId(value) {
   return Number.isFinite(num) && num !== 0 ? num : null;
 }
 
-function isSafeHttpUrl(rawUrl) {
+function normalizeHttpUrl(rawUrl) {
   const clean = String(rawUrl || "").trim();
-  if (!clean) return false;
+  if (!clean) return "";
   try {
     const parsed = new URL(clean);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? clean : "";
   } catch {
-    return false;
+    return "";
   }
 }
 
@@ -48,7 +48,7 @@ function getVenueId(v) {
 function normalizeVenue(v, idx = 0) {
   const title = v?.name || v?.title || `Площадка #${idx + 1}`;
   const rawUrl = v?.map_link ?? v?.mapUrl ?? v?.map_url ?? "";
-  const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
+  const mapUrl = normalizeHttpUrl(rawUrl);
   return {
     ...v,
     _title: title,
@@ -61,6 +61,10 @@ function extractVenuesList(response) {
   if (Array.isArray(response?.venues)) return response.venues;
   if (Array.isArray(response?.items)) return response.items;
   return [];
+}
+
+function resolveVenuesClient() {
+  return settingsGateway || groupsApi;
 }
 
 function createVenuesSectionFactory() {
@@ -99,7 +103,8 @@ function createVenuesSectionFactory() {
 
       this.isLoading = true;
       try {
-        const res = await groupsApi.listVenues(chatId);
+        const client = resolveVenuesClient();
+        const res = await client.listVenues(chatId);
         if (seq !== this._requestSeq || !this._isMounted()) return;
         const list = extractVenuesList(res);
         this.venues = list.map((v, idx) => normalizeVenue(v, idx));
@@ -143,7 +148,9 @@ function createVenuesSectionFactory() {
       if (!venue) return;
       this.editingId = getVenueId(venue);
       this.name = venue.name ?? venue._title ?? "";
-      this.mapUrl = venue.map_link ?? venue._mapUrl ?? venue.mapUrl ?? venue.map_url ?? "";
+      this.mapUrl = normalizeHttpUrl(
+        venue.map_link ?? venue._mapUrl ?? venue.mapUrl ?? venue.map_url ?? ""
+      );
       this.error = "";
       this.statusMessage = "";
     },
@@ -167,17 +174,26 @@ function createVenuesSectionFactory() {
       this.error = "";
       this.statusMessage = "";
       const cleanName = String(this.name || "").trim();
-      if (!cleanName) return;
+      if (!cleanName) {
+        this.error = "Укажите название площадки";
+        return;
+      }
 
       const rawMapUrl = String(this.mapUrl || "").trim();
-      const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
+      const safeMapUrl = normalizeHttpUrl(rawMapUrl);
+      if (rawMapUrl && !safeMapUrl) {
+        this.error = "Ссылка на карту должна начинаться с http:// или https://";
+        return;
+      }
+
       const chatId = resolveChatId(this._activeChatId);
       const isEditing =
         this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+      const editingVenueId = this.editingId;
 
       const payload = {
         name: cleanName,
-        map_link: safeMapUrl || "",
+        map_link: safeMapUrl,
       };
       if (chatId !== null) {
         payload.chat_id = chatId;
@@ -185,23 +201,18 @@ function createVenuesSectionFactory() {
 
       this.submitting = true;
       try {
+        const client = resolveVenuesClient();
         let response;
         if (isEditing) {
-          response = await apiRequest(
-            `/api/groups/venues/${encodeURIComponent(String(this.editingId))}`,
-            { method: "PATCH", body: payload }
-          );
+          response = await client.updateVenue(editingVenueId, payload);
         } else {
-          response = await apiRequest("/api/groups/venues", {
-            method: "POST",
-            body: payload,
-          });
+          response = await client.createVenue(payload);
         }
 
         const savedVenue =
           response?.venue && typeof response.venue === "object"
             ? response.venue
-            : { ...(isEditing ? { id: this.editingId } : {}), ...payload };
+            : { ...(isEditing ? { id: editingVenueId } : {}), ...payload };
 
         this.editingId = null;
         this.name = "";
@@ -232,7 +243,8 @@ function createVenuesSectionFactory() {
       this.deletingId = venueId;
 
       try {
-        await groupsApi.deleteVenue(venueId);
+        const client = resolveVenuesClient();
+        await client.deleteVenue(venueId);
         if (String(this.editingId) === String(venueId)) {
           this.editingId = null;
           this.name = "";
@@ -240,6 +252,12 @@ function createVenuesSectionFactory() {
         }
         this.statusMessage = "Площадка удалена";
         await this.loadVenues(this._activeChatId);
+
+        window.dispatchEvent(
+          new CustomEvent("settings:action", {
+            detail: { action: "delete-venue", venueId },
+          })
+        );
       } catch (err) {
         this.error = err?.message || "Не удалось удалить площадку";
         console.error("Failed to delete venue:", err);

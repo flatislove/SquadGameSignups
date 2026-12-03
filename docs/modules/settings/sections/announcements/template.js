@@ -1,6 +1,11 @@
 export function renderAnnouncementsTemplate() {
   return `
-    <div class="d-flex flex-column gap-3" x-data="settingsAnnouncementsSection()">
+    <div
+      class="d-flex flex-column gap-3"
+      x-data="settingsAnnouncementsSection()"
+      @shell:step-back.window="handleStepBack($event)"
+      @keydown.escape.window="if (modalOpen && !submitting) closeModal()"
+    >
       <template x-if="error && !modalOpen">
         <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
       </template>
@@ -81,6 +86,8 @@ export function renderAnnouncementsTemplate() {
       <!-- Попап создания / редактирования анонса -->
       <template x-if="modalOpen">
         <div
+          role="dialog"
+          aria-modal="true"
           class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
           style="background: rgba(0, 0, 0, 0.55); z-index: 1055;"
           @click.self="closeModal()"

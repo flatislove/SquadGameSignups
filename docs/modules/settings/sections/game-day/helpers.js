@@ -24,6 +24,13 @@ export function normalizeNullableId(val) {
   return str === "" ? null : str;
 }
 
+function parseActivityPoints(act, fallback = 1) {
+  const raw = act?.points ?? act?.weight ?? act?.value;
+  if (raw === "" || raw === null || raw === undefined) return fallback;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : fallback;
+}
+
 export function normalizeActivitiesList(rawActs) {
   if (!Array.isArray(rawActs)) return [];
   return rawActs.map((act, idx) => ({
@@ -32,7 +39,7 @@ export function normalizeActivitiesList(rawActs) {
     playerName: String(
       act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
     ),
-    points: Number(act?.points ?? act?.weight ?? act?.value ?? 1) || 0,
+    points: parseActivityPoints(act, 1),
   }));
 }
 
@@ -104,7 +111,11 @@ export function normalizeMatchesForGame(g, gameId) {
 export function normalizeGames(list) {
   if (!Array.isArray(list)) return [];
   const mapped = list.map((g, idx) => {
-    const id = String(g?.id ?? g?.game_id ?? `game_${idx}`);
+    const rawId = g?._gid ?? g?.id ?? g?.game_id;
+    const id =
+      rawId !== undefined && rawId !== null && String(rawId).trim() !== ""
+        ? String(rawId).trim()
+        : `game_${idx}`;
     const title = g?.title || g?.name || g?.date || `Игра #${idx + 1}`;
     const meta = [g?.date, g?.time || g?.start_time].filter(Boolean).join(" · ");
     const closed = isClosedGame(g);

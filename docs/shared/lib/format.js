@@ -5,7 +5,7 @@ import {
   normalizeMatchStatus,
   normalizePaymentStatus,
   normalizeGameStatus,
-} from "./types.js";
+} from "../api/types.js";
 
 const MATCH_STATUS_LABELS = Object.freeze({
   [MATCH_STATUS.PENDING]: "Ожидает",
@@ -47,7 +47,8 @@ export function formatTimeRange(startTime, endTime) {
 export function formatMoney(amount, currency = "KZT") {
   const num = Number(amount);
   const safeNum = Number.isFinite(num) ? num : 0;
-  return `${safeNum.toFixed(2)} ${currency}`;
+  const code = String(currency ?? "KZT").trim() || "KZT";
+  return `${safeNum.toFixed(2)} ${code}`;
 }
 
 export function formatScore(a, b) {
@@ -67,34 +68,49 @@ export function formatRating(value, decimals = 1) {
 }
 
 export function formatPlayerName(player) {
-  if (!player) return "Игрок";
-  if (player.name) return String(player.name).trim();
-  if (player.first_name) return String(player.first_name).trim();
+  if (!player || typeof player !== "object") return "Игрок";
+
+  const name = player.name != null ? String(player.name).trim() : "";
+  if (name) return name;
+
+  const firstName = player.first_name != null ? String(player.first_name).trim() : "";
+  if (firstName) return firstName;
+
   const rawUsername = player.telegram_username || player.username;
   if (rawUsername) {
     const cleanUsername = String(rawUsername).replace(/^@+/, "").trim();
     if (cleanUsername) return `@${cleanUsername}`;
   }
+
   const fallbackId = player.id ?? player.telegram_id ?? player.telegramId;
   return `ID ${fallbackId || "-"}`;
 }
 
 export function formatMatchStatus(status) {
-  if (!status) return "-";
+  if (status === undefined || status === null || status === "") return "-";
   const normalized = normalizeMatchStatus(status);
-  return MATCH_STATUS_LABELS[normalized] || String(status);
+  if (normalized && Object.prototype.hasOwnProperty.call(MATCH_STATUS_LABELS, normalized)) {
+    return MATCH_STATUS_LABELS[normalized];
+  }
+  return String(status);
 }
 
 export function formatPaymentStatus(status) {
-  if (!status) return "-";
+  if (status === undefined || status === null || status === "") return "-";
   const normalized = normalizePaymentStatus(status);
-  return PAYMENT_STATUS_LABELS[normalized] || String(status);
+  if (normalized && Object.prototype.hasOwnProperty.call(PAYMENT_STATUS_LABELS, normalized)) {
+    return PAYMENT_STATUS_LABELS[normalized];
+  }
+  return String(status);
 }
 
 export function formatGameStatus(status) {
-  if (!status) return "-";
+  if (status === undefined || status === null || status === "") return "-";
   const normalized = normalizeGameStatus(status);
-  return GAME_STATUS_LABELS[normalized] || String(status);
+  if (normalized && Object.prototype.hasOwnProperty.call(GAME_STATUS_LABELS, normalized)) {
+    return GAME_STATUS_LABELS[normalized];
+  }
+  return String(status);
 }
 
 export const vbFormatters = Object.freeze({

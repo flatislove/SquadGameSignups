@@ -333,6 +333,33 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
         return;
       }
 
+      if (action === "save-activity") {
+        const savedActivity = detail.payload;
+        if (savedActivity && typeof savedActivity === "object") {
+          const prevActivities = Array.isArray(latest.activities) ? latest.activities : [];
+          const targetId = savedActivity.id ?? savedActivity.activity_id ?? null;
+          const nextActivities =
+            targetId != null
+              ? (() => {
+                  const exists = prevActivities.some(
+                    (item) => String(item.id ?? item.activity_id) === String(targetId)
+                  );
+                  return exists
+                    ? prevActivities.map((item) =>
+                        String(item.id ?? item.activity_id) === String(targetId)
+                          ? { ...item, ...savedActivity }
+                          : item
+                      )
+                    : [...prevActivities, savedActivity];
+                })()
+              : [...prevActivities, savedActivity];
+
+          store.setState({ activities: nextActivities });
+        }
+        this.draft.activities = createInitialSettingsDraft({}).activities;
+        return;
+      }
+
       if (action === "reset-venue") {
         this.draft.venues = createInitialSettingsDraft({}).venues;
         return;

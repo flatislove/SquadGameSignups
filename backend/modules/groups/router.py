@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, Query
 from backend.core.auth import CurrentUser, get_current_user
 from backend.core.errors import AppError
 from backend.modules.groups.schemas import (
+    ActivityCreateSchema,
+    ActivityUpdateSchema,
     GroupUpsertSchema,
     VenueCreateSchema,
     VenueUpdateSchema,
@@ -61,5 +63,30 @@ async def delete_venue(
     try:
         await service.delete_venue(venue_id, user)
         return {"success": True}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
+@router.get("/activities")
+async def list_activities(chat_id: int | None = Query(default=None), _: CurrentUser = Depends(get_current_user)):
+    return {"activities": await service.list_actions(chat_id=chat_id)}
+
+
+@router.post("/activities")
+async def create_activity(payload: ActivityCreateSchema, user: CurrentUser = Depends(get_current_user)):
+    try:
+        return {"success": True, "activity": await service.create_action(payload, user)}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
+@router.patch("/activities/{activity_id}")
+async def update_activity(
+    activity_id: str,
+    payload: ActivityUpdateSchema,
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        return {"success": True, "activity": await service.update_action(activity_id, payload, user)}
     except AppError as exc:
         raise exc.to_http() from exc

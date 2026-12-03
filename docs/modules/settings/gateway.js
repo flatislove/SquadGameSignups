@@ -1,3 +1,4 @@
+import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
 import * as gamesMod from "../games/api.js";
 import * as groupsMod from "../groups/api.js";
@@ -145,6 +146,40 @@ export function createSettingsGateway(deps = {}) {
         [normalizeId(venueId)],
         "Удаление площадок не поддерживается текущим API"
       );
+    },
+
+    // Activities
+    listActivities(chatId = undefined) {
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof groups?.listActivities === "function") {
+        return groups.listActivities(resolvedChatId);
+      }
+      const query =
+        resolvedChatId !== null && resolvedChatId !== undefined
+          ? `?chat_id=${encodeURIComponent(String(resolvedChatId))}`
+          : "";
+      return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
+    },
+    createActivity(payload = {}) {
+      const body = withResolvedChatId(payload);
+      if (typeof groups?.createActivity === "function") {
+        return groups.createActivity(body);
+      }
+      return apiRequest("/api/groups/activities", {
+        method: "POST",
+        body,
+      });
+    },
+    updateActivity(activityId, payload = {}) {
+      const normalizedId = normalizeId(activityId);
+      const body = withResolvedChatId(payload);
+      if (typeof groups?.updateActivity === "function") {
+        return groups.updateActivity(normalizedId, body);
+      }
+      return apiRequest(`/api/groups/activities/${encodeURIComponent(String(normalizedId))}`, {
+        method: "PATCH",
+        body,
+      });
     },
 
     // Games & Announcements

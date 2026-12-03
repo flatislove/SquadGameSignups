@@ -6,7 +6,13 @@ from backend.core.auth import CurrentUser
 from backend.core.errors import ForbiddenError, NotFoundError
 from backend.core.permissions import resolve_access_context
 from backend.modules.groups.repo import GroupsRepo
-from backend.modules.groups.schemas import GroupUpsertSchema, VenueCreateSchema, VenueUpdateSchema
+from backend.modules.groups.schemas import (
+    ActivityCreateSchema,
+    ActivityUpdateSchema,
+    GroupUpsertSchema,
+    VenueCreateSchema,
+    VenueUpdateSchema,
+)
 
 
 class GroupsService:
@@ -97,3 +103,57 @@ class GroupsService:
         deleted = await self.repo.delete_venue(venue_id)
         if not deleted:
             raise NotFoundError("Площадка не найдена")
+
+    async def list_actions(self, chat_id: int | None = None) -> list[dict[str, Any]]:
+        return await self.repo.list_actions(chat_id=chat_id)
+
+    async def create_action(self, data: ActivityCreateSchema, user: CurrentUser) -> dict[str, Any]:
+        if data.chat_id is not None:
+            ctx = await resolve_access_context(user, data.chat_id)
+            if not ctx.is_admin:
+                raise ForbiddenError("Недостаточно прав для добавления активности")
+        cleaned_title = data.title.strip()
+        if not cleaned_title:
+            raise ValueError("Название активности не может быть пустым")
+        return await self.repo.create_action(
+            {
+                "chat_id": data.chat_id,
+                "title": cleaned_title,
+                "points": float(data.points),
+            }
+        )
+
+    async def update_action(
+        self,
+        action_id: int | str,
+        data: ActivityUpdateSchema,
+        user: CurrentUser,
+    ) -> dict[str, Any]:
+        existing = await self.repo.get_action(action_id)
+        if existing is None:
+            raise NotFoundError("Активность не найдена")
+
+        target_chat_id = data.chat_id if data.chat_id is not None else existing.get("chat_id")
+        if target_chat_id is not None:
+            ctx = await resolve_access_context(user, target_chat_id)
+            if not ctx.is_admin:
+                raise ForbiddenError("Недостаточно прав для изменения активности")
+
+        payload: dict[str, Any] = {}
+        if data.title is not None:
+            cleaned_title = data.title.strip()
+            if not cleaned_title:
+                raise ValueError("Название активности не может быть пустым")
+            payload["title"] = cleaned_title
+        if data.points is not None:
+            payload["points"] = float(data.points)
+        if data.chat_id is not None:
+            payload["chat_id"] = data.chat_id
+
+        if not payload:
+            return existing
+
+        updated = await self.repo.update_action(action_id, payload)
+        if updated is None:
+            raise NotFoundError("Активность не найдена")
+        return updated

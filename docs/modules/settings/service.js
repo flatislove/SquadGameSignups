@@ -324,22 +324,67 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 6. Activities
+    async listActivities(ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      try {
+        const res =
+          typeof gateway.listActivities === "function"
+            ? await gateway.listActivities(hasValidChatId(resolvedChatId) ? resolvedChatId : undefined)
+            : [];
+        const list = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.activities)
+            ? res.activities
+            : [];
+        return ok(list);
+      } catch (err) {
+        return fail(err?.message || "Не удалось загрузить список активностей");
+      }
+    },
+
     async saveActivity(draftActivity = {}, ctx = {}) {
-      const { user } = resolveContext(ctx);
+      const { chatId, user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления активностями");
 
-      const title = String(draftActivity.name || "").trim();
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!hasValidChatId(resolvedChatId)) {
+        return fail("Не выбран чат/группа (chat_id)");
+      }
+
+      const title = String(draftActivity.title ?? draftActivity.name ?? "").trim();
       if (!title) {
         return fail("Укажите название активности", { actName: "Обязательное поле" });
       }
 
-      const points = toOptionalNumber(draftActivity.weight);
+      const rawPoints = draftActivity.points ?? draftActivity.weight;
+      const points =
+        rawPoints === "" || rawPoints === null || rawPoints === undefined
+          ? 1
+          : toOptionalNumber(rawPoints);
       if (Number.isNaN(points)) {
         return fail("Вес/баллы активности должны быть числом", { actWeight: "Некорректное число" });
       }
 
-      return fail("Сохранение активностей пока не подключено к бэкенд-API");
+      const payload = {
+        chat_id: resolvedChatId,
+        title,
+        points: Number(points),
+      };
+
+      const editingId =
+        draftActivity.editingActivityId ?? draftActivity.editingId ?? draftActivity.id ?? null;
+
+      try {
+        const res =
+          editingId && typeof gateway.updateActivity === "function"
+            ? await gateway.updateActivity(editingId, payload)
+            : await gateway.createActivity(payload);
+        return ok(res?.activity || res);
+      } catch (err) {
+        return fail(err?.message || "Не удалось сохранить активность");
+      }
     },
 
     // 7. Venues

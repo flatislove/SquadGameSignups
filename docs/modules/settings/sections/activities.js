@@ -1,60 +1,285 @@
-function normalizeWeight(value, fallback = 1) {
+import { apiRequest } from "../../../shared/api/client.js";
+import { store } from "../../../app/store.js";
+import { registerAlpineComponent } from "../../../app/alpine.js";
+import { settingsService } from "../service.js";
+
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+let activitiesComponentRegistered = false;
+let fallbackDraft = null;
+let fallbackState = null;
+
+function toValidChatId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+}
+
+function resolveChatId(fallbackChatId = null) {
+  const fromFallback = toValidChatId(fallbackChatId);
+  if (fromFallback !== null) return fromFallback;
+
+  const fromState = toValidChatId(store.getState()?.chatId);
+  if (fromState !== null) return fromState;
+
+  try {
+    const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    const fromStorage = toValidChatId(saved);
+    if (fromStorage !== null) return fromStorage;
+  } catch {
+    // игнорируем недоступность localStorage
+  }
+
+  return null;
+}
+
+function normalizePoints(value, fallback = 1) {
   if (value === "" || value === null || value === undefined) return fallback;
   const num = Number(value);
   return Number.isFinite(num) ? num : fallback;
 }
 
+function getActivityId(act) {
+  return act?.id ?? act?.activity_id ?? null;
+}
+
+function normalizeActivity(act, idx = 0) {
+  const title = act?.title || act?.name || `Активность #${idx + 1}`;
+  const points = normalizePoints(act?.points ?? act?.weight, 1);
+  return {
+    ...act,
+    title,
+    points,
+    _title: title,
+    _points: points,
+  };
+}
+
+function extractActivitiesList(response) {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.activities)) return response.activities;
+  if (Array.isArray(response?.items)) return response.items;
+  return [];
+}
+
+async function fetchActivities(chatId) {
+  if (typeof settingsService?.listActivities === "function") {
+    const res = await settingsService.listActivities({ chatId });
+    if (res && typeof res === "object" && "ok" in res) {
+      if (!res.ok) throw new Error(res.error || "Не удалось загрузить активности");
+      return res.data;
+    }
+    return res;
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
+  }
+  return [];
+}
+
+function createActivitiesSectionFactory() {
+  return () => {
+    const initialDraft =
+      fallbackDraft?.activities && typeof fallbackDraft.activities === "object"
+        ? fallbackDraft.activities
+        : {};
+    const initialList = Array.isArray(fallbackState?.activities)
+      ? fallbackState.activities.map((a, idx) => normalizeActivity(a, idx))
+      : [];
+
+    return {
+      editingId: null,
+      name: initialDraft.name ?? initialDraft.title ?? "",
+      weight: normalizePoints(initialDraft.weight ?? initialDraft.points, 1),
+      activities: initialList,
+      isLoading: false,
+      submitting: false,
+      error: "",
+      statusMessage: "",
+      _activeChatId: null,
+      _unsubscribeStore: null,
+      _requestSeq: 0,
+
+      _isMounted() {
+        return Boolean(this.$root && this.$root.isConnected);
+      },
+
+      activityTitle(act, idx) {
+        return act?._title || act?.title || act?.name || `Активность #${idx + 1}`;
+      },
+
+      activityWeight(act) {
+        return normalizePoints(act?._points ?? act?.points ?? act?.weight, 1);
+      },
+
+      async loadActivities(explicitChatId = undefined) {
+        const seq = ++this._requestSeq;
+        const chatId =
+          explicitChatId !== undefined
+            ? resolveChatId(explicitChatId)
+            : resolveChatId(this._activeChatId);
+
+        this._activeChatId = chatId;
+
+        if (chatId === null) {
+          this.activities = [];
+          this.isLoading = false;
+          return;
+        }
+
+        this.isLoading = true;
+        try {
+          const res = await fetchActivities(chatId);
+          if (seq !== this._requestSeq || !this._isMounted()) return;
+          const list = extractActivitiesList(res);
+          this.activities = list.map((a, idx) => normalizeActivity(a, idx));
+          if (typeof store?.setState === "function") {
+            store.setState({ activities: this.activities });
+          }
+        } catch (err) {
+          if (seq !== this._requestSeq || !this._isMounted()) return;
+          console.warn("Failed to load activities:", err);
+        } finally {
+          if (seq === this._requestSeq) {
+            this.isLoading = false;
+          }
+        }
+      },
+
+      init() {
+        this.isLoading = false;
+        const initialChatId = resolveChatId(null);
+        this.loadActivities(initialChatId);
+
+        if (typeof this._unsubscribeStore === "function") {
+          this._unsubscribeStore();
+        }
+        this._unsubscribeStore = store.subscribe((nextState) => {
+          if (!this._isMounted()) return;
+          const nextChatId = toValidChatId(nextState?.chatId);
+          if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
+            this.loadActivities(nextChatId);
+          }
+        });
+      },
+
+      destroy() {
+        this._requestSeq++;
+        this.isLoading = false;
+        if (typeof this._unsubscribeStore === "function") {
+          this._unsubscribeStore();
+          this._unsubscribeStore = null;
+        }
+      },
+
+      startEditActivity(act) {
+        if (!act) return;
+        this.editingId = getActivityId(act);
+        this.name = act.title ?? act.name ?? act._title ?? "";
+        this.weight = normalizePoints(act.points ?? act.weight ?? act._points, 1);
+        this.error = "";
+        this.statusMessage = "";
+      },
+
+      resetActivity() {
+        this.editingId = null;
+        this.name = "";
+        this.weight = 1;
+        this.error = "";
+        this.statusMessage = "";
+        window.dispatchEvent(
+          new CustomEvent("settings:action", {
+            detail: { action: "reset-activity" },
+          })
+        );
+      },
+
+      async saveActivity() {
+        if (this.submitting) return;
+
+        this.error = "";
+        this.statusMessage = "";
+        const cleanTitle = String(this.name || "").trim();
+        if (!cleanTitle) return;
+
+        const cleanPoints = normalizePoints(this.weight, 1);
+        const chatId = resolveChatId(this._activeChatId);
+        const isEditing =
+          this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+
+        const payload = {
+          title: cleanTitle,
+          points: cleanPoints,
+          name: cleanTitle,
+          weight: cleanPoints,
+        };
+        if (chatId !== null) {
+          payload.chat_id = chatId;
+        }
+        if (isEditing) {
+          payload.editingActivityId = this.editingId;
+        }
+
+        this.submitting = true;
+        try {
+          let savedActivity = null;
+          if (typeof settingsService?.saveActivity === "function") {
+            const res = await settingsService.saveActivity(payload, { chatId });
+            if (!res?.ok) {
+              throw new Error(res?.error || "Не удалось сохранить активность");
+            }
+            savedActivity = res.data;
+          } else if (typeof apiRequest === "function") {
+            const apiBody = {
+              ...(chatId !== null ? { chat_id: chatId } : {}),
+              title: cleanTitle,
+              points: cleanPoints,
+            };
+            const response = isEditing
+              ? await apiRequest(
+                  `/api/groups/activities/${encodeURIComponent(String(this.editingId))}`,
+                  { method: "PATCH", body: apiBody }
+                )
+              : await apiRequest("/api/groups/activities", {
+                  method: "POST",
+                  body: apiBody,
+                });
+            savedActivity =
+              response?.activity && typeof response.activity === "object"
+                ? response.activity
+                : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
+          }
+
+          this.editingId = null;
+          this.name = "";
+          this.weight = 1;
+          this.statusMessage = isEditing ? "Активность обновлена" : "Активность добавлена";
+
+          await this.loadActivities(chatId);
+
+          window.dispatchEvent(
+            new CustomEvent("settings:action", {
+              detail: { action: "save-activity", payload: savedActivity || payload },
+            })
+          );
+        } catch (err) {
+          this.error = err?.message || "Не удалось сохранить активность";
+          console.error("Failed to save activity:", err);
+        } finally {
+          this.submitting = false;
+        }
+      },
+    };
+  };
+}
+
 export function registerActivitiesAlpineData(draft, state) {
-  const alpine = window.Alpine;
-  if (!alpine || typeof alpine.data !== "function") return;
-
-  const initialDraft =
-    draft?.activities && typeof draft.activities === "object" ? draft.activities : {};
-  const initialList = Array.isArray(state?.activities) ? [...state.activities] : [];
-
-  alpine.data("settingsActivitiesSection", () => ({
-    name: initialDraft.name ?? "",
-    weight: normalizeWeight(initialDraft.weight, 1),
-    activities: initialList,
-
-    activityTitle(act, idx) {
-      return act?.name || act?.title || `Активность #${idx + 1}`;
-    },
-
-    activityWeight(act) {
-      return normalizeWeight(act?.weight, 1);
-    },
-
-    resetActivity() {
-      this.name = "";
-      this.weight = 1;
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: { action: "reset-activity" },
-        })
-      );
-    },
-
-    saveActivity() {
-      const cleanName = String(this.name || "").trim();
-      if (!cleanName) return;
-
-      const payload = {
-        name: cleanName,
-        weight: normalizeWeight(this.weight, 1),
-      };
-
-      this.activities = [...this.activities, payload];
-      this.name = "";
-      this.weight = 1;
-
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: { action: "save-activity", payload },
-        })
-      );
-    },
-  }));
+  if (draft !== undefined) fallbackDraft = draft;
+  if (state !== undefined) fallbackState = state;
+  if (activitiesComponentRegistered) return;
+  activitiesComponentRegistered = true;
+  registerAlpineComponent("settingsActivitiesSection", createActivitiesSectionFactory());
 }
 
 export function renderActivitiesSection(draft, state) {
@@ -64,6 +289,14 @@ export function renderActivitiesSection(draft, state) {
     <div class="d-flex flex-column gap-3" x-data="settingsActivitiesSection()">
       <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveActivity()">
         <div class="card-body d-flex flex-column gap-3">
+          <template x-if="error">
+            <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
+          </template>
+
+          <template x-if="statusMessage">
+            <div class="alert alert-success py-2 px-3 small mb-0" role="status" x-text="statusMessage"></div>
+          </template>
+
           <div class="row g-2">
             <div class="col-12 col-sm-8">
               <label class="form-label small text-body-secondary mb-1" for="settingsActName">Название</label>
@@ -73,6 +306,7 @@ export function renderActivitiesSection(draft, state) {
                 class="form-control form-control-sm"
                 name="actName"
                 x-model="name"
+                :disabled="submitting"
                 placeholder="Название активности"
               />
             </div>
@@ -86,6 +320,7 @@ export function renderActivitiesSection(draft, state) {
                 class="form-control form-control-sm"
                 name="actWeight"
                 x-model.number="weight"
+                :disabled="submitting"
                 placeholder="1"
               />
             </div>
@@ -96,42 +331,69 @@ export function renderActivitiesSection(draft, state) {
               type="button"
               class="btn btn-outline-secondary btn-sm"
               data-settings-action="reset-activity"
+              :disabled="submitting"
               @click="resetActivity()"
             >
-              Очистить
+              <span x-text="editingId !== null ? 'Отмена' : 'Очистить'"></span>
             </button>
             <button
               type="submit"
-              class="btn btn-primary btn-sm"
+              class="btn btn-primary btn-sm px-3"
               data-settings-action="save-activity"
+              :disabled="submitting"
             >
-              Сохранить
+              <span x-show="!submitting" x-text="editingId !== null ? 'Обновить' : 'Сохранить'"></span>
+              <span x-show="submitting">Сохранение...</span>
             </button>
           </div>
         </div>
       </form>
 
-      <div class="card bg-body-tertiary border rounded-4">
-        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+      <section class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
           <h3 class="h6 fw-bold mb-0">Список активностей</h3>
         </div>
         <div class="card-body">
-          <template x-if="activities.length === 0">
-            <div class="text-center text-body-secondary py-2 small">
-              Активности пока не добавлены
+          <template x-if="isLoading">
+            <div data-activity-spinner class="d-flex justify-content-center py-2">
+              <span class="spinner-border spinner-border-sm text-body-secondary" role="status" aria-hidden="true"></span>
             </div>
           </template>
 
-          <div class="list-group list-group-flush" x-show="activities.length > 0">
-            <template x-for="(act, idx) in activities" :key="String(act.id ?? idx)">
+          <div
+            class="text-center text-body-secondary py-2 small"
+            x-show="!isLoading && activities.length === 0"
+          >
+            Активности пока не добавлены
+          </div>
+
+          <div class="list-group list-group-flush" x-show="!isLoading && activities.length > 0">
+            <template x-for="(act, idx) in activities" :key="String(act.id ?? act.activity_id ?? idx)">
               <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2 px-0">
                 <span class="fw-semibold" x-text="activityTitle(act, idx)"></span>
-                <span class="badge text-bg-secondary" x-text="'Вес: ' + activityWeight(act)"></span>
+
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                  <span class="badge text-bg-secondary" x-text="'Вес: ' + activityWeight(act)"></span>
+                  <template x-if="act.id != null || act.activity_id != null">
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm"
+                      title="Редактировать активность"
+                      aria-label="Редактировать активность"
+                      :disabled="submitting"
+                      @click="startEditActivity(act)"
+                    >
+                      ✏️
+                    </button>
+                  </template>
+                </div>
               </div>
             </template>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   `;
 }
+
+registerActivitiesAlpineData();

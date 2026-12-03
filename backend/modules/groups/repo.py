@@ -51,3 +51,32 @@ class GroupsRepo:
             return False
         await db_exec(lambda: db.table("venues").delete().eq("id", venue_id).execute())
         return True
+
+    async def list_actions(self, chat_id: int | None = None) -> list[dict[str, Any]]:
+        db = get_db()
+        if chat_id is not None:
+            res = await db_exec(
+                lambda: db.table("community_actions").select("*").eq("chat_id", chat_id).order("title").execute()
+            )
+        else:
+            res = await db_exec(lambda: db.table("community_actions").select("*").order("title").execute())
+        return res.data or []
+
+    async def get_action(self, action_id: int | str) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("community_actions").select("*").eq("id", action_id).limit(1).execute()
+        )
+        return res.data[0] if res.data else None
+
+    async def create_action(self, payload: dict[str, Any]) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(lambda: db.table("community_actions").insert(payload).execute())
+        return res.data[0] if res.data else payload
+
+    async def update_action(self, action_id: int | str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("community_actions").update(payload).eq("id", action_id).execute()
+        )
+        return res.data[0] if res.data else None

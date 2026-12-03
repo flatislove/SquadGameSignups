@@ -118,6 +118,14 @@ export function createReminderItem(day = "", time = "") {
   };
 }
 
+export function createInitialActivitiesDraft() {
+  return {
+    editingActivityId: null,
+    name: "",
+    weight: 1,
+  };
+}
+
 function resolveInitialScoreboardFlag(state = {}) {
   if (state.useScoreboard !== undefined && state.useScoreboard !== null) {
     return Boolean(state.useScoreboard);
@@ -169,11 +177,7 @@ export function createInitialSettingsDraft(state = {}) {
       username: "",
       telegramId: "",
     },
-    activities: {
-      editingActivityId: null,
-      name: "",
-      weight: 1,
-    },
+    activities: createInitialActivitiesDraft(),
     venues: {
       editingVenueId: null,
       name: "",
@@ -194,6 +198,8 @@ export function ensureSettingsAlpineStore(initialState = {}) {
     }
     if (!existing.draft) {
       existing.draft = createInitialSettingsDraft(initialState);
+    } else if (!existing.draft.activities) {
+      existing.draft.activities = createInitialActivitiesDraft();
     }
     if (typeof existing.selectSection !== "function") {
       existing.selectSection = function selectSection(sectionId) {

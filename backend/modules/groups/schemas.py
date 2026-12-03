@@ -21,3 +21,15 @@ class VenueUpdateSchema(BaseModel):
     chat_id: int | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)
     map_link: str | None = None
+
+
+class ActivityCreateSchema(BaseModel):
+    chat_id: int | None = None
+    title: str = Field(min_length=1, max_length=255)
+    points: float = 1.0
+
+
+class ActivityUpdateSchema(BaseModel):
+    chat_id: int | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    points: float | None = None

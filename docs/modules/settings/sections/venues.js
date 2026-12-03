@@ -42,7 +42,7 @@ function resolveChatId(fallbackChatId = null) {
 
 function normalizeVenueItem(v, idx = 0) {
   const title = v?.name || v?.title || `Площадка #${idx + 1}`;
-  const rawUrl = v?.mapUrl || v?.map_url || "";
+  const rawUrl = v?.map_link ?? v?.mapUrl ?? v?.map_url ?? "";
   const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
   return {
     ...v,
@@ -67,7 +67,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
 
   alpine.data("settingsVenuesSection", () => ({
     name: initialDraft.name ?? "",
-    mapUrl: initialDraft.mapUrl ?? initialDraft.map_url ?? "",
+    mapUrl: initialDraft.map_link ?? initialDraft.mapUrl ?? initialDraft.map_url ?? "",
     venues: [...normalizedVenues],
     submitting: false,
     error: "",
@@ -96,7 +96,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
 
       const requestBody = {
         name: cleanName,
-        map_url: safeMapUrl || null,
+        map_link: safeMapUrl || "",
       };
       if (activeChatId !== null) {
         requestBody.chat_id = activeChatId;
@@ -114,7 +114,6 @@ export function registerVenuesAlpineData(draft, state = {}) {
             ? response.venue
             : {
                 ...requestBody,
-                mapUrl: safeMapUrl || null,
               };
 
         const normalizedCreated = normalizeVenueItem(createdVenue, this.venues.length);

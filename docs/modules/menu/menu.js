@@ -206,28 +206,57 @@ function registerMenuApp() {
   }
 }
 
-function startDeferredAlpine() {
-  if (typeof window === "undefined") return;
+function remountMenuRoots() {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.initTree !== "function") return;
 
-  const run = () => {
-    registerMenuApp();
-    if (typeof window.__startAlpine === "function") {
-      const start = window.__startAlpine;
-      window.__startAlpine = null;
-      start();
+  const roots = document.querySelectorAll('[data-app-root][x-data*="menuApp"]');
+  roots.forEach((el) => {
+    try {
+      if (typeof alpine.destroyTree === "function") {
+        alpine.destroyTree(el);
+      }
+    } catch {
+      // игнорируем ошибку очистки старого дерева
     }
-  };
+    delete el._x_dataStack;
+    alpine.initTree(el);
+  });
+}
 
-  if (document.body) {
-    requestAnimationFrame(run);
-  } else {
-    document.addEventListener("DOMContentLoaded", run, { once: true });
+function bootMenuApp() {
+  if (typeof window === "undefined") return;
+  registerMenuApp();
+
+  if (typeof window.__startAlpine === "function") {
+    const start = window.__startAlpine;
+    window.__startAlpine = null;
+    start();
+    return;
+  }
+
+  if (window.Alpine?.version) {
+    remountMenuRoots();
   }
 }
 
 if (typeof window !== "undefined") {
   window.menuApp = menuApp;
   document.addEventListener("alpine:init", registerMenuApp);
-  registerMenuApp();
-  startDeferredAlpine();
+
+  const schedule = () => {
+    if (document.body) {
+      requestAnimationFrame(bootMenuApp);
+    } else {
+      document.addEventListener("DOMContentLoaded", () => requestAnimationFrame(bootMenuApp), {
+        once: true,
+      });
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", schedule, { once: true });
+  } else {
+    schedule();
+  }
 }

@@ -4,7 +4,11 @@ from fastapi import APIRouter, Depends, Query
 
 from backend.core.auth import CurrentUser, get_current_user
 from backend.core.errors import AppError
-from backend.modules.groups.schemas import GroupUpsertSchema, VenueCreateSchema
+from backend.modules.groups.schemas import (
+    GroupUpsertSchema,
+    VenueCreateSchema,
+    VenueUpdateSchema,
+)
 from backend.modules.groups.service import GroupsService
 
 router = APIRouter(prefix="/api/groups", tags=["groups"])
@@ -33,5 +37,29 @@ async def list_venues(chat_id: int | None = Query(default=None), _: CurrentUser 
 async def create_venue(payload: VenueCreateSchema, user: CurrentUser = Depends(get_current_user)):
     try:
         return {"success": True, "venue": await service.create_venue(payload, user)}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
+@router.patch("/venues/{venue_id}")
+async def update_venue(
+    venue_id: str,
+    payload: VenueUpdateSchema,
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        return {"success": True, "venue": await service.update_venue(venue_id, payload, user)}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
+@router.delete("/venues/{venue_id}")
+async def delete_venue(
+    venue_id: str,
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        await service.delete_venue(venue_id, user)
+        return {"success": True}
     except AppError as exc:
         raise exc.to_http() from exc

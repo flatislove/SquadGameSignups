@@ -29,7 +29,25 @@ class GroupsRepo:
             res = await db_exec(lambda: db.table("venues").select("*").order("name").execute())
         return res.data or []
 
+    async def get_venue(self, venue_id: int | str) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(lambda: db.table("venues").select("*").eq("id", venue_id).limit(1).execute())
+        return res.data[0] if res.data else None
+
     async def create_venue(self, payload: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
         res = await db_exec(lambda: db.table("venues").insert(payload).execute())
         return res.data[0] if res.data else payload
+
+    async def update_venue(self, venue_id: int | str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(lambda: db.table("venues").update(payload).eq("id", venue_id).execute())
+        return res.data[0] if res.data else None
+
+    async def delete_venue(self, venue_id: int | str) -> bool:
+        db = get_db()
+        existing = await self.get_venue(venue_id)
+        if existing is None:
+            return False
+        await db_exec(lambda: db.table("venues").delete().eq("id", venue_id).execute())
+        return True

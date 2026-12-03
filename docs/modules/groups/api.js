@@ -37,6 +37,16 @@ function resolveChatId(chatId) {
   return normalizeId(getStoredChatId());
 }
 
+function withResolvedChatId(payload = {}) {
+  const base = payload && typeof payload === "object" ? payload : {};
+  const sourceChatId = base.chat_id !== undefined ? base.chat_id : undefined;
+  const resolvedChatId = resolveChatId(sourceChatId);
+  return {
+    ...base,
+    ...(resolvedChatId !== null ? { chat_id: resolvedChatId } : {}),
+  };
+}
+
 export const groupsApi = {
   listGroups() {
     return apiRequest("/api/groups");
@@ -59,10 +69,23 @@ export const groupsApi = {
     return apiRequest("/api/groups/venues", options);
   },
   createVenue(payload) {
-    return apiRequest("/api/groups/venues", { method: "POST", body: payload });
+    return apiRequest("/api/groups/venues", {
+      method: "POST",
+      body: withResolvedChatId(payload),
+    });
+  },
+  updateVenue(venueId, payload) {
+    const normalizedId = normalizeId(venueId);
+    return apiRequest(`/api/groups/venues/${encodeURIComponent(String(normalizedId))}`, {
+      method: "PATCH",
+      body: payload,
+    });
   },
   deleteVenue(venueId) {
-    return apiRequest(`/api/groups/venues/${venueId}`, { method: "DELETE" });
+    const normalizedId = normalizeId(venueId);
+    return apiRequest(`/api/groups/venues/${encodeURIComponent(String(normalizedId))}`, {
+      method: "DELETE",
+    });
   },
 };
 

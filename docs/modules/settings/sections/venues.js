@@ -47,6 +47,10 @@ function resolveChatId(fallbackChatId = null) {
   return null;
 }
 
+function getVenueId(v) {
+  return v?.id ?? v?.venue_id ?? null;
+}
+
 function normalizeVenueItem(v, idx = 0) {
   const title = v?.name || v?.title || `Площадка #${idx + 1}`;
   const rawUrl = v?.map_link ?? v?.mapUrl ?? v?.map_url ?? "";
@@ -70,6 +74,23 @@ function extractVenuesList(response) {
   return [];
 }
 
+function hideUnavailableGamesNotices(rootEl) {
+  if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
+  const candidates = rootEl.querySelectorAll("span, div, p, small");
+  candidates.forEach((el) => {
+    if (el.children.length > 0) return;
+    const text = String(el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (
+      text === "нет актуальных игр" ||
+      text === "нет доступных игр" ||
+      text === "нет доступных игр." ||
+      text === "нет актуальных игр."
+    ) {
+      el.style.display = "none";
+    }
+  });
+}
+
 export function registerVenuesAlpineData(draft, state = {}) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
@@ -80,16 +101,20 @@ export function registerVenuesAlpineData(draft, state = {}) {
   const initialChatId = resolveChatId(state?.chatId);
 
   alpine.data("settingsVenuesSection", () => ({
+    editingId: initialDraft.editingVenueId ?? initialDraft.id ?? null,
     name: initialDraft.name ?? "",
     mapUrl: initialDraft.map_link ?? initialDraft.mapUrl ?? initialDraft.map_url ?? "",
     venues: [...normalizedVenues],
     loadingVenues: false,
+    refreshingVenues: false,
     submitting: false,
+    deletingId: null,
     error: "",
+    statusMessage: "",
     _currentChatId: initialChatId,
     _unsubscribeStore: null,
 
-    async loadVenues(targetChatId = undefined) {
+    async loadVenues(targetChatId = undefined, { silent = false } = {}) {
       const chatId =
         targetChatId !== undefined ? resolveChatId(targetChatId) : resolveChatId(initialChatId);
       this._currentChatId = chatId;
@@ -99,7 +124,13 @@ export function registerVenuesAlpineData(draft, state = {}) {
         return;
       }
 
-      this.loadingVenues = true;
+      const hasExisting = this.venues.length > 0;
+      if (!silent && !hasExisting) {
+        this.loadingVenues = true;
+      } else {
+        this.refreshingVenues = true;
+      }
+
       try {
         const res = await groupsApi.listVenues(chatId);
         const list = extractVenuesList(res);
@@ -108,10 +139,13 @@ export function registerVenuesAlpineData(draft, state = {}) {
         console.warn("Failed to load venues:", err);
       } finally {
         this.loadingVenues = false;
+        this.refreshingVenues = false;
       }
     },
 
     init() {
+      hideUnavailableGamesNotices(document.body);
+
       const chatId = resolveChatId(initialChatId);
       this._currentChatId = chatId;
       this.loadVenues(chatId);
@@ -120,6 +154,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
         this._unsubscribeStore();
       }
       this._unsubscribeStore = store.subscribe(() => {
+        hideUnavailableGamesNotices(document.body);
         const nextChatId = resolveChatId(initialChatId);
         if (String(nextChatId) !== String(this._currentChatId)) {
           this.loadVenues(nextChatId);
@@ -134,10 +169,21 @@ export function registerVenuesAlpineData(draft, state = {}) {
       }
     },
 
+    startEditVenue(venue) {
+      if (!venue) return;
+      this.editingId = getVenueId(venue);
+      this.name = venue.name ?? venue._title ?? "";
+      this.mapUrl = venue.map_link ?? venue._mapUrl ?? venue.mapUrl ?? venue.map_url ?? "";
+      this.error = "";
+      this.statusMessage = "";
+    },
+
     resetVenue() {
+      this.editingId = null;
       this.name = "";
       this.mapUrl = "";
       this.error = "";
+      this.statusMessage = "";
       window.dispatchEvent(
         new CustomEvent("settings:action", {
           detail: { action: "reset-venue" },
@@ -149,12 +195,15 @@ export function registerVenuesAlpineData(draft, state = {}) {
       if (this.submitting) return;
 
       this.error = "";
+      this.statusMessage = "";
       const cleanName = String(this.name || "").trim();
       if (!cleanName) return;
 
       const rawMapUrl = String(this.mapUrl || "").trim();
       const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
       const activeChatId = resolveChatId(this._currentChatId ?? initialChatId);
+      const isEditing =
+        this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
 
       const requestBody = {
         name: cleanName,
@@ -166,27 +215,40 @@ export function registerVenuesAlpineData(draft, state = {}) {
 
       this.submitting = true;
       try {
-        const response = await apiRequest("/api/groups/venues", {
-          method: "POST",
-          body: requestBody,
-        });
+        let response;
+        if (isEditing) {
+          response = await apiRequest(
+            `/api/groups/venues/${encodeURIComponent(String(this.editingId))}`,
+            {
+              method: "PATCH",
+              body: requestBody,
+            }
+          );
+        } else {
+          response = await apiRequest("/api/groups/venues", {
+            method: "POST",
+            body: requestBody,
+          });
+        }
 
-        const createdVenue =
+        const savedVenue =
           response?.venue && typeof response.venue === "object"
             ? response.venue
             : {
+                ...(isEditing ? { id: this.editingId } : {}),
                 ...requestBody,
               };
 
-        const normalizedCreated = normalizeVenueItem(createdVenue, this.venues.length);
-        this.venues = [...this.venues, normalizedCreated];
-
+        this.editingId = null;
         this.name = "";
         this.mapUrl = "";
+        this.statusMessage = isEditing ? "Площадка обновлена" : "Площадка добавлена";
+
+        await this.loadVenues(activeChatId, { silent: true });
 
         window.dispatchEvent(
           new CustomEvent("settings:action", {
-            detail: { action: "save-venue", payload: createdVenue },
+            detail: { action: "save-venue", payload: savedVenue },
           })
         );
       } catch (err) {
@@ -194,6 +256,32 @@ export function registerVenuesAlpineData(draft, state = {}) {
         console.error("Failed to save venue:", err);
       } finally {
         this.submitting = false;
+      }
+    },
+
+    async deleteVenue(venue) {
+      const venueId = getVenueId(venue);
+      if (!venueId || this.deletingId !== null) return;
+
+      this.error = "";
+      this.statusMessage = "";
+      this.deletingId = venueId;
+
+      try {
+        await groupsApi.deleteVenue(venueId);
+        if (String(this.editingId) === String(venueId)) {
+          this.editingId = null;
+          this.name = "";
+          this.mapUrl = "";
+        }
+        this.statusMessage = "Площадка удалена";
+        const activeChatId = resolveChatId(this._currentChatId ?? initialChatId);
+        await this.loadVenues(activeChatId, { silent: true });
+      } catch (err) {
+        this.error = err?.message || "Не удалось удалить площадку";
+        console.error("Failed to delete venue:", err);
+      } finally {
+        this.deletingId = null;
       }
     },
   }));
@@ -208,6 +296,10 @@ export function renderVenuesSection(draft, state = {}) {
         <div class="card-body d-flex flex-column gap-3">
           <template x-if="error">
             <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
+          </template>
+
+          <template x-if="statusMessage">
+            <div class="alert alert-success py-2 px-3 small mb-0" role="status" x-text="statusMessage"></div>
           </template>
 
           <div class="row g-2">
@@ -246,7 +338,7 @@ export function renderVenuesSection(draft, state = {}) {
               :disabled="submitting"
               @click="resetVenue()"
             >
-              Очистить
+              <span x-text="editingId !== null ? 'Отмена' : 'Очистить'"></span>
             </button>
             <button
               type="submit"
@@ -254,7 +346,7 @@ export function renderVenuesSection(draft, state = {}) {
               data-settings-action="save-venue"
               :disabled="submitting"
             >
-              <span x-show="!submitting">Сохранить</span>
+              <span x-show="!submitting" x-text="editingId !== null ? 'Обновить' : 'Сохранить'"></span>
               <span x-show="submitting">Сохранение...</span>
             </button>
           </div>
@@ -262,13 +354,18 @@ export function renderVenuesSection(draft, state = {}) {
       </form>
 
       <section class="card bg-body-tertiary border rounded-4">
-        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
+          <div class="d-flex align-items-center gap-2 text-body-secondary small" x-show="refreshingVenues">
+            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span>Обновление...</span>
+          </div>
         </div>
         <div class="card-body">
           <template x-if="loadingVenues && venues.length === 0">
-            <div class="text-center text-body-secondary py-2 small">
-              Загрузка площадок...
+            <div class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small">
+              <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+              <span>Загрузка площадок...</span>
             </div>
           </template>
 
@@ -280,13 +377,44 @@ export function renderVenuesSection(draft, state = {}) {
 
           <div class="list-group list-group-flush" x-show="venues.length > 0">
             <template x-for="(v, idx) in venues" :key="String(v.id ?? v.venue_id ?? idx)">
-              <div class="list-group-item bg-transparent d-flex flex-column gap-1 px-0">
-                <span class="fw-semibold" x-text="v._title"></span>
-                <span
-                  class="small text-body-secondary text-break"
-                  x-show="v._mapUrl"
-                  x-text="v._mapUrl"
-                ></span>
+              <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2 px-0">
+                <div class="d-flex flex-column gap-1 min-w-0">
+                  <span class="fw-semibold" x-text="v._title"></span>
+                  <span
+                    class="small text-body-secondary text-break"
+                    x-show="v._mapUrl"
+                    x-text="v._mapUrl"
+                  ></span>
+                </div>
+
+                <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    title="Редактировать площадку"
+                    aria-label="Редактировать площадку"
+                    :disabled="submitting || deletingId !== null"
+                    @click="startEditVenue(v)"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-outline-danger btn-sm"
+                    title="Удалить площадку"
+                    aria-label="Удалить площадку"
+                    :disabled="submitting || deletingId !== null"
+                    @click="deleteVenue(v)"
+                  >
+                    <span
+                      class="spinner-border spinner-border-sm"
+                      role="status"
+                      aria-hidden="true"
+                      x-show="String(deletingId) === String(v.id ?? v.venue_id)"
+                    ></span>
+                    <span x-show="String(deletingId) !== String(v.id ?? v.venue_id)">🗑️</span>
+                  </button>
+                </div>
               </div>
             </template>
           </div>

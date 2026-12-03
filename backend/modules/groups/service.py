@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 from backend.core.auth import CurrentUser
-from backend.core.errors import ForbiddenError
+from backend.core.errors import ForbiddenError, NotFoundError
 from backend.core.permissions import resolve_access_context
 from backend.modules.groups.repo import GroupsRepo
-from backend.modules.groups.schemas import GroupUpsertSchema, VenueCreateSchema
+from backend.modules.groups.schemas import GroupUpsertSchema, VenueCreateSchema, VenueUpdateSchema
 
 
 class GroupsService:
@@ -47,3 +47,53 @@ class GroupsService:
                 "map_link": data.map_link.strip(),
             }
         )
+
+    async def update_venue(
+        self,
+        venue_id: int | str,
+        data: VenueUpdateSchema,
+        user: CurrentUser,
+    ) -> dict[str, Any]:
+        existing = await self.repo.get_venue(venue_id)
+        if existing is None:
+            raise NotFoundError("Площадка не найдена")
+
+        target_chat_id = data.chat_id if data.chat_id is not None else existing.get("chat_id")
+        if target_chat_id is not None:
+            ctx = await resolve_access_context(user, target_chat_id)
+            if not ctx.is_admin:
+                raise ForbiddenError("Недостаточно прав для изменения площадки")
+
+        payload: dict[str, Any] = {}
+        if data.name is not None:
+            cleaned_name = data.name.strip()
+            if not cleaned_name:
+                raise ValueError("Название площадки не может быть пустым")
+            payload["name"] = cleaned_name
+        if data.map_link is not None:
+            payload["map_link"] = data.map_link.strip()
+        if data.chat_id is not None:
+            payload["chat_id"] = data.chat_id
+
+        if not payload:
+            return existing
+
+        updated = await self.repo.update_venue(venue_id, payload)
+        if updated is None:
+            raise NotFoundError("Площадка не найдена")
+        return updated
+
+    async def delete_venue(self, venue_id: int | str, user: CurrentUser) -> None:
+        existing = await self.repo.get_venue(venue_id)
+        if existing is None:
+            raise NotFoundError("Площадка не найдена")
+
+        target_chat_id = existing.get("chat_id")
+        if target_chat_id is not None:
+            ctx = await resolve_access_context(user, target_chat_id)
+            if not ctx.is_admin:
+                raise ForbiddenError("Недостаточно прав для удаления площадки")
+
+        deleted = await self.repo.delete_venue(venue_id)
+        if not deleted:
+            raise NotFoundError("Площадка не найдена")

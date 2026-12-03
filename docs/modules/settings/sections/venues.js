@@ -63,10 +63,9 @@ function extractVenuesList(response) {
   return [];
 }
 
-function setSpinnerNodesVisibility(rootEl, visible) {
+function setSpinnerVisibility(rootEl, visible) {
   const scope = rootEl && typeof rootEl.querySelectorAll === "function" ? rootEl : document;
-  const nodes = scope.querySelectorAll("[data-venue-spinner]");
-  nodes.forEach((el) => {
+  scope.querySelectorAll("[data-venue-spinner]").forEach((el) => {
     if (visible) {
       el.style.removeProperty("display");
     } else {
@@ -94,9 +93,9 @@ function createVenuesSectionFactory() {
       return Boolean(this.$root && this.$root.isConnected);
     },
 
-    _syncLoading(loading) {
+    _setLoading(loading) {
       this.isLoading = Boolean(loading);
-      setSpinnerNodesVisibility(this.$root, this.isLoading);
+      setSpinnerVisibility(this.$root, this.isLoading);
     },
 
     async loadVenues(explicitChatId = undefined) {
@@ -110,30 +109,28 @@ function createVenuesSectionFactory() {
 
       if (chatId === null) {
         this.venues = [];
-        this._syncLoading(false);
+        this._setLoading(false);
         return;
       }
 
-      this._syncLoading(true);
+      this._setLoading(true);
       try {
         const res = await groupsApi.listVenues(chatId);
         if (seq !== this._requestSeq || !this._isMounted()) return;
         const list = extractVenuesList(res);
         this.venues = list.map((v, idx) => normalizeVenue(v, idx));
-        this._syncLoading(false);
       } catch (err) {
         if (seq !== this._requestSeq || !this._isMounted()) return;
         console.warn("Failed to load venues:", err);
-        this._syncLoading(false);
       } finally {
         if (seq === this._requestSeq) {
-          this._syncLoading(false);
+          this._setLoading(false);
         }
       }
     },
 
     init() {
-      this._syncLoading(false);
+      this._setLoading(false);
       const initialChatId = resolveChatId(null);
       this.loadVenues(initialChatId);
 
@@ -151,7 +148,7 @@ function createVenuesSectionFactory() {
 
     destroy() {
       this._requestSeq++;
-      this._syncLoading(false);
+      this._setLoading(false);
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
@@ -344,23 +341,14 @@ export function renderVenuesSection() {
       <section class="card bg-body-tertiary border rounded-4">
         <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
-          <div
-            data-venue-spinner="refresh"
-            class="d-flex align-items-center gap-2 text-body-secondary small"
-            x-show="isLoading && venues.length > 0"
-          >
-            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-            <span>Обновление...</span>
-          </div>
         </div>
         <div class="card-body">
           <div
-            data-venue-spinner="initial"
-            class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small"
-            x-show="isLoading && venues.length === 0"
+            data-venue-spinner
+            class="d-flex justify-content-center py-2"
+            x-show="isLoading"
           >
-            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-            <span>Загрузка площадок...</span>
+            <span class="spinner-border spinner-border-sm text-body-secondary" role="status" aria-hidden="true"></span>
           </div>
 
           <div

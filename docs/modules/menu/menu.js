@@ -25,6 +25,69 @@ function getInitialGroupId() {
   }
 }
 
+function resolveRoleBadge(group = null, me = null) {
+  const rawRole =
+    group?.role ??
+    group?.member_role ??
+    group?.chat_role ??
+    group?.status ??
+    (group?.is_owner ? "owner" : null) ??
+    (group?.is_admin ? "admin" : null) ??
+    (me?.is_superuser ? "admin" : null) ??
+    me?.role ??
+    "member";
+
+  const normalized = String(rawRole).trim().toLowerCase();
+
+  if (["creator", "owner", "founder", "владелец", "создатель"].includes(normalized)) {
+    return {
+      icon: "bi-star-fill",
+      label: "Владелец",
+      title: "Роль в группе: Владелец",
+      variant: "text-warning",
+    };
+  }
+
+  if (
+    ["administrator", "admin", "organizer", "админ", "администратор", "организатор"].includes(
+      normalized
+    )
+  ) {
+    return {
+      icon: "bi-shield-lock-fill",
+      label: "Админ",
+      title: "Роль в группе: Администратор",
+      variant: "text-info",
+    };
+  }
+
+  if (["moderator", "mod", "captain", "модератор", "капитан"].includes(normalized)) {
+    const cleanLabel = decodeText(rawRole) || "Модератор";
+    return {
+      icon: "bi-person-badge-fill",
+      label: cleanLabel,
+      title: `Роль в группе: ${cleanLabel}`,
+      variant: "text-success",
+    };
+  }
+
+  if (["guest", "гость"].includes(normalized)) {
+    return {
+      icon: "bi-person",
+      label: "Гость",
+      title: "Роль в группе: Гость",
+      variant: "text-body-secondary",
+    };
+  }
+
+  return {
+    icon: "bi-person-fill",
+    label: "Участник",
+    title: "Роль в группе: Участник",
+    variant: "text-body-secondary",
+  };
+}
+
 function applySelectedGroup(rawId, { resetContext = false } = {}) {
   const numericId = rawId !== "" && rawId !== null && rawId !== undefined ? Number(rawId) : null;
   const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
@@ -127,14 +190,22 @@ export function menuApp() {
     loadingProfile: true,
     loadingGroups: true,
     userLabel: "Загрузка...",
+    currentProfile: null,
     groups: [],
     selectedGroupId: "",
+    roleBadge: resolveRoleBadge(null, null),
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
       { route: "payments", title: "Отчеты", href: "./index.html#/payments" },
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
     ],
+
+    updateRoleBadge() {
+      const activeGroup =
+        this.groups.find((g) => String(g.chat_id) === String(this.selectedGroupId)) || null;
+      this.roleBadge = resolveRoleBadge(activeGroup, this.currentProfile || store.getState().user);
+    },
 
     async init() {
       this.loadingProfile = true;
@@ -154,6 +225,7 @@ export function menuApp() {
           apiRequest("/api/groups").catch(() => ({ groups: [] })),
         ]);
 
+        this.currentProfile = me;
         syncMeProfileToStore(me);
         this.userLabel = resolveUserLabel(me);
         this.loadingProfile = false;
@@ -175,6 +247,8 @@ export function menuApp() {
           this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
         }
+
+        this.updateRoleBadge();
       } catch (err) {
         this.userLabel = "Ошибка загрузки";
         console.error("Menu init failed:", err);
@@ -186,6 +260,7 @@ export function menuApp() {
 
     onGroupChange() {
       applySelectedGroup(this.selectedGroupId, { resetContext: true });
+      this.updateRoleBadge();
     },
 
     navigate(route, href) {

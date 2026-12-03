@@ -520,7 +520,7 @@ export function createAnnouncementsSectionFactory(getContext) {
           window.dispatchEvent(
             new CustomEvent("settings:action", {
               detail: {
-                action: publishNow ? "publish-announcement" : "save-announcement",
+                action: isScheduled ? "schedule-announcement" : "publish-announcement",
                 payload: uiPayload,
                 game: savedGame,
                 announcement: savedAnnouncement,
@@ -536,11 +536,10 @@ export function createAnnouncementsSectionFactory(getContext) {
         }
       },
 
-      async saveAnnouncement() {
-        return this._persistAnnouncement({ publishNow: false });
-      },
-
-      async publishNow() {
+      async submitAnnouncement() {
+        if (this.publishMode === "scheduled") {
+          return this._persistAnnouncement({ publishNow: false });
+        }
         this.publishMode = "immediate";
         this.publishDate = "";
         this.publishTime = "";

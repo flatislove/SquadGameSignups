@@ -1,6 +1,6 @@
 export function renderAnnouncementsTemplate() {
   return `
-    <form class="d-flex flex-column gap-3" x-data="settingsAnnouncementsSection()" @submit.prevent="saveAnnouncement()">
+    <form class="d-flex flex-column gap-3" x-data="settingsAnnouncementsSection()" @submit.prevent="submitAnnouncement()">
       <template x-if="error">
         <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
       </template>
@@ -234,19 +234,6 @@ export function renderAnnouncementsTemplate() {
               </div>
             </div>
           </template>
-
-          <div class="d-flex flex-wrap justify-content-end gap-2">
-            <button
-              type="button"
-              class="btn btn-success btn-sm px-3"
-              data-settings-action="publish-announcement"
-              :disabled="submitting"
-              @click="publishNow()"
-            >
-              <span x-show="!submitting">Опубликовать сейчас</span>
-              <span x-show="submitting">Сохранение...</span>
-            </button>
-          </div>
         </div>
       </section>
 
@@ -262,11 +249,12 @@ export function renderAnnouncementsTemplate() {
         </button>
         <button
           type="submit"
-          class="btn btn-primary btn-sm px-3"
-          data-settings-action="save-announcement"
+          class="btn btn-sm px-3"
+          :class="publishMode === 'scheduled' ? 'btn-primary' : 'btn-success'"
+          :data-settings-action="publishMode === 'scheduled' ? 'schedule-announcement' : 'publish-announcement'"
           :disabled="submitting"
         >
-          <span x-show="!submitting">Сохранить анонс</span>
+          <span x-show="!submitting" x-text="publishMode === 'scheduled' ? 'Запланировать' : 'Опубликовать сейчас'"></span>
           <span x-show="submitting">Сохранение...</span>
         </button>
       </div>

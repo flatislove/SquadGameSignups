@@ -218,6 +218,21 @@ export function createSettingsGateway(deps = {}) {
         body,
       });
     },
+    deleteActivity(activityId, chatId = undefined) {
+      const normalizedId = normalizeId(activityId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof groups?.deleteActivity === "function") {
+        return groups.deleteActivity(normalizedId, resolvedChatId);
+      }
+      const query =
+        resolvedChatId !== null && resolvedChatId !== undefined
+          ? `?chat_id=${encodeURIComponent(String(resolvedChatId))}`
+          : "";
+      return apiRequest(
+        `/api/groups/activities/${encodeURIComponent(String(normalizedId))}${query}`,
+        { method: "DELETE" }
+      );
+    },
 
     // Games & Announcements
     listGames(chatId = undefined) {

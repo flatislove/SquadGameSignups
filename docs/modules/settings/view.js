@@ -123,10 +123,15 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
     handleBack() {
       if (this.activeSection === "game_day" && this.draft.gameDay.selectedGameDayId !== null) {
         this.draft.gameDay.selectedGameDayId = null;
+        this.draft.gameDay.confirmCloseId = null;
         return;
       }
       const nextSection = setActiveSettingsSection(null);
       this.activeSection = nextSection;
+      const sStore = window.Alpine?.store?.("settings");
+      if (sStore) {
+        sStore.activeSection = null;
+      }
     },
 
     async handleSectionEvent(event) {
@@ -380,6 +385,18 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
         return;
       }
 
+      if (action === "delete-player") {
+        const targetId = detail.playerId;
+        if (targetId != null && detail.handled) {
+          const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
+          const nextPlayers = prevPlayers.filter(
+            (item) => String(item?.id ?? item?.player_id) !== String(targetId)
+          );
+          store.setState({ players: nextPlayers });
+        }
+        return;
+      }
+
       if (action === "reset-activity") {
         this.draft.activities = createInitialSettingsDraft({}).activities;
         return;
@@ -409,6 +426,18 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
           store.setState({ activities: nextActivities });
         }
         this.draft.activities = createInitialSettingsDraft({}).activities;
+        return;
+      }
+
+      if (action === "delete-activity") {
+        const targetId = detail.activityId;
+        if (targetId != null && detail.handled) {
+          const prevActivities = Array.isArray(latest.activities) ? latest.activities : [];
+          const nextActivities = prevActivities.filter(
+            (item) => String(item?.id ?? item?.activity_id) !== String(targetId)
+          );
+          store.setState({ activities: nextActivities });
+        }
         return;
       }
 
@@ -470,14 +499,6 @@ export async function renderSettingsView(containerEl) {
         <div class="d-flex flex-column gap-3">
           <div class="d-flex align-items-center justify-content-between gap-2">
             <h2 class="h4 fw-bold mb-0" x-text="currentSectionTitle"></h2>
-            <button
-              type="button"
-              class="btn btn-outline-secondary btn-sm"
-              data-settings-back="1"
-              @click="handleBack()"
-            >
-              ← Назад
-            </button>
           </div>
 
           <div data-settings-panel>

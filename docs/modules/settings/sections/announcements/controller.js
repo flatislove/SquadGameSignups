@@ -14,6 +14,170 @@ import {
   buildAnnouncementInitialValues,
 } from "./helpers.js";
 
+const STATUS_LABELS = {
+  published: "Опубликован",
+  open: "Опубликован",
+  scheduled: "Запланирован",
+  draft: "Черновик",
+  closed: "Закрыт",
+};
+
+function normalizeAnnouncementStatus(rawStatus, publishAt = null) {
+  const s = String(rawStatus || "").trim().toLowerCase();
+  if (s === "closed" || s === "finished" || s === "archived") return "closed";
+  if (s === "scheduled") return "scheduled";
+  if (s === "draft") return "draft";
+  if (s === "published" || s === "open" || s === "active") return "published";
+  if (publishAt) return "scheduled";
+  return "published";
+}
+
+function mapAnnouncementItems(state = {}, venues = []) {
+  const safeState = state && typeof state === "object" ? state : {};
+  const rawItems = [];
+
+  if (Array.isArray(safeState.announcementsList)) {
+    rawItems.push(...safeState.announcementsList);
+  } else if (Array.isArray(safeState.announcements?.items)) {
+    rawItems.push(...safeState.announcements.items);
+  } else if (Array.isArray(safeState.announcements)) {
+    rawItems.push(...safeState.announcements);
+  }
+
+  if (Array.isArray(safeState.games)) {
+    rawItems.push(...safeState.games);
+  }
+
+  const venueMap = new Map(
+    (Array.isArray(venues) ? venues : []).map((v) => [String(v.id), v.name])
+  );
+
+  const seen = new Set();
+  const result = [];
+
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const item = rawItems[i];
+    if (!item || typeof item !== "object") continue;
+
+    const id = String(item.id ?? item.game_id ?? item.announcement_id ?? `ann_${i}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const date = resolveDateValue(
+      pickFirst([item], ["date", "game_date", "day"], "")
+    );
+    const startTime = normalizeTimeValue(
+      pickFirst([item], ["startTime", "start_time", "time_start"], "")
+    );
+    const endTime = normalizeTimeValue(
+      pickFirst([item], ["endTime", "end_time", "time_end"], "")
+    );
+    const venueRaw = pickFirst(
+      [item],
+      ["venueId", "venue_id", "venue_name", "venue"],
+      ""
+    );
+    const venueId =
+      venueRaw && typeof venueRaw === "object"
+        ? String(venueRaw.id ?? venueRaw.venue_id ?? "")
+        : String(venueRaw || "");
+    const venueName =
+      venueMap.get(venueId) ||
+      (typeof venueRaw === "object" && venueRaw?.name) ||
+      (venueId && !/^\d+$/.test(venueId) ? venueId : "") ||
+      "Без площадки";
+
+    const price = toNonNegativeNumber(
+      pickFirst([item], ["price", "entry_fee", "base_price", "cost"], 0),
+      0
+    );
+    const spotsLimit = toPositiveInt(
+      pickFirst([item], ["spotsLimit", "player_limit", "spots_count", "max_players"], 18),
+      18
+    );
+    const organizerName = String(
+      pickFirst([item], ["organizerName", "organizer_name", "organizer"], "") ?? ""
+    );
+    const organizerRequisites = String(
+      pickFirst([item], ["organizerRequisites", "payment_details", "requisites"], "") ?? ""
+    );
+
+    const rawPublishAt = pickFirst(
+      [item],
+      ["publishAt", "publish_at", "scheduled_at"],
+      ""
+    );
+    let publishDate = resolveDateValue(
+      pickFirst([item], ["publishDate", "publish_date"], "")
+    );
+    let publishTime = normalizeTimeValue(
+      pickFirst([item], ["publishTime", "publish_time"], "")
+    );
+    if (rawPublishAt && (!publishDate || !publishTime)) {
+      const dt = new Date(rawPublishAt);
+      if (!Number.isNaN(dt.getTime())) {
+        if (!publishDate) publishDate = formatDateIso(dt);
+        if (!publishTime) {
+          publishTime = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+        }
+      }
+    }
+
+    const status = normalizeAnnouncementStatus(
+      pickFirst([item], ["status", "announcement_status", "state"], ""),
+      rawPublishAt
+    );
+    const publishMode =
+      status === "scheduled" || publishDate || publishTime ? "scheduled" : "immediate";
+
+    const reminders = normalizeReminders(
+      Array.isArray(item.reminders)
+        ? item.reminders
+        : Array.isArray(item.payment_reminders)
+          ? item.payment_reminders
+          : []
+    );
+
+    const timeRange =
+      startTime && endTime ? `${startTime}–${endTime}` : startTime || "";
+    const title = [date || "Без даты", timeRange].filter(Boolean).join(" · ");
+    const metaParts = [venueName, `${price} тг`, `до ${spotsLimit} мест`];
+    if (status === "scheduled" && (publishDate || publishTime)) {
+      metaParts.push(`публ.: ${[publishDate, publishTime].filter(Boolean).join(" ")}`);
+    }
+
+    result.push({
+      id,
+      raw: item,
+      title,
+      metaText: metaParts.join(" · "),
+      status,
+      statusLabel: STATUS_LABELS[status] || status,
+      date,
+      startTime,
+      endTime,
+      venueId,
+      price,
+      spotsLimit,
+      organizerName,
+      organizerRequisites,
+      reminders,
+      publishMode,
+      publishDate,
+      publishTime,
+    });
+  }
+
+  return result;
+}
+
+function formatDateIso(d) {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export function createAnnouncementsSectionFactory(getContext) {
   return () => {
     const { draft: fallbackDraft, state: fallbackState } = getContext();
@@ -21,15 +185,25 @@ export function createAnnouncementsSectionFactory(getContext) {
     const currentDraft = fallbackDraft || {};
     const initialValues = buildAnnouncementInitialValues(currentDraft, currentState);
     const initialChatId = resolveChatId(currentState?.chatId);
+    const initialVenues = normalizeVenuesList(currentState?.venues, initialChatId);
 
     return {
       ...initialValues,
-      venues: normalizeVenuesList(currentState?.venues, initialChatId),
+      venues: initialVenues,
+      announcementsList: mapAnnouncementItems(currentState, initialVenues),
+      statusFilter: "all",
+      modalOpen: false,
       submitting: false,
       error: "",
       statusMessage: "",
       _activeChatId: initialChatId,
       _unsubscribeStore: null,
+
+      get filteredAnnouncements() {
+        const list = Array.isArray(this.announcementsList) ? this.announcementsList : [];
+        if (this.statusFilter === "all") return list;
+        return list.filter((item) => item.status === this.statusFilter);
+      },
 
       _isMounted() {
         return Boolean(this.$root && this.$root.isConnected);
@@ -231,6 +405,7 @@ export function createAnnouncementsSectionFactory(getContext) {
               ? res.venues
               : [];
           this.venues = normalizeVenuesList(list, chatId);
+          this.announcementsList = mapAnnouncementItems(store.getState() || {}, this.venues);
           this._syncSelectedVenue();
         } catch (err) {
           if (!this._isMounted()) return;
@@ -241,6 +416,7 @@ export function createAnnouncementsSectionFactory(getContext) {
       async init() {
         const latestState = store.getState() || {};
         this._activeChatId = resolveChatId(latestState.chatId);
+        this.announcementsList = mapAnnouncementItems(latestState, this.venues);
         this.applyGroupDefaults(extractGroupSettingsObject(latestState), false);
 
         await Promise.all([
@@ -259,6 +435,7 @@ export function createAnnouncementsSectionFactory(getContext) {
             this._activeChatId = nextChatId;
             this.error = "";
             this.statusMessage = "";
+            this.modalOpen = false;
             this.resetAnnouncement(false);
             this.applyGroupDefaults(extractGroupSettingsObject(nextState), true);
             Promise.all([
@@ -269,6 +446,8 @@ export function createAnnouncementsSectionFactory(getContext) {
             this.venues = normalizeVenuesList(nextState.venues, this._activeChatId);
             this._syncSelectedVenue();
           }
+
+          this.announcementsList = mapAnnouncementItems(nextState || {}, this.venues);
 
           const extracted = extractGroupSettingsObject(nextState);
           if (Object.keys(extracted).length > 0) {
@@ -282,6 +461,38 @@ export function createAnnouncementsSectionFactory(getContext) {
           this._unsubscribeStore();
           this._unsubscribeStore = null;
         }
+      },
+
+      openCreateModal() {
+        this.resetAnnouncement(false);
+        this.modalOpen = true;
+      },
+
+      openEditModal(ann) {
+        if (!ann || typeof ann !== "object") return;
+        this.error = "";
+        this.statusMessage = "";
+        this.editingId = ann.id || null;
+        this.date = ann.date || "";
+        this.startTime = ann.startTime || "";
+        this.endTime = ann.endTime || "";
+        this.venueId = ann.venueId || "";
+        this.price = ann.price ?? 0;
+        this.spotsLimit = ann.spotsLimit ?? 18;
+        this.organizerName = ann.organizerName || "";
+        this.organizerRequisites = ann.organizerRequisites || "";
+        this.reminders = Array.isArray(ann.reminders) ? [...ann.reminders] : [];
+        this.publishMode = ann.publishMode === "scheduled" ? "scheduled" : "immediate";
+        this.publishDate = ann.publishDate || "";
+        this.publishTime = ann.publishTime || "";
+        this._syncSelectedVenue();
+        this.modalOpen = true;
+      },
+
+      closeModal() {
+        if (this.submitting) return;
+        this.error = "";
+        this.modalOpen = false;
       },
 
       addReminder() {
@@ -485,30 +696,44 @@ export function createAnnouncementsSectionFactory(getContext) {
             : isScheduled
               ? `Публикация запланирована на ${pubDateVal} ${pubTimeVal}`
               : "Анонс сохранён";
+          this.modalOpen = false;
 
           if (typeof store?.setState === "function") {
             const prevState = store.getState() || {};
             const prevGames = Array.isArray(prevState.games) ? prevState.games : [];
-            const nextGames =
-              savedGame && typeof savedGame === "object" && gameId
-                ? (() => {
-                    const exists = prevGames.some(
-                      (g) => String(g?.id ?? g?.game_id) === String(gameId)
-                    );
-                    return exists
-                      ? prevGames.map((g) =>
-                          String(g?.id ?? g?.game_id) === String(gameId)
-                            ? { ...g, ...savedGame }
-                            : g
-                        )
-                      : [savedGame, ...prevGames];
-                  })()
-                : prevGames;
+            const mergedRecord = {
+              ...(savedGame && typeof savedGame === "object" ? savedGame : {}),
+              ...gamePayload,
+              ...(gameId ? { id: gameId } : {}),
+              status: nextAnnStatus,
+              publish_mode: nextPublishMode,
+              publish_at: publishAtIso,
+              payment_reminders: cleanReminders,
+            };
+
+            const nextGames = gameId
+              ? (() => {
+                  const exists = prevGames.some(
+                    (g) => String(g?.id ?? g?.game_id) === String(gameId)
+                  );
+                  return exists
+                    ? prevGames.map((g) =>
+                        String(g?.id ?? g?.game_id) === String(gameId)
+                          ? { ...g, ...mergedRecord }
+                          : g
+                      )
+                    : [mergedRecord, ...prevGames];
+                })()
+              : prevGames;
 
             store.setState({
               ...(gameId ? { gameId } : {}),
               games: nextGames,
             });
+            this.announcementsList = mapAnnouncementItems(
+              { ...prevState, games: nextGames },
+              this.venues
+            );
           }
 
           window.dispatchEvent(

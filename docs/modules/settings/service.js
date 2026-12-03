@@ -413,6 +413,25 @@ export function createSettingsService(gateway = settingsGateway) {
       }
     },
 
+    async deletePlayer(playerId, ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!playerId) {
+        return fail("Не указан игрок для удаления");
+      }
+      try {
+        if (typeof gateway.deletePlayer === "function") {
+          await gateway.deletePlayer(
+            playerId,
+            hasValidChatId(resolvedChatId) ? resolvedChatId : undefined
+          );
+        }
+        return ok({ id: playerId });
+      } catch (err) {
+        return fail(err?.message || "Не удалось удалить игрока");
+      }
+    },
+
     // 6. Activities
     async listActivities(ctx = {}) {
       const { chatId } = resolveContext(ctx);
@@ -472,6 +491,25 @@ export function createSettingsService(gateway = settingsGateway) {
         return ok(res?.activity || res);
       } catch (err) {
         return fail(err?.message || "Не удалось сохранить активность");
+      }
+    },
+
+    async deleteActivity(activityId, ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!activityId) {
+        return fail("Не указана активность для удаления");
+      }
+      try {
+        if (typeof gateway.deleteActivity === "function") {
+          await gateway.deleteActivity(
+            activityId,
+            hasValidChatId(resolvedChatId) ? resolvedChatId : undefined
+          );
+        }
+        return ok({ id: activityId });
+      } catch (err) {
+        return fail(err?.message || "Не удалось удалить активность");
       }
     },
 

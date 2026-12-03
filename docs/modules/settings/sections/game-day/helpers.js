@@ -1,0 +1,125 @@
+export function isClosedStatusValue(val) {
+  const st = String(val || "").trim().toLowerCase();
+  return (
+    st === "closed" ||
+    st === "finished" ||
+    st === "completed" ||
+    st === "закрыта" ||
+    st === "закрыт"
+  );
+}
+
+export function isClosedGame(g) {
+  return Boolean(
+    g?.closed ||
+      g?.is_closed ||
+      isClosedStatusValue(g?.status) ||
+      isClosedStatusValue(g?.state)
+  );
+}
+
+export function normalizeNullableId(val) {
+  if (val === undefined || val === null) return null;
+  const str = String(val).trim();
+  return str === "" ? null : str;
+}
+
+export function normalizeActivitiesList(rawActs) {
+  if (!Array.isArray(rawActs)) return [];
+  return rawActs.map((act, idx) => ({
+    id: String(act?.id ?? act?.activity_id ?? `act_${idx}`),
+    title: String(act?.title ?? act?.name ?? act?.activity_name ?? `Активность #${idx + 1}`),
+    playerName: String(
+      act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
+    ),
+    points: Number(act?.points ?? act?.weight ?? act?.value ?? 1) || 0,
+  }));
+}
+
+export function formatMatchScore(match) {
+  const scoreA = match?.score_a ?? match?.scoreA ?? match?.home_score ?? null;
+  const scoreB = match?.score_b ?? match?.scoreB ?? match?.away_score ?? null;
+  if (scoreA !== null && scoreA !== undefined && scoreB !== null && scoreB !== undefined) {
+    return `${scoreA} : ${scoreB}`;
+  }
+  return String(match?.score || "").trim();
+}
+
+export function normalizeMatchesForGame(g, gameId) {
+  const rawItems = Array.isArray(g?.matches)
+    ? g.matches
+    : Array.isArray(g?.games)
+      ? g.games
+      : Array.isArray(g?.sub_games)
+        ? g.sub_games
+        : [];
+
+  return rawItems.map((item, sIdx) => {
+    const id = String(item?.id ?? item?.match_id ?? `${gameId}_match_${sIdx}`);
+    const title = String(
+      item?.title ||
+        item?.name ||
+        (item?.team_a && item?.team_b ? `${item.team_a} — ${item.team_b}` : `Матч #${sIdx + 1}`)
+    );
+    const startTime = String(item?.start_time || item?.time || "");
+    const endTime = String(item?.end_time || "");
+    const timeRange = [startTime, endTime].filter(Boolean).join(" – ");
+    const scoreText = formatMatchScore(item);
+    const itemClosed = isClosedGame(item);
+    const status = item?.status || (itemClosed ? "closed" : "active");
+    const statusText =
+      item?.statusText ||
+      (item?.status === "closed" || item?.status === "finished"
+        ? "Завершён"
+        : itemClosed
+          ? "Закрыт"
+          : "Активен");
+
+    const activities = normalizeActivitiesList(
+      item?.activities || item?.match_activities || item?.actions || []
+    );
+
+    const metaParts = [
+      timeRange || g?.date || "",
+      scoreText ? `Счёт: ${scoreText}` : "",
+      `${activities.length} акт.`,
+    ].filter(Boolean);
+
+    return {
+      ...item,
+      id,
+      gameId: String(gameId),
+      title,
+      startTime,
+      endTime,
+      scoreText,
+      status,
+      statusText,
+      activities,
+      meta: metaParts.join(" · "),
+    };
+  });
+}
+
+export function normalizeGames(list) {
+  if (!Array.isArray(list)) return [];
+  const mapped = list.map((g, idx) => {
+    const id = String(g?.id ?? g?.game_id ?? `game_${idx}`);
+    const title = g?.title || g?.name || g?.date || `Игра #${idx + 1}`;
+    const meta = [g?.date, g?.time || g?.start_time].filter(Boolean).join(" · ");
+    const closed = isClosedGame(g);
+    const matches = normalizeMatchesForGame(g, id);
+
+    return {
+      ...g,
+      _gid: id,
+      _title: title,
+      _meta: meta,
+      _closed: closed,
+      _matches: matches,
+    };
+  });
+
+  // Актуальные игры всегда вверху
+  return [...mapped.filter((g) => !g._closed), ...mapped.filter((g) => g._closed)];
+}

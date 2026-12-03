@@ -250,6 +250,12 @@ export function ensureSettingsAlpineStore(initialState = {}) {
       if (!existing.draft.announcements) {
         existing.draft.announcements = createInitialAnnouncementsDraft(initialState);
       }
+      if (!existing.draft.gameDay) {
+        existing.draft.gameDay = {
+          confirmCloseId: null,
+          selectedGameDayId: null,
+        };
+      }
       if (!existing.draft.groupConfig) {
         existing.draft.groupConfig = createInitialGroupConfigDraft(initialState);
       }
@@ -258,6 +264,13 @@ export function ensureSettingsAlpineStore(initialState = {}) {
       }
       if (!existing.draft.activities) {
         existing.draft.activities = createInitialActivitiesDraft();
+      }
+      if (!existing.draft.venues) {
+        existing.draft.venues = {
+          editingVenueId: null,
+          name: "",
+          mapUrl: "",
+        };
       }
     }
     if (typeof existing.selectSection !== "function") {

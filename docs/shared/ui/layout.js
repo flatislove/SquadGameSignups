@@ -218,16 +218,15 @@ export function renderActiveGamesBar(games = [], activeGameId = null) {
     activeGameId !== undefined && activeGameId !== null ? String(activeGameId) : "";
 
   return `
-    <div id="active-games-bar" aria-label="Актуальные игры сообщества">
-      <template x-if="!games || games.length === 0">
-        <span class="small text-body-secondary">Нет актуальных игр</span>
-      </template>
-
+    <div
+      id="active-games-bar"
+      aria-label="Актуальные игры сообщества"
+      x-show="games && games.length > 0"
+    >
       <select
         id="activeGameSelect"
         class="form-select form-select-sm"
         aria-label="Выбор актуальной игры"
-        x-show="games && games.length > 0"
         x-model="selectedGameId"
         @change="onGameChange()"
       >

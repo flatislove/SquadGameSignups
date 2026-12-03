@@ -124,6 +124,7 @@ function createPlayersSectionFactory() {
       players: initialList,
       isLoading: false,
       submitting: false,
+      deletingId: null,
       error: "",
       statusMessage: "",
       _activeChatId: null,
@@ -224,6 +225,55 @@ function createPlayersSectionFactory() {
             detail: { action: "reset-player" },
           })
         );
+      },
+
+      async deletePlayer(player) {
+        if (!player || this.submitting || this.deletingId !== null) return;
+        const playerId = getPlayerId(player);
+        if (playerId === null || playerId === undefined || playerId === "") return;
+
+        this.error = "";
+        this.statusMessage = "";
+        this.deletingId = String(playerId);
+        const chatId = resolveChatId(this._activeChatId);
+
+        try {
+          if (typeof apiRequest === "function") {
+            const query =
+              chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+            await apiRequest(
+              `/api/players/${encodeURIComponent(String(playerId))}${query}`,
+              { method: "DELETE" }
+            );
+          }
+
+          if (String(this.editingId) === String(playerId)) {
+            this.editingId = null;
+            this.name = "";
+            this.username = "";
+            this.telegramId = "";
+            this.gender = "unknown";
+          }
+
+          this.players = normalizePlayers(
+            this.players.filter((p) => String(getPlayerId(p)) !== String(playerId))
+          );
+          if (typeof store?.setState === "function") {
+            store.setState({ players: this.players });
+          }
+          this.statusMessage = "Участник удалён";
+
+          window.dispatchEvent(
+            new CustomEvent("settings:action", {
+              detail: { action: "delete-player", playerId, handled: true },
+            })
+          );
+        } catch (err) {
+          this.error = err?.message || "Не удалось удалить участника";
+          console.error("Failed to delete player:", err);
+        } finally {
+          this.deletingId = null;
+        }
       },
 
       async savePlayer() {
@@ -405,18 +455,29 @@ export function renderPlayersSection(draft, state) {
                   <span class="fw-semibold" x-text="p._title"></span>
                   <span class="small text-body-secondary" x-text="p._sub"></span>
                 </div>
-                <template x-if="p.id != null || p.player_id != null">
+                <div class="d-flex align-items-center gap-2" x-show="p.id != null || p.player_id != null">
                   <button
                     type="button"
                     class="btn btn-outline-secondary btn-sm"
                     data-settings-action="edit-player"
                     :data-player-index="idx"
-                    :disabled="submitting"
+                    :disabled="submitting || deletingId !== null"
                     @click="startEditPlayer(p)"
                   >
                     Изменить
                   </button>
-                </template>
+                  <button
+                    type="button"
+                    class="btn btn-outline-danger btn-sm"
+                    data-settings-action="delete-player"
+                    :data-player-id="p.id ?? p.player_id"
+                    :disabled="submitting || deletingId !== null"
+                    @click="deletePlayer(p)"
+                  >
+                    <span x-show="String(deletingId) !== String(p.id ?? p.player_id)">Удалить</span>
+                    <span x-show="String(deletingId) === String(p.id ?? p.player_id)">...</span>
+                  </button>
+                </div>
               </div>
             </template>
           </div>

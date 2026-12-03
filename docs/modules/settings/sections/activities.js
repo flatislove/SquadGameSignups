@@ -84,6 +84,7 @@ function createActivitiesSectionFactory() {
       activities: initialList,
       isLoading: false,
       submitting: false,
+      deletingId: null,
       error: "",
       statusMessage: "",
       _activeChatId: null,
@@ -182,6 +183,53 @@ function createActivitiesSectionFactory() {
             detail: { action: "reset-activity" },
           })
         );
+      },
+
+      async deleteActivity(act) {
+        if (!act || this.submitting || this.deletingId !== null) return;
+        const activityId = getActivityId(act);
+        if (activityId === null || activityId === undefined || activityId === "") return;
+
+        this.error = "";
+        this.statusMessage = "";
+        this.deletingId = String(activityId);
+        const chatId = resolveChatId(this._activeChatId);
+
+        try {
+          if (typeof apiRequest === "function") {
+            const query =
+              chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+            await apiRequest(
+              `/api/groups/activities/${encodeURIComponent(String(activityId))}${query}`,
+              { method: "DELETE" }
+            );
+          }
+
+          if (String(this.editingId) === String(activityId)) {
+            this.editingId = null;
+            this.name = "";
+            this.weight = 1;
+          }
+
+          this.activities = this.activities.filter(
+            (item) => String(getActivityId(item)) !== String(activityId)
+          );
+          if (typeof store?.setState === "function") {
+            store.setState({ activities: this.activities });
+          }
+          this.statusMessage = "Активность удалена";
+
+          window.dispatchEvent(
+            new CustomEvent("settings:action", {
+              detail: { action: "delete-activity", activityId, handled: true },
+            })
+          );
+        } catch (err) {
+          this.error = err?.message || "Не удалось удалить активность";
+          console.error("Failed to delete activity:", err);
+        } finally {
+          this.deletingId = null;
+        }
       },
 
       async saveActivity() {
@@ -346,16 +394,29 @@ export function renderActivitiesSection(draft, state) {
                 <div class="d-flex align-items-center gap-2 flex-shrink-0">
                   <span class="badge text-bg-secondary" x-text="'Вес: ' + activityWeight(act)"></span>
                   <template x-if="act.id != null || act.activity_id != null">
-                    <button
-                      type="button"
-                      class="btn btn-outline-secondary btn-sm"
-                      title="Редактировать активность"
-                      aria-label="Редактировать активность"
-                      :disabled="submitting"
-                      @click="startEditActivity(act)"
-                    >
-                      ✏️
-                    </button>
+                    <div class="d-flex align-items-center gap-1">
+                      <button
+                        type="button"
+                        class="btn btn-outline-secondary btn-sm"
+                        title="Редактировать активность"
+                        aria-label="Редактировать активность"
+                        :disabled="submitting || deletingId !== null"
+                        @click="startEditActivity(act)"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-outline-danger btn-sm"
+                        data-settings-action="delete-activity"
+                        :data-activity-id="act.id ?? act.activity_id"
+                        :disabled="submitting || deletingId !== null"
+                        @click="deleteActivity(act)"
+                      >
+                        <span x-show="String(deletingId) !== String(act.id ?? act.activity_id)">Удалить</span>
+                        <span x-show="String(deletingId) === String(act.id ?? act.activity_id)">...</span>
+                      </button>
+                    </div>
                   </template>
                 </div>
               </div>

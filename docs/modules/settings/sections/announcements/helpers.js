@@ -180,6 +180,16 @@ export function extractGroupSettingsObject(state = {}) {
   return merged;
 }
 
+export function normalizeAnnouncementStatus(rawStatus, publishAt = null) {
+  const s = String(rawStatus || "").trim().toLowerCase();
+  if (s === "closed" || s === "finished" || s === "archived") return "closed";
+  if (s === "scheduled") return "scheduled";
+  if (s === "draft") return "draft";
+  if (s === "published" || s === "open" || s === "active") return "published";
+  if (publishAt) return "scheduled";
+  return "published";
+}
+
 export function buildAnnouncementInitialValues(draft, state) {
   const safeDraft = draft && typeof draft === "object" ? draft : {};
   const safeState = state && typeof state === "object" ? state : {};

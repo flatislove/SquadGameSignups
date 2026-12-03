@@ -61,6 +61,18 @@ function getTelegramUser(existingUser = null) {
   };
 }
 
+function isEqualValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function loadSaved() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -186,7 +198,11 @@ function pushSnapshotToAlpine(nextState) {
       },
     });
   } else {
-    Object.assign(current, nextState);
+    Object.keys(nextState).forEach((key) => {
+      if (!isEqualValue(current[key], nextState[key])) {
+        current[key] = nextState[key];
+      }
+    });
   }
 
   if (!alpineBridgeBound) {
@@ -194,7 +210,11 @@ function pushSnapshotToAlpine(nextState) {
     listeners.add((updatedState) => {
       const target = window.Alpine?.store?.("app");
       if (target) {
-        Object.assign(target, updatedState);
+        Object.keys(updatedState).forEach((key) => {
+          if (!isEqualValue(target[key], updatedState[key])) {
+            target[key] = updatedState[key];
+          }
+        });
       }
     });
   }
@@ -216,10 +236,18 @@ export const store = {
   setState(patch) {
     if (!patch || typeof patch !== "object") return;
     const prevRoute = state.route;
-    Object.assign(state, patch);
-    if ("apiBaseUrl" in patch && !patch.apiBaseUrl) {
-      state.apiBaseUrl = API_BASE_URL;
-    }
+    let changed = false;
+
+    Object.keys(patch).forEach((key) => {
+      const nextVal = key === "apiBaseUrl" && !patch[key] ? API_BASE_URL : patch[key];
+      if (!isEqualValue(state[key], nextVal)) {
+        state[key] = nextVal;
+        changed = true;
+      }
+    });
+
+    if (!changed) return;
+
     if (state.route !== prevRoute && typeof window !== "undefined") {
       const targetHash = `#/${state.route}`;
       if (window.location.hash !== targetHash) {
@@ -234,7 +262,7 @@ export const store = {
   },
   refreshTelegramUser() {
     const freshTg = getTelegramUser(state.user);
-    if (freshTg.id > 0) {
+    if (freshTg.id > 0 && !isEqualValue(state.user, freshTg)) {
       this.setState({ user: freshTg });
       return true;
     }

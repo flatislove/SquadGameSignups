@@ -14,13 +14,22 @@ function decodeText(val) {
   }
 }
 
+function normalizeChatId(rawId) {
+  if (rawId === "" || rawId === null || rawId === undefined) return null;
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+}
+
 function getInitialGroupId() {
-  const state = store.getState();
-  if (state.chatId !== undefined && state.chatId !== null && state.chatId !== "") {
-    return String(state.chatId);
+  const state = store.getState() || {};
+  const fromState = normalizeChatId(state.chatId);
+  if (fromState !== null) {
+    return String(fromState);
   }
   try {
-    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY) || "";
+    const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    const fromStorage = normalizeChatId(saved);
+    return fromStorage !== null ? String(fromStorage) : "";
   } catch {
     return "";
   }
@@ -42,6 +51,18 @@ function writeCachedGroupRole(chatId, roleData) {
   if (!key || !roleData) return;
   try {
     const current = readCachedGroupRoles();
+    const prev = current[key];
+    if (
+      prev &&
+      prev.key === roleData.key &&
+      prev.label === roleData.label &&
+      prev.title === roleData.title &&
+      prev.nameClass === roleData.nameClass &&
+      prev.nameStyle === roleData.nameStyle &&
+      Boolean(prev.canManageUi) === Boolean(roleData.canManageUi)
+    ) {
+      return;
+    }
     current[key] = roleData;
     localStorage.setItem(GROUP_ROLES_STORAGE_KEY, JSON.stringify(current));
   } catch {
@@ -185,25 +206,41 @@ function resolveRoleState(group = null, me = null, groupsData = null, groupRoleD
 }
 
 function syncRoleToGlobalState(chatId, roleState) {
-  const validChatId = chatId || null;
-  const rolePatch = {
-    chatId: validChatId,
-    groupRole: roleState.key,
-    groupRoleLabel: roleState.label,
-    canManageGroupUi: roleState.canManageUi,
-  };
+  const validChatId = normalizeChatId(chatId);
+  const currentState = store.getState() || {};
 
-  store.setState(rolePatch);
+  const stateChanged =
+    normalizeChatId(currentState.chatId) !== validChatId ||
+    currentState.groupRole !== roleState.key ||
+    currentState.groupRoleLabel !== roleState.label ||
+    Boolean(currentState.canManageGroupUi) !== Boolean(roleState.canManageUi);
+
+  if (stateChanged) {
+    store.setState({
+      chatId: validChatId,
+      groupRole: roleState.key,
+      groupRoleLabel: roleState.label,
+      canManageGroupUi: roleState.canManageUi,
+    });
+  }
 
   const alpineApp = ensureAlpineStore("app");
   if (alpineApp) {
-    alpineApp.chatId = validChatId;
-    alpineApp.groupRole = roleState.key;
-    alpineApp.groupRoleLabel = roleState.label;
-    alpineApp.canManageGroupUi = roleState.canManageUi;
+    if (normalizeChatId(alpineApp.chatId) !== validChatId) {
+      alpineApp.chatId = validChatId;
+    }
+    if (alpineApp.groupRole !== roleState.key) {
+      alpineApp.groupRole = roleState.key;
+    }
+    if (alpineApp.groupRoleLabel !== roleState.label) {
+      alpineApp.groupRoleLabel = roleState.label;
+    }
+    if (Boolean(alpineApp.canManageGroupUi) !== Boolean(roleState.canManageUi)) {
+      alpineApp.canManageGroupUi = roleState.canManageUi;
+    }
   }
 
-  if (validChatId) {
+  if (validChatId !== null) {
     writeCachedGroupRole(validChatId, {
       key: roleState.key,
       label: roleState.label,
@@ -216,32 +253,37 @@ function syncRoleToGlobalState(chatId, roleState) {
 }
 
 function applySelectedGroup(rawId, { resetContext = false } = {}) {
-  const numericId = rawId !== "" && rawId !== null && rawId !== undefined ? Number(rawId) : null;
-  const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
-  const prevChatId = store.getState().chatId ?? null;
+  const validId = normalizeChatId(rawId);
+  const currentState = store.getState() || {};
+  const prevChatId = normalizeChatId(currentState.chatId);
   const groupChanged = prevChatId !== validId;
 
   try {
-    if (validId !== null) {
+    const prevSaved = normalizeChatId(localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY));
+    if (validId !== null && prevSaved !== validId) {
       localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
-    } else {
+    } else if (validId === null && prevSaved !== null) {
       localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
     }
   } catch {
     // игнорируем недоступность localStorage
   }
 
-  const patch = { chatId: validId };
-  if (resetContext && groupChanged) {
-    patch.gameId = null;
-    patch.matchId = null;
+  const patch = {};
+  if (groupChanged) {
+    patch.chatId = validId;
+    if (resetContext) {
+      patch.gameId = null;
+      patch.matchId = null;
+    }
+    store.setState(patch);
   }
-
-  store.setState(patch);
 
   const alpineApp = ensureAlpineStore("app");
   if (alpineApp) {
-    alpineApp.chatId = validId;
+    if (normalizeChatId(alpineApp.chatId) !== validId) {
+      alpineApp.chatId = validId;
+    }
     if (resetContext && groupChanged) {
       alpineApp.gameId = null;
       alpineApp.matchId = null;
@@ -251,22 +293,37 @@ function applySelectedGroup(rawId, { resetContext = false } = {}) {
 
 function syncMeProfileToStore(me) {
   if (!me || typeof me !== "object") return;
-  const currentUser = store.getState().user || {};
+  const currentState = store.getState() || {};
+  const currentUser = currentState.user || {};
   const decodedFirst =
     decodeText(me.first_name) || decodeText(me.full_name) || currentUser.first_name || "User";
   const decodedFull = decodeText(me.full_name) || currentUser.full_name || null;
+  const nextId = me.id != null ? Number(me.id) : currentUser.id || 0;
+  const nextUsername = me.username ?? currentUser.username ?? null;
+  const nextRole = me.role || currentUser.role || "player";
+  const nextSuperuser =
+    typeof me.is_superuser === "boolean"
+      ? me.is_superuser
+      : Boolean(currentUser.is_superuser);
+
+  const userChanged =
+    Number(currentUser.id || 0) !== nextId ||
+    (currentUser.username ?? null) !== nextUsername ||
+    (currentUser.first_name ?? null) !== decodedFirst ||
+    (currentUser.full_name ?? null) !== decodedFull ||
+    (currentUser.role ?? null) !== nextRole ||
+    Boolean(currentUser.is_superuser) !== nextSuperuser;
+
+  if (!userChanged) return;
 
   const nextUser = {
     ...currentUser,
-    id: me.id != null ? Number(me.id) : currentUser.id || 0,
-    username: me.username ?? currentUser.username ?? null,
+    id: nextId,
+    username: nextUsername,
     first_name: decodedFirst,
     full_name: decodedFull,
-    role: me.role || currentUser.role || "player",
-    is_superuser:
-      typeof me.is_superuser === "boolean"
-        ? me.is_superuser
-        : Boolean(currentUser.is_superuser),
+    role: nextRole,
+    is_superuser: nextSuperuser,
   };
 
   store.setState({ user: nextUser });
@@ -300,7 +357,7 @@ function resolveUserLabel(me) {
   const fromApi = formatUserLabel(me);
   if (fromApi) return fromApi;
 
-  const fromStore = formatUserLabel(store.getState().user);
+  const fromStore = formatUserLabel((store.getState() || {}).user);
   if (fromStore) return fromStore;
 
   return "Гость";
@@ -325,6 +382,7 @@ export function menuApp() {
     groups: [],
     selectedGroupId: "",
     roleByChatId: {},
+    _initialized: false,
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
@@ -341,7 +399,7 @@ export function menuApp() {
 
       let roleState = resolveRoleState(
         activeGroup,
-        this.currentProfile || store.getState().user,
+        this.currentProfile || (store.getState() || {}).user,
         this.groupsMeta,
         groupRoleData
       );
@@ -354,11 +412,8 @@ export function menuApp() {
       this.userNameStyle = roleState.nameStyle;
       this.roleTitle = roleState.title;
 
-      const numericChatId = chatKey ? Number(chatKey) : null;
-      syncRoleToGlobalState(
-        Number.isFinite(numericChatId) && numericChatId !== 0 ? numericChatId : null,
-        roleState
-      );
+      const numericChatId = normalizeChatId(chatKey);
+      syncRoleToGlobalState(numericChatId, roleState);
     },
 
     async refreshGroupRole(chatId) {
@@ -386,6 +441,9 @@ export function menuApp() {
     },
 
     async init() {
+      if (this._initialized) return;
+      this._initialized = true;
+
       this.loadingProfile = true;
       this.loadingGroups = true;
 
@@ -426,7 +484,6 @@ export function menuApp() {
         } else {
           this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
-          this.updateRoleDisplay();
           await this.refreshGroupRole(this.selectedGroupId);
         }
       } catch (err) {
@@ -440,15 +497,13 @@ export function menuApp() {
 
     async onGroupChange() {
       applySelectedGroup(this.selectedGroupId, { resetContext: true });
-      this.updateRoleDisplay();
       await this.refreshGroupRole(this.selectedGroupId);
     },
 
     navigate(route, href) {
       if (route) {
-        store.setState({ route });
         const alpineApp = ensureAlpineStore("app");
-        if (alpineApp) {
+        if (alpineApp && alpineApp.route !== route) {
           alpineApp.route = route;
         }
       }

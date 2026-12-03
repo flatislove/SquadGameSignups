@@ -25,18 +25,71 @@ function getInitialGroupId() {
   }
 }
 
-function resolveRoleBadge(group = null, me = null) {
-  const rawRole =
+function extractRoleFromMapOrList(source, chatId) {
+  if (!source || chatId == null || chatId === "") return null;
+  const key = String(chatId);
+
+  if (!Array.isArray(source) && typeof source === "object") {
+    if (key in source) return source[key];
+    if (chatId in source) return source[chatId];
+  }
+
+  if (Array.isArray(source)) {
+    const found = source.find(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        String(item.chat_id ?? item.group_id ?? item.id ?? "") === key
+    );
+    if (found) {
+      return (
+        found.role ??
+        found.member_role ??
+        found.my_role ??
+        found.user_role ??
+        found.chat_role ??
+        found.group_role ??
+        found.status ??
+        found.member_status ??
+        found.chat_member_status ??
+        null
+      );
+    }
+  }
+
+  return null;
+}
+
+function resolveRoleBadge(group = null, me = null, groupsData = null) {
+  const chatId = group?.chat_id ?? group?.id ?? null;
+
+  const fromGroupObj =
     group?.role ??
     group?.member_role ??
+    group?.my_role ??
+    group?.user_role ??
     group?.chat_role ??
+    group?.group_role ??
     group?.status ??
+    group?.member_status ??
+    group?.chat_member_status ??
     (group?.is_owner ? "owner" : null) ??
-    (group?.is_admin ? "admin" : null) ??
-    (me?.is_superuser ? "admin" : null) ??
-    me?.role ??
-    "member";
+    (group?.is_admin ? "admin" : null);
 
+  const fromGroupsContainer =
+    extractRoleFromMapOrList(groupsData?.roles, chatId) ??
+    extractRoleFromMapOrList(groupsData?.user_roles, chatId) ??
+    extractRoleFromMapOrList(groupsData?.group_roles, chatId) ??
+    extractRoleFromMapOrList(groupsData?.member_roles, chatId);
+
+  const fromProfile =
+    extractRoleFromMapOrList(me?.group_roles, chatId) ??
+    extractRoleFromMapOrList(me?.roles, chatId) ??
+    extractRoleFromMapOrList(me?.groups, chatId) ??
+    (me?.is_superuser ? "admin" : null) ??
+    me?.role;
+
+  const rawRole = fromGroupObj ?? fromGroupsContainer ?? fromProfile ?? "member";
   const normalized = String(rawRole).trim().toLowerCase();
 
   if (["creator", "owner", "founder", "владелец", "создатель"].includes(normalized)) {
@@ -191,9 +244,10 @@ export function menuApp() {
     loadingGroups: true,
     userLabel: "Загрузка...",
     currentProfile: null,
+    groupsMeta: null,
     groups: [],
     selectedGroupId: "",
-    roleBadge: resolveRoleBadge(null, null),
+    roleBadge: resolveRoleBadge(null, null, null),
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
@@ -204,7 +258,11 @@ export function menuApp() {
     updateRoleBadge() {
       const activeGroup =
         this.groups.find((g) => String(g.chat_id) === String(this.selectedGroupId)) || null;
-      this.roleBadge = resolveRoleBadge(activeGroup, this.currentProfile || store.getState().user);
+      this.roleBadge = resolveRoleBadge(
+        activeGroup,
+        this.currentProfile || store.getState().user,
+        this.groupsMeta
+      );
     },
 
     async init() {
@@ -226,6 +284,7 @@ export function menuApp() {
         ]);
 
         this.currentProfile = me;
+        this.groupsMeta = groupsData && typeof groupsData === "object" ? groupsData : null;
         syncMeProfileToStore(me);
         this.userLabel = resolveUserLabel(me);
         this.loadingProfile = false;

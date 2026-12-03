@@ -61,6 +61,12 @@ function resolveStoreValue(value, storeKey) {
   return null;
 }
 
+function buildChatQuery(resolvedChatId) {
+  return resolvedChatId !== null && resolvedChatId !== undefined
+    ? { chat_id: resolvedChatId }
+    : undefined;
+}
+
 function withResolvedChatId(payload = {}, explicitChatId = undefined) {
   const base = payload && typeof payload === "object" ? payload : {};
   const sourceChatId = explicitChatId !== undefined ? explicitChatId : base.chat_id;
@@ -79,6 +85,28 @@ function callOrThrow(apiObj, methodName, args, fallbackError) {
     return apiObj[methodName](...args);
   }
   throw new Error(fallbackError);
+}
+
+function isMethodNotAllowedError(err) {
+  const msg = String(err?.message || "").toLowerCase();
+  return msg.includes("405") || msg.includes("method not allowed");
+}
+
+async function requestWith405Fallback(candidates = []) {
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const req = candidates[i];
+    try {
+      return await apiRequest(req.path, req.options);
+    } catch (err) {
+      lastError = err;
+      const hasNext = i < candidates.length - 1;
+      if (!hasNext || !isMethodNotAllowedError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastError || new Error("Ошибка запроса");
 }
 
 export function createSettingsGateway(deps = {}) {
@@ -191,11 +219,10 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.listActivities === "function") {
         return groups.listActivities(resolvedChatId);
       }
-      const query =
-        resolvedChatId !== null && resolvedChatId !== undefined
-          ? `?chat_id=${encodeURIComponent(String(resolvedChatId))}`
-          : "";
-      return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
+      return apiRequest("/api/groups/activities", {
+        method: "GET",
+        query: buildChatQuery(resolvedChatId),
+      });
     },
     createActivity(payload = {}) {
       const body = withResolvedChatId(payload);
@@ -213,10 +240,16 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.updateActivity === "function") {
         return groups.updateActivity(normalizedId, body);
       }
-      return apiRequest(`/api/groups/activities/${encodeURIComponent(String(normalizedId))}`, {
-        method: "PATCH",
-        body,
-      });
+      return requestWith405Fallback([
+        {
+          path: `/api/groups/activities/${encodeURIComponent(String(normalizedId))}`,
+          options: { method: "PATCH", body },
+        },
+        {
+          path: `/api/groups/activities/${encodeURIComponent(String(normalizedId))}`,
+          options: { method: "PUT", body },
+        },
+      ]);
     },
     deleteActivity(activityId, chatId = undefined) {
       const normalizedId = normalizeId(activityId);
@@ -224,14 +257,34 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.deleteActivity === "function") {
         return groups.deleteActivity(normalizedId, resolvedChatId);
       }
-      const query =
+      const encodedId = encodeURIComponent(String(normalizedId));
+      const query = buildChatQuery(resolvedChatId);
+      const groupPart =
         resolvedChatId !== null && resolvedChatId !== undefined
-          ? `?chat_id=${encodeURIComponent(String(resolvedChatId))}`
-          : "";
-      return apiRequest(
-        `/api/groups/activities/${encodeURIComponent(String(normalizedId))}${query}`,
-        { method: "DELETE" }
-      );
+          ? `/api/groups/${encodeURIComponent(String(resolvedChatId))}/activities/${encodedId}`
+          : null;
+
+      return requestWith405Fallback([
+        {
+          path: `/api/groups/activities/${encodedId}`,
+          options: { method: "DELETE", query },
+        },
+        ...(groupPart
+          ? [{ path: groupPart, options: { method: "DELETE" } }]
+          : []),
+        {
+          path: `/api/activities/${encodedId}`,
+          options: { method: "DELETE", query },
+        },
+        {
+          path: `/api/groups/activities/${encodedId}`,
+          options: {
+            method: "PATCH",
+            query,
+            body: withResolvedChatId({ is_active: false, archived: true }, resolvedChatId),
+          },
+        },
+      ]);
     },
 
     // Games & Announcements
@@ -285,10 +338,17 @@ export function createSettingsGateway(deps = {}) {
       if (typeof games?.saveAnnouncement === "function") {
         return games.saveAnnouncement(resolvedGameId, body);
       }
-      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
-        method: "POST",
-        body,
-      });
+      const encodedId = encodeURIComponent(String(resolvedGameId));
+      return requestWith405Fallback([
+        {
+          path: `/api/games/${encodedId}/announcement`,
+          options: { method: "POST", body },
+        },
+        {
+          path: `/api/games/${encodedId}/announcement`,
+          options: { method: "PATCH", body },
+        },
+      ]);
     },
     publishAnnouncement(gameId = undefined, payload = {}) {
       const resolvedGameId = resolveStoreValue(gameId, "gameId");
@@ -296,12 +356,9 @@ export function createSettingsGateway(deps = {}) {
         return games.publishAnnouncement(resolvedGameId, payload);
       }
       const body = payload && typeof payload === "object" ? payload : {};
-      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
-        method: "POST",
-        body: {
-          ...body,
-          status: body.status || "published",
-        },
+      return gateway.saveAnnouncement(resolvedGameId, {
+        ...body,
+        status: body.status || "published",
       });
     },
 
@@ -331,13 +388,40 @@ export function createSettingsGateway(deps = {}) {
         "Обновление игрока не поддерживается текущим API"
       );
     },
-    deletePlayer(playerId) {
-      return callOrThrow(
-        players,
-        "deletePlayer",
-        [normalizeId(playerId)],
-        "Удаление игрока не поддерживается текущим API"
-      );
+    deletePlayer(playerId, chatId = undefined) {
+      const normalizedId = normalizeId(playerId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof players?.deletePlayer === "function") {
+        return players.deletePlayer(normalizedId, resolvedChatId);
+      }
+      const encodedId = encodeURIComponent(String(normalizedId));
+      const query = buildChatQuery(resolvedChatId);
+      const groupPart =
+        resolvedChatId !== null && resolvedChatId !== undefined
+          ? `/api/groups/${encodeURIComponent(String(resolvedChatId))}/players/${encodedId}`
+          : null;
+
+      return requestWith405Fallback([
+        {
+          path: `/api/groups/players/${encodedId}`,
+          options: { method: "DELETE", query },
+        },
+        ...(groupPart
+          ? [{ path: groupPart, options: { method: "DELETE" } }]
+          : []),
+        {
+          path: `/api/players/${encodedId}`,
+          options: { method: "DELETE", query },
+        },
+        {
+          path: `/api/groups/players/${encodedId}`,
+          options: {
+            method: "PATCH",
+            query,
+            body: withResolvedChatId({ is_active: false, archived: true }, resolvedChatId),
+          },
+        },
+      ]);
     },
 
     // Scoreboard

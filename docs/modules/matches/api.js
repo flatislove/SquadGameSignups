@@ -14,7 +14,8 @@ function resolveStoreId(value, storeKey) {
     return normalizeId(value);
   }
 
-  const alpineVal = window.Alpine?.store?.("app")?.[storeKey];
+  const alpineVal =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.[storeKey] : undefined;
   if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
     return normalizeId(alpineVal);
   }
@@ -25,10 +26,31 @@ function resolveStoreId(value, storeKey) {
     : null;
 }
 
+function requireId(id, label) {
+  if (id === null || id === undefined || id === "") {
+    throw new Error(`Не указан идентификатор: ${label}`);
+  }
+  return encodeURIComponent(String(id));
+}
+
+function isMethodNotAllowedError(err) {
+  const msg = String(err?.message || "").toLowerCase();
+  return msg.includes("405") || msg.includes("method not allowed");
+}
+
+async function patchWithPutFallback(path, body) {
+  try {
+    return await apiRequest(path, { method: "PATCH", body });
+  } catch (err) {
+    if (!isMethodNotAllowedError(err)) throw err;
+    return apiRequest(path, { method: "PUT", body });
+  }
+}
+
 export const matchesApi = {
   getState(gameId = undefined) {
-    const resolvedGameId = resolveStoreId(gameId, "gameId");
-    return apiRequest(`/api/matches/${resolvedGameId}/state`);
+    const encodedGameId = requireId(resolveStoreId(gameId, "gameId"), "gameId");
+    return apiRequest(`/api/matches/${encodedGameId}/state`);
   },
   createTeam(payload) {
     return apiRequest("/api/matches/teams", { method: "POST", body: payload });
@@ -40,16 +62,22 @@ export const matchesApi = {
     return apiRequest("/api/matches", { method: "POST", body: payload });
   },
   updateMatch(matchId, payload) {
-    const resolvedMatchId = resolveStoreId(matchId, "matchId");
-    return apiRequest(`/api/matches/${resolvedMatchId}`, { method: "PATCH", body: payload });
+    const encodedMatchId = requireId(
+      resolveStoreId(matchId, "matchId"),
+      "matchId"
+    );
+    return patchWithPutFallback(`/api/matches/${encodedMatchId}`, payload);
   },
   updateScore(matchId, payload) {
-    const resolvedMatchId = resolveStoreId(matchId, "matchId");
-    return apiRequest(`/api/matches/${resolvedMatchId}/score`, { method: "PATCH", body: payload });
+    const encodedMatchId = requireId(
+      resolveStoreId(matchId, "matchId"),
+      "matchId"
+    );
+    return patchWithPutFallback(`/api/matches/${encodedMatchId}/score`, payload);
   },
   recalculateRatings(gameId = undefined, payload = {}) {
-    const resolvedGameId = resolveStoreId(gameId, "gameId");
-    return apiRequest(`/api/matches/${resolvedGameId}/ratings/recalculate`, {
+    const encodedGameId = requireId(resolveStoreId(gameId, "gameId"), "gameId");
+    return apiRequest(`/api/matches/${encodedGameId}/ratings/recalculate`, {
       method: "POST",
       body: payload,
     });
@@ -62,10 +90,20 @@ export const matchesApi = {
   },
   undoLastAction(gameId = undefined, matchId = undefined) {
     const resolvedGameId = resolveStoreId(gameId, "gameId");
-    const resolvedMatchId = matchId === undefined ? resolveStoreId(undefined, "matchId") : normalizeId(matchId);
+    const resolvedMatchId =
+      matchId === undefined
+        ? resolveStoreId(undefined, "matchId")
+        : normalizeId(matchId);
+    const query = {};
+    if (resolvedGameId !== null && resolvedGameId !== undefined) {
+      query.game_id = resolvedGameId;
+    }
+    if (resolvedMatchId !== null && resolvedMatchId !== undefined) {
+      query.match_id = resolvedMatchId;
+    }
     return apiRequest("/api/matches/logs/undo", {
       method: "POST",
-      query: { game_id: resolvedGameId, match_id: resolvedMatchId },
+      query,
     });
   },
 };

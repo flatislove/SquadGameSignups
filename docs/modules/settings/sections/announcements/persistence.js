@@ -10,6 +10,66 @@ import {
 } from "./helpers.js";
 import { mapAnnouncementItems } from "./list.js";
 
+function isMethodNotAllowedError(err) {
+  const msg = String(err?.message || "").toLowerCase();
+  return msg.includes("405") || msg.includes("method not allowed");
+}
+
+async function saveGameRecord(gameId, gamePayload) {
+  if (gameId) {
+    if (typeof settingsGateway?.updateGame === "function") {
+      return settingsGateway.updateGame(gameId, gamePayload);
+    }
+    const encodedId = encodeURIComponent(String(gameId));
+    try {
+      return await apiRequest(`/api/games/${encodedId}`, {
+        method: "PATCH",
+        body: gamePayload,
+      });
+    } catch (err) {
+      if (!isMethodNotAllowedError(err)) throw err;
+      return apiRequest(`/api/games/${encodedId}`, {
+        method: "PUT",
+        body: gamePayload,
+      });
+    }
+  }
+
+  if (typeof settingsGateway?.createGame === "function") {
+    return settingsGateway.createGame(gamePayload);
+  }
+  return apiRequest("/api/games", {
+    method: "POST",
+    body: gamePayload,
+  });
+}
+
+async function saveAnnouncementRecord(gameId, annBody, isEdit) {
+  if (isEdit && typeof settingsGateway?.updateAnnouncement === "function") {
+    return settingsGateway.updateAnnouncement(gameId, annBody);
+  }
+  if (typeof settingsGateway?.saveAnnouncement === "function") {
+    return settingsGateway.saveAnnouncement(gameId, annBody);
+  }
+
+  const encodedId = encodeURIComponent(String(gameId));
+  const primaryMethod = isEdit ? "PATCH" : "POST";
+  const fallbackMethod = isEdit ? "POST" : "PATCH";
+
+  try {
+    return await apiRequest(`/api/games/${encodedId}/announcement`, {
+      method: primaryMethod,
+      body: annBody,
+    });
+  } catch (err) {
+    if (!isMethodNotAllowedError(err)) throw err;
+    return apiRequest(`/api/games/${encodedId}/announcement`, {
+      method: fallbackMethod,
+      body: annBody,
+    });
+  }
+}
+
 export async function persistAnnouncement(target, { publishNow = false } = {}) {
   if (target.submitting) return;
 
@@ -63,6 +123,9 @@ export async function persistAnnouncement(target, { publishNow = false } = {}) {
   const organizerName = String(target.organizerName || "").trim();
   const paymentDetails = String(target.organizerRequisites || "").trim();
   const venueId = target.venueId ? String(target.venueId).trim() : null;
+  const matchedVenue = Array.isArray(target.venues)
+    ? target.venues.find((v) => String(v.id) === String(venueId))
+    : null;
 
   const cleanReminders = target.reminders
     .map((r) => ({
@@ -113,23 +176,12 @@ export async function persistAnnouncement(target, { publishNow = false } = {}) {
 
   target.submitting = true;
   try {
-    const gameRes = target.editingId
-      ? typeof settingsGateway?.updateGame === "function"
-        ? await settingsGateway.updateGame(target.editingId, gamePayload)
-        : await apiRequest(`/api/games/${encodeURIComponent(String(target.editingId))}`, {
-            method: "PATCH",
-            body: gamePayload,
-          })
-      : typeof settingsGateway?.createGame === "function"
-        ? await settingsGateway.createGame(gamePayload)
-        : await apiRequest("/api/games", {
-            method: "POST",
-            body: gamePayload,
-          });
+    const existingEditingId = target.editingId || null;
+    const gameRes = await saveGameRecord(existingEditingId, gamePayload);
 
     const savedGame =
       gameRes?.game && typeof gameRes.game === "object" ? gameRes.game : gameRes;
-    const gameId = savedGame?.id ?? savedGame?.game_id ?? target.editingId ?? null;
+    const gameId = savedGame?.id ?? savedGame?.game_id ?? existingEditingId ?? null;
 
     let savedAnnouncement = null;
     if (gameId) {
@@ -144,16 +196,7 @@ export async function persistAnnouncement(target, { publishNow = false } = {}) {
         payment_reminders: cleanReminders,
       };
 
-      const annRes =
-        typeof settingsGateway?.saveAnnouncement === "function"
-          ? await settingsGateway.saveAnnouncement(gameId, annBody)
-          : await apiRequest(
-              `/api/games/${encodeURIComponent(String(gameId))}/announcement`,
-              {
-                method: "POST",
-                body: annBody,
-              }
-            );
+      const annRes = await saveAnnouncementRecord(gameId, annBody, Boolean(existingEditingId));
       savedAnnouncement =
         annRes?.announcement && typeof annRes.announcement === "object"
           ? annRes.announcement
@@ -165,7 +208,7 @@ export async function persistAnnouncement(target, { publishNow = false } = {}) {
       : isScheduled
         ? `Публикация запланирована на ${pubDateVal} ${pubTimeVal}`
         : "Анонс сохранён";
-    target.modalOpen = false;
+    target.formOpen = false;
 
     if (typeof store?.setState === "function") {
       const prevState = store.getState() || {};
@@ -173,6 +216,7 @@ export async function persistAnnouncement(target, { publishNow = false } = {}) {
       const mergedRecord = {
         ...(savedGame && typeof savedGame === "object" ? savedGame : {}),
         ...gamePayload,
+        ...(matchedVenue?.name ? { venue_name: matchedVenue.name } : {}),
         ...(gameId ? { id: gameId } : {}),
         status: nextAnnStatus,
         publish_mode: nextPublishMode,

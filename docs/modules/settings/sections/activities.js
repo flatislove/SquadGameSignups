@@ -66,13 +66,37 @@ function extractActivitiesList(response) {
   return [];
 }
 
+function isMethodNotAllowedError(err) {
+  const msg = String(err?.message || "").toLowerCase();
+  return msg.includes("405") || msg.includes("method not allowed");
+}
+
+async function requestWith405Fallback(candidates = []) {
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const req = candidates[i];
+    try {
+      return await apiRequest(req.path, req.options);
+    } catch (err) {
+      lastError = err;
+      const hasNext = i < candidates.length - 1;
+      if (!hasNext || !isMethodNotAllowedError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastError || new Error("Ошибка запроса");
+}
+
 async function fetchActivities(chatId) {
   if (typeof settingsGateway?.listActivities === "function") {
     return settingsGateway.listActivities(chatId ?? undefined);
   }
   if (typeof apiRequest !== "function") return [];
-  const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
-  return apiRequest(`/api/groups/activities${query}`, { method: "GET" });
+  return apiRequest("/api/groups/activities", {
+    method: "GET",
+    query: chatId !== null ? { chat_id: chatId } : undefined,
+  });
 }
 
 function createActivitiesSectionFactory() {
@@ -163,6 +187,9 @@ function createActivitiesSectionFactory() {
           if (!this._isMounted()) return;
           const nextChatId = toValidChatId(nextState?.chatId);
           if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
+            this._clearForm();
+            this.error = "";
+            this.statusMessage = "";
             this.loadActivities(nextChatId);
           }
         });
@@ -171,6 +198,8 @@ function createActivitiesSectionFactory() {
       destroy() {
         this._requestSeq++;
         this.isLoading = false;
+        this.error = "";
+        this.statusMessage = "";
         if (typeof this._unsubscribeStore === "function") {
           this._unsubscribeStore();
           this._unsubscribeStore = null;
@@ -206,17 +235,42 @@ function createActivitiesSectionFactory() {
         this.statusMessage = "";
         this.deletingId = String(activityId);
         const chatId = resolveChatId(this._activeChatId);
+        const encodedId = encodeURIComponent(String(activityId));
+        const query = chatId !== null ? { chat_id: chatId } : undefined;
+        const groupActivityPath =
+          chatId !== null
+            ? `/api/groups/${encodeURIComponent(String(chatId))}/activities/${encodedId}`
+            : null;
 
         try {
           if (typeof settingsGateway?.deleteActivity === "function") {
             await settingsGateway.deleteActivity(activityId, chatId ?? undefined);
           } else if (typeof apiRequest === "function") {
-            const query =
-              chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
-            await apiRequest(
-              `/api/groups/activities/${encodeURIComponent(String(activityId))}${query}`,
-              { method: "DELETE" }
-            );
+            await requestWith405Fallback([
+              {
+                path: `/api/groups/activities/${encodedId}`,
+                options: { method: "DELETE", query },
+              },
+              ...(groupActivityPath
+                ? [{ path: groupActivityPath, options: { method: "DELETE" } }]
+                : []),
+              {
+                path: `/api/activities/${encodedId}`,
+                options: { method: "DELETE", query },
+              },
+              {
+                path: `/api/groups/activities/${encodedId}`,
+                options: {
+                  method: "PATCH",
+                  query,
+                  body: {
+                    is_active: false,
+                    archived: true,
+                    ...(chatId !== null ? { chat_id: chatId } : {}),
+                  },
+                },
+              },
+            ]);
           }
 
           if (String(this.editingId) === String(activityId)) {
@@ -284,13 +338,20 @@ function createActivitiesSectionFactory() {
         try {
           let response;
           if (isEditing) {
+            const encodedId = encodeURIComponent(String(editingActivityId));
             response =
               typeof settingsGateway?.updateActivity === "function"
                 ? await settingsGateway.updateActivity(editingActivityId, apiBody)
-                : await apiRequest(
-                    `/api/groups/activities/${encodeURIComponent(String(editingActivityId))}`,
-                    { method: "PATCH", body: apiBody }
-                  );
+                : await requestWith405Fallback([
+                    {
+                      path: `/api/groups/activities/${encodedId}`,
+                      options: { method: "PATCH", body: apiBody },
+                    },
+                    {
+                      path: `/api/groups/activities/${encodedId}`,
+                      options: { method: "PUT", body: apiBody },
+                    },
+                  ]);
           } else {
             response =
               typeof settingsGateway?.createActivity === "function"

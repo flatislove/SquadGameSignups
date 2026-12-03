@@ -5,7 +5,9 @@ export function isClosedStatusValue(val) {
     st === "finished" ||
     st === "completed" ||
     st === "закрыта" ||
-    st === "закрыт"
+    st === "закрыт" ||
+    st === "завершена" ||
+    st === "завершён"
   );
 }
 
@@ -33,14 +35,21 @@ function parseActivityPoints(act, fallback = 1) {
 
 export function normalizeActivitiesList(rawActs) {
   if (!Array.isArray(rawActs)) return [];
-  return rawActs.map((act, idx) => ({
-    id: String(act?.id ?? act?.activity_id ?? `act_${idx}`),
-    title: String(act?.title ?? act?.name ?? act?.activity_name ?? `Активность #${idx + 1}`),
-    playerName: String(
-      act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
-    ),
-    points: parseActivityPoints(act, 1),
-  }));
+  return rawActs.map((act, idx) => {
+    const rawPlayerId = act?.player_id ?? act?.playerId ?? act?.player?.id ?? null;
+    return {
+      id: String(act?.id ?? act?.activity_id ?? `act_${idx}`),
+      title: String(act?.title ?? act?.name ?? act?.activity_name ?? `Активность #${idx + 1}`),
+      playerId:
+        rawPlayerId !== null && rawPlayerId !== undefined && String(rawPlayerId).trim() !== ""
+          ? String(rawPlayerId).trim()
+          : null,
+      playerName: String(
+        act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
+      ),
+      points: parseActivityPoints(act, 1),
+    };
+  });
 }
 
 export function formatMatchScore(match) {
@@ -76,11 +85,9 @@ export function normalizeMatchesForGame(g, gameId) {
     const status = item?.status || (itemClosed ? "closed" : "active");
     const statusText =
       item?.statusText ||
-      (item?.status === "closed" || item?.status === "finished"
-        ? "Завершён"
-        : itemClosed
-          ? "Закрыт"
-          : "Активен");
+      (item?.status === "closed" || item?.status === "finished" || itemClosed
+        ? "Завершена"
+        : "Активна");
 
     const activities = normalizeActivitiesList(
       item?.activities || item?.match_activities || item?.actions || []
@@ -127,10 +134,11 @@ export function normalizeGames(list) {
       _title: title,
       _meta: meta,
       _closed: closed,
+      _statusLabel: closed ? "Завершена" : "Активна",
       _matches: matches,
     };
   });
 
-  // Актуальные игры всегда вверху
+  // Актуальные игровые дни всегда вверху
   return [...mapped.filter((g) => !g._closed), ...mapped.filter((g) => g._closed)];
 }

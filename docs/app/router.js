@@ -5,6 +5,7 @@ import { renderSettingsView } from "../modules/settings/view.js";
 import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
 import { renderGamesView } from "../modules/games/view.js";
+import { renderSignupsView } from "../modules/signups/view.js";
 import { renderMatchesView } from "../modules/matches/view.js";
 import { renderScoreboardView } from "../modules/scoreboard/view.js";
 import { renderPaymentsView } from "../modules/payments/view.js";
@@ -15,6 +16,7 @@ const ROUTES = {
   groups: renderGroupsView,
   players: renderPlayersView,
   games: renderGamesView,
+  signups: renderSignupsView,
   matches: renderMatchesView,
   scoreboard: renderScoreboardView,
   payments: renderPaymentsView,

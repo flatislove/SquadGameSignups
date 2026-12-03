@@ -37,8 +37,16 @@ function registerPlayersComponent(payload) {
     canManage: Boolean(payload.canManage),
     loading: payload.loading ?? false,
     submitting: false,
+    savingEdit: false,
+    deletingId: null,
     ratingsWarning: payload.ratingsWarning || "",
     players: Array.isArray(payload.players) ? payload.players : [],
+    editingId: null,
+    editForm: {
+      name: "",
+      telegram_username: "",
+      telegram_id: "",
+    },
     _unsubscribeStore: null,
     form: {
       name: "",
@@ -72,6 +80,7 @@ function registerPlayersComponent(payload) {
       this.canManage = canManageGroup(st.user);
 
       if (reloadOnChatChange && chatChanged && st.route === "players") {
+        this.editingId = null;
         this.reloadData();
       }
     },
@@ -141,6 +150,87 @@ function registerPlayersComponent(payload) {
         store.setError(err?.message || "Не удалось добавить игрока");
       } finally {
         this.submitting = false;
+      }
+    },
+
+    startEdit(player) {
+      if (!this.canManage || !player || player.id === undefined || player.id === null) return;
+      this.editingId = player.id;
+      this.editForm = {
+        name: String(player.name || ""),
+        telegram_username: player.telegram_username
+          ? String(player.telegram_username).replace(/^@/, "").trim()
+          : "",
+        telegram_id:
+          player.telegram_id !== undefined && player.telegram_id !== null
+            ? String(player.telegram_id)
+            : "",
+      };
+    },
+
+    cancelEdit() {
+      this.editingId = null;
+      this.editForm = {
+        name: "",
+        telegram_username: "",
+        telegram_id: "",
+      };
+    },
+
+    async saveEdit(player) {
+      if (!this.canManage || !player || this.savingEdit) return;
+      const cleanName = String(this.editForm.name || "").trim();
+      if (!cleanName) {
+        store.setError("Укажите имя игрока");
+        return;
+      }
+
+      const username = String(this.editForm.telegram_username || "")
+        .trim()
+        .replace(/^@/, "");
+      const parsedTelegramId = parseTelegramId(this.editForm.telegram_id);
+      const activeChatId = store.getState().chatId ?? this.chatId;
+
+      const payload = {
+        name: cleanName,
+        telegram_username: username || null,
+        telegram_id: parsedTelegramId,
+      };
+      if (activeChatId) {
+        payload.chat_id = activeChatId;
+      }
+
+      this.savingEdit = true;
+      try {
+        await playersApi.updatePlayer(player.id, payload);
+        store.setInfo("Данные игрока обновлены");
+        this.editingId = null;
+        await this.reloadData();
+      } catch (err) {
+        store.setError(err?.message || "Не удалось обновить игрока");
+      } finally {
+        this.savingEdit = false;
+      }
+    },
+
+    async deletePlayer(player) {
+      if (!this.canManage || !player || this.deletingId !== null) return;
+      const playerId = player.id;
+      if (playerId === undefined || playerId === null) return;
+
+      const activeChatId = store.getState().chatId ?? this.chatId;
+      this.deletingId = playerId;
+      try {
+        await playersApi.deletePlayer(playerId, activeChatId);
+        if (String(this.editingId) === String(playerId)) {
+          this.cancelEdit();
+        }
+        store.setInfo("Игрок удалён");
+        await this.reloadData();
+      } catch (err) {
+        store.setError(err?.message || "Не удалось удалить игрока");
+      } finally {
+        this.deletingId = null;
       }
     },
   }));
@@ -275,15 +365,90 @@ export async function renderPlayersView(container) {
                   <th>Telegram</th>
                   <th>Mu</th>
                   <th>Победы/Поражения</th>
+                  <th x-show="canManage" class="text-end">Действия</th>
                 </tr>
               </thead>
               <tbody>
                 <template x-for="(p, idx) in players" :key="String(p.id ?? idx)">
                   <tr>
-                    <td class="fw-semibold" x-text="p._displayName"></td>
-                    <td class="text-body-secondary small" x-text="p._telegramText"></td>
+                    <td>
+                      <template x-if="String(editingId) === String(p.id)">
+                        <input
+                          type="text"
+                          class="form-control form-control-sm"
+                          placeholder="Имя"
+                          x-model="editForm.name"
+                        />
+                      </template>
+                      <template x-if="String(editingId) !== String(p.id)">
+                        <span class="fw-semibold" x-text="p._displayName"></span>
+                      </template>
+                    </td>
+                    <td>
+                      <template x-if="String(editingId) === String(p.id)">
+                        <div class="d-flex flex-column flex-sm-row gap-1">
+                          <input
+                            type="text"
+                            class="form-control form-control-sm"
+                            placeholder="username"
+                            x-model="editForm.telegram_username"
+                          />
+                          <input
+                            type="number"
+                            class="form-control form-control-sm"
+                            placeholder="TG ID"
+                            x-model="editForm.telegram_id"
+                          />
+                        </div>
+                      </template>
+                      <template x-if="String(editingId) !== String(p.id)">
+                        <span class="text-body-secondary small" x-text="p._telegramText"></span>
+                      </template>
+                    </td>
                     <td class="font-monospace" x-text="p._muText"></td>
                     <td class="text-body-secondary small" x-text="p._wlText"></td>
+                    <td x-show="canManage" class="text-end text-nowrap">
+                      <template x-if="String(editingId) === String(p.id)">
+                        <div class="d-inline-flex gap-1">
+                          <button
+                            type="button"
+                            class="btn btn-success btn-sm"
+                            :disabled="savingEdit"
+                            @click="saveEdit(p)"
+                          >
+                            Сохранить
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-outline-secondary btn-sm"
+                            :disabled="savingEdit"
+                            @click="cancelEdit()"
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      </template>
+                      <template x-if="String(editingId) !== String(p.id)">
+                        <div class="d-inline-flex gap-1">
+                          <button
+                            type="button"
+                            class="btn btn-outline-primary btn-sm"
+                            @click="startEdit(p)"
+                          >
+                            Редактировать
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-outline-danger btn-sm"
+                            :disabled="deletingId === p.id"
+                            @click="deletePlayer(p)"
+                          >
+                            <span x-show="deletingId === p.id" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                            <span>Удалить</span>
+                          </button>
+                        </div>
+                      </template>
+                    </td>
                   </tr>
                 </template>
               </tbody>

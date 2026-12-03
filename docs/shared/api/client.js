@@ -5,7 +5,12 @@ const inflightGetRequests = new Map();
 function resolveStateField(key) {
   const alpineApp =
     typeof window !== "undefined" ? window.Alpine?.store?.("app") : undefined;
-  if (alpineApp && alpineApp[key] !== undefined && alpineApp[key] !== null && alpineApp[key] !== "") {
+  if (
+    alpineApp &&
+    alpineApp[key] !== undefined &&
+    alpineApp[key] !== null &&
+    alpineApp[key] !== ""
+  ) {
     return alpineApp[key];
   }
   return store?.getState?.()?.[key];
@@ -46,15 +51,46 @@ function parsePositiveUserId(user) {
   return Number.isSafeInteger(num) && num > 0 ? num : null;
 }
 
-function formatErrorDetail(data, status) {
+function formatErrorDetail(data, status, allowHeader = "") {
+  const numericStatus = Number(status);
+  const fallback =
+    Number.isFinite(numericStatus) && numericStatus > 0
+      ? `HTTP ${numericStatus}`
+      : "Ошибка запроса";
+
   const detail = data?.detail ?? data?.error ?? data?.message;
-  if (!detail) return `HTTP ${status}`;
-  if (typeof detail === "string") return detail;
-  try {
-    return JSON.stringify(detail);
-  } catch {
-    return `HTTP ${status}`;
+  let message = fallback;
+
+  if (typeof detail === "string") {
+    const trimmed = detail.trim();
+    if (trimmed) message = trimmed;
+  } else if (Array.isArray(detail) && detail.length > 0) {
+    const parts = detail
+      .map((item) => (typeof item === "string" ? item : item?.msg))
+      .filter((msg) => typeof msg === "string" && msg.trim());
+    if (parts.length > 0) {
+      message = parts.join("; ");
+    } else {
+      try {
+        message = JSON.stringify(detail);
+      } catch {
+        message = fallback;
+      }
+    }
+  } else if (detail && typeof detail === "object") {
+    try {
+      message = JSON.stringify(detail);
+    } catch {
+      message = fallback;
+    }
   }
+
+  const allow = String(allowHeader || "").trim();
+  if (numericStatus === 405 && allow) {
+    return `${message} (Allow: ${allow})`;
+  }
+
+  return message;
 }
 
 function serializeBody(body) {
@@ -84,7 +120,11 @@ export async function apiRequest(
   const safeFirstName = toSafeHeaderValue(user?.first_name);
   const safeInitData = toSafeHeaderValue(initData);
 
-  const canHaveBody = body !== null && body !== undefined && normalizedMethod !== "GET" && normalizedMethod !== "HEAD";
+  const canHaveBody =
+    body !== null &&
+    body !== undefined &&
+    normalizedMethod !== "GET" &&
+    normalizedMethod !== "HEAD";
   const { serialized, isJson } = canHaveBody
     ? serializeBody(body)
     : { serialized: undefined, isJson: false };
@@ -119,7 +159,8 @@ export async function apiRequest(
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(formatErrorDetail(data, res.status));
+        const allowHeader = res.headers?.get?.("Allow") || "";
+        throw new Error(formatErrorDetail(data, res.status, allowHeader));
       }
       return data;
     } finally {

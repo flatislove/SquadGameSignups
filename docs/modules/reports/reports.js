@@ -3,6 +3,28 @@ import { store } from "../../app/store.js";
 import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+const UUID_LIKE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isGuidLike(value) {
+  if (value === undefined || value === null) return false;
+  const str = String(value).trim();
+  if (!str) return false;
+  if (UUID_LIKE_RE.test(str)) return true;
+  if (/^[0-9a-f]{16,}$/i.test(str) && /[a-f]/i.test(str)) return true;
+  return false;
+}
+
+function cleanDisplayTitle(rawTitle) {
+  if (!rawTitle) return "";
+  const str = String(rawTitle).trim();
+  if (!str || isGuidLike(str)) return "";
+  const stripped = str
+    .replace(/\s*[\[(#]?\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*[\])]?/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return isGuidLike(stripped) ? "" : stripped;
+}
 
 function getActiveChatId() {
   const alpineChatId = window.Alpine?.store?.("app")?.chatId;
@@ -46,6 +68,28 @@ function formatDateRu(value) {
   });
 }
 
+function formatGameTitle(game, index = 0) {
+  if (!game || typeof game !== "object") {
+    return `Игра #${Number(index) + 1}`;
+  }
+  const candidate =
+    cleanDisplayTitle(game.title) ||
+    cleanDisplayTitle(game.name) ||
+    cleanDisplayTitle(game.label);
+  if (candidate) return candidate;
+
+  if (game.date) {
+    return `Игра от ${formatDateRu(game.date)}`;
+  }
+
+  const rawNum = game.number ?? game.game_number ?? game.order;
+  if (rawNum !== undefined && rawNum !== null && !isGuidLike(rawNum)) {
+    return `Игра #${rawNum}`;
+  }
+
+  return `Игра #${Number(index) + 1}`;
+}
+
 function formatWinrate(stats) {
   if (!stats || typeof stats !== "object") return "—";
   if (typeof stats.winrate === "number") {
@@ -67,43 +111,58 @@ function extractReportPayload(data) {
   return data;
 }
 
-function normalizeRosters(data) {
-  const source = extractReportPayload(data);
+function normalizePlayerActivities(source) {
+  if (!source || typeof source !== "object") return [];
 
-  if (Array.isArray(source?.rosters) && source.rosters.length) {
-    return source.rosters.map((roster, idx) => ({
-      name: roster.team_name || roster.name || roster.title || `Команда ${idx + 1}`,
-      players: Array.isArray(roster.players)
-        ? roster.players
-        : Array.isArray(roster.members)
-          ? roster.members
-          : [],
-    }));
-  }
+  const rawList = Array.isArray(source.activities)
+    ? source.activities
+    : Array.isArray(source.player_activities)
+      ? source.player_activities
+      : Array.isArray(source.actions)
+        ? source.actions
+        : Array.isArray(source.players)
+          ? source.players
+          : [];
 
-  if (Array.isArray(source?.lineups) && source.lineups.length) {
-    return source.lineups.map((roster, idx) => ({
-      name: roster.team_name || roster.name || roster.title || `Команда ${idx + 1}`,
-      players: Array.isArray(roster.players) ? roster.players : [],
-    }));
-  }
+  return rawList.map((item, idx) => {
+    const playerName =
+      cleanDisplayTitle(item.player_name) ||
+      cleanDisplayTitle(item.name) ||
+      cleanDisplayTitle(item.full_name) ||
+      cleanDisplayTitle(item.first_name) ||
+      `Игрок ${idx + 1}`;
 
-  if (Array.isArray(source?.players) && source.players.length) {
-    const grouped = new Map();
-    for (const p of source.players) {
-      const teamName = p.team_name || p.team_title || p.team || "Без команды";
-      if (!grouped.has(teamName)) {
-        grouped.set(teamName, []);
-      }
-      grouped.get(teamName).push(p);
-    }
-    return Array.from(grouped.entries()).map(([name, players]) => ({
-      name,
-      players,
-    }));
-  }
+    const activityLabel =
+      cleanDisplayTitle(item.activity_name) ||
+      cleanDisplayTitle(item.activity) ||
+      cleanDisplayTitle(item.action) ||
+      cleanDisplayTitle(item.type) ||
+      cleanDisplayTitle(item.role_name) ||
+      "Участие";
 
-  return [];
+    const teamLabel =
+      cleanDisplayTitle(item.team_name) ||
+      cleanDisplayTitle(item.team_title) ||
+      cleanDisplayTitle(item.team) ||
+      "—";
+
+    const value =
+      item.value ??
+      item.count ??
+      item.points ??
+      item.rating ??
+      item.score ??
+      item.result ??
+      "—";
+
+    return {
+      id: item.id ?? item.activity_id ?? item.player_id ?? item.user_id ?? idx,
+      playerName,
+      activityLabel,
+      teamLabel,
+      value,
+    };
+  });
 }
 
 export function renderReportsTemplate() {
@@ -126,9 +185,10 @@ export function renderReportsTemplate() {
         <button
           type="button"
           class="btn btn-outline-secondary btn-sm"
+          data-back-menu
           @click="goBack()"
         >
-          ← В меню
+          ← Назад
         </button>
       </div>
 
@@ -176,7 +236,17 @@ export function renderReportsTemplate() {
       <!-- Блок 2: Список всех игр группы и отчет по выбранной игре -->
       <section class="card bg-body-tertiary border rounded-4 shadow-sm" aria-label="Игры группы">
         <div class="card-body py-3 px-3 px-sm-4 d-flex flex-column gap-3">
-          <h2 class="h6 fw-bold mb-0">Игры группы</h2>
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <h2 class="h6 fw-bold mb-0">Игры группы</h2>
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              x-show="selectedGameId !== null"
+              @click="clearSelectedGame()"
+            >
+              К списку игр
+            </button>
+          </div>
 
           <template x-if="loadingGames">
             <div class="d-flex align-items-center gap-2 text-body-secondary small">
@@ -190,26 +260,30 @@ export function renderReportsTemplate() {
           </template>
 
           <template x-if="!loadingGames && games.length > 0">
-            <div class="list-group rounded-3 overflow-hidden">
-              <template x-for="game in games" :key="String(game.id ?? game.game_id)">
-                <button
-                  type="button"
-                  class="list-group-item list-group-item-action d-flex align-items-center justify-content-between gap-2 py-2 px-3"
-                  :class="String(selectedGameId) === String(game.id ?? game.game_id) ? 'active' : ''"
-                  @click="selectGame(game)"
+            <div class="d-flex flex-column gap-2">
+              <template x-for="(game, idx) in games" :key="String(game.id ?? game.game_id ?? idx)">
+                <div
+                  class="card bg-body border rounded-3"
+                  :class="String(selectedGameId) === String(game.id ?? game.game_id ?? idx) ? 'border-primary' : ''"
                 >
-                  <div class="text-truncate">
-                    <span class="fw-semibold" x-text="game.title || ('Игра #' + (game.id ?? game.game_id))"></span>
-                    <span class="small ms-2 opacity-75" x-text="game.date ? formatDate(game.date) : ''"></span>
-                  </div>
-                  <span class="small text-nowrap" x-text="game.score || game.status || 'Открыть'"></span>
-                </button>
+                  <button
+                    type="button"
+                    class="btn text-start w-100 d-flex align-items-center justify-content-between gap-2 py-2 px-3"
+                    @click="selectGame(game, idx)"
+                  >
+                    <div class="text-truncate">
+                      <div class="fw-semibold text-truncate" x-text="gameTitle(game, idx)"></div>
+                      <div class="small text-body-secondary" x-text="game.date ? formatDate(game.date) : ''"></div>
+                    </div>
+                    <span class="badge text-bg-light border text-body text-nowrap" x-text="game.score || game.status || 'Отчет'"></span>
+                  </button>
+                </div>
               </template>
             </div>
           </template>
 
           <template x-if="selectedGameId !== null">
-            <div class="pt-2 border-top d-flex flex-column gap-3">
+            <div class="pt-3 border-top d-flex flex-column gap-3">
               <h3 class="h6 fw-bold mb-0" x-text="gameReport.title || 'Отчет по игре'"></h3>
 
               <template x-if="loadingGameReport">
@@ -225,50 +299,22 @@ export function renderReportsTemplate() {
 
               <template x-if="!loadingGameReport && !gameReportError">
                 <div class="d-flex flex-column gap-3">
-                  <div>
-                    <div class="small fw-semibold text-body-secondary mb-2">Игроки</div>
-                    <div class="table-responsive">
-                      <table class="table table-sm table-striped align-middle mb-0">
-                        <thead>
-                          <tr>
-                            <th>Игрок</th>
-                            <th>Команда</th>
-                            <th class="text-end">Очки / Рейтинг</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <template x-for="(player, idx) in gameReport.players" :key="player.id ?? player.user_id ?? idx">
-                            <tr>
-                              <td x-text="player.name || player.full_name || player.first_name || ('Игрок ' + (idx + 1))"></td>
-                              <td x-text="player.team_name || player.team_title || player.team || '—'"></td>
-                              <td class="text-end" x-text="player.points ?? player.rating ?? player.score ?? '—'"></td>
-                            </tr>
-                          </template>
-                          <template x-if="gameReport.players.length === 0">
-                            <tr>
-                              <td colspan="3" class="text-body-secondary small">Нет данных по игрокам</td>
-                            </tr>
-                          </template>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div class="small fw-semibold text-body-secondary mb-2">Таблица команд</div>
+                  <!-- Блок 1 отчёта: Таблица команд с результатами -->
+                  <div class="p-3 rounded-3 bg-body border">
+                    <div class="small fw-semibold mb-2">Команды и результаты</div>
                     <div class="table-responsive">
                       <table class="table table-sm table-striped align-middle mb-0">
                         <thead>
                           <tr>
                             <th>Команда</th>
-                            <th class="text-end">Очки / Сеты</th>
-                            <th class="text-end">Место / Результат</th>
+                            <th class="text-end">Результат / Очки</th>
+                            <th class="text-end">Место</th>
                           </tr>
                         </thead>
                         <tbody>
                           <template x-for="(team, idx) in gameReport.teams" :key="team.id ?? team.name ?? idx">
                             <tr>
-                              <td x-text="team.name || team.team_name || team.title || ('Команда ' + (idx + 1))"></td>
+                              <td x-text="teamLabel(team, idx)"></td>
                               <td class="text-end" x-text="team.score ?? team.points ?? team.sets ?? '—'"></td>
                               <td class="text-end" x-text="team.place ?? team.rank ?? team.result ?? '—'"></td>
                             </tr>
@@ -283,27 +329,35 @@ export function renderReportsTemplate() {
                     </div>
                   </div>
 
-                  <div>
-                    <div class="small fw-semibold text-body-secondary mb-2">Составы</div>
-                    <div class="row g-2">
-                      <template x-for="(roster, idx) in gameReport.rosters" :key="roster.name + '_' + idx">
-                        <div class="col-12 col-md-6">
-                          <div class="p-3 rounded-3 bg-body border h-100">
-                            <div class="fw-semibold small mb-2" x-text="roster.name"></div>
-                            <ul class="list-unstyled mb-0 small d-flex flex-column gap-1">
-                              <template x-for="(member, mIdx) in roster.players" :key="member.id ?? member.user_id ?? mIdx">
-                                <li x-text="typeof member === 'string' ? member : (member.name || member.full_name || member.first_name || ('Игрок ' + (mIdx + 1)))"></li>
-                              </template>
-                              <template x-if="!roster.players || roster.players.length === 0">
-                                <li class="text-body-secondary">Состав не указан</li>
-                              </template>
-                            </ul>
-                          </div>
-                        </div>
-                      </template>
-                      <template x-if="gameReport.rosters.length === 0">
-                        <div class="col-12 text-body-secondary small">Составы не указаны</div>
-                      </template>
+                  <!-- Блок 2 отчёта: Таблица с активностями игроков -->
+                  <div class="p-3 rounded-3 bg-body border">
+                    <div class="small fw-semibold mb-2">Активности игроков</div>
+                    <div class="table-responsive">
+                      <table class="table table-sm table-striped align-middle mb-0">
+                        <thead>
+                          <tr>
+                            <th>Игрок</th>
+                            <th>Активность</th>
+                            <th>Команда</th>
+                            <th class="text-end">Показатель</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <template x-for="(row, idx) in gameReport.activities" :key="row.id ?? idx">
+                            <tr>
+                              <td x-text="row.playerName"></td>
+                              <td x-text="row.activityLabel"></td>
+                              <td x-text="row.teamLabel"></td>
+                              <td class="text-end" x-text="row.value"></td>
+                            </tr>
+                          </template>
+                          <template x-if="gameReport.activities.length === 0">
+                            <tr>
+                              <td colspan="4" class="text-body-secondary small">Нет данных по активностям игроков</td>
+                            </tr>
+                          </template>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </div>
@@ -333,6 +387,7 @@ export function reportsApp() {
     error: "",
     gameReportError: "",
     _unsubscribeStore: null,
+    _onStepBack: null,
 
     personalStats: {
       visits: 0,
@@ -344,13 +399,31 @@ export function reportsApp() {
     selectedGameId: null,
     gameReport: {
       title: "",
-      players: [],
       teams: [],
-      rosters: [],
+      activities: [],
     },
 
     formatDate(val) {
       return formatDateRu(val);
+    },
+
+    gameTitle(game, idx = 0) {
+      return formatGameTitle(game, idx);
+    },
+
+    teamLabel(team, idx = 0) {
+      return (
+        cleanDisplayTitle(team?.name) ||
+        cleanDisplayTitle(team?.team_name) ||
+        cleanDisplayTitle(team?.title) ||
+        `Команда ${idx + 1}`
+      );
+    },
+
+    clearSelectedGame() {
+      this.selectedGameId = null;
+      this.gameReportError = "";
+      this.gameReport = { title: "", teams: [], activities: [] };
     },
 
     syncRoleFromGlobal() {
@@ -363,9 +436,7 @@ export function reportsApp() {
     async reloadForChat(nextChatId) {
       this.chatId = String(nextChatId || "");
       this.syncRoleFromGlobal();
-      this.selectedGameId = null;
-      this.gameReportError = "";
-      this.gameReport = { title: "", players: [], teams: [], rosters: [] };
+      this.clearSelectedGame();
 
       if (!this.chatId) {
         this.error = "Не выбрана группа";
@@ -391,12 +462,27 @@ export function reportsApp() {
           this.reloadForChat(nextChatId);
         }
       });
+
+      if (typeof this._onStepBack === "function") {
+        window.removeEventListener("shell:step-back", this._onStepBack);
+      }
+      this._onStepBack = (event) => {
+        if (this.selectedGameId !== null) {
+          event.preventDefault();
+          this.clearSelectedGame();
+        }
+      };
+      window.addEventListener("shell:step-back", this._onStepBack);
     },
 
     destroy() {
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
+      }
+      if (typeof this._onStepBack === "function") {
+        window.removeEventListener("shell:step-back", this._onStepBack);
+        this._onStepBack = null;
       }
     },
 
@@ -444,7 +530,7 @@ export function reportsApp() {
       }
     },
 
-    async selectGame(game) {
+    async selectGame(game, idx = 0) {
       const gameId = game?.id ?? game?.game_id ?? game;
       if (!gameId) return;
 
@@ -453,20 +539,20 @@ export function reportsApp() {
       this.gameReportError = "";
 
       try {
-        const data = await apiRequest(`/api/games/${gameId}/report`, {
+        const data = await apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/report`, {
           query: { chat_id: this.chatId },
         });
         const payload = extractReportPayload(data);
 
+        const resolvedTitle =
+          cleanDisplayTitle(payload?.title) ||
+          cleanDisplayTitle(data?.title) ||
+          formatGameTitle(game, idx);
+
         this.gameReport = {
-          title:
-            payload?.title ||
-            data?.title ||
-            game?.title ||
-            `Игра #${gameId}${game?.date ? ` (${formatDateRu(game.date)})` : ""}`,
-          players: Array.isArray(payload?.players) ? payload.players : [],
+          title: resolvedTitle,
           teams: Array.isArray(payload?.teams) ? payload.teams : [],
-          rosters: normalizeRosters(payload),
+          activities: normalizePlayerActivities(payload),
         };
       } catch (err) {
         this.gameReportError = "Не удалось загрузить отчёт по игре";
@@ -477,6 +563,19 @@ export function reportsApp() {
     },
 
     goBack() {
+      if (this.selectedGameId !== null) {
+        this.clearSelectedGame();
+        return;
+      }
+
+      const stepEvent = new CustomEvent("shell:step-back", {
+        cancelable: true,
+        detail: { source: "reports-back" },
+      });
+      if (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented) {
+        return;
+      }
+
       const alpineApp = ensureAlpineStore("app");
       if (alpineApp) {
         alpineApp.route = "menu";

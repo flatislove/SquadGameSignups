@@ -23,6 +23,14 @@ export async function fetchGroupSettings(chatId) {
   });
 }
 
+export async function fetchDefaultGroupSettings() {
+  if (typeof settingsGateway?.getDefaultGroupSettings === "function") {
+    return settingsGateway.getDefaultGroupSettings();
+  }
+  if (typeof apiRequest !== "function") return null;
+  return apiRequest("/api/groups/settings/defaults", { method: "GET" });
+}
+
 export async function fetchGroupVenues(chatId) {
   if (typeof settingsGateway?.listVenues === "function") {
     return settingsGateway.listVenues(chatId);
@@ -33,14 +41,18 @@ export async function fetchGroupVenues(chatId) {
   });
 }
 
+function unwrapSettings(res) {
+  if (!res || typeof res !== "object") return null;
+  if (res.settings && typeof res.settings === "object" && !Array.isArray(res.settings)) {
+    return { ...res, ...res.settings };
+  }
+  return res;
+}
+
 export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteExisting = false) {
   if (!target || !rawSettings || typeof rawSettings !== "object") return;
-  const settingsObj =
-    rawSettings.settings &&
-    typeof rawSettings.settings === "object" &&
-    !Array.isArray(rawSettings.settings)
-      ? { ...rawSettings, ...rawSettings.settings }
-      : rawSettings;
+  const settingsObj = unwrapSettings(rawSettings);
+  if (!settingsObj) return;
 
   const dateVal = resolveDateValue(
     pickFirst(
@@ -140,8 +152,16 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
     target.organizerRequisites = String(reqVal);
   }
 
-  if (overwriteExisting && Array.isArray(settingsObj.payment_reminders)) {
-    target.reminders = normalizeReminders(settingsObj.payment_reminders);
+  const rawReminders = Array.isArray(settingsObj.payment_reminders)
+    ? settingsObj.payment_reminders
+    : Array.isArray(settingsObj.reminders)
+      ? settingsObj.reminders
+      : Array.isArray(settingsObj.default_reminders)
+        ? settingsObj.default_reminders
+        : null;
+
+  if (overwriteExisting && rawReminders) {
+    target.reminders = normalizeReminders(rawReminders);
   }
 
   target._syncSelectedVenue?.();
@@ -155,16 +175,22 @@ export async function loadGroupDefaultsForTarget(target, explicitChatId = undefi
   if (chatId === null) return;
 
   try {
-    const res = await fetchGroupSettings(chatId);
+    const [globalRes, groupRes] = await Promise.allSettled([
+      fetchDefaultGroupSettings(),
+      fetchGroupSettings(chatId),
+    ]);
     if (!target._isMounted?.()) return;
-    const rawSettings =
-      res?.settings && typeof res.settings === "object"
-        ? res.settings
-        : res && typeof res === "object"
-          ? res
-          : null;
-    if (rawSettings) {
-      target.applyGroupDefaults(rawSettings, overwriteExisting);
+
+    const globalSettings =
+      globalRes.status === "fulfilled" ? unwrapSettings(globalRes.value) : null;
+    if (globalSettings) {
+      target.applyGroupDefaults(globalSettings, false);
+    }
+
+    const groupSettings =
+      groupRes.status === "fulfilled" ? unwrapSettings(groupRes.value) : null;
+    if (groupSettings) {
+      target.applyGroupDefaults(groupSettings, overwriteExisting);
     }
   } catch (err) {
     if (!target._isMounted?.()) return;
@@ -194,6 +220,9 @@ export async function loadVenuesForTarget(target, explicitChatId = undefined) {
         ? res.venues
         : [];
     target.venues = normalizeVenuesList(list, chatId);
+    if (!target.venueId && !target.editingId && target.venues.length > 0) {
+      target.venueId = String(target.venues[0].id);
+    }
     target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
     target._syncSelectedVenue?.();
   } catch (err) {

@@ -30,12 +30,20 @@ export function createAnnouncementsSectionFactory(getContext) {
       venues: initialVenues,
       announcementsList: mapAnnouncementItems(currentState, initialVenues),
       statusFilter: "all",
-      modalOpen: false,
+      formOpen: false,
       submitting: false,
       error: "",
       statusMessage: "",
       _activeChatId: initialChatId,
       _unsubscribeStore: null,
+
+      get modalOpen() {
+        return this.formOpen;
+      },
+
+      set modalOpen(value) {
+        this.formOpen = Boolean(value);
+      },
 
       get filteredAnnouncements() {
         const list = Array.isArray(this.announcementsList) ? this.announcementsList : [];
@@ -74,14 +82,19 @@ export function createAnnouncementsSectionFactory(getContext) {
 
       applyGroupDefaults(rawSettings = {}, overwriteExisting = false) {
         applyGroupDefaultsToTarget(this, rawSettings, overwriteExisting);
+        this._syncSelectedVenue();
       },
 
       async loadGroupDefaultsForChat(explicitChatId = undefined, overwriteExisting = false) {
-        return loadGroupDefaultsForTarget(this, explicitChatId, overwriteExisting);
+        const result = await loadGroupDefaultsForTarget(this, explicitChatId, overwriteExisting);
+        this._syncSelectedVenue();
+        return result;
       },
 
       async loadVenuesForChat(explicitChatId = undefined) {
-        return loadVenuesForTarget(this, explicitChatId);
+        const result = await loadVenuesForTarget(this, explicitChatId);
+        this._syncSelectedVenue();
+        return result;
       },
 
       async init() {
@@ -101,7 +114,6 @@ export function createAnnouncementsSectionFactory(getContext) {
             this._activeChatId = nextChatId;
             this.error = "";
             this.statusMessage = "";
-            this.modalOpen = false;
             this.resetAnnouncement(false);
             this.applyGroupDefaults(extractGroupSettingsObject(nextState), true);
             Promise.all([
@@ -117,7 +129,7 @@ export function createAnnouncementsSectionFactory(getContext) {
 
           const extracted = extractGroupSettingsObject(nextState);
           if (Object.keys(extracted).length > 0) {
-            this.applyGroupDefaults(extracted, false);
+            this.applyGroupDefaults(extracted, !this.editingId);
           }
         });
 
@@ -135,18 +147,24 @@ export function createAnnouncementsSectionFactory(getContext) {
       },
 
       handleStepBack(event) {
-        if (this.modalOpen && !this.submitting) {
+        if (this.formOpen && !this.submitting) {
           event?.preventDefault?.();
-          this.closeModal();
+          this.closeForm();
         }
       },
 
-      openCreateModal() {
+      async openCreateForm() {
+        const chatId = resolveChatId(this._activeChatId);
+        this._activeChatId = chatId;
         this.resetAnnouncement(false);
-        this.modalOpen = true;
+        this.formOpen = true;
+        await Promise.all([
+          this.loadGroupDefaultsForChat(chatId, true),
+          this.loadVenuesForChat(chatId),
+        ]);
       },
 
-      openEditModal(ann) {
+      openEditForm(ann) {
         if (!ann || typeof ann !== "object") return;
         this.error = "";
         this.statusMessage = "";
@@ -164,13 +182,25 @@ export function createAnnouncementsSectionFactory(getContext) {
         this.publishDate = ann.publishDate || "";
         this.publishTime = ann.publishTime || "";
         this._syncSelectedVenue();
-        this.modalOpen = true;
+        this.formOpen = true;
+      },
+
+      closeForm() {
+        if (this.submitting) return;
+        this.error = "";
+        this.formOpen = false;
+      },
+
+      openCreateModal() {
+        return this.openCreateForm();
+      },
+
+      openEditModal(ann) {
+        return this.openEditForm(ann);
       },
 
       closeModal() {
-        if (this.submitting) return;
-        this.error = "";
-        this.modalOpen = false;
+        return this.closeForm();
       },
 
       addReminder() {

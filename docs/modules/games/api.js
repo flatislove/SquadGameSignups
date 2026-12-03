@@ -13,7 +13,7 @@ function resolveChatId(chatId) {
   }
 
   const num = Number(candidate);
-  return Number.isFinite(num) && num !== 0 ? num : candidate;
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : candidate;
 }
 
 function getStoredChatId() {
@@ -30,25 +30,119 @@ export const gamesApi = {
     return apiRequest("/api/games", { query: { chat_id: resolvedChatId } });
   },
   getGame(gameId) {
-    return apiRequest(`/api/games/${gameId}`);
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}`);
   },
   createGame(payload) {
     return apiRequest("/api/games", { method: "POST", body: payload });
   },
   updateGame(gameId, payload) {
-    return apiRequest(`/api/games/${gameId}`, { method: "PATCH", body: payload });
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}`, {
+      method: "PATCH",
+      body: payload,
+    });
+  },
+  deleteGame(gameId, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}`, {
+      method: "DELETE",
+      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+    });
+  },
+  listSubGames(gameDayId, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameDayId))}/matches`, {
+      method: "GET",
+      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+    });
+  },
+  createSubGame(gameDayId, payload = {}, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameDayId))}/matches`, {
+      method: "POST",
+      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      body: payload,
+    });
+  },
+  updateSubGame(gameDayId, subGameId, payload = {}, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}`,
+      {
+        method: "PATCH",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        body: payload,
+      }
+    );
+  },
+  deleteSubGame(gameDayId, subGameId, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}`,
+      {
+        method: "DELETE",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      }
+    );
+  },
+  listMatchActivities(gameDayId, subGameId, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities`,
+      {
+        method: "GET",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      }
+    );
+  },
+  createMatchActivity(gameDayId, subGameId, payload = {}, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities`,
+      {
+        method: "POST",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        body: payload,
+      }
+    );
+  },
+  updateMatchActivity(gameDayId, subGameId, activityId, payload = {}, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities/${encodeURIComponent(String(activityId))}`,
+      {
+        method: "PATCH",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        body: payload,
+      }
+    );
+  },
+  deleteMatchActivity(gameDayId, subGameId, activityId, chatId = undefined) {
+    const resolvedChatId = resolveChatId(chatId);
+    return apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities/${encodeURIComponent(String(activityId))}`,
+      {
+        method: "DELETE",
+        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      }
+    );
   },
   listSignups(gameId) {
-    return apiRequest(`/api/games/${gameId}/signups`);
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/signups`);
   },
   upsertSignup(payload) {
     return apiRequest("/api/games/signups", { method: "POST", body: payload });
   },
   publishAnnouncement(gameId, payload = {}) {
-    return apiRequest(`/api/games/${gameId}/announce`, { method: "POST", body: payload });
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/announce`, {
+      method: "POST",
+      body: payload,
+    });
   },
   balanceTeams(gameId, payload = {}) {
-    return apiRequest(`/api/games/${gameId}/teams/balance`, { method: "POST", body: payload });
+    return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/teams/balance`, {
+      method: "POST",
+      body: payload,
+    });
   },
 };
 

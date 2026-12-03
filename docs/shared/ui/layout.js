@@ -1,4 +1,5 @@
 import { store } from "../../app/store.js";
+import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
 
 export function escapeHtml(val) {
   return String(val ?? "")
@@ -32,16 +33,12 @@ function normalizeGamesOptions(games = []) {
   });
 }
 
-export function registerLayoutAlpineData(state = {}) {
-  if (typeof window === "undefined") return;
-  const alpine = window.Alpine;
-  if (!alpine || typeof alpine.data !== "function") return;
-
+function createShellLayoutFactory(state = {}) {
   const initialGames = normalizeGamesOptions(state.activeGames || state.games || []);
   const initialGameId =
     state.gameId !== undefined && state.gameId !== null ? String(state.gameId) : "";
 
-  alpine.data("vbShellLayout", () => ({
+  return () => ({
     games: initialGames,
     selectedGameId: initialGameId,
     bannerError: state.bannerError || null,
@@ -50,7 +47,7 @@ export function registerLayoutAlpineData(state = {}) {
 
     syncFromStore() {
       const latest = store?.getState?.() || {};
-      const appStore = window.Alpine?.store?.("app");
+      const appStore = ensureAlpineStore("app");
 
       const nextGamesSource =
         latest.activeGames || latest.games || appStore?.activeGames || appStore?.games || [];
@@ -73,7 +70,7 @@ export function registerLayoutAlpineData(state = {}) {
     },
 
     init() {
-      const appStore = window.Alpine?.store?.("app");
+      const appStore = ensureAlpineStore("app");
       if (appStore && this.selectedGameId) {
         appStore.gameId = this.selectedGameId;
       }
@@ -113,7 +110,7 @@ export function registerLayoutAlpineData(state = {}) {
       this.bannerError = null;
       this.bannerInfo = null;
 
-      const appStore = window.Alpine?.store?.("app");
+      const appStore = ensureAlpineStore("app");
       if (appStore) {
         appStore.gameId = nextGameId;
         appStore.matchId = null;
@@ -134,7 +131,85 @@ export function registerLayoutAlpineData(state = {}) {
         })
       );
     },
-  }));
+  });
+}
+
+export function registerLayoutAlpineData(state = {}) {
+  registerAlpineComponent("vbShellLayout", createShellLayoutFactory(state));
+}
+
+export function bindLayoutEvents(root = document, handlers = {}) {
+  if (!root || typeof root.addEventListener !== "function") return () => {};
+  if (root.__vbLayoutBound && typeof root.__vbLayoutCleanup === "function") {
+    return root.__vbLayoutCleanup;
+  }
+
+  const {
+    onGameChange,
+    onMenuClick,
+    onDismissError,
+    onDismissInfo,
+    onRouteSelect,
+  } = handlers;
+
+  const handleChange = (event) => {
+    const select = event.target?.closest?.("#activeGameSelect, [data-game-select]");
+    if (!select) return;
+
+    const nextGameId = select.value || null;
+    if (typeof onGameChange === "function") {
+      onGameChange(nextGameId, event);
+    }
+  };
+
+  const handleClick = (event) => {
+    const menuBtn = event.target?.closest?.("[data-back-menu], [data-action='menu'], [data-go-menu]");
+    if (menuBtn) {
+      event.preventDefault();
+      if (typeof onMenuClick === "function") {
+        onMenuClick(event);
+      } else {
+        navigateToMenu();
+      }
+      return;
+    }
+
+    const dismissErrorBtn = event.target?.closest?.("[data-dismiss='error']");
+    if (dismissErrorBtn && typeof onDismissError === "function") {
+      event.preventDefault();
+      onDismissError(event);
+      return;
+    }
+
+    const dismissInfoBtn = event.target?.closest?.("[data-dismiss='info']");
+    if (dismissInfoBtn && typeof onDismissInfo === "function") {
+      event.preventDefault();
+      onDismissInfo(event);
+      return;
+    }
+
+    const routeEl = event.target?.closest?.("[data-route]");
+    if (routeEl && typeof onRouteSelect === "function") {
+      const route = routeEl.getAttribute("data-route");
+      if (route && route !== "menu") {
+        onRouteSelect(route, event);
+      }
+    }
+  };
+
+  root.addEventListener("change", handleChange);
+  root.addEventListener("click", handleClick);
+
+  const cleanup = () => {
+    root.removeEventListener("change", handleChange);
+    root.removeEventListener("click", handleClick);
+    root.__vbLayoutBound = false;
+    root.__vbLayoutCleanup = null;
+  };
+
+  root.__vbLayoutBound = true;
+  root.__vbLayoutCleanup = cleanup;
+  return cleanup;
 }
 
 export function renderActiveGamesBar(games = [], activeGameId = null) {

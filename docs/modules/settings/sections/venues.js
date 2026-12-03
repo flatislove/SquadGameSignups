@@ -63,6 +63,18 @@ function extractVenuesList(response) {
   return [];
 }
 
+function setSpinnerNodesVisibility(rootEl, visible) {
+  const scope = rootEl && typeof rootEl.querySelectorAll === "function" ? rootEl : document;
+  const nodes = scope.querySelectorAll("[data-venue-spinner]");
+  nodes.forEach((el) => {
+    if (visible) {
+      el.style.removeProperty("display");
+    } else {
+      el.style.setProperty("display", "none", "important");
+    }
+  });
+}
+
 function createVenuesSectionFactory() {
   return () => ({
     editingId: null,
@@ -76,8 +88,19 @@ function createVenuesSectionFactory() {
     statusMessage: "",
     _activeChatId: null,
     _unsubscribeStore: null,
+    _requestSeq: 0,
+
+    _isMounted() {
+      return Boolean(this.$root && this.$root.isConnected);
+    },
+
+    _syncLoading(loading) {
+      this.isLoading = Boolean(loading);
+      setSpinnerNodesVisibility(this.$root, this.isLoading);
+    },
 
     async loadVenues(explicitChatId = undefined) {
+      const seq = ++this._requestSeq;
       const chatId =
         explicitChatId !== undefined
           ? resolveChatId(explicitChatId)
@@ -87,24 +110,30 @@ function createVenuesSectionFactory() {
 
       if (chatId === null) {
         this.venues = [];
-        this.isLoading = false;
+        this._syncLoading(false);
         return;
       }
 
-      this.isLoading = true;
+      this._syncLoading(true);
       try {
         const res = await groupsApi.listVenues(chatId);
+        if (seq !== this._requestSeq || !this._isMounted()) return;
         const list = extractVenuesList(res);
         this.venues = list.map((v, idx) => normalizeVenue(v, idx));
+        this._syncLoading(false);
       } catch (err) {
+        if (seq !== this._requestSeq || !this._isMounted()) return;
         console.warn("Failed to load venues:", err);
+        this._syncLoading(false);
       } finally {
-        this.isLoading = false;
+        if (seq === this._requestSeq) {
+          this._syncLoading(false);
+        }
       }
     },
 
     init() {
-      this.isLoading = false;
+      this._syncLoading(false);
       const initialChatId = resolveChatId(null);
       this.loadVenues(initialChatId);
 
@@ -112,6 +141,7 @@ function createVenuesSectionFactory() {
         this._unsubscribeStore();
       }
       this._unsubscribeStore = store.subscribe((nextState) => {
+        if (!this._isMounted()) return;
         const nextChatId = toValidChatId(nextState?.chatId);
         if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
           this.loadVenues(nextChatId);
@@ -120,7 +150,8 @@ function createVenuesSectionFactory() {
     },
 
     destroy() {
-      this.isLoading = false;
+      this._requestSeq++;
+      this._syncLoading(false);
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
@@ -313,13 +344,18 @@ export function renderVenuesSection() {
       <section class="card bg-body-tertiary border rounded-4">
         <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
-          <div class="d-flex align-items-center gap-2 text-body-secondary small" x-show="isLoading && venues.length > 0">
+          <div
+            data-venue-spinner="refresh"
+            class="d-flex align-items-center gap-2 text-body-secondary small"
+            x-show="isLoading && venues.length > 0"
+          >
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
             <span>Обновление...</span>
           </div>
         </div>
         <div class="card-body">
           <div
+            data-venue-spinner="initial"
             class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-2 small"
             x-show="isLoading && venues.length === 0"
           >

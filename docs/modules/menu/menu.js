@@ -4,6 +4,7 @@ import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js"
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 const GROUP_ROLES_STORAGE_KEY = "activeGroupRoles";
+let menuComponentRegistered = false;
 
 function decodeText(val) {
   if (!val || typeof val !== "string") return val;
@@ -383,12 +384,18 @@ export function menuApp() {
     selectedGroupId: "",
     roleByChatId: {},
     _initialized: false,
+    _roleSeq: 0,
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
       { route: "reports", title: "Отчеты", href: "./index.html#/reports" },
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
     ],
+
+    setIdleFlags() {
+      this.loadingProfile = false;
+      this.loadingGroups = false;
+    },
 
     updateRoleDisplay() {
       const chatKey = String(this.selectedGroupId || "");
@@ -423,10 +430,12 @@ export function menuApp() {
         return;
       }
 
+      const seq = ++this._roleSeq;
       try {
         const meWithRole = await apiRequest("/api/players/me", {
           query: { chat_id: chatKey },
         });
+        if (seq !== this._roleSeq) return;
         if (meWithRole && typeof meWithRole === "object") {
           this.roleByChatId = {
             ...this.roleByChatId,
@@ -434,9 +443,12 @@ export function menuApp() {
           };
         }
       } catch (err) {
+        if (seq !== this._roleSeq) return;
         console.warn("Failed to refresh group role:", err);
       } finally {
-        this.updateRoleDisplay();
+        if (seq === this._roleSeq) {
+          this.updateRoleDisplay();
+        }
       }
     },
 
@@ -479,10 +491,12 @@ export function menuApp() {
 
         if (!this.groups.length) {
           this.selectedGroupId = "";
+          this.loadingGroups = false;
           applySelectedGroup("", { resetContext: false });
           this.updateRoleDisplay();
         } else {
           this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
+          this.loadingGroups = false;
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
           await this.refreshGroupRole(this.selectedGroupId);
         }
@@ -490,8 +504,7 @@ export function menuApp() {
         this.userLabel = "Ошибка загрузки";
         console.error("Menu init failed:", err);
       } finally {
-        this.loadingProfile = false;
-        this.loadingGroups = false;
+        this.setIdleFlags();
       }
     },
 
@@ -514,4 +527,10 @@ export function menuApp() {
   };
 }
 
-registerAlpineComponent("menuApp", menuApp);
+export function registerMenuAlpineData() {
+  if (menuComponentRegistered) return;
+  menuComponentRegistered = true;
+  registerAlpineComponent("menuApp", menuApp);
+}
+
+registerMenuAlpineData();

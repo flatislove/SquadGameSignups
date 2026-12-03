@@ -63,17 +63,6 @@ function extractVenuesList(response) {
   return [];
 }
 
-function setSpinnerVisibility(rootEl, visible) {
-  const scope = rootEl && typeof rootEl.querySelectorAll === "function" ? rootEl : document;
-  scope.querySelectorAll("[data-venue-spinner]").forEach((el) => {
-    if (visible) {
-      el.style.removeProperty("display");
-    } else {
-      el.style.setProperty("display", "none", "important");
-    }
-  });
-}
-
 function createVenuesSectionFactory() {
   return () => ({
     editingId: null,
@@ -93,11 +82,6 @@ function createVenuesSectionFactory() {
       return Boolean(this.$root && this.$root.isConnected);
     },
 
-    _setLoading(loading) {
-      this.isLoading = Boolean(loading);
-      setSpinnerVisibility(this.$root, this.isLoading);
-    },
-
     async loadVenues(explicitChatId = undefined) {
       const seq = ++this._requestSeq;
       const chatId =
@@ -109,11 +93,11 @@ function createVenuesSectionFactory() {
 
       if (chatId === null) {
         this.venues = [];
-        this._setLoading(false);
+        this.isLoading = false;
         return;
       }
 
-      this._setLoading(true);
+      this.isLoading = true;
       try {
         const res = await groupsApi.listVenues(chatId);
         if (seq !== this._requestSeq || !this._isMounted()) return;
@@ -124,13 +108,13 @@ function createVenuesSectionFactory() {
         console.warn("Failed to load venues:", err);
       } finally {
         if (seq === this._requestSeq) {
-          this._setLoading(false);
+          this.isLoading = false;
         }
       }
     },
 
     init() {
-      this._setLoading(false);
+      this.isLoading = false;
       const initialChatId = resolveChatId(null);
       this.loadVenues(initialChatId);
 
@@ -148,7 +132,7 @@ function createVenuesSectionFactory() {
 
     destroy() {
       this._requestSeq++;
-      this._setLoading(false);
+      this.isLoading = false;
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
@@ -343,13 +327,11 @@ export function renderVenuesSection() {
           <h3 class="h6 fw-bold mb-0">Список площадок</h3>
         </div>
         <div class="card-body">
-          <div
-            data-venue-spinner
-            class="d-flex justify-content-center py-2"
-            x-show="isLoading"
-          >
-            <span class="spinner-border spinner-border-sm text-body-secondary" role="status" aria-hidden="true"></span>
-          </div>
+          <template x-if="isLoading">
+            <div data-venue-spinner class="d-flex justify-content-center py-2">
+              <span class="spinner-border spinner-border-sm text-body-secondary" role="status" aria-hidden="true"></span>
+            </div>
+          </template>
 
           <div
             class="text-center text-body-secondary py-2 small"

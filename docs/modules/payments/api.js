@@ -1,23 +1,49 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
 
-function resolveStoreValue(value, storeKey) {
-  if (value !== undefined && value !== null && value !== "") {
-    return value;
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function normalizeValue(rawValue) {
+  if (rawValue === undefined || rawValue === null || rawValue === "") {
+    return null;
   }
+  const num = Number(rawValue);
+  return Number.isFinite(num) && num !== 0 ? num : rawValue;
+}
+
+function getStoredChatId() {
+  try {
+    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function resolveStoreValue(storeKey) {
   const alpineVal = window.Alpine?.store?.("app")?.[storeKey];
   if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
-    return alpineVal;
+    return normalizeValue(alpineVal);
   }
+
   const stateVal = store?.getState?.()?.[storeKey];
-  return stateVal !== undefined && stateVal !== null && stateVal !== ""
-    ? stateVal
-    : null;
+  if (stateVal !== undefined && stateVal !== null && stateVal !== "") {
+    return normalizeValue(stateVal);
+  }
+
+  if (storeKey === "chatId") {
+    return normalizeValue(getStoredChatId());
+  }
+
+  return null;
+}
+
+function resolveParam(explicitValue, storeKey) {
+  return explicitValue === undefined ? resolveStoreValue(storeKey) : normalizeValue(explicitValue);
 }
 
 export const paymentsApi = {
   getBalance(chatId = undefined, playerId = null) {
-    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+    const resolvedChatId = resolveParam(chatId, "chatId");
     return apiRequest("/api/payments/balance", {
       query: { chat_id: resolvedChatId, player_id: playerId },
     });
@@ -29,14 +55,14 @@ export const paymentsApi = {
     });
   },
   listTransactions(chatId = undefined, playerId = null) {
-    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+    const resolvedChatId = resolveParam(chatId, "chatId");
     return apiRequest("/api/payments/transactions", {
       query: { chat_id: resolvedChatId, player_id: playerId },
     });
   },
   listReceipts(chatId = undefined, gameId = undefined) {
-    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-    const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+    const resolvedChatId = resolveParam(chatId, "chatId");
+    const resolvedGameId = resolveParam(gameId, "gameId");
     return apiRequest("/api/payments/receipts", {
       query: { chat_id: resolvedChatId, game_id: resolvedGameId },
     });

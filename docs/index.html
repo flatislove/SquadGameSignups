@@ -14,10 +14,21 @@
     [x-cloak] { display: none !important; }
   </style>
   <script>
+    (function applyInitialTheme() {
+      const scheme = window.Telegram?.WebApp?.colorScheme;
+      if (scheme === "light" || scheme === "dark") {
+        document.documentElement.setAttribute("data-bs-theme", scheme);
+      }
+    })();
+
     function fatalFallbackState() {
       return {
         hasFatalError: false,
+        _bound: false,
         init() {
+          if (this._bound) return;
+          this._bound = true;
+
           const trigger = (message, error) => {
             const appEl = document.getElementById("app");
             const appEmpty = !appEl || !appEl.textContent.trim();
@@ -34,6 +45,9 @@
           window.addEventListener("unhandledrejection", (event) => {
             trigger(event?.reason?.message, event?.reason);
           });
+        },
+        reloadPage() {
+          window.location.reload();
         },
       };
     }
@@ -52,9 +66,20 @@
     x-show="hasFatalError"
     x-cloak
   >
-    <div class="alert alert-danger border rounded-4 mb-0" role="alert">
-      <h2 class="h5 fw-bold mb-1">Не удалось загрузить приложение</h2>
-      <p class="text-body-secondary small mb-0">Проверьте консоль или обновите страницу.</p>
+    <div class="alert alert-danger border rounded-4 mb-0 d-flex flex-column gap-2" role="alert">
+      <div>
+        <h2 class="h5 fw-bold mb-1">Не удалось загрузить приложение</h2>
+        <p class="text-body-secondary small mb-0">Проверьте консоль или обновите страницу.</p>
+      </div>
+      <div>
+        <button
+          type="button"
+          class="btn btn-outline-light btn-sm"
+          @click="reloadPage()"
+        >
+          Обновить
+        </button>
+      </div>
     </div>
   </main>
 

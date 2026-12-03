@@ -1,6 +1,6 @@
 import { escapeHtml } from "./layout.js";
 
-const BADGE_VARIANT_MAP = {
+const BADGE_VARIANT_MAP = Object.freeze({
   success: "text-bg-success",
   paid: "text-bg-success",
   open: "text-bg-success",
@@ -15,13 +15,21 @@ const BADGE_VARIANT_MAP = {
   refunded: "text-bg-secondary",
   muted: "text-bg-secondary",
   primary: "text-bg-primary",
-};
+});
 
 function resolveBadgeClass(modifier = "") {
   const key = String(modifier || "").trim().toLowerCase();
   if (!key) return "badge text-bg-secondary";
   const mapped = BADGE_VARIANT_MAP[key] || `text-bg-${key}`;
   return `badge ${mapped}`;
+}
+
+function serializeForHtmlAttr(value) {
+  return JSON.stringify(value)
+    .replace(/&/g, "\\u0026")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/"/g, "&quot;");
 }
 
 export function badge(label, modifier = "") {
@@ -39,14 +47,11 @@ export function loadingState(text = "Загрузка...") {
 
 export function button(label, { id = "", className = "btn-outline-secondary", attrs = "" } = {}) {
   const idAttr = id ? ` id="${escapeHtml(id)}"` : "";
-  const normalizedClass = className
-    ? className
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((c) => (c.startsWith("btn") ? c : c))
-        .join(" ")
-    : "btn-outline-secondary";
-  const cls = `btn ${normalizedClass}`.trim();
+  const tokens = String(className || "")
+    .split(/\s+/)
+    .filter(Boolean);
+  const hasBtnClass = tokens.some((t) => t === "btn" || t.startsWith("btn-"));
+  const cls = [hasBtnClass ? "" : "btn", ...tokens].filter(Boolean).join(" ");
   const extra = attrs ? ` ${attrs}` : "";
   return `<button type="button"${idAttr} class="${escapeHtml(cls)}"${extra}>${escapeHtml(label)}</button>`;
 }
@@ -65,28 +70,41 @@ export function card({ title = "", subtitle = "", body = "", footer = "", classN
   return `<section class="${escapeHtml(cls)}">${headerHtml}<div class="card-body">${body}</div>${footerHtml}</section>`;
 }
 
-export function registerDataTableAlpineData(name = "vbDataTable", headers = [], rows = [], emptyText = "Записей пока нет") {
+export function registerDataTableAlpineData(
+  name = "vbDataTable",
+  headers = [],
+  rows = [],
+  emptyText = "Записей пока нет"
+) {
   if (typeof window === "undefined") return;
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
+  const initialHeaders = Array.isArray(headers) ? [...headers] : [];
+  const initialRows = Array.isArray(rows) ? rows.map((r) => (Array.isArray(r) ? [...r] : [])) : [];
+  const initialEmptyText = String(emptyText ?? "Записей пока нет");
+
   alpine.data(name, () => ({
-    headers: Array.isArray(headers) ? headers : [],
-    rows: Array.isArray(rows) ? rows : [],
-    emptyText,
+    headers: initialHeaders,
+    rows: initialRows,
+    emptyText: initialEmptyText,
   }));
 }
 
 export function table(headers = [], rows = [], emptyText = "Записей пока нет") {
-  registerDataTableAlpineData("vbDataTable", headers, rows, emptyText);
+  const safeHeadersArr = Array.isArray(headers) ? headers : [];
+  const safeRowsArr = Array.isArray(rows) ? rows : [];
+  const safeEmptyStr = String(emptyText ?? "Записей пока нет");
 
-  const safeHeaders = JSON.stringify(Array.isArray(headers) ? headers : []);
-  const safeRows = JSON.stringify(Array.isArray(rows) ? rows : []);
-  const safeEmpty = JSON.stringify(String(emptyText));
+  registerDataTableAlpineData("vbDataTable", safeHeadersArr, safeRowsArr, safeEmptyStr);
+
+  const attrHeaders = serializeForHtmlAttr(safeHeadersArr);
+  const attrRows = serializeForHtmlAttr(safeRowsArr);
+  const attrEmpty = serializeForHtmlAttr(safeEmptyStr);
 
   return `
     <div
-      x-data="{ headers: ${safeHeaders.replace(/"/g, "&quot;")}, rows: ${safeRows.replace(/"/g, "&quot;")}, emptyText: ${safeEmpty.replace(/"/g, "&quot;")} }"
+      x-data="{ headers: ${attrHeaders}, rows: ${attrRows}, emptyText: ${attrEmpty} }"
     >
       <template x-if="!rows || rows.length === 0">
         <div class="card bg-body-tertiary border rounded-4">
@@ -96,7 +114,7 @@ export function table(headers = [], rows = [], emptyText = "Записей по�
 
       <template x-if="rows && rows.length > 0">
         <div class="table-responsive rounded-4 border bg-body-tertiary">
-          <table class="table table-dark table-hover align-middle mb-0">
+          <table class="table table-hover align-middle mb-0">
             <thead>
               <tr>
                 <template x-for="(h, hIdx) in headers" :key="hIdx">

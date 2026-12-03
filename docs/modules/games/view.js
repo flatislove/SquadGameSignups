@@ -9,9 +9,9 @@ function registerGamesComponent(payload) {
   if (!alpine || typeof alpine.data !== "function") return;
 
   alpine.data("gamesView", () => ({
-    chatId: payload.chatId,
-    canManage: payload.canManage,
-    canSignupBase: payload.canSignupBase,
+    chatId: payload.chatId ?? null,
+    canManage: Boolean(payload.canManage),
+    canSignupBase: Boolean(payload.canSignupBase),
     loading: payload.loading ?? false,
     errorMessage: payload.errorMessage || "",
     creating: false,
@@ -19,7 +19,8 @@ function registerGamesComponent(payload) {
     signedUpMap: {},
     pendingSignupMap: {},
     signupCounts: {},
-    games: payload.games || [],
+    games: Array.isArray(payload.games) ? payload.games : [],
+    _unsubscribeStore: null,
     form: {
       date: "",
       start_time: "19:00",
@@ -32,12 +33,36 @@ function registerGamesComponent(payload) {
     formatTimeRange,
     formatMoney,
 
-    init() {
+    syncFromStore() {
       const st = store.getState();
-      this.chatId = st.chatId;
+      const nextChatId = st.chatId ?? null;
+      const chatChanged = nextChatId !== this.chatId;
+
+      this.chatId = nextChatId;
       this.canManage = canManageGroup(st.user);
       this.canSignupBase = isAuthenticated(st.user);
       this.showCreateForm = Boolean(this.canManage && this.chatId);
+
+      if (chatChanged && st.route === "games") {
+        this.reloadGames();
+      }
+    },
+
+    init() {
+      this.syncFromStore();
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        this.syncFromStore();
+      });
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
     },
 
     canSignup(game) {
@@ -70,7 +95,10 @@ function registerGamesComponent(payload) {
       this.loading = true;
       this.errorMessage = "";
       try {
-        const data = await gamesApi.listGames(this.chatId);
+        const currentChatId = store.getState().chatId ?? this.chatId;
+        this.chatId = currentChatId;
+
+        const data = await gamesApi.listGames(currentChatId);
         const list = Array.isArray(data?.games) ? data.games : [];
         const currentUser = store.getState().user;
         this.games = list.map((g) => ({
@@ -85,11 +113,14 @@ function registerGamesComponent(payload) {
     },
 
     async createGame() {
-      if (!this.chatId || !this.form.date || this.creating) return;
+      const currentChatId = store.getState().chatId ?? this.chatId;
+      if (!currentChatId || !this.form.date || this.creating) return;
+
       this.creating = true;
+      this.errorMessage = "";
       try {
         await gamesApi.createGame({
-          chat_id: this.chatId,
+          chat_id: currentChatId,
           date: String(this.form.date),
           start_time: String(this.form.start_time || "19:00"),
           end_time: String(this.form.end_time || "22:00"),
@@ -107,7 +138,7 @@ function registerGamesComponent(payload) {
     },
 
     async signup(gameId) {
-      const key = String(gameId || "");
+      const key = String(gameId ?? "");
       if (!key || this.isSignedUp(key) || this.isSigningUp(key)) return;
       const currentUser = store.getState().user;
 

@@ -6,6 +6,25 @@ import * as scoreboardMod from "../scoreboard/api.js";
 import * as matchesMod from "../matches/api.js";
 import * as paymentsMod from "../payments/api.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function normalizeId(rawValue) {
+  if (rawValue === undefined || rawValue === null || rawValue === "") {
+    return null;
+  }
+  const num = Number(rawValue);
+  return Number.isFinite(num) && num !== 0 ? num : rawValue;
+}
+
+function getStoredChatId() {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage?.getItem(ACTIVE_GROUP_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveApi(explicit, namedExportKey, moduleObj, globalKey) {
   if (explicit && typeof explicit === "object") return explicit;
   if (moduleObj?.[namedExportKey] && typeof moduleObj[namedExportKey] === "object") {
@@ -19,16 +38,46 @@ function resolveApi(explicit, namedExportKey, moduleObj, globalKey) {
 }
 
 function resolveStoreValue(value, storeKey) {
-  if (value !== undefined && value !== null && value !== "") {
-    return value;
+  if (value !== undefined) {
+    return normalizeId(value);
   }
+
   const alpineVal =
     typeof window !== "undefined" ? window.Alpine?.store?.("app")?.[storeKey] : undefined;
   if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
-    return alpineVal;
+    return normalizeId(alpineVal);
   }
+
   const stateVal = store?.getState?.()?.[storeKey];
-  return stateVal !== undefined && stateVal !== null && stateVal !== "" ? stateVal : null;
+  if (stateVal !== undefined && stateVal !== null && stateVal !== "") {
+    return normalizeId(stateVal);
+  }
+
+  if (storeKey === "chatId") {
+    return normalizeId(getStoredChatId());
+  }
+
+  return null;
+}
+
+function withResolvedChatId(payload = {}, explicitChatId = undefined) {
+  const base = payload && typeof payload === "object" ? payload : {};
+  const sourceChatId = explicitChatId !== undefined ? explicitChatId : base.chat_id;
+  const resolvedChatId = resolveStoreValue(
+    sourceChatId === undefined ? undefined : sourceChatId,
+    "chatId"
+  );
+  return {
+    ...base,
+    ...(resolvedChatId !== null ? { chat_id: resolvedChatId } : {}),
+  };
+}
+
+function callOrThrow(apiObj, methodName, args, fallbackError) {
+  if (apiObj && typeof apiObj[methodName] === "function") {
+    return apiObj[methodName](...args);
+  }
+  throw new Error(fallbackError);
 }
 
 export function createSettingsGateway(deps = {}) {
@@ -42,101 +91,198 @@ export function createSettingsGateway(deps = {}) {
   const gateway = {
     // Groups & Group Config
     getGroup(chatId = undefined) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      return groups.getGroup(resolvedChatId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      return callOrThrow(
+        groups,
+        "getGroup",
+        [resolvedChatId],
+        "Получение данных группы не поддерживается текущим API"
+      );
     },
-    upsertGroup(payload) {
-      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
-      return groups.upsertGroup({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
+    upsertGroup(payload = {}) {
+      return callOrThrow(
+        groups,
+        "upsertGroup",
+        [withResolvedChatId(payload)],
+        "Сохранение группы не поддерживается текущим API"
+      );
     },
     updateGroup(chatId = undefined, payload = {}) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      if (typeof groups.updateGroup === "function") {
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof groups?.updateGroup === "function") {
         return groups.updateGroup(resolvedChatId, payload);
       }
-      return groups.upsertGroup({ chat_id: resolvedChatId, ...payload });
+      return callOrThrow(
+        groups,
+        "upsertGroup",
+        [withResolvedChatId(payload, resolvedChatId)],
+        "Обновление группы не поддерживается текущим API"
+      );
     },
 
     // Venues
     listVenues(chatId = undefined) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      return groups.listVenues(resolvedChatId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      return callOrThrow(
+        groups,
+        "listVenues",
+        [resolvedChatId],
+        "Получение списка площадок не поддерживается текущим API"
+      );
     },
-    createVenue(payload) {
-      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
-      return groups.createVenue({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
+    createVenue(payload = {}) {
+      return callOrThrow(
+        groups,
+        "createVenue",
+        [withResolvedChatId(payload)],
+        "Создание площадки не поддерживается текущим API"
+      );
     },
     deleteVenue(venueId) {
-      if (typeof groups.deleteVenue === "function") {
-        return groups.deleteVenue(venueId);
-      }
-      throw new Error("Удаление площадок не поддерживается текущим API");
+      return callOrThrow(
+        groups,
+        "deleteVenue",
+        [normalizeId(venueId)],
+        "Удаление площадок не поддерживается текущим API"
+      );
     },
 
     // Games & Announcements
     listGames(chatId = undefined) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      return games.listGames(resolvedChatId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      return callOrThrow(
+        games,
+        "listGames",
+        [resolvedChatId],
+        "Получение списка игр не поддерживается текущим API"
+      );
     },
     getGame(gameId = undefined) {
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return games.getGame(resolvedGameId);
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        games,
+        "getGame",
+        [resolvedGameId],
+        "Получение игры не поддерживается текущим API"
+      );
     },
-    createGame(payload) {
-      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
-      return games.createGame({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
+    createGame(payload = {}) {
+      return callOrThrow(
+        games,
+        "createGame",
+        [withResolvedChatId(payload)],
+        "Создание игры не поддерживается текущим API"
+      );
     },
     updateGame(gameId = undefined, payload = {}) {
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return games.updateGame(resolvedGameId, payload);
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        games,
+        "updateGame",
+        [resolvedGameId, payload],
+        "Обновление игры не поддерживается текущим API"
+      );
     },
     publishAnnouncement(gameId = undefined, payload = {}) {
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return games.publishAnnouncement(resolvedGameId, payload);
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        games,
+        "publishAnnouncement",
+        [resolvedGameId, payload],
+        "Публикация анонса не поддерживается текущим API"
+      );
     },
 
     // Players
     listPlayers(chatId = undefined) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      return players.listPlayers(resolvedChatId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      return callOrThrow(
+        players,
+        "listPlayers",
+        [resolvedChatId],
+        "Получение списка игроков не поддерживается текущим API"
+      );
     },
-    createPlayer(payload) {
-      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
-      return players.createPlayer({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
+    createPlayer(payload = {}) {
+      return callOrThrow(
+        players,
+        "createPlayer",
+        [withResolvedChatId(payload)],
+        "Добавление игрока не поддерживается текущим API"
+      );
     },
     updatePlayer(playerId, payload) {
-      return players.updatePlayer(playerId, payload);
+      return callOrThrow(
+        players,
+        "updatePlayer",
+        [normalizeId(playerId), payload],
+        "Обновление игрока не поддерживается текущим API"
+      );
     },
     deletePlayer(playerId) {
-      return players.deletePlayer(playerId);
+      return callOrThrow(
+        players,
+        "deletePlayer",
+        [normalizeId(playerId)],
+        "Удаление игрока не поддерживается текущим API"
+      );
     },
 
     // Scoreboard
     listScoreboardDevices(activeGameId = undefined) {
-      const resolvedGameId =
-        activeGameId === undefined ? resolveStoreValue(null, "gameId") : activeGameId;
-      return scoreboard.listDevices(resolvedGameId);
+      const resolvedGameId = resolveStoreValue(activeGameId, "gameId");
+      return callOrThrow(
+        scoreboard,
+        "listDevices",
+        [resolvedGameId],
+        "Получение списка табло не поддерживается текущим API"
+      );
     },
     bindScoreboardGame(scoreboardId, gameId = undefined) {
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return scoreboard.bindGame(scoreboardId, resolvedGameId);
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        scoreboard,
+        "bindGame",
+        [normalizeId(scoreboardId), resolvedGameId],
+        "Привязка игры к табло не поддерживается текущим API"
+      );
     },
     unbindScoreboardGame(scoreboardId) {
-      return scoreboard.unbindGame(scoreboardId);
+      return callOrThrow(
+        scoreboard,
+        "unbindGame",
+        [normalizeId(scoreboardId)],
+        "Отвязка игры от табло не поддерживается текущим API"
+      );
     },
     syncScoreboardDevice(scoreboardId, payload = {}) {
-      return scoreboard.syncDevice(scoreboardId, payload);
+      return callOrThrow(
+        scoreboard,
+        "syncDevice",
+        [normalizeId(scoreboardId), payload],
+        "Синхронизация табло не поддерживается текущим API"
+      );
     },
 
     // Optional related domains for future extension
     recalculateRatings(gameId = undefined, payload = {}) {
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return matches.recalculateRatings(resolvedGameId, payload);
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        matches,
+        "recalculateRatings",
+        [resolvedGameId, payload],
+        "Пересчёт рейтингов не поддерживается текущим API"
+      );
     },
     listReceipts(chatId = undefined, gameId = undefined) {
-      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
-      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
-      return payments.listReceipts(resolvedChatId, resolvedGameId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      return callOrThrow(
+        payments,
+        "listReceipts",
+        [resolvedChatId, resolvedGameId],
+        "Получение списка чеков не поддерживается текущим API"
+      );
     },
   };
 

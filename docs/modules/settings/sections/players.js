@@ -1,39 +1,58 @@
+function parseTelegramId(raw) {
+  const clean = String(raw ?? "").trim();
+  if (!clean) return null;
+  const num = Number(clean);
+  return Number.isFinite(num) && num > 0 ? Math.trunc(num) : null;
+}
+
+function buildPlayerSubline(username, tgIdStr) {
+  return [username ? `@${username}` : "", tgIdStr ? `ID: ${tgIdStr}` : ""]
+    .filter(Boolean)
+    .join(" · ") || "Без данных";
+}
+
 function normalizePlayers(list) {
   if (!Array.isArray(list)) return [];
   return list.map((p, idx) => {
     const title = p?.name || p?.first_name || `Участник #${idx + 1}`;
     const rawUsername = p?.username ? String(p.username).replace(/^@/, "").trim() : "";
     const tgId = p?.telegram_id ?? p?.telegramId ?? p?.id ?? "";
-    const sub = [rawUsername ? `@${rawUsername}` : "", tgId ? `ID: ${tgId}` : ""]
-      .filter(Boolean)
-      .join(" · ");
+    const tgIdStr = tgId !== "" && tgId !== null && tgId !== undefined ? String(tgId).trim() : "";
 
     return {
       ...p,
       _index: idx,
       _title: title,
       _username: rawUsername ? `@${rawUsername}` : "",
-      _telegramId: tgId !== "" && tgId !== null && tgId !== undefined ? String(tgId) : "",
-      _sub: sub || "Без данных",
+      _telegramId: tgIdStr,
+      _sub: buildPlayerSubline(rawUsername, tgIdStr),
     };
   });
+}
+
+function parseInitialEditingIndex(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num >= 0 ? num : null;
 }
 
 export function registerPlayersAlpineData(draft, state) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.players || {};
+  const initialDraft = draft?.players && typeof draft.players === "object" ? draft.players : {};
   const normalizedPlayers = normalizePlayers(state?.players);
+  const startEditingIndex = parseInitialEditingIndex(initialDraft.editingIndex);
+  const startPlayer =
+    startEditingIndex !== null && normalizedPlayers[startEditingIndex]
+      ? normalizedPlayers[startEditingIndex]
+      : null;
 
   alpine.data("settingsPlayersSection", () => ({
-    name: initialDraft.name ?? "",
-    username: initialDraft.username ?? "",
-    telegramId: initialDraft.telegramId ?? "",
-    editingIndex:
-      initialDraft.editingIndex !== undefined && initialDraft.editingIndex !== null
-        ? Number(initialDraft.editingIndex)
-        : null,
+    name: initialDraft.name ?? startPlayer?._title ?? "",
+    username: initialDraft.username ?? startPlayer?._username ?? "",
+    telegramId: initialDraft.telegramId ?? startPlayer?._telegramId ?? "",
+    editingIndex: startPlayer ? startEditingIndex : null,
     players: normalizedPlayers,
 
     editPlayer(idx) {
@@ -65,38 +84,47 @@ export function registerPlayersAlpineData(draft, state) {
     savePlayer() {
       const cleanName = String(this.name || "").trim();
       if (!cleanName) return;
+
       const cleanUsername = String(this.username || "").trim().replace(/^@/, "");
-      const cleanTgId = String(this.telegramId ?? "").trim();
+      const parsedTgId = parseTelegramId(this.telegramId);
+      const cleanTgIdStr = parsedTgId !== null ? String(parsedTgId) : "";
 
       const payload = {
         name: cleanName,
         username: cleanUsername || null,
-        telegram_id: cleanTgId ? Number(cleanTgId) : null,
+        telegram_id: parsedTgId,
       };
 
       const entry = {
         ...payload,
         _title: cleanName,
         _username: cleanUsername ? `@${cleanUsername}` : "",
-        _telegramId: cleanTgId,
-        _sub:
-          [cleanUsername ? `@${cleanUsername}` : "", cleanTgId ? `ID: ${cleanTgId}` : ""]
-            .filter(Boolean)
-            .join(" · ") || "Без данных",
+        _telegramId: cleanTgIdStr,
+        _sub: buildPlayerSubline(cleanUsername, cleanTgIdStr),
       };
 
-      if (this.editingIndex !== null && this.players[this.editingIndex]) {
-        const nextList = [...this.players];
-        nextList[this.editingIndex] = { ...nextList[this.editingIndex], ...entry, _index: this.editingIndex };
-        this.players = nextList;
+      const targetIdx =
+        this.editingIndex !== null && this.players[this.editingIndex] ? this.editingIndex : null;
+
+      let nextList;
+      if (targetIdx !== null) {
+        nextList = this.players.map((item, idx) =>
+          idx === targetIdx ? { ...item, ...entry, _index: idx } : { ...item, _index: idx }
+        );
       } else {
-        this.players = [...this.players, { ...entry, _index: this.players.length }];
+        nextList = [...this.players, entry].map((item, idx) => ({ ...item, _index: idx }));
       }
 
+      this.players = nextList;
       this.resetPlayer();
+
       window.dispatchEvent(
         new CustomEvent("settings:action", {
-          detail: { action: "save-player", payload },
+          detail: {
+            action: "save-player",
+            playerIndex: targetIdx,
+            payload,
+          },
         })
       );
     },
@@ -159,6 +187,7 @@ export function renderPlayersSection(draft, state) {
               type="submit"
               class="btn btn-primary btn-sm px-3"
               data-settings-action="save-player"
+              x-text="editingIndex !== null ? 'Обновить' : 'Сохранить'"
             >
               Сохранить
             </button>

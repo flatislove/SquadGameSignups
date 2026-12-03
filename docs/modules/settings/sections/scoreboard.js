@@ -1,18 +1,35 @@
-export function registerScoreboardAlpineData(draft) {
+function resolveInitialUseScoreboard(draft, state) {
+  const draftVal = draft?.scoreboard?.useScoreboard;
+  if (draftVal !== undefined && draftVal !== null) {
+    return Boolean(draftVal);
+  }
+  const stateScoreboardVal = state?.scoreboard?.useScoreboard;
+  if (stateScoreboardVal !== undefined && stateScoreboardVal !== null) {
+    return Boolean(stateScoreboardVal);
+  }
+  if (state?.useScoreboard !== undefined && state?.useScoreboard !== null) {
+    return Boolean(state.useScoreboard);
+  }
+  return false;
+}
+
+export function registerScoreboardAlpineData(draft, state = {}) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.scoreboard || {};
+  const initialUseScoreboard = resolveInitialUseScoreboard(draft, state);
 
   alpine.data("settingsScoreboardSection", () => ({
-    useScoreboard: Boolean(initialDraft.useScoreboard),
+    useScoreboard: initialUseScoreboard,
 
     onToggle() {
+      const enabled = Boolean(this.useScoreboard);
+      this.useScoreboard = enabled;
       window.dispatchEvent(
         new CustomEvent("settings:action", {
           detail: {
             action: "toggle-scoreboard",
-            useScoreboard: Boolean(this.useScoreboard),
+            useScoreboard: enabled,
           },
         })
       );
@@ -20,8 +37,8 @@ export function registerScoreboardAlpineData(draft) {
   }));
 }
 
-export function renderScoreboardSection(draft) {
-  registerScoreboardAlpineData(draft);
+export function renderScoreboardSection(draft, state = {}) {
+  registerScoreboardAlpineData(draft, state);
 
   return `
     <section class="card bg-body-tertiary border rounded-4" x-data="settingsScoreboardSection()">

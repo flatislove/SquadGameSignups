@@ -8,42 +8,45 @@ function resolveUser(user) {
   return store?.getState?.()?.user ?? null;
 }
 
+function getNormalizedRole(user) {
+  return String(user?.role || "").trim().toLowerCase();
+}
+
+function hasElevatedStaffRole(user) {
+  if (!user) return false;
+  if (user.is_superuser) return true;
+  return ["owner", "admin", "stats"].includes(getNormalizedRole(user));
+}
+
 export function isAuthenticated(user = undefined) {
   const resolved = resolveUser(user);
-  const id = Number(resolved?.id);
-  return Number.isInteger(id) && id > 0;
+  const rawId = resolved?.id ?? resolved?.telegram_id ?? resolved?.telegramId;
+  const id = Number(rawId);
+  return Number.isSafeInteger(id) && id > 0;
 }
 
 export function canManageGroup(user = undefined) {
   const resolved = resolveUser(user);
   if (!resolved) return false;
-  return Boolean(
-    resolved.is_superuser ||
-      ["owner", "admin"].includes(String(resolved.role || "").toLowerCase())
-  );
+  if (resolved.is_superuser) return true;
+  return ["owner", "admin"].includes(getNormalizedRole(resolved));
 }
 
 export function canEditGame(user = undefined, game = null) {
   const resolved = resolveUser(user);
   if (!resolved || !game) return false;
-  const hasRole = Boolean(
-    resolved.is_superuser ||
-      ["owner", "admin", "stats"].includes(String(resolved.role || "").toLowerCase())
-  );
-  if (!hasRole) return false;
-  if (game.status === "cancelled") return false;
-  if (game.status === "closed" && !game.is_editing_closed) return false;
+  if (!hasElevatedStaffRole(resolved)) return false;
+
+  const status = String(game.status || "").trim().toLowerCase();
+  if (status === "cancelled") return false;
+  if (status === "closed" && !game.is_editing_closed) return false;
   return true;
 }
 
 export function canManageMatches(user = undefined, game = null) {
   const resolved = resolveUser(user);
   if (game) return canEditGame(resolved, game);
-  if (!resolved) return false;
-  return Boolean(
-    resolved.is_superuser ||
-      ["owner", "admin", "stats"].includes(String(resolved.role || "").toLowerCase())
-  );
+  return hasElevatedStaffRole(resolved);
 }
 
 export function canManageScoreboard(user = undefined, game = null) {
@@ -58,7 +61,7 @@ export function canSubmitReceipt(user = undefined) {
   return isAuthenticated(resolveUser(user));
 }
 
-export const vbPermissions = {
+export const vbPermissions = Object.freeze({
   isAuthenticated,
   canManageGroup,
   canEditGame,
@@ -66,7 +69,7 @@ export const vbPermissions = {
   canManageScoreboard,
   canVerifyPayments,
   canSubmitReceipt,
-};
+});
 
 if (typeof window !== "undefined") {
   window.VbPermissions = vbPermissions;

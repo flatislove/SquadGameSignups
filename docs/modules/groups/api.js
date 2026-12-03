@@ -1,18 +1,40 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
 
-function resolveChatId(chatId) {
-  if (chatId !== undefined && chatId !== null && chatId !== "") {
-    return chatId;
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function normalizeId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") {
+    return null;
   }
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? num : rawId;
+}
+
+function getStoredChatId() {
+  try {
+    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function resolveChatId(chatId) {
+  if (chatId !== undefined) {
+    return normalizeId(chatId);
+  }
+
   const alpineChatId = window.Alpine?.store?.("app")?.chatId;
   if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
-    return alpineChatId;
+    return normalizeId(alpineChatId);
   }
+
   const storeChatId = store?.getState?.()?.chatId;
-  return storeChatId !== undefined && storeChatId !== null && storeChatId !== ""
-    ? storeChatId
-    : null;
+  if (storeChatId !== undefined && storeChatId !== null && storeChatId !== "") {
+    return normalizeId(storeChatId);
+  }
+
+  return normalizeId(getStoredChatId());
 }
 
 export const groupsApi = {
@@ -29,7 +51,7 @@ export const groupsApi = {
     return apiRequest(`/api/groups/${chatId}`, { method: "PATCH", body: payload });
   },
   listVenues(chatId = undefined) {
-    const resolvedChatId = chatId === undefined ? resolveChatId() : chatId;
+    const resolvedChatId = resolveChatId(chatId);
     return apiRequest("/api/groups/venues", { query: { chat_id: resolvedChatId } });
   },
   createVenue(payload) {

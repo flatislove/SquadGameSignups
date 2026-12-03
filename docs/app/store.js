@@ -1,5 +1,15 @@
 const STORAGE_KEY = "vb_platform_state_v1";
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 const API_BASE_URL = "https://volleyballrender.onrender.com";
+
+function decodeField(val) {
+  if (!val || typeof val !== "string") return val;
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return val;
+  }
+}
 
 function parseUserFromInitData() {
   try {
@@ -25,8 +35,8 @@ function getTelegramUser(existingUser = null) {
   if (tgUser && Number(tgUser.id) > 0) {
     const id = Number(tgUser.id);
     const sameId = existingUser && Number(existingUser.id) === id;
-    const firstName = tgUser.first_name || "User";
-    const lastName = tgUser.last_name || null;
+    const firstName = decodeField(tgUser.first_name) || "User";
+    const lastName = tgUser.last_name ? decodeField(tgUser.last_name) : null;
     const fullName = [firstName, lastName].filter(Boolean).join(" ") || null;
 
     return {
@@ -108,22 +118,50 @@ function persist() {
   }
 }
 
-function bindAlpineStore() {
-  const alpine = typeof window !== "undefined" ? window.Alpine : null;
+function pushSnapshotToAlpine(nextState) {
+  if (typeof window === "undefined") return;
+  const alpine = window.Alpine;
   if (!alpine || typeof alpine.store !== "function") return;
 
   const current = alpine.store("app");
   if (!current) {
     alpine.store("app", {
-      ...state,
+      ...nextState,
       setState(patch) {
         store.setState(patch);
       },
       setRoute(route) {
+        if (route === "menu") {
+          const menuUrl = new URL("./menu.html", window.location.href).toString();
+          window.location.assign(menuUrl);
+          return;
+        }
         store.setState({ route });
       },
-      setChatId(chatId) {
-        store.setState({ chatId });
+      setChatId(chatId, { resetContext = true } = {}) {
+        const numericId =
+          chatId !== undefined && chatId !== null && chatId !== "" ? Number(chatId) : null;
+        const validId = Number.isFinite(numericId) && numericId !== 0 ? numericId : null;
+        const prevId = store.getState().chatId ?? null;
+        try {
+          if (validId !== null) {
+            localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
+          } else {
+            localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        const patch = { chatId: validId };
+        if (resetContext && prevId !== validId) {
+          patch.gameId = null;
+          patch.matchId = null;
+        }
+        store.setState(patch);
+      },
+      goMenu() {
+        const menuUrl = new URL("./menu.html", window.location.href).toString();
+        window.location.assign(menuUrl);
       },
       setError(msg) {
         store.setError(msg);
@@ -139,26 +177,26 @@ function bindAlpineStore() {
       },
     });
   } else {
-    Object.assign(current, state);
+    Object.assign(current, nextState);
   }
 
   if (!alpineBridgeBound) {
     alpineBridgeBound = true;
-    listeners.add((nextState) => {
+    listeners.add((updatedState) => {
       const target = window.Alpine?.store?.("app");
       if (target) {
-        Object.assign(target, nextState);
+        Object.assign(target, updatedState);
       }
     });
   }
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener("alpine:init", bindAlpineStore, { once: true });
+  document.addEventListener("alpine:init", () => pushSnapshotToAlpine(state), { once: true });
   if (document.readyState !== "loading") {
-    bindAlpineStore();
+    pushSnapshotToAlpine(state);
   } else {
-    document.addEventListener("DOMContentLoaded", bindAlpineStore, { once: true });
+    document.addEventListener("DOMContentLoaded", () => pushSnapshotToAlpine(state), { once: true });
   }
 }
 
@@ -180,8 +218,10 @@ export const store = {
       }
     }
     persist();
-    bindAlpineStore();
     listeners.forEach((fn) => fn(state));
+    if (!alpineBridgeBound && typeof window !== "undefined" && window.Alpine?.store) {
+      pushSnapshotToAlpine(state);
+    }
   },
   refreshTelegramUser() {
     const freshTg = getTelegramUser(state.user);

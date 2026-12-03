@@ -4,19 +4,27 @@ import { formatMoney } from "../../shared/lib/format.js";
 import { canVerifyPayments } from "../../shared/lib/permissions.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
 
+function normalizePlayerId(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return undefined;
+  const num = Number(clean);
+  return Number.isFinite(num) && num !== 0 ? num : clean;
+}
+
 function registerPaymentsComponent(payload) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
   alpine.data("paymentsView", () => ({
-    chatId: payload.chatId,
+    chatId: payload.chatId ?? null,
     userId: payload.userId ?? null,
-    canManage: payload.canManage,
+    canManage: Boolean(payload.canManage),
     loading: payload.loading ?? false,
     submitting: false,
     errorMessage: payload.errorMessage || "",
     balanceValue: payload.balanceValue ?? null,
-    transactions: payload.transactions || [],
+    transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
+    _unsubscribeStore: null,
     form: {
       player_id: "",
       txn_type: "deposit",
@@ -28,18 +36,48 @@ function registerPaymentsComponent(payload) {
 
     init() {
       this.syncContext();
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        this.syncContext({ reloadOnChatChange: true });
+      });
     },
 
-    syncContext() {
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
+    },
+
+    syncContext({ reloadOnChatChange = false } = {}) {
       const st = store.getState();
-      this.chatId = st.chatId;
-      this.userId = st.user?.id ?? null;
+      const nextChatId = st.chatId ?? null;
+      const nextUserId = st.user?.id ?? null;
+      const chatChanged = String(nextChatId) !== String(this.chatId);
+
+      this.chatId = nextChatId;
+      this.userId = nextUserId;
       this.canManage = canVerifyPayments(st.user);
+
+      if (reloadOnChatChange && chatChanged && st.route === "payments") {
+        if (nextChatId) {
+          this.reloadData();
+        } else {
+          this.transactions = [];
+          this.balanceValue = null;
+          this.errorMessage = "";
+        }
+      }
     },
 
     async reloadData() {
       this.syncContext();
-      if (!this.chatId) return;
+      if (!this.chatId) {
+        this.loading = false;
+        return;
+      }
 
       this.loading = true;
       this.errorMessage = "";
@@ -67,11 +105,13 @@ function registerPaymentsComponent(payload) {
     },
 
     async createTransaction() {
+      this.syncContext();
       if (!this.chatId || !this.canManage || this.submitting) return;
+
       const numericAmount = Number(this.form.amount);
       if (!Number.isFinite(numericAmount) || numericAmount === 0) return;
 
-      const rawPlayerId = String(this.form.player_id || "").trim();
+      const normalizedPlayerId = normalizePlayerId(this.form.player_id);
       const rawNotes = String(this.form.notes || "").trim();
       const payload = {
         chat_id: this.chatId,
@@ -79,8 +119,8 @@ function registerPaymentsComponent(payload) {
         amount: numericAmount,
         notes: rawNotes || null,
       };
-      if (rawPlayerId) {
-        payload.player_id = rawPlayerId;
+      if (normalizedPlayerId !== undefined) {
+        payload.player_id = normalizedPlayerId;
       }
 
       this.submitting = true;

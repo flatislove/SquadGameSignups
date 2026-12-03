@@ -57,7 +57,9 @@ function syncAlpineStore() {
         }
         if (VALID_ROUTES.has(nextRoute)) {
           store.setState({ route: nextRoute });
-          window.location.hash = `#/${nextRoute}`;
+          if (window.location.hash !== `#/${nextRoute}`) {
+            window.location.hash = `#/${nextRoute}`;
+          }
         }
       },
       setChatId(nextChatId, { resetContext = true } = {}) {
@@ -105,6 +107,9 @@ function runRenderRoute() {
       renderScheduled = false;
       return renderRoute();
     })
+    .then(() => {
+      syncAlpineStore();
+    })
     .catch((err) => {
       renderScheduled = false;
       console.error("[MiniApp renderRoute failed]", err);
@@ -112,17 +117,16 @@ function runRenderRoute() {
 }
 
 function syncStoredGroupId() {
-  const currentChatId = store.getState().chatId;
-  if (currentChatId !== undefined && currentChatId !== null && currentChatId !== "") {
+  const currentChatId = normalizeChatId(store.getState().chatId);
+  if (currentChatId !== null) {
     return false;
   }
 
   try {
     const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
-    if (!saved) return false;
-    const num = Number(saved);
-    if (Number.isFinite(num) && num !== 0) {
-      store.setState({ chatId: num });
+    const validId = normalizeChatId(saved);
+    if (validId !== null) {
+      store.setState({ chatId: validId });
       return true;
     }
   } catch {
@@ -135,7 +139,10 @@ function syncRouteFromHash() {
   const match = (window.location.hash || "").match(/^#\/([a-zA-Z0-9_-]+)/);
   const candidate = match?.[1];
 
-  if (!candidate) return false;
+  if (!candidate) {
+    syncAlpineStore();
+    return false;
+  }
 
   if (candidate === "menu") {
     goToMenuPage();
@@ -147,6 +154,7 @@ function syncRouteFromHash() {
     return true;
   }
 
+  syncAlpineStore();
   return false;
 }
 

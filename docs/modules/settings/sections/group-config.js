@@ -1,31 +1,80 @@
+function toNonNegativeNumber(value, fallback = 0) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function toPositiveInt(value, fallback = 18) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.trunc(num) : fallback;
+}
+
+function pickField(initialDraft, stateConfig, state, key, fallback = "") {
+  if (initialDraft && initialDraft[key] !== undefined && initialDraft[key] !== null) {
+    return initialDraft[key];
+  }
+  if (stateConfig && stateConfig[key] !== undefined && stateConfig[key] !== null) {
+    return stateConfig[key];
+  }
+  if (state && state[key] !== undefined && state[key] !== null) {
+    return state[key];
+  }
+  return fallback;
+}
+
 export function registerGroupConfigAlpineData(draft, state = {}) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.groupConfig || {};
-  const rawVenues = Array.isArray(state?.venues) ? state.venues : [];
-  const normalizedVenues = rawVenues.map((v, idx) => ({
+  const initialDraft =
+    draft?.groupConfig && typeof draft.groupConfig === "object" ? draft.groupConfig : {};
+  const stateConfig =
+    state?.groupConfig && typeof state.groupConfig === "object" ? state.groupConfig : {};
+
+  const allVenues = Array.isArray(state?.venues) ? state.venues : [];
+  const selectedChatId =
+    state?.chatId !== undefined && state?.chatId !== null && state?.chatId !== ""
+      ? String(state.chatId)
+      : "";
+
+  const filteredVenues = selectedChatId
+    ? allVenues.filter((v) => {
+        const vChat = v?.chat_id ?? v?.chatId ?? v?.group_id;
+        return vChat === undefined || vChat === null || String(vChat) === selectedChatId;
+      })
+    : allVenues;
+
+  const normalizedVenues = filteredVenues.map((v, idx) => ({
     id: String(v?.id ?? v?.venue_id ?? idx),
     name: v?.name || v?.title || `Площадка #${idx + 1}`,
   }));
 
+  const rawVenueId = pickField(initialDraft, stateConfig, state, "venueId", "");
+
   alpine.data("settingsGroupConfigSection", () => ({
-    basePrice: initialDraft.basePrice ?? 0,
-    spotsCount: initialDraft.spotsCount ?? 18,
-    startTime: initialDraft.startTime ?? "",
-    endTime: initialDraft.endTime ?? "",
+    basePrice: toNonNegativeNumber(
+      pickField(initialDraft, stateConfig, state, "basePrice", 0),
+      0
+    ),
+    spotsCount: toPositiveInt(
+      pickField(initialDraft, stateConfig, state, "spotsCount", 18),
+      18
+    ),
+    startTime: pickField(initialDraft, stateConfig, state, "startTime", ""),
+    endTime: pickField(initialDraft, stateConfig, state, "endTime", ""),
     venueId:
-      initialDraft.venueId !== undefined && initialDraft.venueId !== null
-        ? String(initialDraft.venueId)
+      rawVenueId !== undefined && rawVenueId !== null && rawVenueId !== ""
+        ? String(rawVenueId)
         : "",
-    organizer: initialDraft.organizer ?? "",
-    requisites: initialDraft.requisites ?? "",
-    venues: normalizedVenues,
+    organizer: pickField(initialDraft, stateConfig, state, "organizer", ""),
+    requisites: pickField(initialDraft, stateConfig, state, "requisites", ""),
+    venues: [...normalizedVenues],
 
     saveGroupConfig() {
       const payload = {
-        basePrice: Number(this.basePrice || 0),
-        spotsCount: Number(this.spotsCount || 18),
+        basePrice: toNonNegativeNumber(this.basePrice, 0),
+        spotsCount: toPositiveInt(this.spotsCount, 18),
         startTime: this.startTime,
         endTime: this.endTime,
         venueId: this.venueId || null,

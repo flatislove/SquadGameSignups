@@ -206,12 +206,13 @@ function registerMenuApp() {
   }
 }
 
-function remountMenuRoots() {
+function remountUnmountedMenuRoots() {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.initTree !== "function") return;
 
   const roots = document.querySelectorAll('[data-app-root][x-data*="menuApp"]');
   roots.forEach((el) => {
+    if (el._x_dataStack) return;
     try {
       if (typeof alpine.destroyTree === "function") {
         alpine.destroyTree(el);
@@ -236,12 +237,12 @@ function bootMenuApp() {
   }
 
   if (window.Alpine?.version) {
-    remountMenuRoots();
+    remountUnmountedMenuRoots();
   }
 }
 
 if (typeof window !== "undefined") {
-  window.menuApp = menuApp;
+  registerMenuApp();
   document.addEventListener("alpine:init", registerMenuApp);
 
   const schedule = () => {

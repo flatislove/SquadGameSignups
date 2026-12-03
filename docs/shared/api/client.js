@@ -13,11 +13,16 @@ function resolveStateField(key) {
 
 function buildUrl(path, query) {
   const apiBaseUrl = resolveStateField("apiBaseUrl");
-  const base = (apiBaseUrl || "").replace(/\/+$/, "");
-  const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  const url = new URL(`${base}${cleanPath}`, window.location.origin);
+  const base = String(apiBaseUrl || "").trim().replace(/\/+$/, "");
+  const rawPath = String(path || "");
+  const cleanPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "http://localhost";
+  const url = new URL(`${base}${cleanPath}`, origin);
 
-  if (query) {
+  if (query && typeof query === "object") {
     Object.entries(query).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== "") {
         url.searchParams.set(k, String(v));
@@ -34,7 +39,15 @@ function toSafeHeaderValue(value) {
   return encodeURIComponent(str);
 }
 
-function formatErrorDetail(detail, status) {
+function parsePositiveUserId(user) {
+  const raw = user?.id ?? user?.telegram_id ?? user?.telegramId;
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+function formatErrorDetail(data, status) {
+  const detail = data?.detail ?? data?.error ?? data?.message;
   if (!detail) return `HTTP ${status}`;
   if (typeof detail === "string") return detail;
   try {
@@ -44,24 +57,42 @@ function formatErrorDetail(detail, status) {
   }
 }
 
-export async function apiRequest(path, { method = "GET", query = null, body = null, headers = {} } = {}) {
+function serializeBody(body) {
+  if (body === undefined || body === null) {
+    return { serialized: undefined, isJson: false };
+  }
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return { serialized: body, isJson: false };
+  }
+  if (typeof body === "string") {
+    return { serialized: body, isJson: false };
+  }
+  return { serialized: JSON.stringify(body), isJson: true };
+}
+
+export async function apiRequest(
+  path,
+  { method = "GET", query = null, body = null, headers = {} } = {}
+) {
   const user = resolveStateField("user");
-  const initData = window.Telegram?.WebApp?.initData || "";
+  const initData =
+    typeof window !== "undefined" ? window.Telegram?.WebApp?.initData || "" : "";
   const normalizedMethod = String(method || "GET").toUpperCase();
 
-  const userId = Number(user?.id);
-  const hasValidUserId = Number.isInteger(userId) && userId > 0;
-
+  const validUserId = parsePositiveUserId(user);
   const safeUsername = toSafeHeaderValue(user?.username);
   const safeFirstName = toSafeHeaderValue(user?.first_name);
   const safeInitData = toSafeHeaderValue(initData);
 
-  const hasBody = body !== null && normalizedMethod !== "GET";
+  const canHaveBody = body !== null && body !== undefined && normalizedMethod !== "GET" && normalizedMethod !== "HEAD";
+  const { serialized, isJson } = canHaveBody
+    ? serializeBody(body)
+    : { serialized: undefined, isJson: false };
 
   const reqHeaders = {
     Accept: "application/json",
-    ...(hasBody ? { "Content-Type": "application/json" } : {}),
-    ...(hasValidUserId ? { "X-User-Id": String(userId) } : {}),
+    ...(isJson ? { "Content-Type": "application/json" } : {}),
+    ...(validUserId !== null ? { "X-User-Id": String(validUserId) } : {}),
     ...(safeUsername ? { "X-Username": safeUsername } : {}),
     ...(safeFirstName ? { "X-First-Name": safeFirstName } : {}),
     ...(safeInitData ? { "X-Telegram-Init-Data": safeInitData } : {}),
@@ -70,7 +101,7 @@ export async function apiRequest(path, { method = "GET", query = null, body = nu
 
   const finalUrl = buildUrl(path, query);
   const dedupeKey =
-    normalizedMethod === "GET" && !hasBody
+    normalizedMethod === "GET" && !canHaveBody
       ? `${normalizedMethod}:${finalUrl}:${reqHeaders["X-User-Id"] || ""}`
       : null;
 
@@ -83,12 +114,12 @@ export async function apiRequest(path, { method = "GET", query = null, body = nu
       const res = await fetch(finalUrl, {
         method: normalizedMethod,
         headers: reqHeaders,
-        body: hasBody ? JSON.stringify(body) : undefined,
+        body: serialized,
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(formatErrorDetail(data?.detail, res.status));
+        throw new Error(formatErrorDetail(data, res.status));
       }
       return data;
     } finally {

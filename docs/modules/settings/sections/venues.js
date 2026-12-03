@@ -1,8 +1,20 @@
+function isSafeHttpUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function normalizeVenues(list) {
   if (!Array.isArray(list)) return [];
   return list.map((v, idx) => {
     const title = v?.name || v?.title || `Площадка #${idx + 1}`;
-    const mapUrl = v?.mapUrl || v?.map_url || "";
+    const rawUrl = v?.mapUrl || v?.map_url || "";
+    const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
     return {
       ...v,
       _title: title,
@@ -11,17 +23,22 @@ function normalizeVenues(list) {
   });
 }
 
-export function registerVenuesAlpineData(draft, state) {
+export function registerVenuesAlpineData(draft, state = {}) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.venues || {};
+  const initialDraft =
+    draft?.venues && typeof draft.venues === "object" ? draft.venues : {};
   const normalizedVenues = normalizeVenues(state?.venues);
+  const chatId =
+    state?.chatId !== undefined && state?.chatId !== null && state?.chatId !== ""
+      ? state.chatId
+      : null;
 
   alpine.data("settingsVenuesSection", () => ({
     name: initialDraft.name ?? "",
     mapUrl: initialDraft.mapUrl ?? initialDraft.map_url ?? "",
-    venues: normalizedVenues,
+    venues: [...normalizedVenues],
 
     resetVenue() {
       this.name = "";
@@ -36,20 +53,25 @@ export function registerVenuesAlpineData(draft, state) {
     saveVenue() {
       const cleanName = String(this.name || "").trim();
       if (!cleanName) return;
-      const cleanMapUrl = String(this.mapUrl || "").trim();
+
+      const rawMapUrl = String(this.mapUrl || "").trim();
+      const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
 
       const payload = {
         name: cleanName,
-        mapUrl: cleanMapUrl || null,
-        map_url: cleanMapUrl || null,
+        mapUrl: safeMapUrl || null,
+        map_url: safeMapUrl || null,
       };
+      if (chatId !== null) {
+        payload.chat_id = chatId;
+      }
 
       this.venues = [
         ...this.venues,
         {
           ...payload,
           _title: cleanName,
-          _mapUrl: cleanMapUrl,
+          _mapUrl: safeMapUrl,
         },
       ];
 
@@ -65,7 +87,7 @@ export function registerVenuesAlpineData(draft, state) {
   }));
 }
 
-export function renderVenuesSection(draft, state) {
+export function renderVenuesSection(draft, state = {}) {
   registerVenuesAlpineData(draft, state);
 
   return `

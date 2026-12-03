@@ -14,6 +14,23 @@ export const SETTINGS_SECTIONS = [
 
 const SECTION_IDS = new Set(SETTINGS_SECTIONS.map((s) => s.id));
 
+function resolveCurrentChatId() {
+  const alpineChatId =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.chatId : undefined;
+  if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
+    return String(alpineChatId);
+  }
+  const stateChatId = store.getState()?.chatId;
+  if (stateChatId !== undefined && stateChatId !== null && stateChatId !== "") {
+    return String(stateChatId);
+  }
+  return null;
+}
+
+function buildSectionStorageKey(chatId = resolveCurrentChatId()) {
+  return chatId ? `${ACTIVE_SECTION_STORAGE_KEY}:${chatId}` : ACTIVE_SECTION_STORAGE_KEY;
+}
+
 function syncAlpineSettingsStore(patch) {
   if (typeof window === "undefined") return;
   const appStore = window.Alpine?.store?.("app");
@@ -48,9 +65,15 @@ export function getActiveSettingsSection() {
   }
 
   try {
-    const saved = localStorage.getItem(ACTIVE_SECTION_STORAGE_KEY);
-    if (saved && SECTION_IDS.has(saved)) {
-      return saved;
+    const scopedKey = buildSectionStorageKey();
+    const scopedValue = localStorage.getItem(scopedKey);
+    if (scopedValue && SECTION_IDS.has(scopedValue)) {
+      return scopedValue;
+    }
+
+    const fallbackValue = localStorage.getItem(ACTIVE_SECTION_STORAGE_KEY);
+    if (fallbackValue && SECTION_IDS.has(fallbackValue)) {
+      return fallbackValue;
     }
   } catch {
     // игнорируем недоступность localStorage
@@ -61,11 +84,14 @@ export function getActiveSettingsSection() {
 
 export function setActiveSettingsSection(sectionId) {
   const normalized = sectionId === null ? null : normalizeSettingsSection(sectionId);
+  const scopedKey = buildSectionStorageKey();
 
   try {
     if (normalized) {
+      localStorage.setItem(scopedKey, normalized);
       localStorage.setItem(ACTIVE_SECTION_STORAGE_KEY, normalized);
     } else {
+      localStorage.removeItem(scopedKey);
       localStorage.removeItem(ACTIVE_SECTION_STORAGE_KEY);
     }
   } catch {
@@ -88,7 +114,22 @@ export function createReminderItem(day = "", time = "") {
   };
 }
 
+function resolveInitialScoreboardFlag(state = {}) {
+  if (state.useScoreboard !== undefined && state.useScoreboard !== null) {
+    return Boolean(state.useScoreboard);
+  }
+  if (state.scoreboard?.useScoreboard !== undefined && state.scoreboard?.useScoreboard !== null) {
+    return Boolean(state.scoreboard.useScoreboard);
+  }
+  const cfgSettings = state.groupConfig?.settings || state.settings || {};
+  if (cfgSettings.use_scoreboard !== undefined && cfgSettings.use_scoreboard !== null) {
+    return Boolean(cfgSettings.use_scoreboard);
+  }
+  return false;
+}
+
 export function createInitialSettingsDraft(state = {}) {
+  const safeState = state && typeof state === "object" ? state : {};
   const draft = {
     announcements: {
       editingId: null,
@@ -107,7 +148,7 @@ export function createInitialSettingsDraft(state = {}) {
       selectedGameDayId: null,
     },
     scoreboard: {
-      useScoreboard: Boolean(state.useScoreboard),
+      useScoreboard: resolveInitialScoreboardFlag(safeState),
     },
     groupConfig: {
       basePrice: "",
@@ -146,7 +187,32 @@ export function ensureSettingsAlpineStore(initialState = {}) {
   if (!alpine || typeof alpine.store !== "function") return null;
 
   const existing = alpine.store("settings");
-  if (existing) return existing;
+  if (existing) {
+    if (!Array.isArray(existing.sections)) {
+      existing.sections = SETTINGS_SECTIONS;
+    }
+    if (typeof existing.selectSection !== "function") {
+      existing.selectSection = function selectSection(sectionId) {
+        this.activeSection = setActiveSettingsSection(sectionId);
+        window.dispatchEvent(
+          new CustomEvent("settings:section-change", {
+            detail: { sectionId: this.activeSection },
+          })
+        );
+      };
+    }
+    if (typeof existing.backToMenu !== "function") {
+      existing.backToMenu = function backToMenu() {
+        this.activeSection = setActiveSettingsSection(null);
+        window.dispatchEvent(
+          new CustomEvent("settings:back", {
+            detail: { sectionId: null },
+          })
+        );
+      };
+    }
+    return existing;
+  }
 
   alpine.store("settings", {
     sections: SETTINGS_SECTIONS,

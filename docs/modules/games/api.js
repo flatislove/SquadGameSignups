@@ -1,18 +1,32 @@
 import { apiRequest } from "../../shared/api/client.js";
 
-function normalizeChatId(chatId) {
-  if (chatId !== undefined && chatId !== null && chatId !== "") {
-    return chatId;
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function resolveChatId(chatId) {
+  const candidate =
+    chatId !== undefined
+      ? chatId
+      : window.Alpine?.store?.("app")?.chatId ?? getStoredChatId();
+
+  if (candidate === undefined || candidate === null || candidate === "") {
+    return null;
   }
-  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
-  return alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== ""
-    ? alpineChatId
-    : null;
+
+  const num = Number(candidate);
+  return Number.isFinite(num) && num !== 0 ? num : candidate;
+}
+
+function getStoredChatId() {
+  try {
+    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export const gamesApi = {
   listGames(chatId = undefined) {
-    const resolvedChatId = chatId === undefined ? normalizeChatId() : chatId;
+    const resolvedChatId = resolveChatId(chatId);
     return apiRequest("/api/games", { query: { chat_id: resolvedChatId } });
   },
   getGame(gameId) {

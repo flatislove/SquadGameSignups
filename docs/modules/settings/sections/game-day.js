@@ -1,13 +1,27 @@
+function isClosedStatusValue(val) {
+  const st = String(val || "").trim().toLowerCase();
+  return (
+    st === "closed" ||
+    st === "finished" ||
+    st === "completed" ||
+    st === "закрыта" ||
+    st === "закрыт"
+  );
+}
+
 function isClosedGame(g) {
-  const st = String(g?.status || g?.state || "").toLowerCase();
   return Boolean(
     g?.closed ||
       g?.is_closed ||
-      st === "closed" ||
-      st === "finished" ||
-      st === "закрыта" ||
-      st === "закрыт"
+      isClosedStatusValue(g?.status) ||
+      isClosedStatusValue(g?.state)
   );
+}
+
+function normalizeNullableId(val) {
+  if (val === undefined || val === null) return null;
+  const str = String(val).trim();
+  return str === "" ? null : str;
 }
 
 function normalizeGames(list) {
@@ -29,10 +43,12 @@ function normalizeGames(list) {
       const timeInfo = [item?.start_time || item?.time, item?.end_time]
         .filter(Boolean)
         .join(" – ");
+      const itemClosed = isClosedGame(item);
       const statusText =
-        item?.status || (item?.is_closed || item?.closed ? "Закрыта" : "Активна");
+        item?.status || (itemClosed ? "Закрыта" : "Активна");
 
       return {
+        ...item,
         id: String(item?.id ?? item?.match_id ?? `${id}_sub_${sIdx}`),
         title: sTitle,
         meta: timeInfo || g?.date || "",
@@ -55,18 +71,12 @@ export function registerGameDayAlpineData(draft, state) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.gameDay || {};
+  const initialDraft = draft?.gameDay && typeof draft.gameDay === "object" ? draft.gameDay : {};
   const normalized = normalizeGames(state?.games);
 
   alpine.data("settingsGameDaySection", () => ({
-    selectedGameDayId:
-      initialDraft.selectedGameDayId !== undefined && initialDraft.selectedGameDayId !== null
-        ? String(initialDraft.selectedGameDayId)
-        : null,
-    confirmCloseId:
-      initialDraft.confirmCloseId !== undefined && initialDraft.confirmCloseId !== null
-        ? String(initialDraft.confirmCloseId)
-        : null,
+    selectedGameDayId: normalizeNullableId(initialDraft.selectedGameDayId),
+    confirmCloseId: normalizeNullableId(initialDraft.confirmCloseId),
     games: normalized,
 
     get selectedDay() {
@@ -132,9 +142,24 @@ export function registerGameDayAlpineData(draft, state) {
 
     confirmCloseGame(gid) {
       const targetId = String(gid);
-      this.games = this.games.map((g) =>
-        g._gid === targetId ? { ...g, _closed: true, status: "closed" } : g
-      );
+      this.games = this.games.map((g) => {
+        if (g._gid !== targetId) return g;
+        const nextSubGames = Array.isArray(g._subGames)
+          ? g._subGames.map((item) => ({
+              ...item,
+              status: item?.status || "closed",
+              statusText: item?.status ? item.status : "Закрыта",
+            }))
+          : [];
+        return {
+          ...g,
+          _closed: true,
+          closed: true,
+          is_closed: true,
+          status: "closed",
+          _subGames: nextSubGames,
+        };
+      });
       this.confirmCloseId = null;
       window.dispatchEvent(
         new CustomEvent("settings:action", {

@@ -1,3 +1,15 @@
+function toNonNegativeNumber(value, fallback = 0) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function toPositiveInt(value, fallback = 18) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.trunc(num) : fallback;
+}
+
 function normalizeReminders(list) {
   if (!Array.isArray(list)) return [];
   return list.map((rem, idx) => ({
@@ -11,7 +23,21 @@ export function registerAnnouncementsAlpineData(draft, state) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.announcements || {};
+  const initialDraft =
+    draft?.announcements && typeof draft.announcements === "object"
+      ? draft.announcements
+      : {};
+  const fallbackVenueId =
+    initialDraft.venueId !== undefined && initialDraft.venueId !== null && initialDraft.venueId !== ""
+      ? String(initialDraft.venueId)
+      : state?.announcements?.venueId !== undefined &&
+          state?.announcements?.venueId !== null &&
+          state?.announcements?.venueId !== ""
+        ? String(state.announcements.venueId)
+        : state?.venueId !== undefined && state?.venueId !== null && state?.venueId !== ""
+          ? String(state.venueId)
+          : "";
+
   const allVenues = Array.isArray(state?.venues) ? state.venues : [];
   const selectedChatId =
     state?.chatId !== undefined && state?.chatId !== null ? String(state.chatId) : "";
@@ -28,17 +54,22 @@ export function registerAnnouncementsAlpineData(draft, state) {
     name: v?.name || v?.title || `Площадка #${idx + 1}`,
   }));
 
+  const initialReminders = normalizeReminders(
+    Array.isArray(initialDraft.reminders) ? initialDraft.reminders : state?.announcements?.reminders
+  );
+
   alpine.data("settingsAnnouncementsSection", () => ({
-    date: initialDraft.date ?? "",
-    startTime: initialDraft.startTime ?? "",
-    endTime: initialDraft.endTime ?? "",
-    venueId: initialDraft.venueId !== undefined && initialDraft.venueId !== null ? String(initialDraft.venueId) : "",
-    price: initialDraft.price ?? 0,
-    spotsLimit: initialDraft.spotsLimit ?? 18,
-    organizerName: initialDraft.organizerName ?? "",
-    organizerRequisites: initialDraft.organizerRequisites ?? "",
-    reminders: normalizeReminders(initialDraft.reminders),
-    venues: normalizedVenues,
+    date: initialDraft.date ?? state?.announcements?.date ?? "",
+    startTime: initialDraft.startTime ?? state?.announcements?.startTime ?? "",
+    endTime: initialDraft.endTime ?? state?.announcements?.endTime ?? "",
+    venueId: fallbackVenueId,
+    price: toNonNegativeNumber(initialDraft.price ?? state?.announcements?.price, 0),
+    spotsLimit: toPositiveInt(initialDraft.spotsLimit ?? state?.announcements?.spotsLimit, 18),
+    organizerName: initialDraft.organizerName ?? state?.announcements?.organizerName ?? "",
+    organizerRequisites:
+      initialDraft.organizerRequisites ?? state?.announcements?.organizerRequisites ?? "",
+    reminders: initialReminders,
+    venues: [...normalizedVenues],
 
     addReminder() {
       const nextIndex = this.reminders.length + 1;
@@ -89,8 +120,8 @@ export function registerAnnouncementsAlpineData(draft, state) {
         startTime: this.startTime,
         endTime: this.endTime,
         venueId: this.venueId || null,
-        price: Number(this.price || 0),
-        spotsLimit: Number(this.spotsLimit || 18),
+        price: toNonNegativeNumber(this.price, 0),
+        spotsLimit: toPositiveInt(this.spotsLimit, 18),
         organizerName: String(this.organizerName || "").trim(),
         organizerRequisites: String(this.organizerRequisites || "").trim(),
         reminders: this.reminders.map((r) => ({
@@ -144,12 +175,27 @@ export function renderAnnouncementsSection(draft, state) {
 
             <div class="col-6 col-sm-3">
               <label class="form-label small text-body-secondary mb-1">Стоимость</label>
-              <input type="number" min="0" step="any" class="form-control form-control-sm" name="annPrice" x-model.number="price" placeholder="0" />
+              <input
+                type="number"
+                min="0"
+                step="any"
+                class="form-control form-control-sm"
+                name="annPrice"
+                x-model.number="price"
+                placeholder="0"
+              />
             </div>
 
             <div class="col-6 col-sm-3">
               <label class="form-label small text-body-secondary mb-1">Лимит мест</label>
-              <input type="number" min="1" max="200" class="form-control form-control-sm" name="annSpotsLimit" x-model.number="spotsLimit" />
+              <input
+                type="number"
+                min="1"
+                max="200"
+                class="form-control form-control-sm"
+                name="annSpotsLimit"
+                x-model.number="spotsLimit"
+              />
             </div>
 
             <div class="col-12 col-sm-6">

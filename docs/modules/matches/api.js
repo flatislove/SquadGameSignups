@@ -1,17 +1,27 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
 
-function resolveStoreId(value, storeKey) {
-  if (value !== undefined && value !== null && value !== "") {
-    return value;
+function normalizeId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") {
+    return null;
   }
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? num : rawId;
+}
+
+function resolveStoreId(value, storeKey) {
+  if (value !== undefined) {
+    return normalizeId(value);
+  }
+
   const alpineVal = window.Alpine?.store?.("app")?.[storeKey];
   if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
-    return alpineVal;
+    return normalizeId(alpineVal);
   }
+
   const stateVal = store?.getState?.()?.[storeKey];
   return stateVal !== undefined && stateVal !== null && stateVal !== ""
-    ? stateVal
+    ? normalizeId(stateVal)
     : null;
 }
 
@@ -52,7 +62,7 @@ export const matchesApi = {
   },
   undoLastAction(gameId = undefined, matchId = undefined) {
     const resolvedGameId = resolveStoreId(gameId, "gameId");
-    const resolvedMatchId = matchId === undefined ? resolveStoreId(null, "matchId") : matchId;
+    const resolvedMatchId = matchId === undefined ? resolveStoreId(undefined, "matchId") : normalizeId(matchId);
     return apiRequest("/api/matches/logs/undo", {
       method: "POST",
       query: { game_id: resolvedGameId, match_id: resolvedMatchId },

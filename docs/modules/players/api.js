@@ -1,23 +1,45 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
 
-function resolveChatId(chatId) {
-  if (chatId !== undefined && chatId !== null && chatId !== "") {
-    return chatId;
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function normalizeChatId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") {
+    return null;
   }
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? num : rawId;
+}
+
+function getStoredChatId() {
+  try {
+    return localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function resolveChatId(chatId) {
+  if (chatId !== undefined) {
+    return normalizeChatId(chatId);
+  }
+
   const alpineChatId = window.Alpine?.store?.("app")?.chatId;
   if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
-    return alpineChatId;
+    return normalizeChatId(alpineChatId);
   }
-  const stateChatId = store?.getState?.()?.chatId;
-  return stateChatId !== undefined && stateChatId !== null && stateChatId !== ""
-    ? stateChatId
-    : null;
+
+  const storeChatId = store?.getState?.()?.chatId;
+  if (storeChatId !== undefined && storeChatId !== null && storeChatId !== "") {
+    return normalizeChatId(storeChatId);
+  }
+
+  return normalizeChatId(getStoredChatId());
 }
 
 export const playersApi = {
   listPlayers(chatId = undefined) {
-    const resolvedChatId = chatId === undefined ? resolveChatId() : chatId;
+    const resolvedChatId = resolveChatId(chatId);
     return apiRequest("/api/players", { query: { chat_id: resolvedChatId } });
   },
   createPlayer(payload) {
@@ -30,7 +52,7 @@ export const playersApi = {
     return apiRequest(`/api/players/${playerId}`, { method: "DELETE" });
   },
   listRatings(chatId = undefined) {
-    const resolvedChatId = chatId === undefined ? resolveChatId() : chatId;
+    const resolvedChatId = resolveChatId(chatId);
     return apiRequest("/api/players/ratings", { query: { chat_id: resolvedChatId } });
   },
 };

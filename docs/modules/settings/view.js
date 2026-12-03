@@ -69,32 +69,81 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
     sections: SETTINGS_SECTIONS,
     activeSection: initialSection,
     draft: initialDraft,
+    sectionHtml: initialSection ? renderSectionBody(initialSection, initialDraft, initialState) : "",
+    _lastChatId: initialState?.chatId ?? null,
+    _unsubscribeStore: null,
 
     get currentSectionTitle() {
       return getSectionMeta(this.activeSection)?.title || "Настройки";
     },
 
+    refreshSectionHtml(sectionId = this.activeSection) {
+      if (!sectionId) {
+        this.sectionHtml = "";
+        return "";
+      }
+      const latestState = store.getState() || {};
+      const html = renderSectionBody(sectionId, this.draft, latestState);
+      this.sectionHtml = html;
+      return html;
+    },
+
     init() {
-      ensureSettingsAlpineStore(initialState);
+      const latest = store.getState() || {};
+      this._lastChatId = latest.chatId ?? null;
+      ensureSettingsAlpineStore(latest);
       const settingsStore = window.Alpine?.store?.("settings");
       if (settingsStore) {
         settingsStore.activeSection = this.activeSection;
         settingsStore.draft = this.draft;
       }
+      this.refreshSectionHtml(this.activeSection);
+
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        const nextState = store.getState() || {};
+        const nextChatId = nextState.chatId ?? null;
+        if (String(nextChatId) !== String(this._lastChatId)) {
+          this._lastChatId = nextChatId;
+          this.draft = createInitialSettingsDraft(nextState);
+          const nextSec = getActiveSettingsSection();
+          this.activeSection = nextSec;
+          const sStore = window.Alpine?.store?.("settings");
+          if (sStore) {
+            sStore.activeSection = nextSec;
+            sStore.draft = this.draft;
+          }
+          this.refreshSectionHtml(nextSec);
+        }
+      });
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
     },
 
     selectSection(sectionId) {
-      this.activeSection = setActiveSettingsSection(sectionId);
+      const nextSection = setActiveSettingsSection(sectionId);
+      this.activeSection = nextSection;
       this.draft.gameDay.selectedGameDayId = null;
       this.draft.gameDay.confirmCloseId = null;
+      this.refreshSectionHtml(nextSection);
     },
 
     handleBack() {
       if (this.activeSection === "game_day" && this.draft.gameDay.selectedGameDayId !== null) {
         this.draft.gameDay.selectedGameDayId = null;
+        this.refreshSectionHtml("game_day");
         return;
       }
-      this.activeSection = setActiveSettingsSection(null);
+      const nextSection = setActiveSettingsSection(null);
+      this.activeSection = nextSection;
+      this.refreshSectionHtml(null);
     },
 
     async handleSectionEvent(event) {
@@ -268,6 +317,9 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "save-player") {
+        const wasEditing = this.draft.players.editingPlayerId != null;
+        const editingId = this.draft.players.editingPlayerId;
+
         await runServiceAction(
           () =>
             settingsService.savePlayer(this.draft.players, {
@@ -275,21 +327,17 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
               user,
             }),
           {
-            successMessage:
-              this.draft.players.editingPlayerId != null ? "Игрок обновлён" : "Игрок добавлен",
+            successMessage: wasEditing ? "Игрок обновлён" : "Игрок добавлен",
             onSuccess: (savedPlayer) => {
               const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
-              const nextPlayers =
-                this.draft.players.editingPlayerId != null
-                  ? prevPlayers.map((item, i) => {
-                      const matchesId =
-                        item.id != null &&
-                        String(item.id) === String(this.draft.players.editingPlayerId);
-                      const matchesIdx =
-                        item.id == null && i === Number(this.draft.players.editingPlayerId);
-                      return matchesId || matchesIdx ? { ...item, ...savedPlayer } : item;
-                    })
-                  : [...prevPlayers, savedPlayer].filter(Boolean);
+              const nextPlayers = wasEditing
+                ? prevPlayers.map((item, i) => {
+                    const matchesId =
+                      item.id != null && String(item.id) === String(editingId);
+                    const matchesIdx = item.id == null && i === Number(editingId);
+                    return matchesId || matchesIdx ? { ...item, ...savedPlayer } : item;
+                  })
+                : [...prevPlayers, savedPlayer].filter(Boolean);
 
               this.draft.players = createInitialSettingsDraft({}).players;
               store.setState({ players: nextPlayers });
@@ -380,9 +428,7 @@ export async function renderSettingsView(containerEl) {
             </button>
           </div>
 
-          <div data-settings-panel>
-            ${sectionHtml}
-          </div>
+          <div data-settings-panel x-html="sectionHtml">${sectionHtml}</div>
         </div>
       </template>
     </div>

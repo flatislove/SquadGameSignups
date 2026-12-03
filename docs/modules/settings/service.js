@@ -7,6 +7,8 @@ import {
   canManageScoreboard,
 } from "../../shared/lib/permissions.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
 function ok(data = null) {
   return { ok: true, data, error: null, fieldErrors: {} };
 }
@@ -32,6 +34,26 @@ function normalizeUsername(raw) {
   return cleaned || null;
 }
 
+function normalizeMapUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return "";
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? clean : "";
+  } catch {
+    return "";
+  }
+}
+
+function getStoredChatId() {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage?.getItem(ACTIVE_GROUP_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveStoreValue(key) {
   const alpineApp =
     typeof window !== "undefined" ? window.Alpine?.store?.("app") : undefined;
@@ -39,7 +61,13 @@ function resolveStoreValue(key) {
     return alpineApp[key];
   }
   const stateVal = store?.getState?.()?.[key];
-  return stateVal !== undefined && stateVal !== null && stateVal !== "" ? stateVal : null;
+  if (stateVal !== undefined && stateVal !== null && stateVal !== "") {
+    return stateVal;
+  }
+  if (key === "chatId") {
+    return getStoredChatId();
+  }
+  return null;
 }
 
 function resolveContext(ctx = {}) {
@@ -152,9 +180,11 @@ export function createSettingsService(gateway = settingsGateway) {
       }
       if (!targetGameId) return fail("Не выбран игровой день");
 
+      const resolvedChatId = toOptionalInt(chatId);
+
       try {
         const updated = await gateway.updateGame(targetGameId, {
-          chat_id: toOptionalInt(chatId),
+          ...(resolvedChatId && resolvedChatId > 0 ? { chat_id: resolvedChatId } : {}),
           status: "closed",
         });
         return ok(updated?.game || updated);
@@ -256,6 +286,11 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления игроками");
 
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!resolvedChatId || resolvedChatId <= 0) {
+        return fail("Не выбран чат/группа (chat_id)");
+      }
+
       const name = String(draftPlayer.name || "").trim();
       if (!name) {
         return fail("Укажите имя игрока", { playerName: "Обязательное поле" });
@@ -267,7 +302,7 @@ export function createSettingsService(gateway = settingsGateway) {
       }
 
       const payload = {
-        chat_id: toOptionalInt(chatId),
+        chat_id: resolvedChatId,
         name,
         telegram_username: normalizeUsername(draftPlayer.username),
         telegram_id: tgId,
@@ -309,15 +344,20 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления площадками");
 
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!resolvedChatId || resolvedChatId <= 0) {
+        return fail("Не выбран чат/группа (chat_id)");
+      }
+
       const name = String(draftVenue.name || "").trim();
       if (!name) {
         return fail("Укажите название площадки", { venueName: "Обязательное поле" });
       }
 
       const payload = {
-        chat_id: toOptionalInt(chatId),
+        chat_id: resolvedChatId,
         name,
-        map_link: String(draftVenue.mapUrl || "").trim(),
+        map_link: normalizeMapUrl(draftVenue.mapUrl),
       };
 
       try {

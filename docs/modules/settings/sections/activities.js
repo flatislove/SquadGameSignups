@@ -1,13 +1,20 @@
+function normalizeWeight(value, fallback = 1) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
 export function registerActivitiesAlpineData(draft, state) {
   const alpine = window.Alpine;
   if (!alpine || typeof alpine.data !== "function") return;
 
-  const initialDraft = draft?.activities || {};
-  const initialList = Array.isArray(state?.activities) ? state.activities : [];
+  const initialDraft =
+    draft?.activities && typeof draft.activities === "object" ? draft.activities : {};
+  const initialList = Array.isArray(state?.activities) ? [...state.activities] : [];
 
   alpine.data("settingsActivitiesSection", () => ({
     name: initialDraft.name ?? "",
-    weight: initialDraft.weight ?? 1,
+    weight: normalizeWeight(initialDraft.weight, 1),
     activities: initialList,
 
     activityTitle(act, idx) {
@@ -15,7 +22,7 @@ export function registerActivitiesAlpineData(draft, state) {
     },
 
     activityWeight(act) {
-      return act?.weight ?? 1;
+      return normalizeWeight(act?.weight, 1);
     },
 
     resetActivity() {
@@ -31,10 +38,10 @@ export function registerActivitiesAlpineData(draft, state) {
     saveActivity() {
       const cleanName = String(this.name || "").trim();
       if (!cleanName) return;
-      const numericWeight = Number(this.weight);
+
       const payload = {
         name: cleanName,
-        weight: Number.isFinite(numericWeight) ? numericWeight : 1,
+        weight: normalizeWeight(this.weight, 1),
       };
 
       this.activities = [...this.activities, payload];

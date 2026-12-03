@@ -15,20 +15,44 @@ function registerScoreboardComponent(payload) {
     loading: payload.loading ?? false,
     bindingMap: {},
     partialError: payload.partialError || "",
-    devices: payload.devices || [],
-    liveState: payload.liveState || {},
+    devices: Array.isArray(payload.devices) ? payload.devices : [],
+    liveState: payload.liveState && typeof payload.liveState === "object" ? payload.liveState : {},
+    _unsubscribeStore: null,
 
     formatScore,
 
     init() {
       this.syncContext();
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        this.syncContext({ reloadOnChange: true });
+      });
     },
 
-    syncContext() {
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
+    },
+
+    syncContext({ reloadOnChange = false } = {}) {
       const st = store.getState();
-      this.gameId = st.gameId ?? null;
-      this.scoreboardId = st.scoreboardId ?? null;
+      const nextGameId = st.gameId ?? null;
+      const nextScoreboardId = st.scoreboardId ?? null;
+      const changed =
+        String(nextGameId) !== String(this.gameId) ||
+        String(nextScoreboardId) !== String(this.scoreboardId);
+
+      this.gameId = nextGameId;
+      this.scoreboardId = nextScoreboardId;
       this.canManage = canManageMatches(st.user);
+
+      if (reloadOnChange && changed && st.route === "scoreboard") {
+        this.reloadData();
+      }
     },
 
     get canBind() {
@@ -46,6 +70,9 @@ function registerScoreboardComponent(payload) {
     },
 
     isSelected(deviceId) {
+      if (this.scoreboardId === null || this.scoreboardId === undefined || this.scoreboardId === "") {
+        return false;
+      }
       return String(this.scoreboardId) === String(deviceId);
     },
 
@@ -65,7 +92,9 @@ function registerScoreboardComponent(payload) {
 
         if (devicesRes.status === "rejected" && stateRes.status === "rejected") {
           store.setError(
-            devicesRes.reason?.message || stateRes.reason?.message || "Не удалось загрузить данные табло"
+            devicesRes.reason?.message ||
+              stateRes.reason?.message ||
+              "Не удалось загрузить данные табло"
           );
           return;
         }
@@ -99,6 +128,7 @@ function registerScoreboardComponent(payload) {
     },
 
     async bindDevice(deviceId) {
+      this.syncContext();
       const key = String(deviceId ?? "");
       if (!key || !this.gameId || this.isBinding(key)) return;
 

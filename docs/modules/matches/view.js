@@ -9,15 +9,51 @@ function registerMatchesComponent(payload) {
   if (!alpine || typeof alpine.data !== "function") return;
 
   alpine.data("matchesView", () => ({
-    gameId: payload.gameId,
-    canEdit: payload.canEdit,
+    gameId: payload.gameId ?? null,
+    canEdit: Boolean(payload.canEdit),
     busy: false,
-    teams: payload.teams || [],
-    matches: payload.matches || [],
+    teams: Array.isArray(payload.teams) ? payload.teams : [],
+    matches: Array.isArray(payload.matches) ? payload.matches : [],
     selectedMatchId: payload.selectedMatchId ?? null,
+    _unsubscribeStore: null,
 
     formatMatchStatus,
     formatScore,
+
+    init() {
+      this.syncFromStore();
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe(() => {
+        this.syncFromStore();
+      });
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
+    },
+
+    syncFromStore() {
+      const st = store.getState();
+      const nextGameId = st.gameId ?? null;
+      this.canEdit = canManageMatches(st.user);
+
+      if (st.matchId !== undefined && st.matchId !== null && this.selectedMatchId === null) {
+        this.selectedMatchId = st.matchId;
+      }
+
+      if (nextGameId && String(nextGameId) !== String(this.gameId)) {
+        this.gameId = nextGameId;
+        this.selectedMatchId = st.matchId ?? null;
+        this.refreshState(this.selectedMatchId).catch((err) => {
+          store.setError(err?.message || "Не удалось обновить матчи");
+        });
+      }
+    },
 
     get teamNameMap() {
       return new Map(this.teams.map((t) => [String(t.id), t.name]));
@@ -65,8 +101,11 @@ function registerMatchesComponent(payload) {
     },
 
     async refreshState(preferredMatchId = null) {
-      if (!this.gameId) return;
-      const stateData = await matchesApi.getState(this.gameId);
+      const activeGameId = store.getState().gameId ?? this.gameId;
+      if (!activeGameId) return;
+      this.gameId = activeGameId;
+
+      const stateData = await matchesApi.getState(activeGameId);
       this.teams = Array.isArray(stateData?.teams) ? stateData.teams : [];
       this.matches = Array.isArray(stateData?.matches) ? stateData.matches : [];
       if (preferredMatchId !== null && preferredMatchId !== undefined) {
@@ -86,8 +125,8 @@ function registerMatchesComponent(payload) {
       this.busy = true;
       try {
         await matchesApi.updateScore(current.id, {
-          team_a_score: Math.max(0, nextA),
-          team_b_score: Math.max(0, nextB),
+          team_a_score: Math.max(0, Number(nextA) || 0),
+          team_b_score: Math.max(0, Number(nextB) || 0),
           match_status: nextStatus || current.match_status,
         });
         store.setState({ matchId: current.id });
@@ -221,7 +260,7 @@ export async function renderMatchesView(container) {
   });
 
   targetContainer.innerHTML = `
-    <div class="container px-0 d-flex flex-column gap-3" x-data="matchesView()">
+    <div class="container px-0 d-flex flex-column gap-3" x-data="matchesView()" x-init="init()">
       <template x-if="matches.length > 1">
         <div class="card bg-body-tertiary border rounded-4">
           <div class="card-body d-flex flex-wrap align-items-center gap-2 py-3">

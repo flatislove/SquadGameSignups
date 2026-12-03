@@ -3,6 +3,8 @@ import { groupsApi } from "./api.js";
 import { canManageGroup } from "../../shared/lib/permissions.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
 function isHttpUrl(val) {
   if (!val) return false;
   return /^https?:\/\//i.test(String(val).trim());
@@ -13,14 +15,14 @@ function registerGroupsComponent(payload) {
   if (!alpine || typeof alpine.data !== "function") return;
 
   alpine.data("groupsView", () => ({
-    chatId: payload.chatId,
-    canManage: payload.canManage,
+    chatId: payload.chatId ?? null,
+    canManage: Boolean(payload.canManage),
     loading: payload.loading ?? false,
     partialError: payload.partialError || "",
     savingGroup: false,
     savingVenue: false,
-    groups: payload.groups || [],
-    venues: payload.venues || [],
+    groups: Array.isArray(payload.groups) ? payload.groups : [],
+    venues: Array.isArray(payload.venues) ? payload.venues : [],
     groupForm: {
       chat_id: payload.chatId ?? "",
       title: "",
@@ -37,7 +39,7 @@ function registerGroupsComponent(payload) {
 
     syncContext() {
       const st = store.getState();
-      this.chatId = st.chatId;
+      this.chatId = st.chatId ?? null;
       this.canManage = canManageGroup(st.user);
       if ((this.groupForm.chat_id === "" || this.groupForm.chat_id === null) && st.chatId) {
         this.groupForm.chat_id = st.chatId;
@@ -47,6 +49,7 @@ function registerGroupsComponent(payload) {
     isHttpUrl,
 
     isActiveGroup(groupChatId) {
+      if (this.chatId === null || this.chatId === undefined || this.chatId === "") return false;
       return Number(this.chatId) === Number(groupChatId);
     },
 
@@ -86,8 +89,22 @@ function registerGroupsComponent(payload) {
 
     selectGroup(rawChatId) {
       const selected = Number(rawChatId);
-      if (!Number.isFinite(selected)) return;
+      if (!Number.isFinite(selected) || selected === 0) return;
+
+      try {
+        localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(selected));
+      } catch {
+        // игнорируем ошибки доступа к localStorage
+      }
+
       store.setState({ chatId: selected, gameId: null, matchId: null });
+      const alpineApp = window.Alpine?.store?.("app");
+      if (alpineApp) {
+        alpineApp.chatId = selected;
+        alpineApp.gameId = null;
+        alpineApp.matchId = null;
+      }
+
       this.chatId = selected;
       this.groupForm.chat_id = selected;
       store.setInfo(`Выбрана группа ${selected}`);
@@ -96,7 +113,9 @@ function registerGroupsComponent(payload) {
     async saveGroup() {
       const parsedChatId = Number(this.groupForm.chat_id);
       const cleanTitle = String(this.groupForm.title || "").trim();
-      if (!Number.isFinite(parsedChatId) || !cleanTitle || this.savingGroup) return;
+      if (!Number.isFinite(parsedChatId) || parsedChatId === 0 || !cleanTitle || this.savingGroup) {
+        return;
+      }
 
       this.savingGroup = true;
       try {
@@ -121,12 +140,18 @@ function registerGroupsComponent(payload) {
     async addVenue() {
       const cleanName = String(this.venueForm.name || "").trim();
       const cleanLink = String(this.venueForm.map_link || "").trim();
+      const currentChatId = Number(store.getState().chatId ?? this.chatId);
+
       if (!cleanName || this.savingVenue) return;
+      if (!Number.isFinite(currentChatId) || currentChatId === 0) {
+        store.setError("Сначала выберите группу для добавления площадки");
+        return;
+      }
 
       this.savingVenue = true;
       try {
         await groupsApi.createVenue({
-          chat_id: store.getState().chatId,
+          chat_id: currentChatId,
           name: cleanName,
           map_link: cleanLink,
         });

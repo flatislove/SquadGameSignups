@@ -46,19 +46,54 @@ export function registerLayoutAlpineData(state = {}) {
     selectedGameId: initialGameId,
     bannerError: state.bannerError || null,
     bannerInfo: state.bannerInfo || null,
+    _unsubscribeStore: null,
+
+    syncFromStore() {
+      const latest = store?.getState?.() || {};
+      const appStore = window.Alpine?.store?.("app");
+
+      const nextGamesSource =
+        latest.activeGames || latest.games || appStore?.activeGames || appStore?.games || [];
+      this.games = normalizeGamesOptions(nextGamesSource);
+
+      const nextGameIdRaw =
+        latest.gameId !== undefined && latest.gameId !== null
+          ? latest.gameId
+          : appStore?.gameId;
+      this.selectedGameId =
+        nextGameIdRaw !== undefined && nextGameIdRaw !== null ? String(nextGameIdRaw) : "";
+
+      const nextErr =
+        latest.bannerError !== undefined ? latest.bannerError : appStore?.bannerError ?? null;
+      const nextInfo =
+        latest.bannerInfo !== undefined ? latest.bannerInfo : appStore?.bannerInfo ?? null;
+
+      this.bannerError = nextErr || null;
+      this.bannerInfo = nextInfo || null;
+    },
 
     init() {
       const appStore = window.Alpine?.store?.("app");
-      if (appStore) {
-        if (this.selectedGameId) {
-          appStore.gameId = this.selectedGameId;
-        }
-        if ("bannerError" in appStore) {
-          this.bannerError = appStore.bannerError;
-        }
-        if ("bannerInfo" in appStore) {
-          this.bannerInfo = appStore.bannerInfo;
-        }
+      if (appStore && this.selectedGameId) {
+        appStore.gameId = this.selectedGameId;
+      }
+
+      this.syncFromStore();
+
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      if (typeof store?.subscribe === "function") {
+        this._unsubscribeStore = store.subscribe(() => {
+          this.syncFromStore();
+        });
+      }
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
       }
     },
 
@@ -121,6 +156,7 @@ export function renderActiveGamesBar(games = [], activeGameId = null) {
         x-model="selectedGameId"
         @change="onGameChange()"
       >
+        <option value="" disabled>Выберите игру</option>
         ${options
           .map(
             (opt) =>

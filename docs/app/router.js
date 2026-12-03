@@ -21,6 +21,15 @@ const ROUTES = {
 
 let activeRenderToken = 0;
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function syncAlpineRouteContext(routeName, state) {
   const alpine = window.Alpine;
   if (!alpine) return;
@@ -50,7 +59,7 @@ function renderBootstrapFallbackError(message) {
     <div class="container py-3" style="max-width: 720px;">
       <div class="alert alert-danger border rounded-4 mb-0" role="alert">
         <div class="fw-semibold mb-1">Ошибка загрузки раздела</div>
-        <div class="small text-body-secondary">${message}</div>
+        <div class="small text-body-secondary">${escapeHtml(message)}</div>
       </div>
     </div>
   `;
@@ -70,16 +79,17 @@ export async function renderRoute() {
   root.dataset.activeRoute = routeKey;
   root.innerHTML = renderLayout(state);
   bindLayoutEvents(root);
-  mountAlpineTree(root);
 
   const contentEl = document.getElementById("route-content");
-  if (!contentEl) return;
+  if (!contentEl) {
+    mountAlpineTree(root);
+    return;
+  }
 
   try {
     await viewFn(contentEl);
-    if (token === activeRenderToken) {
-      mountAlpineTree(contentEl);
-    }
+    if (token !== activeRenderToken) return;
+    mountAlpineTree(root);
   } catch (err) {
     if (token !== activeRenderToken) return;
     const message = err?.message || "Ошибка загрузки раздела";
@@ -88,13 +98,12 @@ export async function renderRoute() {
     syncAlpineRouteContext(routeKey, errState);
     root.innerHTML = renderLayout(errState);
     bindLayoutEvents(root);
-    mountAlpineTree(root);
 
     const errContentEl = document.getElementById("route-content");
     if (errContentEl) {
       const renderedEmpty = typeof emptyState === "function" ? emptyState(message) : "";
       errContentEl.innerHTML = renderedEmpty || renderBootstrapFallbackError(message);
-      mountAlpineTree(errContentEl);
     }
+    mountAlpineTree(root);
   }
 }

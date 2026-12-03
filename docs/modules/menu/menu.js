@@ -115,6 +115,12 @@ function resolveUserLabel(me) {
   return "Гость";
 }
 
+function extractGroupsArray(groupsData) {
+  if (Array.isArray(groupsData)) return groupsData;
+  if (Array.isArray(groupsData?.groups)) return groupsData.groups;
+  return [];
+}
+
 export function menuApp() {
   return {
     loadingProfile: true,
@@ -151,7 +157,7 @@ export function menuApp() {
         this.userLabel = resolveUserLabel(me);
         this.loadingProfile = false;
 
-        const rawGroups = Array.isArray(groupsData?.groups) ? groupsData.groups : [];
+        const rawGroups = extractGroupsArray(groupsData);
         this.groups = rawGroups.map((group) => ({
           ...group,
           chat_id: group.chat_id,
@@ -232,7 +238,12 @@ function bootMenuApp() {
   if (typeof window.__startAlpine === "function") {
     const start = window.__startAlpine;
     window.__startAlpine = null;
-    start();
+    try {
+      start();
+    } catch (err) {
+      console.error("Alpine deferred start failed:", err);
+    }
+    remountUnmountedMenuRoots();
     return;
   }
 

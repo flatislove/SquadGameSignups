@@ -125,7 +125,8 @@ export function normalizeReminders(list) {
       id: rem?.id ?? `rem_${Date.now()}_${idx}`,
       day: resolveDateValue(rem?.day ?? rem?.date ?? ""),
       time: normalizeTimeValue(rem?.time ?? ""),
-    }));
+    }))
+    .filter((rem) => rem.day || rem.time);
 }
 
 export function normalizeVenuesList(list, chatId = null) {

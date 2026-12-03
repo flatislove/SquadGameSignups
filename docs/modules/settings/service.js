@@ -2,9 +2,8 @@ import { store } from "../../app/store.js";
 import { settingsGateway } from "./gateway.js";
 import {
   isAuthenticated,
-  canManageGroup,
   canEditGame,
-  canManageScoreboard,
+  canManageGroup,
 } from "../../shared/lib/permissions.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
@@ -100,9 +99,7 @@ export function createSettingsService(gateway = settingsGateway) {
   const service = {
     // 1. Announcements
     async saveAnnouncement(draftAnn = {}, ctx = {}) {
-      const { chatId, user, publish = false } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageGroup(user)) return fail("Недостаточно прав для управления анонсами");
+      const { chatId, publish = false } = resolveContext(ctx);
 
       const resolvedChatId = toOptionalInt(chatId);
       if (!hasValidChatId(resolvedChatId)) {
@@ -113,7 +110,11 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!draftAnn.date) fieldErrors.annDate = "Укажите дату игры";
       if (!draftAnn.startTime) fieldErrors.annStartTime = "Укажите время начала";
       if (!draftAnn.endTime) fieldErrors.annEndTime = "Укажите время окончания";
-      if (draftAnn.startTime && draftAnn.endTime && String(draftAnn.endTime) <= String(draftAnn.startTime)) {
+      if (
+        draftAnn.startTime &&
+        draftAnn.endTime &&
+        String(draftAnn.endTime) <= String(draftAnn.startTime)
+      ) {
         fieldErrors.annEndTime = "Время окончания должно быть позже времени начала";
       }
 
@@ -131,6 +132,21 @@ export function createSettingsService(gateway = settingsGateway) {
         fieldErrors.annSpotsLimit = "Лимит мест должен быть больше 0";
       }
 
+      const isScheduled = draftAnn.publishMode === "scheduled";
+      let publishAtIso = null;
+      if (isScheduled) {
+        if (!draftAnn.publishDate || !draftAnn.publishTime) {
+          fieldErrors.annPublishDate = "Укажите день и время публикации";
+        } else {
+          const parsed = new Date(`${draftAnn.publishDate}T${draftAnn.publishTime}:00`);
+          if (Number.isNaN(parsed.getTime())) {
+            fieldErrors.annPublishDate = "Некорректные день или время публикации";
+          } else {
+            publishAtIso = parsed.toISOString();
+          }
+        }
+      }
+
       if (Object.keys(fieldErrors).length > 0) {
         return fail("Проверьте заполненные поля анонса", fieldErrors);
       }
@@ -144,6 +160,10 @@ export function createSettingsService(gateway = settingsGateway) {
             .filter((r) => r.day || r.time)
         : [];
 
+      const nextPublishMode = isScheduled ? "scheduled" : "immediate";
+      const nextGameStatus = publish ? (isScheduled ? "scheduled" : "open") : "draft";
+      const nextAnnStatus = publish ? (isScheduled ? "scheduled" : "published") : "draft";
+
       const gamePayload = {
         chat_id: resolvedChatId,
         venue_id: draftAnn.venueId || null,
@@ -154,7 +174,8 @@ export function createSettingsService(gateway = settingsGateway) {
         player_limit: playerLimit,
         organizer_name: String(draftAnn.organizerName || "").trim(),
         payment_details: String(draftAnn.organizerRequisites || "").trim(),
-        status: publish ? "open" : "draft",
+        status: nextGameStatus,
+        publish_at: isScheduled ? publishAtIso : null,
         payment_reminders: reminders,
         target_chat_ids: [resolvedChatId],
       };
@@ -175,15 +196,15 @@ export function createSettingsService(gateway = settingsGateway) {
           if (typeof gateway.saveAnnouncement === "function") {
             const annRes = await gateway.saveAnnouncement(gameId, {
               target_chat_ids: [resolvedChatId],
-              publish_mode: "immediate",
-              publish_at: null,
-              status: publish ? "published" : "draft",
+              publish_mode: nextPublishMode,
+              publish_at: isScheduled ? publishAtIso : null,
+              status: nextAnnStatus,
               payment_reminders: reminders,
             });
             announcementResult = annRes?.announcement || annRes;
           }
 
-          if (publish && typeof gateway.publishAnnouncement === "function") {
+          if (publish && !isScheduled && typeof gateway.publishAnnouncement === "function") {
             const pubRes = await gateway.publishAnnouncement(gameId, {
               chat_id: resolvedChatId,
               payment_reminders: reminders,
@@ -204,11 +225,10 @@ export function createSettingsService(gateway = settingsGateway) {
       const targetGameId = gameId !== undefined ? gameId : resolved.gameId;
       const { chatId, user, game = null } = resolved;
 
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (game && !canEditGame(user, game)) {
+      if (isAuthenticated(user) && game && !canEditGame(user, game)) {
         return fail("Недостаточно прав или игра уже недоступна для изменения");
       }
-      if (!game && !canManageGroup(user)) {
+      if (isAuthenticated(user) && !game && !canManageGroup(user)) {
         return fail("Недостаточно прав для закрытия игрового дня");
       }
       if (!targetGameId) return fail("Не выбран игровой день");
@@ -228,12 +248,7 @@ export function createSettingsService(gateway = settingsGateway) {
 
     // 3. Scoreboard
     async toggleScoreboard(enabled, ctx = {}) {
-      const { scoreboardId, gameId, user, game = null } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageScoreboard(user, game)) {
-        return fail("Недостаточно прав для управления табло");
-      }
-
+      const { scoreboardId, gameId } = resolveContext(ctx);
       const active = Boolean(enabled);
 
       try {
@@ -279,9 +294,7 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     async saveGroupConfig(draftCfg = {}, ctx = {}) {
-      const { chatId, user, groupTitle = null, existingSettings = {} } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageGroup(user)) return fail("Недостаточно прав для изменения настроек группы");
+      const { chatId, groupTitle = null, existingSettings = {} } = resolveContext(ctx);
 
       const resolvedChatId = toOptionalInt(chatId);
       if (!hasValidChatId(resolvedChatId)) {
@@ -358,9 +371,7 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     async savePlayer(draftPlayer = {}, ctx = {}) {
-      const { chatId, user } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageGroup(user)) return fail("Недостаточно прав для управления игроками");
+      const { chatId } = resolveContext(ctx);
 
       const resolvedChatId = toOptionalInt(chatId);
       if (!hasValidChatId(resolvedChatId)) {
@@ -423,9 +434,7 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     async saveActivity(draftActivity = {}, ctx = {}) {
-      const { chatId, user } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageGroup(user)) return fail("Недостаточно прав для управления активностями");
+      const { chatId } = resolveContext(ctx);
 
       const resolvedChatId = toOptionalInt(chatId);
       if (!hasValidChatId(resolvedChatId)) {
@@ -483,9 +492,7 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     async saveVenue(draftVenue = {}, ctx = {}) {
-      const { chatId, user } = resolveContext(ctx);
-      if (!isAuthenticated(user)) return fail("Требуется авторизация");
-      if (!canManageGroup(user)) return fail("Недостаточно прав для управления площадками");
+      const { chatId } = resolveContext(ctx);
 
       const resolvedChatId = toOptionalInt(chatId);
       if (!hasValidChatId(resolvedChatId)) {

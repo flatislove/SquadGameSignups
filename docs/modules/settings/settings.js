@@ -159,10 +159,7 @@ export function createInitialAnnouncementsDraft(state = {}) {
     spotsLimit: ann.spotsLimit ?? grp.spots_count ?? DEFAULT_GROUP_SETTINGS.spots_count,
     organizerName: ann.organizerName ?? grp.organizer ?? "",
     organizerRequisites: ann.organizerRequisites ?? grp.requisites ?? "",
-    reminders:
-      Array.isArray(ann.reminders) && ann.reminders.length > 0
-        ? ann.reminders
-        : [createReminderItem()],
+    reminders: Array.isArray(ann.reminders) ? ann.reminders : [],
   };
 }
 

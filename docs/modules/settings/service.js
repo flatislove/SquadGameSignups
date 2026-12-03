@@ -9,6 +9,17 @@ import {
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
+export const DEFAULT_GROUP_SETTINGS = Object.freeze({
+  use_scoreboard: false,
+  spots_count: 18,
+  base_price: 0,
+  start_time: null,
+  end_time: null,
+  venue_id: null,
+  organizer: "",
+  requisites: "",
+});
+
 function ok(data = null) {
   return { ok: true, data, error: null, fieldErrors: {} };
 }
@@ -227,6 +238,28 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 4. Group Config
+    getDefaultGroupSettings() {
+      return { ...DEFAULT_GROUP_SETTINGS };
+    },
+
+    async getGroupSettings(ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      if (!hasValidChatId(resolvedChatId)) {
+        return ok({ ...DEFAULT_GROUP_SETTINGS });
+      }
+      try {
+        if (typeof gateway.getGroupSettings === "function") {
+          const res = await gateway.getGroupSettings(resolvedChatId);
+          const raw = res?.settings && typeof res.settings === "object" ? res.settings : res || {};
+          return ok({ ...DEFAULT_GROUP_SETTINGS, ...raw });
+        }
+        return ok({ ...DEFAULT_GROUP_SETTINGS });
+      } catch (err) {
+        return fail(err?.message || "Не удалось загрузить настройки группы");
+      }
+    },
+
     async saveGroupConfig(draftCfg = {}, ctx = {}) {
       const { chatId, user, groupTitle = null, existingSettings = {} } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
@@ -240,7 +273,7 @@ export function createSettingsService(gateway = settingsGateway) {
       const fieldErrors = {};
       const basePrice =
         draftCfg.basePrice === "" || draftCfg.basePrice == null
-          ? null
+          ? DEFAULT_GROUP_SETTINGS.base_price
           : toOptionalNumber(draftCfg.basePrice);
       if (Number.isNaN(basePrice) || (basePrice !== null && basePrice < 0)) {
         fieldErrors.cfgBasePrice = "Базовая цена должна быть неотрицательным числом";
@@ -248,7 +281,7 @@ export function createSettingsService(gateway = settingsGateway) {
 
       const spotsCount =
         draftCfg.spotsCount === "" || draftCfg.spotsCount == null
-          ? null
+          ? DEFAULT_GROUP_SETTINGS.spots_count
           : toOptionalInt(draftCfg.spotsCount);
       if (Number.isNaN(spotsCount) || (spotsCount !== null && spotsCount <= 0)) {
         fieldErrors.cfgSpotsCount = "Количество мест должно быть больше 0";
@@ -259,7 +292,7 @@ export function createSettingsService(gateway = settingsGateway) {
       }
 
       const mergedSettings = {
-        use_scoreboard: false,
+        ...DEFAULT_GROUP_SETTINGS,
         ...(existingSettings && typeof existingSettings === "object" ? existingSettings : {}),
         base_price: basePrice,
         spots_count: spotsCount,
@@ -277,7 +310,13 @@ export function createSettingsService(gateway = settingsGateway) {
       };
 
       try {
-        const res = await gateway.updateGroup(resolvedChatId, payload);
+        const res =
+          typeof gateway.updateGroupSettings === "function"
+            ? await gateway.updateGroupSettings(resolvedChatId, {
+                settings: mergedSettings,
+                ...(groupTitle ? { title: groupTitle } : {}),
+              })
+            : await gateway.updateGroup(resolvedChatId, payload);
         return ok(res?.group || res);
       } catch (err) {
         return fail(err?.message || "Не удалось сохранить настройки группы");

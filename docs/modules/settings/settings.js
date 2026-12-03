@@ -2,6 +2,17 @@ import { store } from "../../app/store.js";
 
 const ACTIVE_SECTION_STORAGE_KEY = "settingsActiveSection";
 
+export const DEFAULT_GROUP_SETTINGS = Object.freeze({
+  use_scoreboard: false,
+  spots_count: 18,
+  base_price: 0,
+  start_time: null,
+  end_time: null,
+  venue_id: null,
+  organizer: "",
+  requisites: "",
+});
+
 export const SETTINGS_SECTIONS = [
   { id: "announcements", title: "Анонсы" },
   { id: "game_day", title: "Игровой день" },
@@ -118,6 +129,31 @@ export function createReminderItem(day = "", time = "") {
   };
 }
 
+export function createInitialGroupConfigDraft(state = {}) {
+  const safeState = state && typeof state === "object" ? state : {};
+  const rawSettings =
+    safeState.group?.settings && typeof safeState.group.settings === "object"
+      ? safeState.group.settings
+      : safeState.groupConfig?.settings && typeof safeState.groupConfig.settings === "object"
+        ? safeState.groupConfig.settings
+        : safeState.settings && typeof safeState.settings === "object"
+          ? safeState.settings
+          : {};
+  const merged = { ...DEFAULT_GROUP_SETTINGS, ...rawSettings };
+  const cfg =
+    safeState.groupConfig && typeof safeState.groupConfig === "object" ? safeState.groupConfig : {};
+
+  return {
+    basePrice: cfg.basePrice ?? merged.base_price ?? 0,
+    spotsCount: cfg.spotsCount ?? merged.spots_count ?? 18,
+    startTime: cfg.startTime ?? merged.start_time ?? "",
+    endTime: cfg.endTime ?? merged.end_time ?? "",
+    venueId: cfg.venueId ?? merged.venue_id ?? "",
+    organizer: cfg.organizer ?? merged.organizer ?? "",
+    requisites: cfg.requisites ?? merged.requisites ?? "",
+  };
+}
+
 export function createInitialPlayersDraft() {
   return {
     editingPlayerId: null,
@@ -160,7 +196,7 @@ export function createInitialSettingsDraft(state = {}) {
       endTime: "",
       venueId: "",
       price: "",
-      spotsLimit: 18,
+      spotsLimit: DEFAULT_GROUP_SETTINGS.spots_count,
       organizerName: "",
       organizerRequisites: "",
       reminders: [createReminderItem()],
@@ -172,15 +208,7 @@ export function createInitialSettingsDraft(state = {}) {
     scoreboard: {
       useScoreboard: resolveInitialScoreboardFlag(safeState),
     },
-    groupConfig: {
-      basePrice: "",
-      endTime: "",
-      organizer: "",
-      requisites: "",
-      spotsCount: 18,
-      startTime: "",
-      venueId: "",
-    },
+    groupConfig: createInitialGroupConfigDraft(safeState),
     players: createInitialPlayersDraft(),
     activities: createInitialActivitiesDraft(),
     venues: {
@@ -204,6 +232,9 @@ export function ensureSettingsAlpineStore(initialState = {}) {
     if (!existing.draft) {
       existing.draft = createInitialSettingsDraft(initialState);
     } else {
+      if (!existing.draft.groupConfig) {
+        existing.draft.groupConfig = createInitialGroupConfigDraft(initialState);
+      }
       if (!existing.draft.players) {
         existing.draft.players = createInitialPlayersDraft();
       }

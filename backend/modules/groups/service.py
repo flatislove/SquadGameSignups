@@ -19,8 +19,16 @@ class GroupsService:
     def __init__(self, repo: GroupsRepo | None = None) -> None:
         self.repo = repo or GroupsRepo()
 
+    def get_default_settings(self) -> dict[str, Any]:
+        return self.repo.get_default_group_settings()
+
     async def list_groups(self) -> list[dict[str, Any]]:
         return await self.repo.list_groups()
+
+    async def get_group_settings(self, chat_id: int) -> dict[str, Any]:
+        group = await self.repo.get_group(chat_id)
+        raw = group.get("settings") if group and isinstance(group.get("settings"), dict) else {}
+        return {**self.get_default_settings(), **raw}
 
     async def upsert_group(self, data: GroupUpsertSchema, user: CurrentUser) -> dict[str, Any]:
         existing = await self.repo.get_group(data.chat_id)
@@ -28,7 +36,16 @@ class GroupsService:
             ctx = await resolve_access_context(user, data.chat_id)
             if not ctx.is_admin:
                 raise ForbiddenError("Недостаточно прав для изменения группы")
-        merged_settings = {"use_scoreboard": False, **(data.settings or {})}
+        existing_settings = (
+            existing.get("settings")
+            if existing and isinstance(existing.get("settings"), dict)
+            else {}
+        )
+        merged_settings = {
+            **self.get_default_settings(),
+            **existing_settings,
+            **(data.settings or {}),
+        }
         return await self.repo.upsert_group(
             {
                 "chat_id": data.chat_id,
@@ -36,6 +53,64 @@ class GroupsService:
                 "owner_id": data.owner_id if data.owner_id is not None else user.id,
                 "settings": merged_settings,
             }
+        )
+
+    async def update_group_settings(
+        self,
+        chat_id: int,
+        payload: dict[str, Any],
+        user: CurrentUser,
+    ) -> dict[str, Any]:
+        ctx = await resolve_access_context(user, chat_id)
+        if not ctx.is_admin:
+            raise ForbiddenError("Недостаточно прав для изменения настроек группы")
+
+        raw_patch = (
+            payload.get("settings")
+            if isinstance(payload, dict) and isinstance(payload.get("settings"), dict)
+            else (payload if isinstance(payload, dict) else {})
+        )
+        replace = bool(payload.get("replace", False)) if isinstance(payload, dict) else False
+        title = (
+            payload.get("title").strip()
+            if isinstance(payload, dict) and isinstance(payload.get("title"), str) and payload.get("title").strip()
+            else None
+        )
+
+        allowed_keys = set(self.get_default_settings().keys())
+        clean_patch: dict[str, Any] = {}
+        for key, value in raw_patch.items():
+            if key not in allowed_keys:
+                continue
+            if key == "use_scoreboard":
+                clean_patch[key] = bool(value)
+            elif key == "spots_count":
+                if value in (None, ""):
+                    clean_patch[key] = 18
+                else:
+                    parsed_spots = int(value)
+                    if parsed_spots <= 0:
+                        raise ValueError("Количество мест должно быть больше 0")
+                    clean_patch[key] = parsed_spots
+            elif key == "base_price":
+                if value in (None, ""):
+                    clean_patch[key] = 0
+                else:
+                    parsed_price = float(value)
+                    if parsed_price < 0:
+                        raise ValueError("Базовая цена должна быть неотрицательной")
+                    clean_patch[key] = parsed_price
+            elif key in ("start_time", "end_time", "venue_id"):
+                clean_str = str(value).strip() if value is not None else ""
+                clean_patch[key] = clean_str or None
+            elif key in ("organizer", "requisites"):
+                clean_patch[key] = str(value).strip() if value is not None else ""
+
+        return await self.repo.update_group_settings(
+            chat_id=chat_id,
+            settings_patch=clean_patch,
+            replace=replace,
+            title=title,
         )
 
     async def list_venues(self, chat_id: int | None = None) -> list[dict[str, Any]]:

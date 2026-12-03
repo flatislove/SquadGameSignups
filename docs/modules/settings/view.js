@@ -191,18 +191,28 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "save-group-config") {
-        await runServiceAction(
-          () =>
-            settingsService.saveGroupConfig(this.draft.groupConfig, {
-              chatId,
-              user,
-              groupTitle: latest.group?.title || null,
-              existingSettings: latest.group?.settings || {},
-            }),
-          {
-            successMessage: "Настройки группы сохранены",
-          }
-        );
+        const savedGroup = detail.group && typeof detail.group === "object" ? detail.group : null;
+        const nextSettings =
+          detail.settings && typeof detail.settings === "object"
+            ? detail.settings
+            : savedGroup?.settings && typeof savedGroup.settings === "object"
+              ? savedGroup.settings
+              : null;
+
+        if (savedGroup || nextSettings) {
+          const prevGroup =
+            latest.group && typeof latest.group === "object" ? latest.group : {};
+          store.setState({
+            group: {
+              ...prevGroup,
+              ...(savedGroup || {}),
+              settings: {
+                ...(prevGroup.settings || {}),
+                ...(nextSettings || {}),
+              },
+            },
+          });
+        }
         return;
       }
 

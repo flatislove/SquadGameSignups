@@ -120,6 +120,32 @@ export function createSettingsGateway(deps = {}) {
         "Обновление группы не поддерживается текущим API"
       );
     },
+    getDefaultGroupSettings() {
+      if (typeof groups?.getDefaultGroupSettings === "function") {
+        return groups.getDefaultGroupSettings();
+      }
+      return apiRequest("/api/groups/settings/defaults", { method: "GET" });
+    },
+    getGroupSettings(chatId = undefined) {
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof groups?.getGroupSettings === "function") {
+        return groups.getGroupSettings(resolvedChatId);
+      }
+      return apiRequest(`/api/groups/${encodeURIComponent(String(resolvedChatId))}/settings`, {
+        method: "GET",
+      });
+    },
+    updateGroupSettings(chatId = undefined, payload = {}) {
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      const body = payload && typeof payload === "object" ? payload : {};
+      if (typeof groups?.updateGroupSettings === "function") {
+        return groups.updateGroupSettings(resolvedChatId, body);
+      }
+      return apiRequest(`/api/groups/${encodeURIComponent(String(resolvedChatId))}/settings`, {
+        method: "PATCH",
+        body,
+      });
+    },
 
     // Venues
     listVenues(chatId = undefined) {
@@ -138,6 +164,17 @@ export function createSettingsGateway(deps = {}) {
         [withResolvedChatId(payload)],
         "Создание площадки не поддерживается текущим API"
       );
+    },
+    updateVenue(venueId, payload = {}) {
+      const normalizedId = normalizeId(venueId);
+      const body = withResolvedChatId(payload);
+      if (typeof groups?.updateVenue === "function") {
+        return groups.updateVenue(normalizedId, body);
+      }
+      return apiRequest(`/api/groups/venues/${encodeURIComponent(String(normalizedId))}`, {
+        method: "PATCH",
+        body,
+      });
     },
     deleteVenue(venueId) {
       return callOrThrow(

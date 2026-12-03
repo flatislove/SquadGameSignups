@@ -4,8 +4,13 @@ import { store } from "../../../app/store.js";
 import { registerAlpineComponent } from "../../../app/alpine.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
-const MIN_RELOAD_INTERVAL_MS = 1000;
 let venuesComponentRegistered = false;
+
+function toValidChatId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+}
 
 function isSafeHttpUrl(rawUrl) {
   const clean = String(rawUrl || "").trim();
@@ -19,31 +24,18 @@ function isSafeHttpUrl(rawUrl) {
 }
 
 function resolveChatId(fallbackChatId = null) {
-  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
-  if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
-    const num = Number(alpineChatId);
-    if (Number.isFinite(num) && num !== 0) return num;
-  }
+  const fromFallback = toValidChatId(fallbackChatId);
+  if (fromFallback !== null) return fromFallback;
 
-  const stateChatId = store.getState()?.chatId;
-  if (stateChatId !== undefined && stateChatId !== null && stateChatId !== "") {
-    const num = Number(stateChatId);
-    if (Number.isFinite(num) && num !== 0) return num;
-  }
+  const fromState = toValidChatId(store.getState()?.chatId);
+  if (fromState !== null) return fromState;
 
   try {
     const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
-    if (saved) {
-      const num = Number(saved);
-      if (Number.isFinite(num) && num !== 0) return num;
-    }
+    const fromStorage = toValidChatId(saved);
+    if (fromStorage !== null) return fromStorage;
   } catch {
     // игнорируем недоступность localStorage
-  }
-
-  if (fallbackChatId !== undefined && fallbackChatId !== null && fallbackChatId !== "") {
-    const num = Number(fallbackChatId);
-    if (Number.isFinite(num) && num !== 0) return num;
   }
 
   return null;
@@ -117,7 +109,7 @@ function createVenuesSectionFactory() {
       _loadedChatId: null,
       _inflightPromise: null,
       _inflightChatId: null,
-      _lastLoadStartedAt: 0,
+      _lastStoreChatId: toValidChatId(store.getState()?.chatId),
       _initialized: false,
       _unsubscribeStore: null,
 
@@ -151,12 +143,6 @@ function createVenuesSectionFactory() {
         ) {
           return this._inflightPromise;
         }
-
-        const now = Date.now();
-        if (!force && now - this._lastLoadStartedAt < MIN_RELOAD_INTERVAL_MS) {
-          return this.venues;
-        }
-        this._lastLoadStartedAt = now;
 
         const hasExisting = this.venues.length > 0;
         if (!silent && !hasExisting) {
@@ -201,17 +187,23 @@ function createVenuesSectionFactory() {
 
         const chatId = resolveChatId(null);
         this._currentChatId = chatId;
+        this._lastStoreChatId = toValidChatId(store.getState()?.chatId);
         this.loadVenues(chatId);
 
         if (typeof this._unsubscribeStore === "function") {
           this._unsubscribeStore();
         }
-        this._unsubscribeStore = store.subscribe(() => {
-          const nextChatId = resolveChatId(null);
-          if (String(nextChatId) !== String(this._currentChatId)) {
-            this._currentChatId = nextChatId;
+        this._unsubscribeStore = store.subscribe((nextState) => {
+          const nextStoreChatId = toValidChatId(nextState?.chatId);
+          if (String(nextStoreChatId) === String(this._lastStoreChatId)) {
+            return;
+          }
+          this._lastStoreChatId = nextStoreChatId;
+          const resolved = resolveChatId(nextStoreChatId);
+          if (String(resolved) !== String(this._currentChatId)) {
+            this._currentChatId = resolved;
             this._loadedChatId = null;
-            this.loadVenues(nextChatId);
+            this.loadVenues(resolved);
           }
         });
       },

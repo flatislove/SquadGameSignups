@@ -1,5 +1,6 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
+import { renderLoadingState } from "../../shared/ui/spinner.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
@@ -73,6 +74,17 @@ function syncMeProfileToStore(me) {
   store.setState({ user: nextUser });
 }
 
+function renderLoadingBadge(text = "Загрузка профиля...") {
+  if (!userBadgeEl) return;
+  userBadgeEl.innerHTML = renderLoadingState(text, { size: "sm" });
+}
+
+function renderLoadingGroupsPlaceholder() {
+  if (!groupSelectEl) return;
+  groupSelectEl.disabled = true;
+  groupSelectEl.innerHTML = `<option value="">Загрузка...</option>`;
+}
+
 function renderUserBadge(me) {
   if (!userBadgeEl) return;
   const decodedFull = decodeText(me?.full_name);
@@ -100,12 +112,15 @@ function renderGroupOptions(groups, preferredId) {
   groupSelectEl.innerHTML = "";
 
   if (!groups.length) {
+    groupSelectEl.disabled = false;
     const opt = document.createElement("option");
     opt.value = "";
     opt.textContent = "Группы не найдены";
     groupSelectEl.appendChild(opt);
     return;
   }
+
+  groupSelectEl.disabled = false;
 
   let matched = false;
   for (const group of groups) {
@@ -146,6 +161,8 @@ async function initMenu() {
   groupSelectEl = document.getElementById("groupSelect");
 
   bindMenuLinks();
+  renderLoadingBadge("Загрузка профиля...");
+  renderLoadingGroupsPlaceholder();
 
   try {
     const tg = window.Telegram?.WebApp;
@@ -181,6 +198,9 @@ async function initMenu() {
       applySelectedGroup(groupSelectEl.value, { resetContext: true });
     });
   } catch (err) {
+    if (groupSelectEl) {
+      groupSelectEl.disabled = false;
+    }
     if (userBadgeEl) {
       userBadgeEl.textContent = "Ошибка загрузки меню";
     }

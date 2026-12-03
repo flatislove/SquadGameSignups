@@ -1,0 +1,70 @@
+.ph-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.ph-spinner--sm {
+  width: 14px;
+  height: 14px;
+}
+
+.ph-spinner--lg {
+  width: 28px;
+  height: 28px;
+}
+
+.ph-spinner__ring {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-top-color: var(--accent, #5ea2ff);
+  border-right-color: rgba(94, 162, 255, 0.45);
+  animation:
+    ph-spin 0.75s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+    ph-pulse 1.6s ease-in-out infinite;
+}
+
+.ph-loading-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  line-height: 1.25;
+  color: var(--text-muted, #9aa4b2);
+  font-size: 0.9em;
+}
+
+.ph-loading-inline__text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes ph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ph-pulse {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-spinner__ring {
+    animation: none;
+    opacity: 0.85;
+  }
+}

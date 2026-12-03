@@ -298,33 +298,29 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "save-player") {
-        const wasEditing = this.draft.players.editingPlayerId != null;
-        const editingId = this.draft.players.editingPlayerId;
+        const savedPlayer = detail.payload;
+        if (savedPlayer && typeof savedPlayer === "object") {
+          const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
+          const targetId = savedPlayer.id ?? savedPlayer.player_id ?? null;
+          const nextPlayers =
+            targetId != null
+              ? (() => {
+                  const exists = prevPlayers.some(
+                    (item) => String(item.id ?? item.player_id) === String(targetId)
+                  );
+                  return exists
+                    ? prevPlayers.map((item) =>
+                        String(item.id ?? item.player_id) === String(targetId)
+                          ? { ...item, ...savedPlayer }
+                          : item
+                      )
+                    : [...prevPlayers, savedPlayer];
+                })()
+              : [...prevPlayers, savedPlayer];
 
-        await runServiceAction(
-          () =>
-            settingsService.savePlayer(this.draft.players, {
-              chatId,
-              user,
-            }),
-          {
-            successMessage: wasEditing ? "Игрок обновлён" : "Игрок добавлен",
-            onSuccess: (savedPlayer) => {
-              const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
-              const nextPlayers = wasEditing
-                ? prevPlayers.map((item, i) => {
-                    const matchesId =
-                      item.id != null && String(item.id) === String(editingId);
-                    const matchesIdx = item.id == null && i === Number(editingId);
-                    return matchesId || matchesIdx ? { ...item, ...savedPlayer } : item;
-                  })
-                : [...prevPlayers, savedPlayer].filter(Boolean);
-
-              this.draft.players = createInitialSettingsDraft({}).players;
-              store.setState({ players: nextPlayers });
-            },
-          }
-        );
+          store.setState({ players: nextPlayers });
+        }
+        this.draft.players = createInitialSettingsDraft({}).players;
         return;
       }
 

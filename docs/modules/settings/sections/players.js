@@ -1,3 +1,36 @@
+import { apiRequest } from "../../../shared/api/client.js";
+import { store } from "../../../app/store.js";
+import { registerAlpineComponent } from "../../../app/alpine.js";
+
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+let playersComponentRegistered = false;
+let fallbackDraft = null;
+let fallbackState = null;
+
+function toValidChatId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+}
+
+function resolveChatId(fallbackChatId = null) {
+  const fromFallback = toValidChatId(fallbackChatId);
+  if (fromFallback !== null) return fromFallback;
+
+  const fromState = toValidChatId(store.getState()?.chatId);
+  if (fromState !== null) return fromState;
+
+  try {
+    const saved = localStorage.getItem(ACTIVE_GROUP_STORAGE_KEY);
+    const fromStorage = toValidChatId(saved);
+    if (fromStorage !== null) return fromStorage;
+  } catch {
+    // игнорируем недоступность localStorage
+  }
+
+  return null;
+}
+
 function parseTelegramId(raw) {
   const clean = String(raw ?? "").trim();
   if (!clean) return null;
@@ -5,130 +38,269 @@ function parseTelegramId(raw) {
   return Number.isFinite(num) && num > 0 ? Math.trunc(num) : null;
 }
 
-function buildPlayerSubline(username, tgIdStr) {
-  return [username ? `@${username}` : "", tgIdStr ? `ID: ${tgIdStr}` : ""]
-    .filter(Boolean)
-    .join(" · ") || "Без данных";
+function normalizeGender(value, fallback = "unknown") {
+  const clean = String(value ?? "").trim().toLowerCase();
+  if (clean === "male" || clean === "female" || clean === "unknown") {
+    return clean;
+  }
+  return fallback;
+}
+
+function getPlayerId(player) {
+  return player?.id ?? player?.player_id ?? null;
+}
+
+function buildPlayerSubline(username, tgIdStr, gender = "unknown") {
+  const genderLabel = gender === "male" ? "М" : gender === "female" ? "Ж" : "";
+  return (
+    [
+      username ? `@${username}` : "",
+      tgIdStr ? `ID: ${tgIdStr}` : "",
+      genderLabel ? `Пол: ${genderLabel}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "Без данных"
+  );
+}
+
+function normalizePlayer(p, idx = 0) {
+  const title = p?.name || p?.first_name || `Участник #${idx + 1}`;
+  const rawUsername = String(p?.telegram_username ?? p?.username ?? "")
+    .replace(/^@/, "")
+    .trim();
+  const tgId = p?.telegram_id ?? p?.telegramId ?? "";
+  const tgIdStr =
+    tgId !== "" && tgId !== null && tgId !== undefined ? String(tgId).trim() : "";
+  const gender = normalizeGender(p?.gender, "unknown");
+
+  return {
+    ...p,
+    name: title,
+    telegram_username: rawUsername || null,
+    telegram_id: parseTelegramId(tgIdStr),
+    gender,
+    _index: idx,
+    _title: title,
+    _username: rawUsername ? `@${rawUsername}` : "",
+    _telegramId: tgIdStr,
+    _gender: gender,
+    _sub: buildPlayerSubline(rawUsername, tgIdStr, gender),
+  };
 }
 
 function normalizePlayers(list) {
   if (!Array.isArray(list)) return [];
-  return list.map((p, idx) => {
-    const title = p?.name || p?.first_name || `Участник #${idx + 1}`;
-    const rawUsername = p?.username ? String(p.username).replace(/^@/, "").trim() : "";
-    const tgId = p?.telegram_id ?? p?.telegramId ?? p?.id ?? "";
-    const tgIdStr = tgId !== "" && tgId !== null && tgId !== undefined ? String(tgId).trim() : "";
-
-    return {
-      ...p,
-      _index: idx,
-      _title: title,
-      _username: rawUsername ? `@${rawUsername}` : "",
-      _telegramId: tgIdStr,
-      _sub: buildPlayerSubline(rawUsername, tgIdStr),
-    };
-  });
+  return list.map((p, idx) => normalizePlayer(p, idx));
 }
 
-function parseInitialEditingIndex(raw) {
-  if (raw === undefined || raw === null || raw === "") return null;
-  const num = Number(raw);
-  return Number.isInteger(num) && num >= 0 ? num : null;
+function extractPlayersList(response) {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.players)) return response.players;
+  if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.items)) return response.items;
+  return [];
+}
+
+async function fetchPlayers(chatId) {
+  if (typeof apiRequest !== "function") return [];
+  const query = chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+  return apiRequest(`/api/players${query}`, { method: "GET" });
+}
+
+function createPlayersSectionFactory() {
+  return () => {
+    const initialDraft =
+      fallbackDraft?.players && typeof fallbackDraft.players === "object"
+        ? fallbackDraft.players
+        : {};
+    const initialList = normalizePlayers(fallbackState?.players);
+
+    return {
+      editingId: null,
+      name: initialDraft.name ?? "",
+      username: initialDraft.username ?? "",
+      telegramId: initialDraft.telegramId ?? "",
+      gender: normalizeGender(initialDraft.gender, "unknown"),
+      players: initialList,
+      isLoading: false,
+      submitting: false,
+      error: "",
+      statusMessage: "",
+      _activeChatId: null,
+      _unsubscribeStore: null,
+      _requestSeq: 0,
+
+      _isMounted() {
+        return Boolean(this.$root && this.$root.isConnected);
+      },
+
+      async loadPlayers(explicitChatId = undefined) {
+        const seq = ++this._requestSeq;
+        const chatId =
+          explicitChatId !== undefined
+            ? resolveChatId(explicitChatId)
+            : resolveChatId(this._activeChatId);
+
+        this._activeChatId = chatId;
+
+        if (chatId === null) {
+          this.players = [];
+          this.isLoading = false;
+          return;
+        }
+
+        this.isLoading = true;
+        try {
+          const res = await fetchPlayers(chatId);
+          if (seq !== this._requestSeq || !this._isMounted()) return;
+          const list = extractPlayersList(res);
+          this.players = normalizePlayers(list);
+          if (typeof store?.setState === "function") {
+            store.setState({ players: this.players });
+          }
+        } catch (err) {
+          if (seq !== this._requestSeq || !this._isMounted()) return;
+          console.warn("Failed to load players:", err);
+        } finally {
+          if (seq === this._requestSeq) {
+            this.isLoading = false;
+          }
+        }
+      },
+
+      init() {
+        this.isLoading = false;
+        const initialChatId = resolveChatId(null);
+        this.loadPlayers(initialChatId);
+
+        if (typeof this._unsubscribeStore === "function") {
+          this._unsubscribeStore();
+        }
+        this._unsubscribeStore = store.subscribe((nextState) => {
+          if (!this._isMounted()) return;
+          const nextChatId = toValidChatId(nextState?.chatId);
+          if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
+            this.loadPlayers(nextChatId);
+          }
+        });
+      },
+
+      destroy() {
+        this._requestSeq++;
+        this.isLoading = false;
+        if (typeof this._unsubscribeStore === "function") {
+          this._unsubscribeStore();
+          this._unsubscribeStore = null;
+        }
+      },
+
+      startEditPlayer(player) {
+        if (!player) return;
+        this.editingId = getPlayerId(player);
+        this.name = player.name ?? player._title ?? "";
+        this.username =
+          player._username ||
+          (player.telegram_username ? `@${String(player.telegram_username).replace(/^@/, "")}` : "");
+        this.telegramId =
+          player._telegramId ||
+          (player.telegram_id !== null && player.telegram_id !== undefined
+            ? String(player.telegram_id)
+            : "");
+        this.gender = normalizeGender(player.gender ?? player._gender, "unknown");
+        this.error = "";
+        this.statusMessage = "";
+      },
+
+      resetPlayer() {
+        this.editingId = null;
+        this.name = "";
+        this.username = "";
+        this.telegramId = "";
+        this.gender = "unknown";
+        this.error = "";
+        this.statusMessage = "";
+        window.dispatchEvent(
+          new CustomEvent("settings:action", {
+            detail: { action: "reset-player" },
+          })
+        );
+      },
+
+      async savePlayer() {
+        if (this.submitting) return;
+
+        this.error = "";
+        this.statusMessage = "";
+        const cleanName = String(this.name || "").trim();
+        if (!cleanName) return;
+
+        const cleanUsername = String(this.username || "")
+          .trim()
+          .replace(/^@/, "");
+        const parsedTgId = parseTelegramId(this.telegramId);
+        const cleanGender = normalizeGender(this.gender, "unknown");
+        const chatId = resolveChatId(this._activeChatId);
+        const isEditing =
+          this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+
+        const apiBody = {
+          name: cleanName,
+          telegram_username: cleanUsername || null,
+          telegram_id: parsedTgId,
+          gender: cleanGender,
+        };
+        if (chatId !== null) {
+          apiBody.chat_id = chatId;
+        }
+
+        this.submitting = true;
+        try {
+          const response = isEditing
+            ? await apiRequest(
+                `/api/players/${encodeURIComponent(String(this.editingId))}`,
+                { method: "PATCH", body: apiBody }
+              )
+            : await apiRequest("/api/players", {
+                method: "POST",
+                body: apiBody,
+              });
+
+          const savedPlayer =
+            response?.player && typeof response.player === "object"
+              ? response.player
+              : { ...(isEditing ? { id: this.editingId } : {}), ...apiBody };
+
+          this.editingId = null;
+          this.name = "";
+          this.username = "";
+          this.telegramId = "";
+          this.gender = "unknown";
+          this.statusMessage = isEditing ? "Участник обновлён" : "Участник добавлен";
+
+          await this.loadPlayers(chatId);
+
+          window.dispatchEvent(
+            new CustomEvent("settings:action", {
+              detail: { action: "save-player", payload: savedPlayer },
+            })
+          );
+        } catch (err) {
+          this.error = err?.message || "Не удалось сохранить участника";
+          console.error("Failed to save player:", err);
+        } finally {
+          this.submitting = false;
+        }
+      },
+    };
+  };
 }
 
 export function registerPlayersAlpineData(draft, state) {
-  const alpine = window.Alpine;
-  if (!alpine || typeof alpine.data !== "function") return;
-
-  const initialDraft = draft?.players && typeof draft.players === "object" ? draft.players : {};
-  const normalizedPlayers = normalizePlayers(state?.players);
-  const startEditingIndex = parseInitialEditingIndex(initialDraft.editingIndex);
-  const startPlayer =
-    startEditingIndex !== null && normalizedPlayers[startEditingIndex]
-      ? normalizedPlayers[startEditingIndex]
-      : null;
-
-  alpine.data("settingsPlayersSection", () => ({
-    name: initialDraft.name ?? startPlayer?._title ?? "",
-    username: initialDraft.username ?? startPlayer?._username ?? "",
-    telegramId: initialDraft.telegramId ?? startPlayer?._telegramId ?? "",
-    editingIndex: startPlayer ? startEditingIndex : null,
-    players: normalizedPlayers,
-
-    editPlayer(idx) {
-      const target = this.players[idx];
-      if (!target) return;
-      this.editingIndex = idx;
-      this.name = target._title || "";
-      this.username = target._username || "";
-      this.telegramId = target._telegramId || "";
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: { action: "edit-player", playerIndex: idx, player: target },
-        })
-      );
-    },
-
-    resetPlayer() {
-      this.editingIndex = null;
-      this.name = "";
-      this.username = "";
-      this.telegramId = "";
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: { action: "reset-player" },
-        })
-      );
-    },
-
-    savePlayer() {
-      const cleanName = String(this.name || "").trim();
-      if (!cleanName) return;
-
-      const cleanUsername = String(this.username || "").trim().replace(/^@/, "");
-      const parsedTgId = parseTelegramId(this.telegramId);
-      const cleanTgIdStr = parsedTgId !== null ? String(parsedTgId) : "";
-
-      const payload = {
-        name: cleanName,
-        username: cleanUsername || null,
-        telegram_id: parsedTgId,
-      };
-
-      const entry = {
-        ...payload,
-        _title: cleanName,
-        _username: cleanUsername ? `@${cleanUsername}` : "",
-        _telegramId: cleanTgIdStr,
-        _sub: buildPlayerSubline(cleanUsername, cleanTgIdStr),
-      };
-
-      const targetIdx =
-        this.editingIndex !== null && this.players[this.editingIndex] ? this.editingIndex : null;
-
-      let nextList;
-      if (targetIdx !== null) {
-        nextList = this.players.map((item, idx) =>
-          idx === targetIdx ? { ...item, ...entry, _index: idx } : { ...item, _index: idx }
-        );
-      } else {
-        nextList = [...this.players, entry].map((item, idx) => ({ ...item, _index: idx }));
-      }
-
-      this.players = nextList;
-      this.resetPlayer();
-
-      window.dispatchEvent(
-        new CustomEvent("settings:action", {
-          detail: {
-            action: "save-player",
-            playerIndex: targetIdx,
-            payload,
-          },
-        })
-      );
-    },
-  }));
+  if (draft !== undefined) fallbackDraft = draft;
+  if (state !== undefined) fallbackState = state;
+  if (playersComponentRegistered) return;
+  playersComponentRegistered = true;
+  registerAlpineComponent("settingsPlayersSection", createPlayersSectionFactory());
 }
 
 export function renderPlayersSection(draft, state) {
@@ -138,6 +310,14 @@ export function renderPlayersSection(draft, state) {
     <div class="d-flex flex-column gap-3" x-data="settingsPlayersSection()">
       <form class="card bg-body-tertiary border rounded-4" @submit.prevent="savePlayer()">
         <div class="card-body d-flex flex-column gap-3">
+          <template x-if="error">
+            <div class="alert alert-danger py-2 px-3 small mb-0" role="alert" x-text="error"></div>
+          </template>
+
+          <template x-if="statusMessage">
+            <div class="alert alert-success py-2 px-3 small mb-0" role="status" x-text="statusMessage"></div>
+          </template>
+
           <div class="row g-2">
             <div class="col-12 col-sm-5">
               <label class="form-label small text-body-secondary mb-1">Имя</label>
@@ -146,6 +326,7 @@ export function renderPlayersSection(draft, state) {
                 class="form-control form-control-sm"
                 name="playerName"
                 x-model="name"
+                :disabled="submitting"
                 placeholder="Имя участника"
               />
             </div>
@@ -157,6 +338,7 @@ export function renderPlayersSection(draft, state) {
                 class="form-control form-control-sm"
                 name="playerUsername"
                 x-model="username"
+                :disabled="submitting"
                 placeholder="@username"
               />
             </div>
@@ -169,6 +351,7 @@ export function renderPlayersSection(draft, state) {
                 class="form-control form-control-sm"
                 name="playerTelegramId"
                 x-model="telegramId"
+                :disabled="submitting"
                 placeholder="123456789"
               />
             </div>
@@ -179,17 +362,19 @@ export function renderPlayersSection(draft, state) {
               type="button"
               class="btn btn-outline-secondary btn-sm"
               data-settings-action="reset-player"
+              :disabled="submitting"
               @click="resetPlayer()"
             >
-              Очистить
+              <span x-text="editingId !== null ? 'Отмена' : 'Очистить'"></span>
             </button>
             <button
               type="submit"
               class="btn btn-primary btn-sm px-3"
               data-settings-action="save-player"
-              x-text="editingIndex !== null ? 'Обновить' : 'Сохранить'"
+              :disabled="submitting"
             >
-              Сохранить
+              <span x-show="!submitting" x-text="editingId !== null ? 'Обновить' : 'Сохранить'"></span>
+              <span x-show="submitting">Сохранение...</span>
             </button>
           </div>
         </div>
@@ -200,28 +385,38 @@ export function renderPlayersSection(draft, state) {
           <h3 class="h6 fw-bold mb-0">Участники</h3>
         </div>
         <div class="card-body">
-          <template x-if="players.length === 0">
-            <div class="text-center text-body-secondary py-2 small">
-              Участники пока не добавлены
+          <template x-if="isLoading">
+            <div data-player-spinner class="d-flex justify-content-center py-2">
+              <span class="spinner-border spinner-border-sm text-body-secondary" role="status" aria-hidden="true"></span>
             </div>
           </template>
 
-          <div class="list-group list-group-flush" x-show="players.length > 0">
+          <div
+            class="text-center text-body-secondary py-2 small"
+            x-show="!isLoading && players.length === 0"
+          >
+            Участники пока не добавлены
+          </div>
+
+          <div class="list-group list-group-flush" x-show="!isLoading && players.length > 0">
             <template x-for="(p, idx) in players" :key="String(p.id ?? p._telegramId ?? idx)">
               <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2 px-0">
                 <div class="d-flex flex-column">
                   <span class="fw-semibold" x-text="p._title"></span>
                   <span class="small text-body-secondary" x-text="p._sub"></span>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-outline-secondary btn-sm"
-                  data-settings-action="edit-player"
-                  :data-player-index="idx"
-                  @click="editPlayer(idx)"
-                >
-                  Изменить
-                </button>
+                <template x-if="p.id != null || p.player_id != null">
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    data-settings-action="edit-player"
+                    :data-player-index="idx"
+                    :disabled="submitting"
+                    @click="startEditPlayer(p)"
+                  >
+                    Изменить
+                  </button>
+                </template>
               </div>
             </template>
           </div>
@@ -230,3 +425,5 @@ export function renderPlayersSection(draft, state) {
     </div>
   `;
 }
+
+registerPlayersAlpineData();

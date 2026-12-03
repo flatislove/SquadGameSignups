@@ -10,3 +10,11 @@ class PlayerCreateSchema(BaseModel):
     telegram_username: str | None = None
     name: str = Field(min_length=1, max_length=120)
     gender: Literal["male", "female", "unknown"] = "unknown"
+
+
+class PlayerUpdateSchema(BaseModel):
+    chat_id: int | None = None
+    telegram_id: int | None = None
+    telegram_username: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    gender: Literal["male", "female", "unknown"] | None = None

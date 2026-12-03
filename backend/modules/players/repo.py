@@ -24,6 +24,25 @@ class PlayersRepo:
         res = await db_exec(lambda: db.table("players").insert(payload).execute())
         return res.data[0] if res.data else payload
 
+    async def update_player(
+        self,
+        player_id: str,
+        payload: dict[str, Any],
+        chat_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        db = get_db()
+
+        def _exec():
+            q = db.table("players").update(payload).eq("id", player_id)
+            if chat_id is not None:
+                q = q.eq("chat_id", chat_id)
+            return q.execute()
+
+        res = await db_exec(_exec)
+        if res.data:
+            return res.data[0]
+        return await self.get_player(player_id)
+
     async def list_ratings(self, chat_id: int) -> list[dict[str, Any]]:
         db = get_db()
         res = await db_exec(

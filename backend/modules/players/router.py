@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from backend.core.auth import CurrentUser, get_current_user
 from backend.core.errors import AppError
 from backend.core.permissions import resolve_access_context
-from backend.modules.players.schemas import PlayerCreateSchema
+from backend.modules.players.schemas import PlayerCreateSchema, PlayerUpdateSchema
 from backend.modules.players.service import PlayersService
 
 router = APIRouter(prefix="/api/players", tags=["players"])
@@ -71,6 +71,18 @@ async def create_player(
 ):
     try:
         return {"success": True, "player": await service.create_player(payload, user)}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
+@router.patch("/{player_id}")
+async def update_player(
+    player_id: str,
+    payload: PlayerUpdateSchema,
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        return {"success": True, "player": await service.update_player(player_id, payload, user)}
     except AppError as exc:
         raise exc.to_http() from exc
 

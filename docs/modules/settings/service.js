@@ -285,6 +285,21 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 5. Players
+    async listPlayers(ctx = {}) {
+      const { chatId } = resolveContext(ctx);
+      const resolvedChatId = toOptionalInt(chatId);
+      try {
+        const res =
+          typeof gateway.listPlayers === "function"
+            ? await gateway.listPlayers(hasValidChatId(resolvedChatId) ? resolvedChatId : undefined)
+            : [];
+        const list = Array.isArray(res) ? res : Array.isArray(res?.players) ? res.players : [];
+        return ok(list);
+      } catch (err) {
+        return fail(err?.message || "Не удалось загрузить список игроков");
+      }
+    },
+
     async savePlayer(draftPlayer = {}, ctx = {}) {
       const { chatId, user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
@@ -300,7 +315,8 @@ export function createSettingsService(gateway = settingsGateway) {
         return fail("Укажите имя игрока", { playerName: "Обязательное поле" });
       }
 
-      const tgId = toOptionalInt(draftPlayer.telegramId);
+      const rawTgId = draftPlayer.telegram_id ?? draftPlayer.telegramId;
+      const tgId = toOptionalInt(rawTgId);
       if (Number.isNaN(tgId)) {
         return fail("Telegram ID должен быть числом", { playerTelegramId: "Некорректный ID" });
       }
@@ -308,15 +324,21 @@ export function createSettingsService(gateway = settingsGateway) {
       const payload = {
         chat_id: resolvedChatId,
         name,
-        telegram_username: normalizeUsername(draftPlayer.username),
+        telegram_username: normalizeUsername(
+          draftPlayer.telegram_username ?? draftPlayer.username
+        ),
         telegram_id: tgId,
         gender: draftPlayer.gender || "unknown",
       };
 
+      const editingId =
+        draftPlayer.editingPlayerId ?? draftPlayer.editingId ?? draftPlayer.id ?? null;
+
       try {
-        const res = draftPlayer.editingPlayerId
-          ? await gateway.updatePlayer(draftPlayer.editingPlayerId, payload)
-          : await gateway.createPlayer(payload);
+        const res =
+          editingId && typeof gateway.updatePlayer === "function"
+            ? await gateway.updatePlayer(editingId, payload)
+            : await gateway.createPlayer(payload);
         return ok(res?.player || res);
       } catch (err) {
         return fail(err?.message || "Не удалось сохранить игрока");

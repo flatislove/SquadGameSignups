@@ -3,27 +3,135 @@ import { playersApi } from "./api.js";
 import { formatPlayerName, formatRating } from "../../shared/lib/format.js";
 import { canManageGroup } from "../../shared/lib/permissions.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
-import { emptyState } from "../../shared/ui/components.js";
 
-function renderCreatePlayerForm(canManage, chatId) {
-  if (!canManage) return "";
-  return `
-    <div class="card">
-      <h3>Добавить игрока</h3>
-      <form id="createPlayerForm" class="row">
-        <input type="text" name="name" placeholder="Имя" required />
-        <input type="text" name="telegram_username" placeholder="username (без @)" />
-        <input type="number" name="telegram_id" placeholder="Telegram ID" />
-        <button type="submit" class="primary"${chatId ? "" : ""}>Добавить</button>
-      </form>
-    </div>
-  `;
+function buildEnrichedPlayers(players, ratings) {
+  const ratingsMap = new Map(ratings.map((r) => [String(r.player_id), r]));
+  return players.map((p) => {
+    const r = ratingsMap.get(String(p.id));
+    const cleanUsername = p.telegram_username
+      ? String(p.telegram_username).replace(/^@/, "").trim()
+      : "";
+    return {
+      ...p,
+      _displayName: formatPlayerName(p),
+      _telegramText: cleanUsername ? `@${cleanUsername}` : "—",
+      _muText: r ? formatRating(r.mu, 2) : "25.00",
+      _wlText: r ? `${Number(r.wins || 0)}W / ${Number(r.losses || 0)}L` : "0W / 0L",
+    };
+  });
+}
+
+function registerPlayersComponent(payload) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  alpine.data("playersView", () => ({
+    chatId: payload.chatId,
+    canManage: payload.canManage,
+    loading: payload.loading ?? false,
+    submitting: false,
+    ratingsWarning: payload.ratingsWarning || "",
+    players: payload.players || [],
+    form: {
+      name: "",
+      telegram_username: "",
+      telegram_id: "",
+    },
+
+    init() {
+      this.syncContext();
+    },
+
+    syncContext() {
+      const st = store.getState();
+      this.chatId = st.chatId;
+      this.canManage = canManageGroup(st.user);
+    },
+
+    async reloadData() {
+      this.syncContext();
+      this.loading = true;
+      this.ratingsWarning = "";
+      try {
+        const [playersRes, ratingsRes] = await Promise.allSettled([
+          playersApi.listPlayers(this.chatId),
+          this.chatId ? playersApi.listRatings(this.chatId) : Promise.resolve({ ratings: [] }),
+        ]);
+
+        if (playersRes.status === "rejected") {
+          store.setError(playersRes.reason?.message || "Не удалось загрузить игроков");
+          return;
+        }
+
+        const rawPlayers = Array.isArray(playersRes.value?.players)
+          ? playersRes.value.players
+          : [];
+        const rawRatings =
+          ratingsRes.status === "fulfilled" && Array.isArray(ratingsRes.value?.ratings)
+            ? ratingsRes.value.ratings
+            : [];
+
+        this.ratingsWarning =
+          ratingsRes.status === "rejected"
+            ? `Рейтинг не загружен: ${ratingsRes.reason?.message || "ошибка"}`
+            : "";
+        this.players = buildEnrichedPlayers(rawPlayers, rawRatings);
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async createPlayer() {
+      const cleanName = String(this.form.name || "").trim();
+      if (!cleanName || !this.canManage || this.submitting) return;
+
+      const username = String(this.form.telegram_username || "")
+        .trim()
+        .replace(/^@/, "");
+      const tgIdRaw = String(this.form.telegram_id ?? "").trim();
+
+      const payload = {
+        name: cleanName,
+        telegram_username: username || null,
+        telegram_id: tgIdRaw ? Number(tgIdRaw) : null,
+      };
+      if (this.chatId) {
+        payload.chat_id = this.chatId;
+      }
+
+      this.submitting = true;
+      try {
+        await playersApi.createPlayer(payload);
+        store.setInfo("Игрок добавлен");
+        this.form.name = "";
+        this.form.telegram_username = "";
+        this.form.telegram_id = "";
+        await this.reloadData();
+      } catch (err) {
+        store.setError(err?.message || "Не удалось добавить игрока");
+      } finally {
+        this.submitting = false;
+      }
+    },
+  }));
 }
 
 export async function renderPlayersView(container) {
+  const targetContainer = container || document.getElementById("route-content");
+  if (!targetContainer) return;
+
   const { chatId, user } = store.getState();
 
-  container.innerHTML = `<div class="card muted">Загрузка игроков и рейтинга...</div>`;
+  targetContainer.innerHTML = `
+    <div class="container px-0">
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
+          <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+          <span>Загрузка игроков и рейтинга...</span>
+        </div>
+      </div>
+    </div>
+  `;
 
   const [playersRes, ratingsRes] = await Promise.allSettled([
     playersApi.listPlayers(chatId),
@@ -31,79 +139,128 @@ export async function renderPlayersView(container) {
   ]);
 
   if (playersRes.status === "rejected") {
-    container.innerHTML = `
-      <div class="card card--error">Не удалось загрузить игроков: ${escapeHtml(playersRes.reason?.message || "ошибка сети")}</div>
+    targetContainer.innerHTML = `
+      <div class="container px-0">
+        <div class="alert alert-danger border rounded-4 mb-0" role="alert">
+          Не удалось загрузить игроков: ${escapeHtml(playersRes.reason?.message || "ошибка сети")}
+        </div>
+      </div>
     `;
     return;
   }
 
-  const players = Array.isArray(playersRes.value?.players) ? playersRes.value.players : [];
-  const ratings =
+  const rawPlayers = Array.isArray(playersRes.value?.players) ? playersRes.value.players : [];
+  const rawRatings =
     ratingsRes.status === "fulfilled" && Array.isArray(ratingsRes.value?.ratings)
       ? ratingsRes.value.ratings
       : [];
-  const ratingsMap = new Map(ratings.map((r) => [String(r.player_id), r]));
-
-  const canManage = canManageGroup(user);
   const ratingsWarning =
     ratingsRes.status === "rejected"
-      ? `<div class="card card--error">Рейтинг не загружен: ${escapeHtml(ratingsRes.reason?.message || "ошибка")}</div>`
+      ? `Рейтинг не загружен: ${ratingsRes.reason?.message || "ошибка"}`
       : "";
 
-  const rows = players
-    .map((p) => {
-      const r = ratingsMap.get(String(p.id));
-      const cleanUsername = p.telegram_username ? String(p.telegram_username).replace(/^@/, "") : "";
-      const muText = r ? formatRating(r.mu, 2) : "25.00";
-      const wlText = r ? `${Number(r.wins || 0)}W / ${Number(r.losses || 0)}L` : "0W / 0L";
+  registerPlayersComponent({
+    chatId,
+    canManage: canManageGroup(user),
+    loading: false,
+    ratingsWarning,
+    players: buildEnrichedPlayers(rawPlayers, rawRatings),
+  });
 
-      return `
-        <tr>
-          <td>${escapeHtml(formatPlayerName(p))}</td>
-          <td class="muted">${escapeHtml(cleanUsername ? `@${cleanUsername}` : "—")}</td>
-          <td>${escapeHtml(muText)}</td>
-          <td>${escapeHtml(wlText)}</td>
-        </tr>`;
-    })
-    .join("");
+  targetContainer.innerHTML = `
+    <div class="container px-0 d-flex flex-column gap-3" x-data="playersView()" x-init="init()">
+      <div class="d-flex align-items-center justify-content-between gap-2">
+        <h3 class="h4 fw-bold mb-0">Игроки и рейтинг</h3>
+        <button
+          type="button"
+          class="btn btn-outline-secondary btn-sm"
+          @click="reloadData()"
+          :disabled="loading"
+        >
+          <span x-show="loading" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+          <span>Обновить</span>
+        </button>
+      </div>
 
-  container.innerHTML = `
-    ${ratingsWarning}
-    ${renderCreatePlayerForm(canManage, chatId)}
-    <div class="card">
-      <h3>Игроки и рейтинг</h3>
-      ${rows ? `<table><thead><tr><th>Имя</th><th>Telegram</th><th>Mu</th><th>Победы/Поражения</th></tr></thead><tbody>${rows}</tbody></table>` : emptyState("Список игроков пуст")}
+      <template x-if="ratingsWarning">
+        <div class="alert alert-warning border rounded-4 mb-0" role="alert" x-text="ratingsWarning"></div>
+      </template>
+
+      <template x-if="canManage">
+        <form class="card bg-body-tertiary border rounded-4" @submit.prevent="createPlayer()">
+          <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+            <h4 class="h6 fw-bold mb-0">Добавить игрока</h4>
+          </div>
+          <div class="card-body">
+            <div class="row g-2 align-items-center">
+              <div class="col-12 col-sm-5">
+                <input
+                  type="text"
+                  class="form-control form-control-sm"
+                  placeholder="Имя"
+                  x-model="form.name"
+                  required
+                />
+              </div>
+              <div class="col-12 col-sm-4 col-md-3">
+                <input
+                  type="text"
+                  class="form-control form-control-sm"
+                  placeholder="username (без @)"
+                  x-model="form.telegram_username"
+                />
+              </div>
+              <div class="col-12 col-sm-3 col-md-2">
+                <input
+                  type="number"
+                  class="form-control form-control-sm"
+                  placeholder="Telegram ID"
+                  x-model="form.telegram_id"
+                />
+              </div>
+              <div class="col-12 col-md-2 d-flex justify-content-end">
+                <button type="submit" class="btn btn-primary btn-sm w-100" :disabled="submitting">
+                  <span x-show="submitting" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                  <span>Добавить</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </template>
+
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+          <h4 class="h6 fw-bold mb-0">Список игроков</h4>
+        </div>
+        <div class="card-body">
+          <template x-if="players.length === 0">
+            <div class="text-center text-body-secondary py-3 small">Список игроков пуст</div>
+          </template>
+          <div class="table-responsive" x-show="players.length > 0">
+            <table class="table table-dark table-hover table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Имя</th>
+                  <th>Telegram</th>
+                  <th>Mu</th>
+                  <th>Победы/Поражения</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(p, idx) in players" :key="String(p.id ?? idx)">
+                  <tr>
+                    <td class="fw-semibold" x-text="p._displayName"></td>
+                    <td class="text-body-secondary small" x-text="p._telegramText"></td>
+                    <td class="font-monospace" x-text="p._muText"></td>
+                    <td class="text-body-secondary small" x-text="p._wlText"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </div>
   `;
-
-  const form = container.querySelector("#createPlayerForm");
-  if (form) {
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(form);
-      const submitBtn = form.querySelector('button[type="submit"]');
-      if (submitBtn) submitBtn.disabled = true;
-
-      const username = String(fd.get("telegram_username") || "").trim().replace(/^@/, "");
-      const tgIdRaw = String(fd.get("telegram_id") || "").trim();
-
-      const payload = {
-        name: String(fd.get("name") || "").trim(),
-        telegram_username: username || null,
-        telegram_id: tgIdRaw ? Number(tgIdRaw) : null,
-      };
-      if (chatId) {
-        payload.chat_id = chatId;
-      }
-
-      try {
-        await playersApi.createPlayer(payload);
-        store.setInfo("Игрок добавлен");
-        await renderPlayersView(container);
-      } catch (err) {
-        if (submitBtn) submitBtn.disabled = false;
-        store.setError(err?.message || "Не удалось добавить игрока");
-      }
-    });
-  }
 }

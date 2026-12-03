@@ -1,39 +1,70 @@
-import * as gamesApi from "../games/api.js";
-import * as groupsApi from "../groups/api.js";
-import * as playersApi from "../players/api.js";
-import * as scoreboardApi from "../scoreboard/api.js";
-import * as matchesApi from "../matches/api.js";
-import * as paymentsApi from "../payments/api.js";
+import { store } from "../../app/store.js";
+import * as gamesMod from "../games/api.js";
+import * as groupsMod from "../groups/api.js";
+import * as playersMod from "../players/api.js";
+import * as scoreboardMod from "../scoreboard/api.js";
+import * as matchesMod from "../matches/api.js";
+import * as paymentsMod from "../payments/api.js";
+
+function resolveApi(explicit, namedExportKey, moduleObj, globalKey) {
+  if (explicit && typeof explicit === "object") return explicit;
+  if (moduleObj?.[namedExportKey] && typeof moduleObj[namedExportKey] === "object") {
+    return moduleObj[namedExportKey];
+  }
+  if (typeof window !== "undefined") {
+    if (window.VbApi?.[globalKey]) return window.VbApi[globalKey];
+    if (window[`${globalKey}Api`]) return window[`${globalKey}Api`];
+  }
+  return moduleObj;
+}
+
+function resolveStoreValue(value, storeKey) {
+  if (value !== undefined && value !== null && value !== "") {
+    return value;
+  }
+  const alpineVal =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.[storeKey] : undefined;
+  if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
+    return alpineVal;
+  }
+  const stateVal = store?.getState?.()?.[storeKey];
+  return stateVal !== undefined && stateVal !== null && stateVal !== "" ? stateVal : null;
+}
 
 export function createSettingsGateway(deps = {}) {
-  const games = deps.gamesApi || gamesApi;
-  const groups = deps.groupsApi || groupsApi;
-  const players = deps.playersApi || playersApi;
-  const scoreboard = deps.scoreboardApi || scoreboardApi;
-  const matches = deps.matchesApi || matchesApi;
-  const payments = deps.paymentsApi || paymentsApi;
+  const games = resolveApi(deps.gamesApi, "gamesApi", gamesMod, "games");
+  const groups = resolveApi(deps.groupsApi, "groupsApi", groupsMod, "groups");
+  const players = resolveApi(deps.playersApi, "playersApi", playersMod, "players");
+  const scoreboard = resolveApi(deps.scoreboardApi, "scoreboardApi", scoreboardMod, "scoreboard");
+  const matches = resolveApi(deps.matchesApi, "matchesApi", matchesMod, "matches");
+  const payments = resolveApi(deps.paymentsApi, "paymentsApi", paymentsMod, "payments");
 
-  return {
+  const gateway = {
     // Groups & Group Config
-    getGroup(chatId) {
-      return groups.getGroup(chatId);
+    getGroup(chatId = undefined) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+      return groups.getGroup(resolvedChatId);
     },
     upsertGroup(payload) {
-      return groups.upsertGroup(payload);
+      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
+      return groups.upsertGroup({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
     },
-    updateGroup(chatId, payload) {
+    updateGroup(chatId = undefined, payload = {}) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
       if (typeof groups.updateGroup === "function") {
-        return groups.updateGroup(chatId, payload);
+        return groups.updateGroup(resolvedChatId, payload);
       }
-      return groups.upsertGroup({ chat_id: chatId, ...payload });
+      return groups.upsertGroup({ chat_id: resolvedChatId, ...payload });
     },
 
     // Venues
-    listVenues(chatId = null) {
-      return groups.listVenues(chatId);
+    listVenues(chatId = undefined) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+      return groups.listVenues(resolvedChatId);
     },
     createVenue(payload) {
-      return groups.createVenue(payload);
+      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
+      return groups.createVenue({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
     },
     deleteVenue(venueId) {
       if (typeof groups.deleteVenue === "function") {
@@ -43,28 +74,35 @@ export function createSettingsGateway(deps = {}) {
     },
 
     // Games & Announcements
-    listGames(chatId = null) {
-      return games.listGames(chatId);
+    listGames(chatId = undefined) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+      return games.listGames(resolvedChatId);
     },
-    getGame(gameId) {
-      return games.getGame(gameId);
+    getGame(gameId = undefined) {
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return games.getGame(resolvedGameId);
     },
     createGame(payload) {
-      return games.createGame(payload);
+      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
+      return games.createGame({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
     },
-    updateGame(gameId, payload) {
-      return games.updateGame(gameId, payload);
+    updateGame(gameId = undefined, payload = {}) {
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return games.updateGame(resolvedGameId, payload);
     },
-    publishAnnouncement(gameId, payload = {}) {
-      return games.publishAnnouncement(gameId, payload);
+    publishAnnouncement(gameId = undefined, payload = {}) {
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return games.publishAnnouncement(resolvedGameId, payload);
     },
 
     // Players
-    listPlayers(chatId = null) {
-      return players.listPlayers(chatId);
+    listPlayers(chatId = undefined) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+      return players.listPlayers(resolvedChatId);
     },
     createPlayer(payload) {
-      return players.createPlayer(payload);
+      const chatId = payload?.chat_id ?? resolveStoreValue(null, "chatId");
+      return players.createPlayer({ ...payload, ...(chatId != null ? { chat_id: chatId } : {}) });
     },
     updatePlayer(playerId, payload) {
       return players.updatePlayer(playerId, payload);
@@ -74,11 +112,14 @@ export function createSettingsGateway(deps = {}) {
     },
 
     // Scoreboard
-    listScoreboardDevices(activeGameId = null) {
-      return scoreboard.listDevices(activeGameId);
+    listScoreboardDevices(activeGameId = undefined) {
+      const resolvedGameId =
+        activeGameId === undefined ? resolveStoreValue(null, "gameId") : activeGameId;
+      return scoreboard.listDevices(resolvedGameId);
     },
-    bindScoreboardGame(scoreboardId, gameId) {
-      return scoreboard.bindGame(scoreboardId, gameId);
+    bindScoreboardGame(scoreboardId, gameId = undefined) {
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return scoreboard.bindGame(scoreboardId, resolvedGameId);
     },
     unbindScoreboardGame(scoreboardId) {
       return scoreboard.unbindGame(scoreboardId);
@@ -88,13 +129,24 @@ export function createSettingsGateway(deps = {}) {
     },
 
     // Optional related domains for future extension
-    recalculateRatings(gameId, payload = {}) {
-      return matches.recalculateRatings(gameId, payload);
+    recalculateRatings(gameId = undefined, payload = {}) {
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return matches.recalculateRatings(resolvedGameId, payload);
     },
-    listReceipts(chatId, gameId = null) {
-      return payments.listReceipts(chatId, gameId);
+    listReceipts(chatId = undefined, gameId = undefined) {
+      const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+      const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
+      return payments.listReceipts(resolvedChatId, resolvedGameId);
     },
   };
+
+  if (typeof window !== "undefined") {
+    window.VbApi = window.VbApi || {};
+    window.VbApi.settingsGateway = gateway;
+    window.settingsGateway = gateway;
+  }
+
+  return gateway;
 }
 
 export const settingsGateway = createSettingsGateway();

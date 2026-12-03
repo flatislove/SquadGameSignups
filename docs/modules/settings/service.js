@@ -1,3 +1,4 @@
+import { store } from "../../app/store.js";
 import { settingsGateway } from "./gateway.js";
 import {
   isAuthenticated,
@@ -31,10 +32,32 @@ function normalizeUsername(raw) {
   return cleaned || null;
 }
 
-export function createSettingsService(gateway = settingsGateway) {
+function resolveStoreValue(key) {
+  const alpineApp =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app") : undefined;
+  if (alpineApp && alpineApp[key] !== undefined && alpineApp[key] !== null && alpineApp[key] !== "") {
+    return alpineApp[key];
+  }
+  const stateVal = store?.getState?.()?.[key];
+  return stateVal !== undefined && stateVal !== null && stateVal !== "" ? stateVal : null;
+}
+
+function resolveContext(ctx = {}) {
   return {
+    ...ctx,
+    chatId: ctx.chatId !== undefined ? ctx.chatId : resolveStoreValue("chatId"),
+    gameId: ctx.gameId !== undefined ? ctx.gameId : resolveStoreValue("gameId"),
+    scoreboardId:
+      ctx.scoreboardId !== undefined ? ctx.scoreboardId : resolveStoreValue("scoreboardId"),
+    user: ctx.user !== undefined ? ctx.user : resolveStoreValue("user"),
+  };
+}
+
+export function createSettingsService(gateway = settingsGateway) {
+  const service = {
     // 1. Announcements
-    async saveAnnouncement(draftAnn = {}, { chatId, user, publish = false } = {}) {
+    async saveAnnouncement(draftAnn = {}, ctx = {}) {
+      const { chatId, user, publish = false } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления анонсами");
 
@@ -48,7 +71,8 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!draftAnn.startTime) fieldErrors.annStartTime = "Укажите время начала";
       if (!draftAnn.endTime) fieldErrors.annEndTime = "Укажите время окончания";
 
-      const entryFee = draftAnn.price === "" || draftAnn.price == null ? 0 : toOptionalNumber(draftAnn.price);
+      const entryFee =
+        draftAnn.price === "" || draftAnn.price == null ? 0 : toOptionalNumber(draftAnn.price);
       if (Number.isNaN(entryFee) || entryFee < 0) {
         fieldErrors.annPrice = "Стоимость должна быть неотрицательным числом";
       }
@@ -114,7 +138,11 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 2. Game Day
-    async closeGameDay(gameId, { chatId, user, game = null } = {}) {
+    async closeGameDay(gameId = undefined, ctx = {}) {
+      const resolved = resolveContext(ctx);
+      const targetGameId = gameId !== undefined ? gameId : resolved.gameId;
+      const { chatId, user, game = null } = resolved;
+
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (game && !canEditGame(user, game)) {
         return fail("Недостаточно прав или игра уже недоступна для изменения");
@@ -122,10 +150,10 @@ export function createSettingsService(gateway = settingsGateway) {
       if (!game && !canManageGroup(user)) {
         return fail("Недостаточно прав для закрытия игрового дня");
       }
-      if (!gameId) return fail("Не выбран игровой день");
+      if (!targetGameId) return fail("Не выбран игровой день");
 
       try {
-        const updated = await gateway.updateGame(gameId, {
+        const updated = await gateway.updateGame(targetGameId, {
           chat_id: toOptionalInt(chatId),
           status: "closed",
         });
@@ -136,7 +164,8 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 3. Scoreboard
-    async toggleScoreboard(enabled, { scoreboardId = null, gameId = null, user, game = null } = {}) {
+    async toggleScoreboard(enabled, ctx = {}) {
+      const { scoreboardId, gameId, user, game = null } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageScoreboard(user, game)) {
         return fail("Недостаточно прав для управления табло");
@@ -164,7 +193,8 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 4. Group Config
-    async saveGroupConfig(draftCfg = {}, { chatId, user, groupTitle = null, existingSettings = {} } = {}) {
+    async saveGroupConfig(draftCfg = {}, ctx = {}) {
+      const { chatId, user, groupTitle = null, existingSettings = {} } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для изменения настроек группы");
 
@@ -221,7 +251,8 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 5. Players
-    async savePlayer(draftPlayer = {}, { chatId, user } = {}) {
+    async savePlayer(draftPlayer = {}, ctx = {}) {
+      const { chatId, user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления игроками");
 
@@ -254,7 +285,8 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 6. Activities (точка расширения под community_actions / отдельный API)
-    async saveActivity(draftActivity = {}, { chatId, user } = {}) {
+    async saveActivity(draftActivity = {}, ctx = {}) {
+      const { user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления активностями");
 
@@ -272,7 +304,8 @@ export function createSettingsService(gateway = settingsGateway) {
     },
 
     // 7. Venues
-    async saveVenue(draftVenue = {}, { chatId, user } = {}) {
+    async saveVenue(draftVenue = {}, ctx = {}) {
+      const { chatId, user } = resolveContext(ctx);
       if (!isAuthenticated(user)) return fail("Требуется авторизация");
       if (!canManageGroup(user)) return fail("Недостаточно прав для управления площадками");
 
@@ -288,15 +321,24 @@ export function createSettingsService(gateway = settingsGateway) {
       };
 
       try {
-        const res = draftVenue.editingVenueId && typeof gateway.updateVenue === "function"
-          ? await gateway.updateVenue(draftVenue.editingVenueId, payload)
-          : await gateway.createVenue(payload);
+        const res =
+          draftVenue.editingVenueId && typeof gateway.updateVenue === "function"
+            ? await gateway.updateVenue(draftVenue.editingVenueId, payload)
+            : await gateway.createVenue(payload);
         return ok(res?.venue || res);
       } catch (err) {
         return fail(err?.message || "Не удалось сохранить площадку");
       }
     },
   };
+
+  if (typeof window !== "undefined") {
+    window.VbApi = window.VbApi || {};
+    window.VbApi.settingsService = service;
+    window.settingsService = service;
+  }
+
+  return service;
 }
 
 export const settingsService = createSettingsService();

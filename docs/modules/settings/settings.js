@@ -14,6 +14,18 @@ export const SETTINGS_SECTIONS = [
 
 const SECTION_IDS = new Set(SETTINGS_SECTIONS.map((s) => s.id));
 
+function syncAlpineSettingsStore(patch) {
+  if (typeof window === "undefined") return;
+  const appStore = window.Alpine?.store?.("app");
+  if (appStore && "settingsSection" in patch) {
+    appStore.settingsSection = patch.settingsSection;
+  }
+  const settingsStore = window.Alpine?.store?.("settings");
+  if (settingsStore) {
+    Object.assign(settingsStore, patch);
+  }
+}
+
 export function normalizeSettingsSection(sectionId) {
   if (typeof sectionId === "string" && SECTION_IDS.has(sectionId)) {
     return sectionId;
@@ -22,6 +34,13 @@ export function normalizeSettingsSection(sectionId) {
 }
 
 export function getActiveSettingsSection() {
+  const alpineAppSection =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.settingsSection : undefined;
+  if (alpineAppSection === null) return null;
+  if (typeof alpineAppSection === "string" && SECTION_IDS.has(alpineAppSection)) {
+    return alpineAppSection;
+  }
+
   const stateSection = store.getState()?.settingsSection;
   if (stateSection === null) return null;
   if (typeof stateSection === "string" && SECTION_IDS.has(stateSection)) {
@@ -57,6 +76,7 @@ export function setActiveSettingsSection(sectionId) {
     store.setState({ settingsSection: normalized });
   }
 
+  syncAlpineSettingsStore({ activeSection: normalized, settingsSection: normalized });
   return normalized;
 }
 
@@ -69,7 +89,7 @@ export function createReminderItem(day = "", time = "") {
 }
 
 export function createInitialSettingsDraft(state = {}) {
-  return {
+  const draft = {
     announcements: {
       editingId: null,
       date: "",
@@ -115,44 +135,40 @@ export function createInitialSettingsDraft(state = {}) {
       mapUrl: "",
     },
   };
+
+  syncAlpineSettingsStore({ draft });
+  return draft;
 }
 
-export function bindSettingsEvents(containerEl, handlers = {}) {
-  if (!containerEl || containerEl.dataset.settingsBound === "1") return;
-  containerEl.dataset.settingsBound = "1";
+export function ensureSettingsAlpineStore(initialState = {}) {
+  if (typeof window === "undefined") return null;
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.store !== "function") return null;
 
-  containerEl.addEventListener("click", (event) => {
-    const openSectionBtn = event.target.closest("[data-open-section]");
-    if (openSectionBtn && containerEl.contains(openSectionBtn)) {
-      const targetSection = normalizeSettingsSection(openSectionBtn.dataset.openSection);
-      if (targetSection) {
-        setActiveSettingsSection(targetSection);
-        handlers.onSelectSection?.(targetSection, event);
-      }
-      return;
-    }
+  const existing = alpine.store("settings");
+  if (existing) return existing;
 
-    const backToMenuBtn = event.target.closest("[data-settings-back]");
-    if (backToMenuBtn && containerEl.contains(backToMenuBtn)) {
-      handlers.onBack?.(event);
-      return;
-    }
-
-    const actionBtn = event.target.closest("[data-settings-action]");
-    if (actionBtn && containerEl.contains(actionBtn)) {
-      handlers.onAction?.(actionBtn.dataset.settingsAction, actionBtn, event);
-    }
+  alpine.store("settings", {
+    sections: SETTINGS_SECTIONS,
+    activeSection: getActiveSettingsSection(),
+    draft: createInitialSettingsDraft(initialState),
+    selectSection(sectionId) {
+      this.activeSection = setActiveSettingsSection(sectionId);
+      window.dispatchEvent(
+        new CustomEvent("settings:section-change", {
+          detail: { sectionId: this.activeSection },
+        })
+      );
+    },
+    backToMenu() {
+      this.activeSection = setActiveSettingsSection(null);
+      window.dispatchEvent(
+        new CustomEvent("settings:back", {
+          detail: { sectionId: null },
+        })
+      );
+    },
   });
 
-  containerEl.addEventListener("change", (event) => {
-    const target = event.target;
-    if (!target || !containerEl.contains(target)) return;
-    handlers.onFieldChange?.(target, event);
-  });
-
-  containerEl.addEventListener("input", (event) => {
-    const target = event.target;
-    if (!target || !containerEl.contains(target)) return;
-    handlers.onFieldInput?.(target, event);
-  });
+  return alpine.store("settings");
 }

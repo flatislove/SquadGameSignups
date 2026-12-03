@@ -2,8 +2,17 @@ import { store } from "../../app/store.js";
 
 const inflightGetRequests = new Map();
 
+function resolveStateField(key) {
+  const alpineApp =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app") : undefined;
+  if (alpineApp && alpineApp[key] !== undefined && alpineApp[key] !== null && alpineApp[key] !== "") {
+    return alpineApp[key];
+  }
+  return store?.getState?.()?.[key];
+}
+
 function buildUrl(path, query) {
-  const { apiBaseUrl } = store.getState();
+  const apiBaseUrl = resolveStateField("apiBaseUrl");
   const base = (apiBaseUrl || "").replace(/\/+$/, "");
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   const url = new URL(`${base}${cleanPath}`, window.location.origin);
@@ -36,7 +45,7 @@ function formatErrorDetail(detail, status) {
 }
 
 export async function apiRequest(path, { method = "GET", query = null, body = null, headers = {} } = {}) {
-  const { user } = store.getState();
+  const user = resolveStateField("user");
   const initData = window.Telegram?.WebApp?.initData || "";
   const normalizedMethod = String(method || "GET").toUpperCase();
 
@@ -94,4 +103,10 @@ export async function apiRequest(path, { method = "GET", query = null, body = nu
   }
 
   return requestPromise;
+}
+
+if (typeof window !== "undefined") {
+  window.VbApi = window.VbApi || {};
+  window.VbApi.client = apiRequest;
+  window.apiRequest = apiRequest;
 }

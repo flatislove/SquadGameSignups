@@ -1,9 +1,21 @@
 /**
+ * @typedef {Object} GroupSettings
+ * @property {boolean} [use_scoreboard]
+ * @property {number|null} [base_price]
+ * @property {number|null} [spots_count]
+ * @property {string|null} [start_time]
+ * @property {string|null} [end_time]
+ * @property {string|null} [venue_id]
+ * @property {string} [organizer]
+ * @property {string} [requisites]
+ */
+
+/**
  * @typedef {Object} Group
  * @property {number} chat_id
  * @property {string} title
  * @property {number|null} owner_id
- * @property {{ use_scoreboard?: boolean }} settings
+ * @property {GroupSettings} settings
  */
 
 /**
@@ -74,6 +86,8 @@
  * @property {number} team_b_score
  * @property {number} set_number
  * @property {boolean} is_live
+ * @property {boolean} [active]
+ * @property {number} [poll_interval_seconds]
  */
 
 /**
@@ -99,4 +113,15 @@ export const PAYMENT_STATUS = {
   REFUNDED: "refunded",
 };
 
-export {};
+export const GAME_STATUS = {
+  DRAFT: "draft",
+  OPEN: "open",
+  CLOSED: "closed",
+  FINISHED: "finished",
+};
+
+export const PLAYER_GENDER = {
+  MALE: "male",
+  FEMALE: "female",
+  UNKNOWN: "unknown",
+};

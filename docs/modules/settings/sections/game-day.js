@@ -1,5 +1,3 @@
-import { escapeHtml } from "../../../shared/ui/layout.js";
-
 function isClosedGame(g) {
   const st = String(g?.status || g?.state || "").toLowerCase();
   return Boolean(
@@ -12,170 +10,277 @@ function isClosedGame(g) {
   );
 }
 
-export function renderGameDaySection(draft, state) {
-  const d = draft.gameDay;
-  const games = Array.isArray(state.games) ? state.games : [];
-
-  if (d.selectedGameDayId !== null) {
-    const selectedDay = games.find(
-      (g, idx) => String(g.id ?? g.game_id ?? idx) === String(d.selectedGameDayId)
-    );
-    const dayTitle =
-      selectedDay?.title ||
-      selectedDay?.name ||
-      selectedDay?.date ||
-      `Игровой день #${d.selectedGameDayId}`;
-    const dayGames = Array.isArray(selectedDay?.matches)
-      ? selectedDay.matches
-      : Array.isArray(selectedDay?.games)
-        ? selectedDay.games
-        : selectedDay
-          ? [selectedDay]
+function normalizeGames(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((g, idx) => {
+    const id = String(g?.id ?? g?.game_id ?? `game_${idx}`);
+    const title = g?.title || g?.name || g?.date || `Игра #${idx + 1}`;
+    const meta = [g?.date, g?.time || g?.start_time].filter(Boolean).join(" · ");
+    const rawItems = Array.isArray(g?.matches)
+      ? g.matches
+      : Array.isArray(g?.games)
+        ? g.games
+        : g
+          ? [g]
           : [];
 
-    const dayGamesCardsHtml = dayGames.length
-      ? dayGames
-          .map((item, idx) => {
-            const title = item.title || item.name || `Игра #${idx + 1}`;
-            const timeInfo = [item.start_time || item.time, item.end_time].filter(Boolean).join(" – ");
-            const statusText =
-              item.status || (item.is_closed || item.closed ? "Закрыта" : "Активна");
-            return `
-              <div class="settings-game-card">
-                <div>
-                  <div class="settings-game-card__title">${escapeHtml(title)}</div>
-                  <div class="settings-game-card__meta">${escapeHtml(timeInfo || selectedDay?.date || "")}</div>
-                </div>
-                <span class="settings-badge">${escapeHtml(statusText)}</span>
-              </div>
-            `;
-          })
-          .join("")
-      : `<div class="settings-empty">В этом игровом дне пока нет карточек игр</div>`;
+    const subGames = rawItems.map((item, sIdx) => {
+      const sTitle = item?.title || item?.name || `Игра #${sIdx + 1}`;
+      const timeInfo = [item?.start_time || item?.time, item?.end_time]
+        .filter(Boolean)
+        .join(" – ");
+      const statusText =
+        item?.status || (item?.is_closed || item?.closed ? "Закрыта" : "Активна");
 
-    return `
-      <section class="settings-card">
-        <div class="settings-card__header">
-          <div>
-            <h3 class="settings-card__title">${escapeHtml(dayTitle)}</h3>
-            <p class="settings-card__desc">Игры выбранного игрового дня</p>
+      return {
+        id: String(item?.id ?? item?.match_id ?? `${id}_sub_${sIdx}`),
+        title: sTitle,
+        meta: timeInfo || g?.date || "",
+        statusText,
+      };
+    });
+
+    return {
+      ...g,
+      _gid: id,
+      _title: title,
+      _meta: meta,
+      _closed: isClosedGame(g),
+      _subGames: subGames,
+    };
+  });
+}
+
+export function registerGameDayAlpineData(draft, state) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  const initialDraft = draft?.gameDay || {};
+  const normalized = normalizeGames(state?.games);
+
+  alpine.data("settingsGameDaySection", () => ({
+    selectedGameDayId:
+      initialDraft.selectedGameDayId !== undefined && initialDraft.selectedGameDayId !== null
+        ? String(initialDraft.selectedGameDayId)
+        : null,
+    confirmCloseId:
+      initialDraft.confirmCloseId !== undefined && initialDraft.confirmCloseId !== null
+        ? String(initialDraft.confirmCloseId)
+        : null,
+    games: normalized,
+
+    get selectedDay() {
+      if (this.selectedGameDayId === null) return null;
+      return this.games.find((g) => g._gid === String(this.selectedGameDayId)) || null;
+    },
+
+    get selectedDayTitle() {
+      if (!this.selectedDay) return "";
+      return (
+        this.selectedDay.title ||
+        this.selectedDay.name ||
+        this.selectedDay.date ||
+        `Игровой день #${this.selectedGameDayId}`
+      );
+    },
+
+    get activeGames() {
+      return this.games.filter((g) => !g._closed);
+    },
+
+    get closedGames() {
+      return this.games.filter((g) => g._closed);
+    },
+
+    openGameDay(gid) {
+      this.selectedGameDayId = String(gid);
+      this.confirmCloseId = null;
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "open-gameday", gameId: gid },
+        })
+      );
+    },
+
+    backToGameDays() {
+      this.selectedGameDayId = null;
+      this.confirmCloseId = null;
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "back-to-gamedays" },
+        })
+      );
+    },
+
+    askCloseGame(gid) {
+      this.confirmCloseId = String(gid);
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "ask-close-game", gameId: gid },
+        })
+      );
+    },
+
+    cancelCloseGame() {
+      this.confirmCloseId = null;
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "cancel-close-game" },
+        })
+      );
+    },
+
+    confirmCloseGame(gid) {
+      const targetId = String(gid);
+      this.games = this.games.map((g) =>
+        g._gid === targetId ? { ...g, _closed: true, status: "closed" } : g
+      );
+      this.confirmCloseId = null;
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "confirm-close-game", gameId: gid },
+        })
+      );
+    },
+  }));
+}
+
+export function renderGameDaySection(draft, state) {
+  registerGameDayAlpineData(draft, state);
+
+  return `
+    <div class="d-flex flex-column gap-3" x-data="settingsGameDaySection()">
+      <template x-if="selectedGameDayId !== null">
+        <section class="card bg-body-tertiary border rounded-4">
+          <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between gap-2 pt-3 pb-2">
+            <div>
+              <h3 class="h6 fw-bold mb-0" x-text="selectedDayTitle"></h3>
+              <p class="small text-body-secondary mb-0">Игры выбранного игрового дня</p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              data-settings-action="back-to-gamedays"
+              @click="backToGameDays()"
+            >
+              ← К списку дней
+            </button>
           </div>
-          <button type="button" class="settings-btn" data-settings-action="back-to-gamedays">
-            ← К списку дней
-          </button>
-        </div>
-        <div class="settings-cards-list">
-          ${dayGamesCardsHtml}
-        </div>
-      </section>
-    `;
-  }
+          <div class="card-body d-flex flex-column gap-2">
+            <template x-if="!selectedDay || selectedDay._subGames.length === 0">
+              <div class="text-center text-body-secondary py-3 small">
+                В этом игровом дне пока нет карточек игр
+              </div>
+            </template>
 
-  const activeGames = games.filter((g) => !isClosedGame(g));
-  const closedGames = games.filter((g) => isClosedGame(g));
+            <template x-for="item in (selectedDay ? selectedDay._subGames : [])" :key="item.id">
+              <div class="d-flex align-items-center justify-content-between gap-2 p-3 rounded-3 bg-body border">
+                <div>
+                  <div class="fw-semibold" x-text="item.title"></div>
+                  <div class="small text-body-secondary" x-text="item.meta"></div>
+                </div>
+                <span class="badge text-bg-secondary" x-text="item.statusText"></span>
+              </div>
+            </template>
+          </div>
+        </section>
+      </template>
 
-  const activeCardsHtml = activeGames.length
-    ? activeGames
-        .map((g, idx) => {
-          const gid = String(g.id ?? g.game_id ?? `active_${idx}`);
-          const title = g.title || g.name || g.date || `Игра #${idx + 1}`;
-          const meta = [g.date, g.time || g.start_time].filter(Boolean).join(" · ");
-          const needsConfirm = String(d.confirmCloseId) === gid;
+      <template x-if="selectedGameDayId === null">
+        <div class="d-flex flex-column gap-3">
+          <section class="card bg-body-tertiary border rounded-4" x-show="activeGames.length > 0">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h3 class="h6 fw-bold mb-0">Активные игры</h3>
+            </div>
+            <div class="card-body d-flex flex-column gap-2">
+              <template x-for="g in activeGames" :key="g._gid">
+                <div
+                  class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 p-3 rounded-3 bg-body border"
+                  :data-game-id="g._gid"
+                >
+                  <button
+                    type="button"
+                    class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
+                    data-settings-action="open-gameday"
+                    :data-game-id="g._gid"
+                    @click="openGameDay(g._gid)"
+                  >
+                    <span class="fw-semibold text-body" x-text="g._title"></span>
+                    <span class="small text-body-secondary" x-text="g._meta || 'Открыть игры дня'"></span>
+                  </button>
 
-          return `
-            <div class="settings-game-card" data-game-id="${escapeHtml(gid)}">
-              <button
-                type="button"
-                class="settings-game-card__open"
-                data-settings-action="open-gameday"
-                data-game-id="${escapeHtml(gid)}"
-              >
-                <span class="settings-game-card__title">${escapeHtml(title)}</span>
-                <span class="settings-game-card__meta">${escapeHtml(meta || "Открыть игры дня")}</span>
-              </button>
-
-              ${
-                needsConfirm
-                  ? `
-                  <div class="settings-confirm-box">
-                    <span>Закрыть игру «${escapeHtml(title)}»?</span>
-                    <div class="settings-actions">
+                  <template x-if="confirmCloseId === g._gid">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                      <span class="small text-warning" x-text="'Закрыть игру «' + g._title + '»?'"></span>
                       <button
                         type="button"
-                        class="settings-btn"
+                        class="btn btn-outline-secondary btn-sm"
                         data-settings-action="cancel-close-game"
+                        @click="cancelCloseGame()"
                       >
                         Отмена
                       </button>
                       <button
                         type="button"
-                        class="settings-btn settings-btn--danger"
+                        class="btn btn-danger btn-sm"
                         data-settings-action="confirm-close-game"
-                        data-game-id="${escapeHtml(gid)}"
+                        :data-game-id="g._gid"
+                        @click="confirmCloseGame(g._gid)"
                       >
                         Подтвердить
                       </button>
                     </div>
-                  </div>
-                `
-                  : `
-                  <div class="settings-actions">
+                  </template>
+
+                  <template x-if="confirmCloseId !== g._gid">
                     <button
                       type="button"
-                      class="settings-btn settings-btn--danger"
+                      class="btn btn-outline-danger btn-sm"
                       data-settings-action="ask-close-game"
-                      data-game-id="${escapeHtml(gid)}"
+                      :data-game-id="g._gid"
+                      @click="askCloseGame(g._gid)"
                     >
                       Закрыть
                     </button>
-                  </div>
-                `
-              }
+                  </template>
+                </div>
+              </template>
             </div>
-          `;
-        })
-        .join("")
-    : `<div class="settings-empty">Активных игр у группы нет</div>`;
+          </section>
 
-  const closedCardsHtml = closedGames.length
-    ? closedGames
-        .map((g, idx) => {
-          const gid = String(g.id ?? g.game_id ?? `closed_${idx}`);
-          const title = g.title || g.name || g.date || `Закрытая игра #${idx + 1}`;
-          const meta = [g.date, g.time || g.start_time].filter(Boolean).join(" · ");
-          return `
-            <div class="settings-game-card" data-game-id="${escapeHtml(gid)}">
-              <button
-                type="button"
-                class="settings-game-card__open"
-                data-settings-action="open-gameday"
-                data-game-id="${escapeHtml(gid)}"
-              >
-                <span class="settings-game-card__title">${escapeHtml(title)}</span>
-                <span class="settings-game-card__meta">${escapeHtml(meta || "Открыть игры дня")}</span>
-              </button>
-              <span class="settings-badge">Закрыта</span>
+          <section class="card bg-body-tertiary border rounded-4">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h3 class="h6 fw-bold mb-0">Закрытые игры</h3>
             </div>
-          `;
-        })
-        .join("")
-    : `<div class="settings-empty">Закрытых игр пока нет</div>`;
+            <div class="card-body d-flex flex-column gap-2">
+              <template x-if="closedGames.length === 0">
+                <div class="text-center text-body-secondary py-3 small">
+                  Закрытых игр пока нет
+                </div>
+              </template>
 
-  return `
-    ${
-      activeGames.length
-        ? `
-        <section class="settings-card">
-          <h3 class="settings-card__title">Активные игры</h3>
-          <div class="settings-cards-list">${activeCardsHtml}</div>
-        </section>
-      `
-        : ""
-    }
-
-    <section class="settings-card">
-      <h3 class="settings-card__title">Закрытые игры</h3>
-      <div class="settings-cards-list">${closedCardsHtml}</div>
-    </section>
+              <template x-for="g in closedGames" :key="g._gid">
+                <div
+                  class="d-flex align-items-center justify-content-between gap-2 p-3 rounded-3 bg-body border"
+                  :data-game-id="g._gid"
+                >
+                  <button
+                    type="button"
+                    class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
+                    data-settings-action="open-gameday"
+                    :data-game-id="g._gid"
+                    @click="openGameDay(g._gid)"
+                  >
+                    <span class="fw-semibold text-body" x-text="g._title"></span>
+                    <span class="small text-body-secondary" x-text="g._meta || 'Открыть игры дня'"></span>
+                  </button>
+                  <span class="badge text-bg-secondary">Закрыта</span>
+                </div>
+              </template>
+            </div>
+          </section>
+        </div>
+      </template>
+    </div>
   `;
 }

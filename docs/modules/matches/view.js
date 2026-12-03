@@ -2,8 +2,151 @@ import { store } from "../../app/store.js";
 import { matchesApi } from "./api.js";
 import { formatMatchStatus, formatScore } from "../../shared/lib/format.js";
 import { canManageMatches } from "../../shared/lib/permissions.js";
-import { badge, emptyState } from "../../shared/ui/components.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
+
+function registerMatchesComponent(payload) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  alpine.data("matchesView", () => ({
+    gameId: payload.gameId,
+    canEdit: payload.canEdit,
+    busy: false,
+    teams: payload.teams || [],
+    matches: payload.matches || [],
+    selectedMatchId: payload.selectedMatchId ?? null,
+
+    formatMatchStatus,
+    formatScore,
+
+    get teamNameMap() {
+      return new Map(this.teams.map((t) => [String(t.id), t.name]));
+    },
+
+    get currentMatch() {
+      if (!this.matches.length) return null;
+      return (
+        this.matches.find((m) => String(m.id) === String(this.selectedMatchId)) ||
+        this.matches.find((m) => m.match_status === "live") ||
+        this.matches[0] ||
+        null
+      );
+    },
+
+    get isFinished() {
+      return this.currentMatch?.match_status === "finished";
+    },
+
+    get nameA() {
+      if (!this.currentMatch) return "Команда A";
+      return this.teamNameMap.get(String(this.currentMatch.team_a_id)) || "Команда A";
+    },
+
+    get nameB() {
+      if (!this.currentMatch) return "Команда B";
+      return this.teamNameMap.get(String(this.currentMatch.team_b_id)) || "Команда B";
+    },
+
+    get formattedScore() {
+      if (!this.currentMatch) return "0 : 0";
+      return formatScore(this.currentMatch.team_a_score, this.currentMatch.team_b_score);
+    },
+
+    matchLabel(match, idx) {
+      const a = this.teamNameMap.get(String(match.team_a_id)) || "A";
+      const b = this.teamNameMap.get(String(match.team_b_id)) || "B";
+      return `#${idx + 1} · Сет ${match.set_number} (${a}–${b})`;
+    },
+
+    statusBadgeClass(status) {
+      if (status === "live") return "text-bg-success";
+      if (status === "finished") return "text-bg-secondary";
+      return "text-bg-info";
+    },
+
+    async refreshState(preferredMatchId = null) {
+      if (!this.gameId) return;
+      const stateData = await matchesApi.getState(this.gameId);
+      this.teams = Array.isArray(stateData?.teams) ? stateData.teams : [];
+      this.matches = Array.isArray(stateData?.matches) ? stateData.matches : [];
+      if (preferredMatchId !== null && preferredMatchId !== undefined) {
+        this.selectedMatchId = preferredMatchId;
+      }
+    },
+
+    async selectMatch(matchId) {
+      this.selectedMatchId = matchId;
+      store.setState({ matchId });
+    },
+
+    async applyScore(nextA, nextB, nextStatus = null) {
+      const current = this.currentMatch;
+      if (!current || this.busy || !this.canEdit) return;
+
+      this.busy = true;
+      try {
+        await matchesApi.updateScore(current.id, {
+          team_a_score: Math.max(0, nextA),
+          team_b_score: Math.max(0, nextB),
+          match_status: nextStatus || current.match_status,
+        });
+        store.setState({ matchId: current.id });
+        await this.refreshState(current.id);
+      } catch (err) {
+        store.setError(err?.message || "Не удалось обновить счёт");
+      } finally {
+        this.busy = false;
+      }
+    },
+
+    addPointA() {
+      const current = this.currentMatch;
+      if (!current) return;
+      this.applyScore(Number(current.team_a_score || 0) + 1, Number(current.team_b_score || 0), "live");
+    },
+
+    subPointA() {
+      const current = this.currentMatch;
+      if (!current) return;
+      this.applyScore(Number(current.team_a_score || 0) - 1, Number(current.team_b_score || 0));
+    },
+
+    addPointB() {
+      const current = this.currentMatch;
+      if (!current) return;
+      this.applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) + 1, "live");
+    },
+
+    subPointB() {
+      const current = this.currentMatch;
+      if (!current) return;
+      this.applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) - 1);
+    },
+
+    finishMatch() {
+      const current = this.currentMatch;
+      if (!current) return;
+      this.applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0), "finished");
+    },
+
+    async undoLastAction() {
+      const current = this.currentMatch;
+      if (!current || this.busy || !this.canEdit) return;
+
+      this.busy = true;
+      try {
+        await matchesApi.undoLastAction(this.gameId, current.id);
+        store.setInfo("Последнее действие отменено");
+        store.setState({ matchId: current.id });
+        await this.refreshState(current.id);
+      } catch (err) {
+        store.setError(err?.message || "Не удалось отменить действие");
+      } finally {
+        this.busy = false;
+      }
+    },
+  }));
+}
 
 export async function renderMatchesView(container) {
   const targetContainer = container || document.getElementById("route-content");
@@ -11,141 +154,164 @@ export async function renderMatchesView(container) {
 
   const { gameId, matchId, user } = store.getState();
   if (!gameId) {
-    targetContainer.innerHTML = emptyState("Сначала выберите игру в разделе «Игры»");
+    targetContainer.innerHTML = `
+      <div class="container px-0">
+        <div class="card bg-body-tertiary border rounded-4">
+          <div class="card-body text-center text-body-secondary py-4">
+            Сначала выберите игру в разделе «Игры»
+          </div>
+        </div>
+      </div>
+    `;
     return;
   }
 
-  targetContainer.innerHTML = `<div class="card muted">Загрузка состояния матчей...</div>`;
+  targetContainer.innerHTML = `
+    <div class="container px-0">
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
+          <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+          <span>Загрузка состояния матчей...</span>
+        </div>
+      </div>
+    </div>
+  `;
 
   let stateData;
   try {
     stateData = await matchesApi.getState(gameId);
   } catch (err) {
     targetContainer.innerHTML = `
-      <div class="card card--error">Не удалось загрузить матчи: ${escapeHtml(err?.message || "ошибка сети")}</div>
+      <div class="container px-0">
+        <div class="alert alert-danger border rounded-4 mb-0" role="alert">
+          Не удалось загрузить матчи: ${escapeHtml(err?.message || "ошибка сети")}
+        </div>
+      </div>
     `;
     return;
   }
 
   const teams = Array.isArray(stateData?.teams) ? stateData.teams : [];
   const matches = Array.isArray(stateData?.matches) ? stateData.matches : [];
-  const teamNames = new Map(teams.map((t) => [String(t.id), t.name]));
-
-  const current =
+  const initialCurrent =
     matches.find((m) => String(m.id) === String(matchId)) ||
     matches.find((m) => m.match_status === "live") ||
     matches[0] ||
     null;
 
-  if (!current) {
-    targetContainer.innerHTML = emptyState("Матчи по этой игре ещё не созданы");
+  if (!initialCurrent) {
+    targetContainer.innerHTML = `
+      <div class="container px-0">
+        <div class="card bg-body-tertiary border rounded-4">
+          <div class="card-body text-center text-body-secondary py-4">
+            Матчи по этой игре ещё не созданы
+          </div>
+        </div>
+      </div>
+    `;
     return;
   }
 
-  const canEdit = canManageMatches(user);
-  const nameA = teamNames.get(String(current.team_a_id)) || "Команда A";
-  const nameB = teamNames.get(String(current.team_b_id)) || "Команда B";
-  const isFinished = current.match_status === "finished";
-
-  const selectorHtml =
-    matches.length > 1
-      ? `
-      <div class="card">
-        <div class="row">
-          <span class="muted">Матч / сет:</span>
-          ${matches
-            .map((m, idx) => {
-              const a = teamNames.get(String(m.team_a_id)) || "A";
-              const b = teamNames.get(String(m.team_b_id)) || "B";
-              const activeCls = String(m.id) === String(current.id) ? "primary" : "";
-              return `<button type="button" class="${activeCls}" data-select-match="${escapeHtml(m.id)}">#${idx + 1} · Сет ${escapeHtml(m.set_number)} (${escapeHtml(a)}–${escapeHtml(b)})</button>`;
-            })
-            .join("")}
-        </div>
-      </div>`
-      : "";
+  registerMatchesComponent({
+    gameId,
+    canEdit: canManageMatches(user),
+    teams,
+    matches,
+    selectedMatchId: initialCurrent.id,
+  });
 
   targetContainer.innerHTML = `
-    ${selectorHtml}
-    <div class="card">
-      <div class="row row--between">
-        <div>
-          <strong>Сет ${escapeHtml(current.set_number)}</strong>
-          ${badge(formatMatchStatus(current.match_status))}
+    <div class="container px-0 d-flex flex-column gap-3" x-data="matchesView()">
+      <template x-if="matches.length > 1">
+        <div class="card bg-body-tertiary border rounded-4">
+          <div class="card-body d-flex flex-wrap align-items-center gap-2 py-3">
+            <span class="text-body-secondary small me-1">Матч / сет:</span>
+            <template x-for="(m, idx) in matches" :key="String(m.id)">
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="currentMatch && String(m.id) === String(currentMatch.id) ? 'btn-primary' : 'btn-outline-secondary'"
+                @click="selectMatch(m.id)"
+                x-text="matchLabel(m, idx)"
+              ></button>
+            </template>
+          </div>
         </div>
-        <button type="button" id="btn-undo" ${!canEdit ? "disabled" : ""}>Отменить действие (Undo)</button>
-      </div>
-      <div class="score">${escapeHtml(nameA)} ${escapeHtml(formatScore(current.team_a_score, current.team_b_score))} ${escapeHtml(nameB)}</div>
-      <div class="row">
-        <button type="button" class="primary" data-delta="a" ${!canEdit || isFinished ? "disabled" : ""}>+1 ${escapeHtml(nameA)}</button>
-        <button type="button" data-delta="a-" ${!canEdit || isFinished ? "disabled" : ""}>-1 ${escapeHtml(nameA)}</button>
-        <button type="button" class="primary" data-delta="b" ${!canEdit || isFinished ? "disabled" : ""}>+1 ${escapeHtml(nameB)}</button>
-        <button type="button" data-delta="b-" ${!canEdit || isFinished ? "disabled" : ""}>-1 ${escapeHtml(nameB)}</button>
-        <button type="button" class="danger" id="btn-finish" ${!canEdit || isFinished ? "disabled" : ""}>Завершить матч</button>
-      </div>
+      </template>
+
+      <template x-if="currentMatch">
+        <div class="card bg-body-tertiary border rounded-4">
+          <div class="card-body d-flex flex-column gap-3 py-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="d-flex align-items-center gap-2">
+                <strong class="fs-6" x-text="'Сет ' + currentMatch.set_number"></strong>
+                <span
+                  class="badge"
+                  :class="statusBadgeClass(currentMatch.match_status)"
+                  x-text="formatMatchStatus(currentMatch.match_status)"
+                ></span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                :disabled="!canEdit || busy"
+                @click="undoLastAction()"
+              >
+                <span x-show="busy" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                <span>Отменить действие (Undo)</span>
+              </button>
+            </div>
+
+            <div class="text-center py-2">
+              <div class="small text-body-secondary mb-1">
+                <span class="fw-semibold text-body" x-text="nameA"></span>
+                <span class="mx-2">—</span>
+                <span class="fw-semibold text-body" x-text="nameB"></span>
+              </div>
+              <div class="display-5 fw-bold font-monospace" x-text="formattedScore"></div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center justify-content-center gap-2">
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="!canEdit || isFinished || busy"
+                @click="addPointA()"
+                x-text="'+1 ' + nameA"
+              ></button>
+              <button
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                :disabled="!canEdit || isFinished || busy"
+                @click="subPointA()"
+                x-text="'-1 ' + nameA"
+              ></button>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="!canEdit || isFinished || busy"
+                @click="addPointB()"
+                x-text="'+1 ' + nameB"
+              ></button>
+              <button
+                type="button"
+                class="btn btn-outline-secondary btn-sm"
+                :disabled="!canEdit || isFinished || busy"
+                @click="subPointB()"
+                x-text="'-1 ' + nameB"
+              ></button>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                :disabled="!canEdit || isFinished || busy"
+                @click="finishMatch()"
+              >
+                Завершить матч
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
     </div>
   `;
-
-  const actionButtons = Array.from(
-    targetContainer.querySelectorAll("button[data-delta], #btn-finish, #btn-undo")
-  );
-  const setButtonsDisabled = (disabled) => {
-    actionButtons.forEach((b) => {
-      b.disabled = disabled;
-    });
-  };
-
-  const applyScore = async (nextA, nextB, nextStatus = current.match_status) => {
-    setButtonsDisabled(true);
-    try {
-      await matchesApi.updateScore(current.id, {
-        team_a_score: Math.max(0, nextA),
-        team_b_score: Math.max(0, nextB),
-        match_status: nextStatus,
-      });
-      store.setState({ matchId: current.id });
-      const freshContainer = document.getElementById("route-content") || targetContainer;
-      await renderMatchesView(freshContainer);
-    } catch (err) {
-      setButtonsDisabled(false);
-      store.setError(err?.message || "Не удалось обновить счёт");
-    }
-  };
-
-  targetContainer.querySelectorAll("button[data-select-match]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      store.setState({ matchId: btn.dataset.selectMatch });
-      const freshContainer = document.getElementById("route-content") || targetContainer;
-      await renderMatchesView(freshContainer);
-    });
-  });
-
-  targetContainer.querySelector('[data-delta="a"]')?.addEventListener("click", () =>
-    applyScore(Number(current.team_a_score || 0) + 1, Number(current.team_b_score || 0), "live")
-  );
-  targetContainer.querySelector('[data-delta="a-"]')?.addEventListener("click", () =>
-    applyScore(Number(current.team_a_score || 0) - 1, Number(current.team_b_score || 0))
-  );
-  targetContainer.querySelector('[data-delta="b"]')?.addEventListener("click", () =>
-    applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) + 1, "live")
-  );
-  targetContainer.querySelector('[data-delta="b-"]')?.addEventListener("click", () =>
-    applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0) - 1)
-  );
-  targetContainer.querySelector("#btn-finish")?.addEventListener("click", () =>
-    applyScore(Number(current.team_a_score || 0), Number(current.team_b_score || 0), "finished")
-  );
-  targetContainer.querySelector("#btn-undo")?.addEventListener("click", async () => {
-    setButtonsDisabled(true);
-    try {
-      await matchesApi.undoLastAction(gameId, current.id);
-      store.setInfo("Последнее действие отменено");
-      store.setState({ matchId: current.id });
-      const freshContainer = document.getElementById("route-content") || targetContainer;
-      await renderMatchesView(freshContainer);
-    } catch (err) {
-      setButtonsDisabled(false);
-      store.setError(err?.message || "Не удалось отменить действие");
-    }
-  });
 }

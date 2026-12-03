@@ -2,50 +2,164 @@ import { store } from "../../app/store.js";
 import { groupsApi } from "./api.js";
 import { canManageGroup } from "../../shared/lib/permissions.js";
 import { escapeHtml } from "../../shared/ui/layout.js";
-import { emptyState } from "../../shared/ui/components.js";
 
-function renderMapLink(mapLink) {
-  if (!mapLink) return "—";
-  const raw = String(mapLink).trim();
-  if (/^https?:\/\//i.test(raw)) {
-    return `<a href="${escapeHtml(raw)}" target="_blank" rel="noopener noreferrer">Карта</a>`;
-  }
-  return escapeHtml(raw);
+function isHttpUrl(val) {
+  if (!val) return false;
+  return /^https?:\/\//i.test(String(val).trim());
 }
 
-function renderAdminForms(user, activeChatId) {
-  if (!canManageGroup(user)) return "";
+function registerGroupsComponent(payload) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
 
-  return `
-    <div class="card">
-      <h3>Добавить или обновить группу</h3>
-      <form id="groupForm" class="row">
-        <input type="number" name="chat_id" placeholder="chat_id" value="${escapeHtml(activeChatId ?? "")}" required />
-        <input type="text" name="title" placeholder="Название группы" required />
-        <label class="row muted">
-          <input type="checkbox" name="use_scoreboard" />
-          Табло
-        </label>
-        <button type="submit" class="primary">Сохранить группу</button>
-      </form>
-    </div>
+  alpine.data("groupsView", () => ({
+    chatId: payload.chatId,
+    canManage: payload.canManage,
+    loading: payload.loading ?? false,
+    partialError: payload.partialError || "",
+    savingGroup: false,
+    savingVenue: false,
+    groups: payload.groups || [],
+    venues: payload.venues || [],
+    groupForm: {
+      chat_id: payload.chatId ?? "",
+      title: "",
+      use_scoreboard: false,
+    },
+    venueForm: {
+      name: "",
+      map_link: "",
+    },
 
-    <div class="card">
-      <h3>Добавить площадку</h3>
-      <form id="venueForm" class="row">
-        <input type="text" name="name" placeholder="Название зала" required />
-        <input type="text" name="map_link" placeholder="Ссылка на 2ГИС / карты" />
-        <button type="submit" class="primary">Добавить зал</button>
-      </form>
-    </div>
-  `;
+    init() {
+      this.syncContext();
+    },
+
+    syncContext() {
+      const st = store.getState();
+      this.chatId = st.chatId;
+      this.canManage = canManageGroup(st.user);
+      if ((this.groupForm.chat_id === "" || this.groupForm.chat_id === null) && st.chatId) {
+        this.groupForm.chat_id = st.chatId;
+      }
+    },
+
+    isHttpUrl,
+
+    isActiveGroup(groupChatId) {
+      return Number(this.chatId) === Number(groupChatId);
+    },
+
+    async reloadAll() {
+      this.syncContext();
+      this.loading = true;
+      this.partialError = "";
+      try {
+        const [groupsRes, venuesRes] = await Promise.allSettled([
+          groupsApi.listGroups(),
+          groupsApi.listVenues(this.chatId),
+        ]);
+
+        this.groups =
+          groupsRes.status === "fulfilled" && Array.isArray(groupsRes.value?.groups)
+            ? groupsRes.value.groups
+            : [];
+        this.venues =
+          venuesRes.status === "fulfilled" && Array.isArray(venuesRes.value?.venues)
+            ? venuesRes.value.venues
+            : [];
+
+        this.partialError = [
+          groupsRes.status === "rejected"
+            ? `Группы: ${groupsRes.reason?.message || "ошибка"}`
+            : "",
+          venuesRes.status === "rejected"
+            ? `Площадки: ${venuesRes.reason?.message || "ошибка"}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    selectGroup(rawChatId) {
+      const selected = Number(rawChatId);
+      if (!Number.isFinite(selected)) return;
+      store.setState({ chatId: selected, gameId: null, matchId: null });
+      this.chatId = selected;
+      this.groupForm.chat_id = selected;
+      store.setInfo(`Выбрана группа ${selected}`);
+    },
+
+    async saveGroup() {
+      const parsedChatId = Number(this.groupForm.chat_id);
+      const cleanTitle = String(this.groupForm.title || "").trim();
+      if (!Number.isFinite(parsedChatId) || !cleanTitle || this.savingGroup) return;
+
+      this.savingGroup = true;
+      try {
+        await groupsApi.upsertGroup({
+          chat_id: parsedChatId,
+          title: cleanTitle,
+          settings: {
+            use_scoreboard: Boolean(this.groupForm.use_scoreboard),
+          },
+        });
+        store.setInfo("Группа сохранена");
+        this.groupForm.title = "";
+        this.groupForm.use_scoreboard = false;
+        await this.reloadAll();
+      } catch (err) {
+        store.setError(err?.message || "Не удалось сохранить группу");
+      } finally {
+        this.savingGroup = false;
+      }
+    },
+
+    async addVenue() {
+      const cleanName = String(this.venueForm.name || "").trim();
+      const cleanLink = String(this.venueForm.map_link || "").trim();
+      if (!cleanName || this.savingVenue) return;
+
+      this.savingVenue = true;
+      try {
+        await groupsApi.createVenue({
+          chat_id: store.getState().chatId,
+          name: cleanName,
+          map_link: cleanLink,
+        });
+        store.setInfo("Площадка добавлена");
+        this.venueForm.name = "";
+        this.venueForm.map_link = "";
+        await this.reloadAll();
+      } catch (err) {
+        store.setError(err?.message || "Не удалось добавить площадку");
+      } finally {
+        this.savingVenue = false;
+      }
+    },
+  }));
 }
 
 export async function renderGroupsView(container) {
+  const target = container || document.getElementById("route-content");
+  if (!target) return;
+
   const state = store.getState();
   const { chatId, user } = state;
 
-  container.innerHTML = `<div class="card muted">Загрузка групп и площадок...</div>`;
+  target.innerHTML = `
+    <div class="container px-0">
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
+          <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+          <span>Загрузка групп и площадок...</span>
+        </div>
+      </div>
+    </div>
+  `;
 
   const [groupsRes, venuesRes] = await Promise.allSettled([
     groupsApi.listGroups(),
@@ -61,100 +175,221 @@ export async function renderGroupsView(container) {
       ? venuesRes.value.venues
       : [];
 
-  const groupRows = groups
-    .map(
-      (g) => `
-      <tr>
-        <td>${escapeHtml(g.title)}</td>
-        <td class="muted">${escapeHtml(g.chat_id)}</td>
-        <td>${g.settings?.use_scoreboard ? "Да" : "Нет"}</td>
-        <td><button type="button" data-select-chat="${escapeHtml(g.chat_id)}">Выбрать</button></td>
-      </tr>`
-    )
-    .join("");
-
-  const venueRows = venues
-    .map(
-      (v) => `
-      <tr>
-        <td>${escapeHtml(v.name)}</td>
-        <td class="muted">${renderMapLink(v.map_link)}</td>
-      </tr>`
-    )
-    .join("");
-
   const partialError = [
-    groupsRes.status === "rejected" ? `Группы: ${groupsRes.reason?.message || "ошибка"}` : "",
-    venuesRes.status === "rejected" ? `Площадки: ${venuesRes.reason?.message || "ошибка"}` : "",
+    groupsRes.status === "rejected"
+      ? `Группы: ${groupsRes.reason?.message || "ошибка"}`
+      : "",
+    venuesRes.status === "rejected"
+      ? `Площадки: ${venuesRes.reason?.message || "ошибка"}`
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
 
-  container.innerHTML = `
-    ${partialError ? `<div class="card card--error">${escapeHtml(partialError)}</div>` : ""}
-    ${renderAdminForms(user, chatId)}
-    <div class="card">
-      <h3>Группы</h3>
-      ${groups.length ? `<table><thead><tr><th>Название</th><th>chat_id</th><th>Табло</th><th></th></tr></thead><tbody>${groupRows}</tbody></table>` : emptyState("Группы не найдены")}
-    </div>
-    <div class="card">
-      <h3>Площадки</h3>
-      ${venues.length ? `<table><thead><tr><th>Название</th><th>Ссылка</th></tr></thead><tbody>${venueRows}</tbody></table>` : emptyState("Площадки не найдены")}
-    </div>
-  `;
-
-  container.querySelectorAll("button[data-select-chat]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const selected = Number(btn.dataset.selectChat);
-      if (!Number.isFinite(selected)) return;
-      store.setState({ chatId: selected, gameId: null, matchId: null });
-      store.setInfo(`Выбрана группа ${selected}`);
-    });
+  registerGroupsComponent({
+    chatId,
+    canManage: canManageGroup(user),
+    loading: false,
+    partialError,
+    groups,
+    venues,
   });
 
-  const groupForm = container.querySelector("#groupForm");
-  if (groupForm) {
-    groupForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(groupForm);
-      const submitBtn = groupForm.querySelector('button[type="submit"]');
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        await groupsApi.upsertGroup({
-          chat_id: Number(fd.get("chat_id")),
-          title: String(fd.get("title") || "").trim(),
-          settings: {
-            use_scoreboard: fd.get("use_scoreboard") === "on",
-          },
-        });
-        store.setInfo("Группа сохранена");
-        await renderGroupsView(container);
-      } catch (err) {
-        if (submitBtn) submitBtn.disabled = false;
-        store.setError(err?.message || "Не удалось сохранить группу");
-      }
-    });
-  }
+  target.innerHTML = `
+    <div class="container px-0 d-flex flex-column gap-3" x-data="groupsView()" x-init="init()">
+      <div class="d-flex align-items-center justify-content-between gap-2">
+        <h3 class="h4 fw-bold mb-0">Группы и площадки</h3>
+        <button
+          type="button"
+          class="btn btn-outline-secondary btn-sm"
+          @click="reloadAll()"
+          :disabled="loading"
+        >
+          <span x-show="loading" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+          <span>Обновить</span>
+        </button>
+      </div>
 
-  const venueForm = container.querySelector("#venueForm");
-  if (venueForm) {
-    venueForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(venueForm);
-      const submitBtn = venueForm.querySelector('button[type="submit"]');
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        await groupsApi.createVenue({
-          chat_id: store.getState().chatId,
-          name: String(fd.get("name") || "").trim(),
-          map_link: String(fd.get("map_link") || "").trim(),
-        });
-        store.setInfo("Площадка добавлена");
-        await renderGroupsView(container);
-      } catch (err) {
-        if (submitBtn) submitBtn.disabled = false;
-        store.setError(err?.message || "Не удалось добавить площадку");
-      }
-    });
-  }
+      <template x-if="partialError">
+        <div class="alert alert-danger border rounded-4 mb-0" role="alert">
+          ${escapeHtml(partialError)}
+        </div>
+      </template>
+
+      <template x-if="canManage">
+        <div class="d-flex flex-column gap-3">
+          <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveGroup()">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h4 class="h6 fw-bold mb-0">Добавить или обновить группу</h4>
+            </div>
+            <div class="card-body">
+              <div class="row g-2 align-items-center">
+                <div class="col-12 col-sm-4">
+                  <input
+                    type="number"
+                    class="form-control form-control-sm"
+                    placeholder="chat_id"
+                    x-model="groupForm.chat_id"
+                    required
+                  />
+                </div>
+                <div class="col-12 col-sm-5">
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    placeholder="Название группы"
+                    x-model="groupForm.title"
+                    required
+                  />
+                </div>
+                <div class="col-6 col-sm-3">
+                  <div class="form-check form-switch mb-0">
+                    <input
+                      id="useScoreboardSwitch"
+                      class="form-check-input"
+                      type="checkbox"
+                      role="switch"
+                      x-model="groupForm.use_scoreboard"
+                    />
+                    <label class="form-check-label small text-body-secondary" for="useScoreboardSwitch">
+                      Табло
+                    </label>
+                  </div>
+                </div>
+                <div class="col-6 col-sm-12 d-flex justify-content-end pt-1">
+                  <button type="submit" class="btn btn-primary btn-sm px-3" :disabled="savingGroup">
+                    <span x-show="savingGroup" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                    <span>Сохранить группу</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
+
+          <form class="card bg-body-tertiary border rounded-4" @submit.prevent="addVenue()">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h4 class="h6 fw-bold mb-0">Добавить площадку</h4>
+            </div>
+            <div class="card-body">
+              <div class="row g-2 align-items-center">
+                <div class="col-12 col-sm-5">
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    placeholder="Название зала"
+                    x-model="venueForm.name"
+                    required
+                  />
+                </div>
+                <div class="col-12 col-sm-5">
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    placeholder="Ссылка на 2ГИС / карты"
+                    x-model="venueForm.map_link"
+                  />
+                </div>
+                <div class="col-12 col-sm-2 d-flex justify-content-end">
+                  <button type="submit" class="btn btn-primary btn-sm w-100" :disabled="savingVenue">
+                    <span x-show="savingVenue" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                    <span>Добавить зал</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </template>
+
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+          <h4 class="h6 fw-bold mb-0">Группы</h4>
+        </div>
+        <div class="card-body">
+          <template x-if="groups.length === 0">
+            <div class="text-center text-body-secondary py-3 small">Группы не найдены</div>
+          </template>
+          <div class="table-responsive" x-show="groups.length > 0">
+            <table class="table table-dark table-hover table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Название</th>
+                  <th>chat_id</th>
+                  <th>Табло</th>
+                  <th class="text-end"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="g in groups" :key="String(g.chat_id)">
+                  <tr>
+                    <td class="fw-semibold" x-text="g.title"></td>
+                    <td class="text-body-secondary small" x-text="g.chat_id"></td>
+                    <td>
+                      <span
+                        class="badge"
+                        :class="g.settings?.use_scoreboard ? 'text-bg-success' : 'text-bg-secondary'"
+                        x-text="g.settings?.use_scoreboard ? 'Да' : 'Нет'"
+                      ></span>
+                    </td>
+                    <td class="text-end">
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        :class="isActiveGroup(g.chat_id) ? 'btn-success' : 'btn-outline-secondary'"
+                        @click="selectGroup(g.chat_id)"
+                        x-text="isActiveGroup(g.chat_id) ? 'Выбрана' : 'Выбрать'"
+                      ></button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+          <h4 class="h6 fw-bold mb-0">Площадки</h4>
+        </div>
+        <div class="card-body">
+          <template x-if="venues.length === 0">
+            <div class="text-center text-body-secondary py-3 small">Площадки не найдены</div>
+          </template>
+          <div class="table-responsive" x-show="venues.length > 0">
+            <table class="table table-dark table-hover table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Название</th>
+                  <th>Ссылка</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="v in venues" :key="String(v.id ?? v.name)">
+                  <tr>
+                    <td class="fw-semibold" x-text="v.name"></td>
+                    <td class="text-body-secondary small">
+                      <template x-if="isHttpUrl(v.map_link)">
+                        <a
+                          class="link-info text-decoration-none"
+                          :href="String(v.map_link).trim()"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Карта
+                        </a>
+                      </template>
+                      <template x-if="!isHttpUrl(v.map_link)">
+                        <span x-text="v.map_link ? String(v.map_link).trim() : '—'"></span>
+                      </template>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }

@@ -87,6 +87,7 @@ const state = {
 };
 
 const listeners = new Set();
+let alpineBridgeBound = false;
 
 function persist() {
   try {
@@ -104,6 +105,60 @@ function persist() {
     );
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function bindAlpineStore() {
+  const alpine = typeof window !== "undefined" ? window.Alpine : null;
+  if (!alpine || typeof alpine.store !== "function") return;
+
+  const current = alpine.store("app");
+  if (!current) {
+    alpine.store("app", {
+      ...state,
+      setState(patch) {
+        store.setState(patch);
+      },
+      setRoute(route) {
+        store.setState({ route });
+      },
+      setChatId(chatId) {
+        store.setState({ chatId });
+      },
+      setError(msg) {
+        store.setError(msg);
+      },
+      setInfo(msg) {
+        store.setInfo(msg);
+      },
+      clearBanners() {
+        store.clearBanners();
+      },
+      refreshTelegramUser() {
+        return store.refreshTelegramUser();
+      },
+    });
+  } else {
+    Object.assign(current, state);
+  }
+
+  if (!alpineBridgeBound) {
+    alpineBridgeBound = true;
+    listeners.add((nextState) => {
+      const target = window.Alpine?.store?.("app");
+      if (target) {
+        Object.assign(target, nextState);
+      }
+    });
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("alpine:init", bindAlpineStore, { once: true });
+  if (document.readyState !== "loading") {
+    bindAlpineStore();
+  } else {
+    document.addEventListener("DOMContentLoaded", bindAlpineStore, { once: true });
   }
 }
 
@@ -125,6 +180,7 @@ export const store = {
       }
     }
     persist();
+    bindAlpineStore();
     listeners.forEach((fn) => fn(state));
   },
   refreshTelegramUser() {

@@ -1,8 +1,24 @@
 import { apiRequest } from "../../shared/api/client.js";
+import { store } from "../../app/store.js";
+
+function resolveStoreId(value, storeKey) {
+  if (value !== undefined && value !== null && value !== "") {
+    return value;
+  }
+  const alpineVal = window.Alpine?.store?.("app")?.[storeKey];
+  if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
+    return alpineVal;
+  }
+  const stateVal = store?.getState?.()?.[storeKey];
+  return stateVal !== undefined && stateVal !== null && stateVal !== ""
+    ? stateVal
+    : null;
+}
 
 export const matchesApi = {
-  getState(gameId) {
-    return apiRequest(`/api/matches/${gameId}/state`);
+  getState(gameId = undefined) {
+    const resolvedGameId = resolveStoreId(gameId, "gameId");
+    return apiRequest(`/api/matches/${resolvedGameId}/state`);
   },
   createTeam(payload) {
     return apiRequest("/api/matches/teams", { method: "POST", body: payload });
@@ -14,13 +30,16 @@ export const matchesApi = {
     return apiRequest("/api/matches", { method: "POST", body: payload });
   },
   updateMatch(matchId, payload) {
-    return apiRequest(`/api/matches/${matchId}`, { method: "PATCH", body: payload });
+    const resolvedMatchId = resolveStoreId(matchId, "matchId");
+    return apiRequest(`/api/matches/${resolvedMatchId}`, { method: "PATCH", body: payload });
   },
   updateScore(matchId, payload) {
-    return apiRequest(`/api/matches/${matchId}/score`, { method: "PATCH", body: payload });
+    const resolvedMatchId = resolveStoreId(matchId, "matchId");
+    return apiRequest(`/api/matches/${resolvedMatchId}/score`, { method: "PATCH", body: payload });
   },
-  recalculateRatings(gameId, payload = {}) {
-    return apiRequest(`/api/matches/${gameId}/ratings/recalculate`, {
+  recalculateRatings(gameId = undefined, payload = {}) {
+    const resolvedGameId = resolveStoreId(gameId, "gameId");
+    return apiRequest(`/api/matches/${resolvedGameId}/ratings/recalculate`, {
       method: "POST",
       body: payload,
     });
@@ -31,10 +50,18 @@ export const matchesApi = {
   logAction(payload) {
     return apiRequest("/api/matches/logs", { method: "POST", body: payload });
   },
-  undoLastAction(gameId, matchId = null) {
+  undoLastAction(gameId = undefined, matchId = undefined) {
+    const resolvedGameId = resolveStoreId(gameId, "gameId");
+    const resolvedMatchId = matchId === undefined ? resolveStoreId(null, "matchId") : matchId;
     return apiRequest("/api/matches/logs/undo", {
       method: "POST",
-      query: { game_id: gameId, match_id: matchId },
+      query: { game_id: resolvedGameId, match_id: resolvedMatchId },
     });
   },
 };
+
+if (typeof window !== "undefined") {
+  window.VbApi = window.VbApi || {};
+  window.VbApi.matches = matchesApi;
+  window.matchesApi = matchesApi;
+}

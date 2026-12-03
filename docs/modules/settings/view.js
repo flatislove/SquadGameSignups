@@ -1,12 +1,11 @@
 import { store } from "../../app/store.js";
-import { escapeHtml } from "../../shared/ui/layout.js";
 import {
   SETTINGS_SECTIONS,
   getActiveSettingsSection,
   setActiveSettingsSection,
   createReminderItem,
   createInitialSettingsDraft,
-  bindSettingsEvents,
+  ensureSettingsAlpineStore,
 } from "./settings.js";
 import { settingsService } from "./service.js";
 import { renderAnnouncementsSection } from "./sections/announcements.js";
@@ -17,103 +16,8 @@ import { renderPlayersSection } from "./sections/players.js";
 import { renderActivitiesSection } from "./sections/activities.js";
 import { renderVenuesSection } from "./sections/venues.js";
 
-const SETTINGS_STYLE_ID = "settings-module-style";
-
-const FIELD_MAP = {
-  annDate: ["announcements", "date"],
-  annStartTime: ["announcements", "startTime"],
-  annEndTime: ["announcements", "endTime"],
-  annVenueId: ["announcements", "venueId"],
-  annPrice: ["announcements", "price"],
-  annSpotsLimit: ["announcements", "spotsLimit"],
-  annOrganizerName: ["announcements", "organizerName"],
-  annOrganizerRequisites: ["announcements", "organizerRequisites"],
-
-  cfgBasePrice: ["groupConfig", "basePrice"],
-  cfgSpotsCount: ["groupConfig", "spotsCount"],
-  cfgStartTime: ["groupConfig", "startTime"],
-  cfgEndTime: ["groupConfig", "endTime"],
-  cfgVenueId: ["groupConfig", "venueId"],
-  cfgOrganizer: ["groupConfig", "organizer"],
-  cfgRequisites: ["groupConfig", "requisites"],
-
-  playerName: ["players", "name"],
-  playerUsername: ["players", "username"],
-  playerTelegramId: ["players", "telegramId"],
-
-  actName: ["activities", "name"],
-  actWeight: ["activities", "weight"],
-
-  venueName: ["venues", "name"],
-  venueMapUrl: ["venues", "mapUrl"],
-};
-
-function ensureSettingsStylesheet() {
-  if (document.getElementById(SETTINGS_STYLE_ID)) return;
-  const link = document.createElement("link");
-  link.id = SETTINGS_STYLE_ID;
-  link.rel = "stylesheet";
-  link.href = new URL("./settings.css", import.meta.url).toString();
-  document.head.appendChild(link);
-}
-
 function getSectionMeta(sectionId) {
   return SETTINGS_SECTIONS.find((s) => s.id === sectionId) || null;
-}
-
-function setDraftField(draft, target) {
-  if (target.dataset?.reminderDay) {
-    const item = draft.announcements.reminders.find((r) => r.id === target.dataset.reminderDay);
-    if (item) item.day = target.value;
-    return true;
-  }
-
-  if (target.dataset?.reminderTime) {
-    const item = draft.announcements.reminders.find((r) => r.id === target.dataset.reminderTime);
-    if (item) item.time = target.value;
-    return true;
-  }
-
-  const path = FIELD_MAP[target.name];
-  if (!path) return false;
-
-  const [sectionKey, propKey] = path;
-  if (draft[sectionKey]) {
-    draft[sectionKey][propKey] = target.value;
-    return true;
-  }
-  return false;
-}
-
-function renderMenuCards() {
-  const cardsHtml = SETTINGS_SECTIONS.map(
-    (sec) => `
-      <button
-        type="button"
-        class="settings-menu-card"
-        data-open-section="${escapeHtml(sec.id)}"
-      >
-        <span class="settings-menu-card__title">${escapeHtml(sec.title)}</span>
-      </button>
-    `
-  ).join("");
-
-  return `
-    <div class="settings-menu-grid" aria-label="Разделы настроек">
-      ${cardsHtml}
-    </div>
-  `;
-}
-
-function renderSectionTopbar(title) {
-  return `
-    <div class="settings-topbar">
-      <h2 class="settings-topbar__title">${escapeHtml(title)}</h2>
-      <button type="button" class="settings-back-btn" data-settings-back="1">
-        ← Назад
-      </button>
-    </div>
-  `;
 }
 
 function renderSectionBody(sectionId, draft, state) {
@@ -157,70 +61,124 @@ async function runServiceAction(actionFn, { successMessage = null, onSuccess = n
   return result;
 }
 
-export async function renderSettingsView(containerEl) {
-  if (!containerEl) return;
+function registerSettingsShellComponent(initialState, initialDraft, initialSection) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
 
-  ensureSettingsStylesheet();
+  alpine.data("settingsShellView", () => ({
+    sections: SETTINGS_SECTIONS,
+    activeSection: initialSection,
+    draft: initialDraft,
 
-  const currentState = store.getState() || {};
-  const draft = createInitialSettingsDraft(currentState);
-  let activeSection = getActiveSettingsSection();
-
-  function paint() {
-    const latestState = store.getState() || currentState;
-
-    if (!activeSection) {
-      containerEl.innerHTML = `
-        <div class="settings-view" data-settings-root>
-          ${renderMenuCards()}
-        </div>
-      `;
-      return;
-    }
-
-    const meta = getSectionMeta(activeSection);
-    containerEl.innerHTML = `
-      <div class="settings-view" data-settings-root>
-        ${renderSectionTopbar(meta?.title || "Настройки")}
-        <div class="settings-panel" data-settings-panel>
-          ${renderSectionBody(activeSection, draft, latestState)}
-        </div>
-      </div>
-    `;
-  }
-
-  paint();
-
-  bindSettingsEvents(containerEl, {
-    onSelectSection(sectionId) {
-      activeSection = sectionId;
-      draft.gameDay.selectedGameDayId = null;
-      draft.gameDay.confirmCloseId = null;
-      paint();
+    get currentSectionTitle() {
+      return getSectionMeta(this.activeSection)?.title || "Настройки";
     },
 
-    onBack() {
-      if (activeSection === "game_day" && draft.gameDay.selectedGameDayId !== null) {
-        draft.gameDay.selectedGameDayId = null;
-        paint();
+    init() {
+      ensureSettingsAlpineStore(initialState);
+      const settingsStore = window.Alpine?.store?.("settings");
+      if (settingsStore) {
+        settingsStore.activeSection = this.activeSection;
+        settingsStore.draft = this.draft;
+      }
+    },
+
+    selectSection(sectionId) {
+      this.activeSection = setActiveSettingsSection(sectionId);
+      this.draft.gameDay.selectedGameDayId = null;
+      this.draft.gameDay.confirmCloseId = null;
+    },
+
+    handleBack() {
+      if (this.activeSection === "game_day" && this.draft.gameDay.selectedGameDayId !== null) {
+        this.draft.gameDay.selectedGameDayId = null;
         return;
       }
-      activeSection = setActiveSettingsSection(null);
-      paint();
+      this.activeSection = setActiveSettingsSection(null);
     },
 
-    onFieldInput(target) {
-      setDraftField(draft, target);
-    },
+    async handleSectionEvent(event) {
+      const detail = event?.detail || {};
+      const action = detail.action;
+      if (!action) return;
 
-    async onFieldChange(target) {
-      if (setDraftField(draft, target)) return;
+      const latest = store.getState() || {};
+      const chatId = latest.chatId;
+      const user = latest.user;
 
-      if (target.name === "useScoreboard") {
-        const enabled = Boolean(target.checked);
-        const latest = store.getState() || {};
-        draft.scoreboard.useScoreboard = enabled;
+      if (detail.payload && typeof detail.payload === "object") {
+        if (action === "save-announcement" || action === "publish-announcement") {
+          Object.assign(this.draft.announcements, detail.payload);
+        } else if (action === "save-group-config") {
+          Object.assign(this.draft.groupConfig, detail.payload);
+        } else if (action === "save-player") {
+          Object.assign(this.draft.players, detail.payload);
+        } else if (action === "save-activity") {
+          Object.assign(this.draft.activities, detail.payload);
+        } else if (action === "save-venue") {
+          Object.assign(this.draft.venues, detail.payload);
+        }
+      }
 
+      if (action === "add-reminder") {
+        this.draft.announcements.reminders.push(createReminderItem());
+        return;
+      }
+
+      if (action === "remove-reminder" && detail.reminderId !== undefined) {
+        this.draft.announcements.reminders = this.draft.announcements.reminders.filter(
+          (r) => String(r.id) !== String(detail.reminderId)
+        );
+        return;
+      }
+
+      if (action === "reset-announcement") {
+        this.draft.announcements = createInitialSettingsDraft(latest).announcements;
+        return;
+      }
+
+      if (action === "save-announcement" || action === "publish-announcement") {
+        const publish = action === "publish-announcement";
+        await runServiceAction(
+          () =>
+            settingsService.saveAnnouncement(this.draft.announcements, {
+              chatId,
+              user,
+              publish,
+            }),
+          {
+            successMessage: publish ? "Анонс опубликован" : "Анонс сохранён",
+            onSuccess(data) {
+              const savedGame = data?.game;
+              const nextGameId = savedGame?.id ?? savedGame?.game_id;
+              if (nextGameId) {
+                store.setState({ gameId: nextGameId });
+              }
+            },
+          }
+        );
+        return;
+      }
+
+      if (action === "save-group-config") {
+        await runServiceAction(
+          () =>
+            settingsService.saveGroupConfig(this.draft.groupConfig, {
+              chatId,
+              user,
+              groupTitle: latest.group?.title || null,
+              existingSettings: latest.group?.settings || {},
+            }),
+          {
+            successMessage: "Настройки группы сохранены",
+          }
+        );
+        return;
+      }
+
+      if (action === "toggle-scoreboard") {
+        const enabled = Boolean(detail.useScoreboard);
+        this.draft.scoreboard.useScoreboard = enabled;
         await runServiceAction(
           () =>
             settingsService.toggleScoreboard(enabled, {
@@ -235,103 +193,36 @@ export async function renderSettingsView(containerEl) {
             },
           }
         );
-      }
-    },
-
-    async onAction(action, btn) {
-      const latest = store.getState() || {};
-      const chatId = latest.chatId;
-      const user = latest.user;
-
-      if (action === "add-reminder") {
-        draft.announcements.reminders.push(createReminderItem());
-        paint();
-        return;
-      }
-
-      if (action === "remove-reminder") {
-        const remId = btn.dataset.reminderId;
-        draft.announcements.reminders = draft.announcements.reminders.filter((r) => r.id !== remId);
-        paint();
-        return;
-      }
-
-      if (action === "reset-announcement") {
-        draft.announcements = createInitialSettingsDraft(latest).announcements;
-        paint();
-        return;
-      }
-
-      if (action === "save-announcement" || action === "publish-announcement") {
-        const publish = action === "publish-announcement";
-        await runServiceAction(
-          () =>
-            settingsService.saveAnnouncement(draft.announcements, {
-              chatId,
-              user,
-              publish,
-            }),
-          {
-            successMessage: publish ? "Анонс опубликован" : "Анонс сохранён",
-            onSuccess(data) {
-              const savedGame = data?.game;
-              const nextGameId = savedGame?.id ?? savedGame?.game_id;
-              if (nextGameId) {
-                draft.announcements.editingId = nextGameId;
-                store.setState({ gameId: nextGameId });
-              }
-            },
-          }
-        );
-        return;
-      }
-
-      if (action === "save-group-config") {
-        await runServiceAction(
-          () =>
-            settingsService.saveGroupConfig(draft.groupConfig, {
-              chatId,
-              user,
-              groupTitle: latest.group?.title || null,
-              existingSettings: latest.group?.settings || {},
-            }),
-          {
-            successMessage: "Настройки группы сохранены",
-          }
-        );
         return;
       }
 
       if (action === "open-gameday") {
-        draft.gameDay.selectedGameDayId = btn.dataset.gameId || null;
-        paint();
+        this.draft.gameDay.selectedGameDayId = detail.gameId || null;
         return;
       }
 
       if (action === "back-to-gamedays") {
-        draft.gameDay.selectedGameDayId = null;
-        paint();
+        this.draft.gameDay.selectedGameDayId = null;
         return;
       }
 
       if (action === "ask-close-game") {
-        draft.gameDay.confirmCloseId = btn.dataset.gameId || null;
-        paint();
+        this.draft.gameDay.confirmCloseId = detail.gameId || null;
         return;
       }
 
       if (action === "cancel-close-game") {
-        draft.gameDay.confirmCloseId = null;
-        paint();
+        this.draft.gameDay.confirmCloseId = null;
         return;
       }
 
       if (action === "confirm-close-game") {
-        const targetId = btn.dataset.gameId;
+        const targetId = detail.gameId;
         const gamesList = Array.isArray(latest.games) ? latest.games : [];
         const targetGame =
-          gamesList.find((g, idx) => String(g.id ?? g.game_id ?? `active_${idx}`) === String(targetId)) ||
-          null;
+          gamesList.find(
+            (g, idx) => String(g.id ?? g.game_id ?? `active_${idx}`) === String(targetId)
+          ) || null;
 
         await runServiceAction(
           () =>
@@ -342,15 +233,14 @@ export async function renderSettingsView(containerEl) {
             }),
           {
             successMessage: "Игровой день закрыт",
-            onSuccess() {
+            onSuccess: () => {
               const nextGames = gamesList.map((g, idx) => {
                 const gid = String(g.id ?? g.game_id ?? `active_${idx}`);
                 if (gid !== String(targetId)) return g;
                 return { ...g, status: "closed", is_closed: true, closed: true };
               });
-              draft.gameDay.confirmCloseId = null;
+              this.draft.gameDay.confirmCloseId = null;
               store.setState({ games: nextGames });
-              paint();
             },
           }
         );
@@ -358,23 +248,21 @@ export async function renderSettingsView(containerEl) {
       }
 
       if (action === "reset-player") {
-        draft.players = createInitialSettingsDraft({}).players;
-        paint();
+        this.draft.players = createInitialSettingsDraft({}).players;
         return;
       }
 
       if (action === "edit-player") {
-        const idx = Number(btn.dataset.playerIndex);
+        const idx = Number(detail.playerIndex);
         const players = Array.isArray(latest.players) ? latest.players : [];
         const p = players[idx];
         if (p) {
-          draft.players = {
+          this.draft.players = {
             editingPlayerId: p.id ?? idx,
             name: p.name || p.first_name || "",
             username: p.username || p.telegram_username || "",
             telegramId: String(p.telegram_id ?? p.telegramId ?? ""),
           };
-          paint();
         }
         return;
       }
@@ -382,27 +270,29 @@ export async function renderSettingsView(containerEl) {
       if (action === "save-player") {
         await runServiceAction(
           () =>
-            settingsService.savePlayer(draft.players, {
+            settingsService.savePlayer(this.draft.players, {
               chatId,
               user,
             }),
           {
-            successMessage: draft.players.editingPlayerId != null ? "Игрок обновлён" : "Игрок добавлен",
-            onSuccess(savedPlayer) {
+            successMessage:
+              this.draft.players.editingPlayerId != null ? "Игрок обновлён" : "Игрок добавлен",
+            onSuccess: (savedPlayer) => {
               const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
               const nextPlayers =
-                draft.players.editingPlayerId != null
+                this.draft.players.editingPlayerId != null
                   ? prevPlayers.map((item, i) => {
                       const matchesId =
-                        item.id != null && String(item.id) === String(draft.players.editingPlayerId);
-                      const matchesIdx = item.id == null && i === Number(draft.players.editingPlayerId);
+                        item.id != null &&
+                        String(item.id) === String(this.draft.players.editingPlayerId);
+                      const matchesIdx =
+                        item.id == null && i === Number(this.draft.players.editingPlayerId);
                       return matchesId || matchesIdx ? { ...item, ...savedPlayer } : item;
                     })
                   : [...prevPlayers, savedPlayer].filter(Boolean);
 
-              draft.players = createInitialSettingsDraft({}).players;
+              this.draft.players = createInitialSettingsDraft({}).players;
               store.setState({ players: nextPlayers });
-              paint();
             },
           }
         );
@@ -410,35 +300,91 @@ export async function renderSettingsView(containerEl) {
       }
 
       if (action === "reset-activity") {
-        draft.activities = createInitialSettingsDraft({}).activities;
-        paint();
+        this.draft.activities = createInitialSettingsDraft({}).activities;
         return;
       }
 
       if (action === "reset-venue") {
-        draft.venues = createInitialSettingsDraft({}).venues;
-        paint();
+        this.draft.venues = createInitialSettingsDraft({}).venues;
         return;
       }
 
       if (action === "save-venue") {
         await runServiceAction(
           () =>
-            settingsService.saveVenue(draft.venues, {
+            settingsService.saveVenue(this.draft.venues, {
               chatId,
               user,
             }),
           {
             successMessage: "Площадка сохранена",
-            onSuccess(savedVenue) {
+            onSuccess: (savedVenue) => {
               const prevVenues = Array.isArray(latest.venues) ? latest.venues : [];
-              draft.venues = createInitialSettingsDraft({}).venues;
+              this.draft.venues = createInitialSettingsDraft({}).venues;
               store.setState({ venues: [...prevVenues, savedVenue].filter(Boolean) });
-              paint();
             },
           }
         );
       }
     },
-  });
+  }));
+}
+
+export async function renderSettingsView(containerEl) {
+  const targetEl = containerEl || document.getElementById("route-content");
+  if (!targetEl) return;
+
+  const currentState = store.getState() || {};
+  const draft = createInitialSettingsDraft(currentState);
+  const activeSection = getActiveSettingsSection();
+
+  registerSettingsShellComponent(currentState, draft, activeSection);
+
+  const sectionHtml = activeSection ? renderSectionBody(activeSection, draft, currentState) : "";
+
+  targetEl.innerHTML = `
+    <div
+      class="container px-0 d-flex flex-column gap-3"
+      x-data="settingsShellView()"
+      x-init="init()"
+      @settings:action.window="handleSectionEvent($event)"
+    >
+      <template x-if="!activeSection">
+        <div class="row g-2" aria-label="Разделы настроек">
+          <template x-for="sec in sections" :key="sec.id">
+            <div class="col-12 col-sm-6 col-md-4">
+              <button
+                type="button"
+                class="card bg-body-tertiary border rounded-4 w-100 text-start h-100 p-3 btn btn-outline-secondary"
+                :data-open-section="sec.id"
+                @click="selectSection(sec.id)"
+              >
+                <span class="fw-semibold text-body" x-text="sec.title"></span>
+              </button>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <template x-if="activeSection">
+        <div class="d-flex flex-column gap-3">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <h2 class="h4 fw-bold mb-0" x-text="currentSectionTitle"></h2>
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              data-settings-back="1"
+              @click="handleBack()"
+            >
+              ← Назад
+            </button>
+          </div>
+
+          <div data-settings-panel>
+            ${sectionHtml}
+          </div>
+        </div>
+      </template>
+    </div>
+  `;
 }

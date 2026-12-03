@@ -1,131 +1,254 @@
-import { escapeHtml } from "../../../shared/ui/layout.js";
+function normalizeReminders(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((rem, idx) => ({
+    id: rem?.id ?? `rem_${Date.now()}_${idx}`,
+    day: rem?.day ?? "",
+    time: rem?.time ?? "",
+  }));
+}
 
-export function renderAnnouncementsSection(draft, state) {
-  const d = draft.announcements;
-  const allVenues = Array.isArray(state.venues) ? state.venues : [];
-  const selectedChatId = state.chatId !== undefined && state.chatId !== null ? String(state.chatId) : "";
+export function registerAnnouncementsAlpineData(draft, state) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  const initialDraft = draft?.announcements || {};
+  const allVenues = Array.isArray(state?.venues) ? state.venues : [];
+  const selectedChatId =
+    state?.chatId !== undefined && state?.chatId !== null ? String(state.chatId) : "";
 
   const groupVenues = selectedChatId
     ? allVenues.filter((v) => {
-        const vChat = v.chat_id ?? v.chatId ?? v.group_id;
+        const vChat = v?.chat_id ?? v?.chatId ?? v?.group_id;
         return vChat === undefined || vChat === null || String(vChat) === selectedChatId;
       })
     : allVenues;
 
-  const venueOptions = [
-    `<option value="">Выберите площадку</option>`,
-    ...groupVenues.map((v, idx) => {
-      const vid = String(v.id ?? v.venue_id ?? idx);
-      const vname = v.name || v.title || `Площадка #${idx + 1}`;
-      return `<option value="${escapeHtml(vid)}" ${String(d.venueId) === vid ? "selected" : ""}>${escapeHtml(vname)}</option>`;
-    }),
-  ].join("");
+  const normalizedVenues = groupVenues.map((v, idx) => ({
+    id: String(v?.id ?? v?.venue_id ?? idx),
+    name: v?.name || v?.title || `Площадка #${idx + 1}`,
+  }));
 
-  const remindersHtml = (d.reminders || [])
-    .map(
-      (rem, idx) => `
-        <div class="settings-reminder-row" data-reminder-id="${escapeHtml(rem.id)}">
-          <input
-            type="date"
-            class="settings-input"
-            data-reminder-day="${escapeHtml(rem.id)}"
-            value="${escapeHtml(rem.day || "")}"
-            aria-label="День напоминания #${idx + 1}"
-          />
-          <input
-            type="time"
-            class="settings-input"
-            data-reminder-time="${escapeHtml(rem.id)}"
-            value="${escapeHtml(rem.time || "")}"
-            aria-label="Время напоминания #${idx + 1}"
-          />
-          <button
-            type="button"
-            class="settings-btn settings-btn--danger"
-            data-settings-action="remove-reminder"
-            data-reminder-id="${escapeHtml(rem.id)}"
-          >
-            Удалить
-          </button>
-        </div>
-      `
-    )
-    .join("");
+  alpine.data("settingsAnnouncementsSection", () => ({
+    date: initialDraft.date ?? "",
+    startTime: initialDraft.startTime ?? "",
+    endTime: initialDraft.endTime ?? "",
+    venueId: initialDraft.venueId !== undefined && initialDraft.venueId !== null ? String(initialDraft.venueId) : "",
+    price: initialDraft.price ?? 0,
+    spotsLimit: initialDraft.spotsLimit ?? 18,
+    organizerName: initialDraft.organizerName ?? "",
+    organizerRequisites: initialDraft.organizerRequisites ?? "",
+    reminders: normalizeReminders(initialDraft.reminders),
+    venues: normalizedVenues,
+
+    addReminder() {
+      const nextIndex = this.reminders.length + 1;
+      this.reminders = [
+        ...this.reminders,
+        {
+          id: `rem_${Date.now()}_${nextIndex}`,
+          day: this.date || "",
+          time: this.startTime || "",
+        },
+      ];
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "add-reminder", reminders: this.reminders },
+        })
+      );
+    },
+
+    removeReminder(reminderId) {
+      this.reminders = this.reminders.filter((r) => String(r.id) !== String(reminderId));
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "remove-reminder", reminderId, reminders: this.reminders },
+        })
+      );
+    },
+
+    resetAnnouncement() {
+      this.date = "";
+      this.startTime = "";
+      this.endTime = "";
+      this.venueId = "";
+      this.price = 0;
+      this.spotsLimit = 18;
+      this.organizerName = "";
+      this.organizerRequisites = "";
+      this.reminders = [];
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "reset-announcement" },
+        })
+      );
+    },
+
+    saveAnnouncement() {
+      const payload = {
+        date: this.date,
+        startTime: this.startTime,
+        endTime: this.endTime,
+        venueId: this.venueId || null,
+        price: Number(this.price || 0),
+        spotsLimit: Number(this.spotsLimit || 18),
+        organizerName: String(this.organizerName || "").trim(),
+        organizerRequisites: String(this.organizerRequisites || "").trim(),
+        reminders: this.reminders.map((r) => ({
+          id: r.id,
+          day: r.day,
+          time: r.time,
+        })),
+      };
+
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "save-announcement", payload },
+        })
+      );
+    },
+  }));
+}
+
+export function renderAnnouncementsSection(draft, state) {
+  registerAnnouncementsAlpineData(draft, state);
 
   return `
-    <section class="settings-card">
-      <div class="settings-grid">
-        <label class="settings-field">
-          <span class="settings-field__label">Дата</span>
-          <input type="date" class="settings-input" name="annDate" value="${escapeHtml(d.date)}" />
-        </label>
+    <form class="d-flex flex-column gap-3" x-data="settingsAnnouncementsSection()" @submit.prevent="saveAnnouncement()">
+      <section class="card bg-body-tertiary border rounded-4">
+        <div class="card-body">
+          <div class="row g-2">
+            <div class="col-12 col-sm-6 col-md-4">
+              <label class="form-label small text-body-secondary mb-1">Дата</label>
+              <input type="date" class="form-control form-control-sm" name="annDate" x-model="date" />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Время начала</span>
-          <input type="time" class="settings-input" name="annStartTime" value="${escapeHtml(d.startTime)}" />
-        </label>
+            <div class="col-6 col-sm-3 col-md-4">
+              <label class="form-label small text-body-secondary mb-1">Время начала</label>
+              <input type="time" class="form-control form-control-sm" name="annStartTime" x-model="startTime" />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Время окончания</span>
-          <input type="time" class="settings-input" name="annEndTime" value="${escapeHtml(d.endTime)}" />
-        </label>
+            <div class="col-6 col-sm-3 col-md-4">
+              <label class="form-label small text-body-secondary mb-1">Время окончания</label>
+              <input type="time" class="form-control form-control-sm" name="annEndTime" x-model="endTime" />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Площадка группы</span>
-          <select class="settings-select" name="annVenueId">
-            ${venueOptions}
-          </select>
-        </label>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small text-body-secondary mb-1">Площадка группы</label>
+              <select class="form-select form-select-sm" name="annVenueId" x-model="venueId">
+                <option value="">Выберите площадку</option>
+                <template x-for="v in venues" :key="v.id">
+                  <option :value="v.id" x-text="v.name"></option>
+                </template>
+              </select>
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Стоимость</span>
-          <input type="number" min="0" step="any" class="settings-input" name="annPrice" value="${escapeHtml(d.price)}" placeholder="0" />
-        </label>
+            <div class="col-6 col-sm-3">
+              <label class="form-label small text-body-secondary mb-1">Стоимость</label>
+              <input type="number" min="0" step="any" class="form-control form-control-sm" name="annPrice" x-model.number="price" placeholder="0" />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Лимит мест</span>
-          <input type="number" min="1" max="200" class="settings-input" name="annSpotsLimit" value="${escapeHtml(d.spotsLimit)}" />
-        </label>
+            <div class="col-6 col-sm-3">
+              <label class="form-label small text-body-secondary mb-1">Лимит мест</label>
+              <input type="number" min="1" max="200" class="form-control form-control-sm" name="annSpotsLimit" x-model.number="spotsLimit" />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Имя организатора</span>
-          <input
-            type="text"
-            class="settings-input"
-            name="annOrganizerName"
-            value="${escapeHtml(d.organizerName)}"
-            placeholder="Имя или @username"
-          />
-        </label>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small text-body-secondary mb-1">Имя организатора</label>
+              <input
+                type="text"
+                class="form-control form-control-sm"
+                name="annOrganizerName"
+                x-model="organizerName"
+                placeholder="Имя или @username"
+              />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Реквизиты организатора</span>
-          <input
-            type="text"
-            class="settings-input"
-            name="annOrganizerRequisites"
-            value="${escapeHtml(d.organizerRequisites)}"
-            placeholder="Карта, Kaspi, телефон или реквизиты"
-          />
-        </label>
-      </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small text-body-secondary mb-1">Реквизиты организатора</label>
+              <input
+                type="text"
+                class="form-control form-control-sm"
+                name="annOrganizerRequisites"
+                x-model="organizerRequisites"
+                placeholder="Карта, Kaspi, телефон или реквизиты"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
 
-      <div class="settings-card">
-        <div class="settings-card__header">
-          <h3 class="settings-card__title">Напоминания</h3>
-          <button type="button" class="settings-btn" data-settings-action="add-reminder">
+      <section class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between pt-3 pb-2">
+          <h3 class="h6 fw-bold mb-0">Напоминания</h3>
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm"
+            data-settings-action="add-reminder"
+            @click="addReminder()"
+          >
             + Добавить
           </button>
         </div>
-        <div class="settings-reminders">
-          ${remindersHtml || `<div class="settings-empty">Напоминания не добавлены</div>`}
-        </div>
-      </div>
+        <div class="card-body d-flex flex-column gap-2">
+          <template x-if="reminders.length === 0">
+            <div class="text-center text-body-secondary py-2 small">
+              Напоминания не добавлены
+            </div>
+          </template>
 
-      <div class="settings-actions">
-        <button type="button" class="settings-btn" data-settings-action="reset-announcement">Сбросить</button>
-        <button type="button" class="settings-btn settings-btn--primary" data-settings-action="save-announcement">Сохранить анонс</button>
+          <template x-for="(rem, idx) in reminders" :key="String(rem.id)">
+            <div class="row g-2 align-items-center" :data-reminder-id="rem.id">
+              <div class="col-12 col-sm-5">
+                <input
+                  type="date"
+                  class="form-control form-control-sm"
+                  :data-reminder-day="rem.id"
+                  x-model="rem.day"
+                  :aria-label="'День напоминания #' + (idx + 1)"
+                />
+              </div>
+              <div class="col-8 col-sm-5">
+                <input
+                  type="time"
+                  class="form-control form-control-sm"
+                  :data-reminder-time="rem.id"
+                  x-model="rem.time"
+                  :aria-label="'Время напоминания #' + (idx + 1)"
+                />
+              </div>
+              <div class="col-4 col-sm-2 d-flex justify-content-end">
+                <button
+                  type="button"
+                  class="btn btn-outline-danger btn-sm w-100"
+                  data-settings-action="remove-reminder"
+                  :data-reminder-id="rem.id"
+                  @click="removeReminder(rem.id)"
+                >
+                  Удалить
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <div class="d-flex flex-wrap justify-content-end gap-2">
+        <button
+          type="button"
+          class="btn btn-outline-secondary btn-sm"
+          data-settings-action="reset-announcement"
+          @click="resetAnnouncement()"
+        >
+          Сбросить
+        </button>
+        <button
+          type="submit"
+          class="btn btn-primary btn-sm px-3"
+          data-settings-action="save-announcement"
+        >
+          Сохранить анонс
+        </button>
       </div>
-    </section>
+    </form>
   `;
 }

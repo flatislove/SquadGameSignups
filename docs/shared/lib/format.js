@@ -12,6 +12,13 @@ const PAYMENT_STATUS_LABELS = {
   refunded: "Возврат",
 };
 
+const GAME_STATUS_LABELS = {
+  draft: "Черновик",
+  open: "Открыта",
+  closed: "Закрыта",
+  finished: "Завершена",
+};
+
 export function formatDate(isoDate) {
   if (!isoDate) return "-";
   const [y, m, d] = String(isoDate).split("-");
@@ -57,4 +64,27 @@ export function formatMatchStatus(status) {
 export function formatPaymentStatus(status) {
   const key = String(status || "").toLowerCase();
   return PAYMENT_STATUS_LABELS[key] || status || "-";
+}
+
+export function formatGameStatus(status) {
+  const key = String(status || "").toLowerCase();
+  return GAME_STATUS_LABELS[key] || status || "-";
+}
+
+export const vbFormatters = {
+  formatDate,
+  formatTimeRange,
+  formatMoney,
+  formatScore,
+  formatRating,
+  formatPlayerName,
+  formatMatchStatus,
+  formatPaymentStatus,
+  formatGameStatus,
+};
+
+if (typeof window !== "undefined") {
+  window.VbFormat = vbFormatters;
+  window.VbApi = window.VbApi || {};
+  window.VbApi.format = vbFormatters;
 }

@@ -1,4 +1,19 @@
 import { apiRequest } from "../../shared/api/client.js";
+import { store } from "../../app/store.js";
+
+function resolveChatId(chatId) {
+  if (chatId !== undefined && chatId !== null && chatId !== "") {
+    return chatId;
+  }
+  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
+  if (alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== "") {
+    return alpineChatId;
+  }
+  const storeChatId = store?.getState?.()?.chatId;
+  return storeChatId !== undefined && storeChatId !== null && storeChatId !== ""
+    ? storeChatId
+    : null;
+}
 
 export const groupsApi = {
   listGroups() {
@@ -13,8 +28,9 @@ export const groupsApi = {
   updateGroup(chatId, payload) {
     return apiRequest(`/api/groups/${chatId}`, { method: "PATCH", body: payload });
   },
-  listVenues(chatId = null) {
-    return apiRequest("/api/groups/venues", { query: { chat_id: chatId } });
+  listVenues(chatId = undefined) {
+    const resolvedChatId = chatId === undefined ? resolveChatId() : chatId;
+    return apiRequest("/api/groups/venues", { query: { chat_id: resolvedChatId } });
   },
   createVenue(payload) {
     return apiRequest("/api/groups/venues", { method: "POST", body: payload });
@@ -23,3 +39,9 @@ export const groupsApi = {
     return apiRequest(`/api/groups/venues/${venueId}`, { method: "DELETE" });
   },
 };
+
+if (typeof window !== "undefined") {
+  window.VbApi = window.VbApi || {};
+  window.VbApi.groups = groupsApi;
+  window.groupsApi = groupsApi;
+}

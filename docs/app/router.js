@@ -21,32 +21,80 @@ const ROUTES = {
 
 let activeRenderToken = 0;
 
+function syncAlpineRouteContext(routeName, state) {
+  const alpine = window.Alpine;
+  if (!alpine) return;
+
+  const appStore = typeof alpine.store === "function" ? alpine.store("app") : null;
+  if (appStore) {
+    appStore.route = routeName;
+    appStore.chatId = state?.chatId ?? null;
+    appStore.gameId = state?.gameId ?? null;
+    appStore.matchId = state?.matchId ?? null;
+    appStore.user = state?.user || null;
+  }
+}
+
+function mountAlpineTree(el) {
+  const alpine = window.Alpine;
+  if (!el || !alpine || typeof alpine.initTree !== "function") return;
+  try {
+    alpine.initTree(el);
+  } catch (err) {
+    console.warn("[Alpine initTree skipped]", err);
+  }
+}
+
+function renderBootstrapFallbackError(message) {
+  return `
+    <div class="container py-3" style="max-width: 720px;">
+      <div class="alert alert-danger border rounded-4 mb-0" role="alert">
+        <div class="fw-semibold mb-1">Ошибка загрузки раздела</div>
+        <div class="small text-body-secondary">${message}</div>
+      </div>
+    </div>
+  `;
+}
+
 export async function renderRoute() {
   const root = document.getElementById("app");
   if (!root) return;
 
   const token = ++activeRenderToken;
   const state = store.getState();
-  const viewFn = ROUTES[state.route] || renderGamesView;
+  const routeKey = ROUTES[state.route] ? state.route : "games";
+  const viewFn = ROUTES[routeKey];
 
+  syncAlpineRouteContext(routeKey, state);
+
+  root.dataset.activeRoute = routeKey;
   root.innerHTML = renderLayout(state);
   bindLayoutEvents(root);
+  mountAlpineTree(root);
 
   const contentEl = document.getElementById("route-content");
   if (!contentEl) return;
 
   try {
     await viewFn(contentEl);
+    if (token === activeRenderToken) {
+      mountAlpineTree(contentEl);
+    }
   } catch (err) {
     if (token !== activeRenderToken) return;
     const message = err?.message || "Ошибка загрузки раздела";
     const errState = { ...store.getState(), bannerError: message, bannerInfo: null };
+
+    syncAlpineRouteContext(routeKey, errState);
     root.innerHTML = renderLayout(errState);
     bindLayoutEvents(root);
+    mountAlpineTree(root);
 
     const errContentEl = document.getElementById("route-content");
     if (errContentEl) {
-      errContentEl.innerHTML = emptyState(message);
+      const renderedEmpty = typeof emptyState === "function" ? emptyState(message) : "";
+      errContentEl.innerHTML = renderedEmpty || renderBootstrapFallbackError(message);
+      mountAlpineTree(errContentEl);
     }
   }
 }

@@ -15,6 +15,7 @@ const VALID_ROUTES = new Set([
 
 let renderScheduled = false;
 let booted = false;
+let alpineStoreInitialized = false;
 
 function goToMenuPage() {
   const menuUrl = new URL("./menu.html", window.location.href).toString();
@@ -25,7 +26,77 @@ function goToMenuPage() {
   }
 }
 
+function normalizeChatId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") return null;
+  const num = Number(rawId);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+}
+
+function syncAlpineStore() {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.store !== "function") return;
+
+  const state = store.getState();
+  const snapshot = {
+    ready: booted,
+    route: state.route || null,
+    chatId: normalizeChatId(state.chatId),
+    gameId: state.gameId ?? null,
+    matchId: state.matchId ?? null,
+    user: state.user || null,
+  };
+
+  if (!alpineStoreInitialized) {
+    alpine.store("app", {
+      ...snapshot,
+      setRoute(nextRoute) {
+        if (!nextRoute) return;
+        if (nextRoute === "menu") {
+          goToMenuPage();
+          return;
+        }
+        if (VALID_ROUTES.has(nextRoute)) {
+          store.setState({ route: nextRoute });
+          window.location.hash = `#/${nextRoute}`;
+        }
+      },
+      setChatId(nextChatId, { resetContext = true } = {}) {
+        const validId = normalizeChatId(nextChatId);
+        const prevId = normalizeChatId(store.getState().chatId);
+        try {
+          if (validId !== null) {
+            localStorage.setItem(ACTIVE_GROUP_STORAGE_KEY, String(validId));
+          } else {
+            localStorage.removeItem(ACTIVE_GROUP_STORAGE_KEY);
+          }
+        } catch {
+          // игнорируем ошибки доступа к localStorage
+        }
+
+        const patch = { chatId: validId };
+        if (resetContext && prevId !== validId) {
+          patch.gameId = null;
+          patch.matchId = null;
+        }
+        store.setState(patch);
+      },
+      goMenu() {
+        goToMenuPage();
+      },
+    });
+    alpineStoreInitialized = true;
+    return;
+  }
+
+  const appStore = alpine.store("app");
+  if (appStore) {
+    Object.assign(appStore, snapshot);
+  }
+}
+
 function runRenderRoute() {
+  syncAlpineStore();
+
   if (renderScheduled) return;
   renderScheduled = true;
 
@@ -135,8 +206,13 @@ function boot() {
   syncStoredGroupId();
   syncRouteFromHash();
   syncTelegramUser();
+  syncAlpineStore();
   runRenderRoute();
 }
+
+document.addEventListener("alpine:init", () => {
+  syncAlpineStore();
+});
 
 if (document.readyState === "loading") {
   window.addEventListener("DOMContentLoaded", boot, { once: true });

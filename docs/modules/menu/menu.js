@@ -1,12 +1,7 @@
 import { apiRequest } from "../../shared/api/client.js";
 import { store } from "../../app/store.js";
-import { renderLoadingState } from "../../shared/ui/spinner.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
-
-let userBadgeEl = null;
-let groupSelectEl = null;
-let isGroupSelectBound = false;
 
 function decodeText(val) {
   if (!val || typeof val !== "string") return val;
@@ -19,7 +14,7 @@ function decodeText(val) {
 
 function getInitialGroupId() {
   const state = store.getState();
-  if (state.chatId !== undefined && state.chatId !== null) {
+  if (state.chatId !== undefined && state.chatId !== null && state.chatId !== "") {
     return String(state.chatId);
   }
   try {
@@ -52,6 +47,15 @@ function applySelectedGroup(rawId, { resetContext = false } = {}) {
   }
 
   store.setState(patch);
+
+  const alpineApp = window.Alpine?.store?.("app");
+  if (alpineApp) {
+    alpineApp.chatId = validId;
+    if (resetContext && groupChanged) {
+      alpineApp.gameId = null;
+      alpineApp.matchId = null;
+    }
+  }
 }
 
 function syncMeProfileToStore(me) {
@@ -73,7 +77,13 @@ function syncMeProfileToStore(me) {
         ? me.is_superuser
         : Boolean(currentUser.is_superuser),
   };
+
   store.setState({ user: nextUser });
+
+  const alpineApp = window.Alpine?.store?.("app");
+  if (alpineApp) {
+    alpineApp.user = nextUser;
+  }
 }
 
 function formatUserLabel(profile) {
@@ -95,150 +105,98 @@ function formatUserLabel(profile) {
   return "";
 }
 
-function renderLoadingBadge(text = "Загрузка...") {
-  if (!userBadgeEl) return;
-  userBadgeEl.innerHTML = renderLoadingState(text, { size: "sm" });
-}
-
-function renderLoadingGroupsPlaceholder() {
-  if (!groupSelectEl) return;
-  groupSelectEl.disabled = true;
-  groupSelectEl.innerHTML = `<option value="">Загрузка...</option>`;
-}
-
-function renderUserBadge(me) {
-  if (!userBadgeEl) return;
-
+function resolveUserLabel(me) {
   const fromApi = formatUserLabel(me);
-  if (fromApi) {
-    userBadgeEl.textContent = fromApi;
-    return;
-  }
+  if (fromApi) return fromApi;
 
-  const tgUser = store.getState().user;
-  const fromStore = formatUserLabel(tgUser);
-  if (fromStore) {
-    userBadgeEl.textContent = fromStore;
-    return;
-  }
+  const fromStore = formatUserLabel(store.getState().user);
+  if (fromStore) return fromStore;
 
-  userBadgeEl.textContent = "Гость";
+  return "Гость";
 }
 
-function renderGroupOptions(groups, preferredId) {
-  if (!groupSelectEl) return;
+export function menuApp() {
+  return {
+    loadingProfile: true,
+    loadingGroups: true,
+    userLabel: "Загрузка...",
+    groups: [],
+    selectedGroupId: "",
+    navItems: [
+      { route: "games", title: "Игра", href: "./index.html#/games" },
+      { route: "matches", title: "Запись", href: "./index.html#/matches" },
+      { route: "payments", title: "Отчеты", href: "./index.html#/payments" },
+      { route: "settings", title: "Настройки", href: "./index.html#/settings" },
+    ],
 
-  groupSelectEl.innerHTML = "";
+    async init() {
+      this.loadingProfile = true;
+      this.loadingGroups = true;
 
-  if (!groups.length) {
-    groupSelectEl.disabled = false;
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "Группы не найдены";
-    groupSelectEl.appendChild(opt);
-    return;
-  }
+      try {
+        const tg = window.Telegram?.WebApp;
+        tg?.ready?.();
+        tg?.expand?.();
 
-  groupSelectEl.disabled = false;
+        if (typeof store.refreshTelegramUser === "function") {
+          store.refreshTelegramUser();
+        }
 
-  let matched = false;
-  for (const group of groups) {
-    const value = String(group.chat_id);
-    const opt = document.createElement("option");
-    opt.value = value;
-    opt.textContent = decodeText(group.title) || `Чат ${group.chat_id}`;
-    if (preferredId && value === String(preferredId)) {
-      opt.selected = true;
-      matched = true;
-    }
-    groupSelectEl.appendChild(opt);
-  }
+        const [me, groupsData] = await Promise.all([
+          apiRequest("/api/players/me").catch(() => null),
+          apiRequest("/api/groups").catch(() => ({ groups: [] })),
+        ]);
 
-  if (!matched) {
-    groupSelectEl.value = String(groups[0].chat_id);
-  }
-}
+        syncMeProfileToStore(me);
+        this.userLabel = resolveUserLabel(me);
+        this.loadingProfile = false;
 
-function bindGroupSelect() {
-  if (!groupSelectEl || isGroupSelectBound) return;
-  isGroupSelectBound = true;
+        const rawGroups = Array.isArray(groupsData?.groups) ? groupsData.groups : [];
+        this.groups = rawGroups.map((group) => ({
+          ...group,
+          chat_id: group.chat_id,
+          title: decodeText(group.title) || `Чат ${group.chat_id}`,
+        }));
 
-  groupSelectEl.addEventListener("change", () => {
-    applySelectedGroup(groupSelectEl.value, { resetContext: true });
-  });
-}
+        const preferredId = getInitialGroupId();
+        const matched = this.groups.find((g) => String(g.chat_id) === String(preferredId));
 
-function bindMenuLinks() {
-  document.querySelectorAll("a[data-route-link]").forEach((link) => {
-    if (link.dataset.menuLinkBound === "1") return;
-    link.dataset.menuLinkBound = "1";
+        if (!this.groups.length) {
+          this.selectedGroupId = "";
+          applySelectedGroup("", { resetContext: false });
+        } else {
+          this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
+          applySelectedGroup(this.selectedGroupId, { resetContext: false });
+        }
+      } catch (err) {
+        this.userLabel = "Ошибка загрузки";
+        console.error("Menu init failed:", err);
+      } finally {
+        this.loadingProfile = false;
+        this.loadingGroups = false;
+      }
+    },
 
-    link.addEventListener("click", (e) => {
-      const route = link.dataset.routeLink;
-      const href = link.getAttribute("href");
+    onGroupChange() {
+      applySelectedGroup(this.selectedGroupId, { resetContext: true });
+    },
+
+    navigate(route, href) {
       if (route) {
         store.setState({ route });
+        const alpineApp = window.Alpine?.store?.("app");
+        if (alpineApp) {
+          alpineApp.route = route;
+        }
       }
       if (href) {
-        e.preventDefault();
         window.location.assign(href);
       }
-    });
-  });
+    },
+  };
 }
 
-async function initMenu() {
-  userBadgeEl = document.querySelector("[data-user-badge]");
-  groupSelectEl = document.getElementById("groupSelect");
-
-  bindMenuLinks();
-  bindGroupSelect();
-  renderLoadingBadge("Загрузка...");
-  renderLoadingGroupsPlaceholder();
-
-  try {
-    const tg = window.Telegram?.WebApp;
-    tg?.ready?.();
-    tg?.expand?.();
-
-    if (typeof store.refreshTelegramUser === "function") {
-      store.refreshTelegramUser();
-    }
-
-    const [me, groupsData] = await Promise.all([
-      apiRequest("/api/players/me").catch(() => null),
-      apiRequest("/api/groups").catch(() => ({ groups: [] })),
-    ]);
-
-    syncMeProfileToStore(me);
-    renderUserBadge(me);
-
-    if (!groupSelectEl) return;
-
-    const groups = Array.isArray(groupsData?.groups) ? groupsData.groups : [];
-    const currentGroupId = getInitialGroupId();
-
-    renderGroupOptions(groups, currentGroupId);
-
-    if (!groups.length) {
-      applySelectedGroup("", { resetContext: false });
-      return;
-    }
-
-    applySelectedGroup(groupSelectEl.value, { resetContext: false });
-  } catch (err) {
-    if (groupSelectEl) {
-      groupSelectEl.disabled = false;
-    }
-    if (userBadgeEl) {
-      userBadgeEl.textContent = "Ошибка загрузки";
-    }
-    console.error("Menu init failed:", err);
-  }
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initMenu, { once: true });
-} else {
-  initMenu();
+if (typeof window !== "undefined") {
+  window.menuApp = menuApp;
+  window.Alpine?.data?.("menuApp", menuApp);
 }

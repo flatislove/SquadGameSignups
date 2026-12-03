@@ -1,9 +1,25 @@
 import { apiRequest } from "../../shared/api/client.js";
+import { store } from "../../app/store.js";
+
+function resolveStoreValue(value, storeKey) {
+  if (value !== undefined && value !== null && value !== "") {
+    return value;
+  }
+  const alpineVal = window.Alpine?.store?.("app")?.[storeKey];
+  if (alpineVal !== undefined && alpineVal !== null && alpineVal !== "") {
+    return alpineVal;
+  }
+  const stateVal = store?.getState?.()?.[storeKey];
+  return stateVal !== undefined && stateVal !== null && stateVal !== ""
+    ? stateVal
+    : null;
+}
 
 export const paymentsApi = {
-  getBalance(chatId, playerId = null) {
+  getBalance(chatId = undefined, playerId = null) {
+    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
     return apiRequest("/api/payments/balance", {
-      query: { chat_id: chatId, player_id: playerId },
+      query: { chat_id: resolvedChatId, player_id: playerId },
     });
   },
   createTransaction(payload) {
@@ -12,14 +28,17 @@ export const paymentsApi = {
       body: payload,
     });
   },
-  listTransactions(chatId, playerId = null) {
+  listTransactions(chatId = undefined, playerId = null) {
+    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
     return apiRequest("/api/payments/transactions", {
-      query: { chat_id: chatId, player_id: playerId },
+      query: { chat_id: resolvedChatId, player_id: playerId },
     });
   },
-  listReceipts(chatId, gameId = null) {
+  listReceipts(chatId = undefined, gameId = undefined) {
+    const resolvedChatId = chatId === undefined ? resolveStoreValue(null, "chatId") : chatId;
+    const resolvedGameId = gameId === undefined ? resolveStoreValue(null, "gameId") : gameId;
     return apiRequest("/api/payments/receipts", {
-      query: { chat_id: chatId, game_id: gameId },
+      query: { chat_id: resolvedChatId, game_id: resolvedGameId },
     });
   },
   submitReceipt(payload) {
@@ -35,3 +54,9 @@ export const paymentsApi = {
     });
   },
 };
+
+if (typeof window !== "undefined") {
+  window.VbApi = window.VbApi || {};
+  window.VbApi.payments = paymentsApi;
+  window.paymentsApi = paymentsApi;
+}

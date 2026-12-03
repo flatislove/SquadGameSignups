@@ -1,8 +1,19 @@
 import { apiRequest } from "../../shared/api/client.js";
 
+function normalizeChatId(chatId) {
+  if (chatId !== undefined && chatId !== null && chatId !== "") {
+    return chatId;
+  }
+  const alpineChatId = window.Alpine?.store?.("app")?.chatId;
+  return alpineChatId !== undefined && alpineChatId !== null && alpineChatId !== ""
+    ? alpineChatId
+    : null;
+}
+
 export const gamesApi = {
-  listGames(chatId = null) {
-    return apiRequest("/api/games", { query: { chat_id: chatId } });
+  listGames(chatId = undefined) {
+    const resolvedChatId = chatId === undefined ? normalizeChatId() : chatId;
+    return apiRequest("/api/games", { query: { chat_id: resolvedChatId } });
   },
   getGame(gameId) {
     return apiRequest(`/api/games/${gameId}`);
@@ -26,3 +37,9 @@ export const gamesApi = {
     return apiRequest(`/api/games/${gameId}/teams/balance`, { method: "POST", body: payload });
   },
 };
+
+if (typeof window !== "undefined") {
+  window.VbApi = window.VbApi || {};
+  window.VbApi.games = gamesApi;
+  window.gamesApi = gamesApi;
+}

@@ -1,19 +1,46 @@
+export function registerScoreboardAlpineData(draft) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  const initialDraft = draft?.scoreboard || {};
+
+  alpine.data("settingsScoreboardSection", () => ({
+    useScoreboard: Boolean(initialDraft.useScoreboard),
+
+    onToggle() {
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: {
+            action: "toggle-scoreboard",
+            useScoreboard: Boolean(this.useScoreboard),
+          },
+        })
+      );
+    },
+  }));
+}
+
 export function renderScoreboardSection(draft) {
-  const d = draft.scoreboard;
+  registerScoreboardAlpineData(draft);
+
   return `
-    <section class="settings-card">
-      <label class="settings-switch-row">
-        <span class="settings-switch-row__label">Использовать табло</span>
-        <span class="settings-switch">
+    <section class="card bg-body-tertiary border rounded-4" x-data="settingsScoreboardSection()">
+      <div class="card-body d-flex align-items-center justify-content-between gap-2 py-3">
+        <label class="form-check-label fw-semibold mb-0" for="settingsUseScoreboard">
+          Использовать табло
+        </label>
+        <div class="form-check form-switch mb-0">
           <input
+            id="settingsUseScoreboard"
             type="checkbox"
-            class="settings-switch__input"
+            role="switch"
+            class="form-check-input"
             name="useScoreboard"
-            ${d.useScoreboard ? "checked" : ""}
+            x-model="useScoreboard"
+            @change="onToggle()"
           />
-          <span class="settings-switch__slider" aria-hidden="true"></span>
-        </span>
-      </label>
+        </div>
+      </div>
     </section>
   `;
 }

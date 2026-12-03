@@ -1,62 +1,130 @@
-import { escapeHtml } from "../../../shared/ui/layout.js";
+export function registerActivitiesAlpineData(draft, state) {
+  const alpine = window.Alpine;
+  if (!alpine || typeof alpine.data !== "function") return;
+
+  const initialDraft = draft?.activities || {};
+  const initialList = Array.isArray(state?.activities) ? state.activities : [];
+
+  alpine.data("settingsActivitiesSection", () => ({
+    name: initialDraft.name ?? "",
+    weight: initialDraft.weight ?? 1,
+    activities: initialList,
+
+    activityTitle(act, idx) {
+      return act?.name || act?.title || `Активность #${idx + 1}`;
+    },
+
+    activityWeight(act) {
+      return act?.weight ?? 1;
+    },
+
+    resetActivity() {
+      this.name = "";
+      this.weight = 1;
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "reset-activity" },
+        })
+      );
+    },
+
+    saveActivity() {
+      const cleanName = String(this.name || "").trim();
+      if (!cleanName) return;
+      const numericWeight = Number(this.weight);
+      const payload = {
+        name: cleanName,
+        weight: Number.isFinite(numericWeight) ? numericWeight : 1,
+      };
+
+      this.activities = [...this.activities, payload];
+      this.name = "";
+      this.weight = 1;
+
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "save-activity", payload },
+        })
+      );
+    },
+  }));
+}
 
 export function renderActivitiesSection(draft, state) {
-  const d = draft.activities;
-  const activities = Array.isArray(state.activities) ? state.activities : [];
-
-  const listHtml = activities.length
-    ? activities
-        .map(
-          (act, idx) => `
-          <div class="settings-list-item">
-            <div class="settings-list-item__meta">
-              <span class="settings-list-item__title">${escapeHtml(act.name || act.title || `Активность #${idx + 1}`)}</span>
-            </div>
-            <span class="settings-badge">Вес: ${escapeHtml(act.weight ?? 1)}</span>
-          </div>
-        `
-        )
-        .join("")
-    : `<div class="settings-empty">Активности пока не добавлены</div>`;
+  registerActivitiesAlpineData(draft, state);
 
   return `
-    <section class="settings-card">
-      <div class="settings-grid">
-        <label class="settings-field">
-          <span class="settings-field__label">Название</span>
-          <input
-            type="text"
-            class="settings-input"
-            name="actName"
-            value="${escapeHtml(d.name)}"
-            placeholder="Название активности"
-          />
-        </label>
+    <div class="d-flex flex-column gap-3" x-data="settingsActivitiesSection()">
+      <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveActivity()">
+        <div class="card-body d-flex flex-column gap-3">
+          <div class="row g-2">
+            <div class="col-12 col-sm-8">
+              <label class="form-label small text-body-secondary mb-1" for="settingsActName">Название</label>
+              <input
+                id="settingsActName"
+                type="text"
+                class="form-control form-control-sm"
+                name="actName"
+                x-model="name"
+                placeholder="Название активности"
+              />
+            </div>
 
-        <label class="settings-field">
-          <span class="settings-field__label">Вес</span>
-          <input
-            type="number"
-            step="any"
-            class="settings-input"
-            name="actWeight"
-            value="${escapeHtml(d.weight)}"
-            placeholder="1"
-          />
-        </label>
+            <div class="col-12 col-sm-4">
+              <label class="form-label small text-body-secondary mb-1" for="settingsActWeight">Вес</label>
+              <input
+                id="settingsActWeight"
+                type="number"
+                step="any"
+                class="form-control form-control-sm"
+                name="actWeight"
+                x-model.number="weight"
+                placeholder="1"
+              />
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap justify-content-end gap-2">
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              data-settings-action="reset-activity"
+              @click="resetActivity()"
+            >
+              Очистить
+            </button>
+            <button
+              type="submit"
+              class="btn btn-primary btn-sm"
+              data-settings-action="save-activity"
+            >
+              Сохранить
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+          <h3 class="h6 fw-bold mb-0">Список активностей</h3>
+        </div>
+        <div class="card-body">
+          <template x-if="activities.length === 0">
+            <div class="text-center text-body-secondary py-2 small">
+              Активности пока не добавлены
+            </div>
+          </template>
+
+          <div class="list-group list-group-flush" x-show="activities.length > 0">
+            <template x-for="(act, idx) in activities" :key="String(act.id ?? idx)">
+              <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2 px-0">
+                <span class="fw-semibold" x-text="activityTitle(act, idx)"></span>
+                <span class="badge text-bg-secondary" x-text="'Вес: ' + activityWeight(act)"></span>
+              </div>
+            </template>
+          </div>
+        </div>
       </div>
-
-      <div class="settings-actions">
-        <button type="button" class="settings-btn" data-settings-action="reset-activity">Очистить</button>
-        <button type="button" class="settings-btn settings-btn--primary" data-settings-action="save-activity">
-          Сохранить
-        </button>
-      </div>
-    </section>
-
-    <section class="settings-card">
-      <h3 class="settings-card__title">Список активностей</h3>
-      <div class="settings-list">${listHtml}</div>
-    </section>
+    </div>
   `;
 }

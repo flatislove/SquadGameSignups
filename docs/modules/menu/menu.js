@@ -60,8 +60,16 @@ function extractRoleFromMapOrList(source, chatId) {
   return null;
 }
 
-function resolveRoleBadge(group = null, me = null, groupsData = null) {
+function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleData = null) {
   const chatId = group?.chat_id ?? group?.id ?? null;
+
+  const fromGroupRoleEndpoint =
+    groupRoleData?.role ??
+    groupRoleData?.group_role?.role ??
+    (groupRoleData?.group_role?.is_owner ? "owner" : null) ??
+    (groupRoleData?.group_role?.is_admin ? "admin" : null) ??
+    groupRoleData?.group_role?.status ??
+    groupRoleData?.status;
 
   const fromGroupObj =
     group?.role ??
@@ -89,7 +97,8 @@ function resolveRoleBadge(group = null, me = null, groupsData = null) {
     (me?.is_superuser ? "admin" : null) ??
     me?.role;
 
-  const rawRole = fromGroupObj ?? fromGroupsContainer ?? fromProfile ?? "member";
+  const rawRole =
+    fromGroupRoleEndpoint ?? fromGroupObj ?? fromGroupsContainer ?? fromProfile ?? "member";
   const normalized = String(rawRole).trim().toLowerCase();
 
   if (["creator", "owner", "founder", "владелец", "создатель"].includes(normalized)) {
@@ -247,7 +256,8 @@ export function menuApp() {
     groupsMeta: null,
     groups: [],
     selectedGroupId: "",
-    roleBadge: resolveRoleBadge(null, null, null),
+    roleByChatId: {},
+    roleBadge: resolveRoleBadge(null, null, null, null),
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
@@ -256,13 +266,41 @@ export function menuApp() {
     ],
 
     updateRoleBadge() {
+      const chatKey = String(this.selectedGroupId || "");
       const activeGroup =
-        this.groups.find((g) => String(g.chat_id) === String(this.selectedGroupId)) || null;
+        this.groups.find((g) => String(g.chat_id) === chatKey) || null;
+      const groupRoleData = chatKey ? this.roleByChatId[chatKey] || null : null;
+
       this.roleBadge = resolveRoleBadge(
         activeGroup,
         this.currentProfile || store.getState().user,
-        this.groupsMeta
+        this.groupsMeta,
+        groupRoleData
       );
+    },
+
+    async refreshGroupRole(chatId) {
+      const chatKey = String(chatId || "").trim();
+      if (!chatKey) {
+        this.updateRoleBadge();
+        return;
+      }
+
+      try {
+        const meWithRole = await apiRequest("/api/players/me", {
+          query: { chat_id: chatKey },
+        });
+        if (meWithRole && typeof meWithRole === "object") {
+          this.roleByChatId = {
+            ...this.roleByChatId,
+            [chatKey]: meWithRole,
+          };
+        }
+      } catch (err) {
+        console.warn("Failed to refresh group role:", err);
+      } finally {
+        this.updateRoleBadge();
+      }
     },
 
     async init() {
@@ -302,12 +340,13 @@ export function menuApp() {
         if (!this.groups.length) {
           this.selectedGroupId = "";
           applySelectedGroup("", { resetContext: false });
+          this.updateRoleBadge();
         } else {
           this.selectedGroupId = String(matched ? matched.chat_id : this.groups[0].chat_id);
           applySelectedGroup(this.selectedGroupId, { resetContext: false });
+          this.updateRoleBadge();
+          await this.refreshGroupRole(this.selectedGroupId);
         }
-
-        this.updateRoleBadge();
       } catch (err) {
         this.userLabel = "Ошибка загрузки";
         console.error("Menu init failed:", err);
@@ -317,9 +356,10 @@ export function menuApp() {
       }
     },
 
-    onGroupChange() {
+    async onGroupChange() {
       applySelectedGroup(this.selectedGroupId, { resetContext: true });
       this.updateRoleBadge();
+      await this.refreshGroupRole(this.selectedGroupId);
     },
 
     navigate(route, href) {

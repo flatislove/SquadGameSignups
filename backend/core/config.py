@@ -7,6 +7,13 @@ from pydantic import BaseModel
 class Settings(BaseModel):
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
     SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    TELEGRAM_BOT_TOKEN: str = (
+        os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        or os.getenv("BOT_TOKEN", "").strip()
+    )
+    TELEGRAM_ROLE_CACHE_TTL_SECONDS: int = max(
+        10, int(os.getenv("TELEGRAM_ROLE_CACHE_TTL_SECONDS", "120"))
+    )
     SUPERUSER_IDS: set[int] = {
         int(x.strip())
         for x in os.getenv("SUPERUSER_IDS", "").split(",")

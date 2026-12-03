@@ -45,7 +45,7 @@ function getVenueId(v) {
   return v?.id ?? v?.venue_id ?? null;
 }
 
-function normalizeVenueItem(v, idx = 0) {
+function normalizeVenue(v, idx = 0) {
   const title = v?.name || v?.title || `Площадка #${idx + 1}`;
   const rawUrl = v?.map_link ?? v?.mapUrl ?? v?.map_url ?? "";
   const mapUrl = isSafeHttpUrl(rawUrl) ? String(rawUrl).trim() : "";
@@ -56,11 +56,6 @@ function normalizeVenueItem(v, idx = 0) {
   };
 }
 
-function normalizeVenues(list) {
-  if (!Array.isArray(list)) return [];
-  return list.map((v, idx) => normalizeVenueItem(v, idx));
-}
-
 function extractVenuesList(response) {
   if (Array.isArray(response)) return response;
   if (Array.isArray(response?.venues)) return response.venues;
@@ -68,271 +63,179 @@ function extractVenuesList(response) {
   return [];
 }
 
-function hideUnavailableGamesNotices(rootEl) {
-  if (!rootEl || typeof rootEl.querySelectorAll !== "function") return;
-  const candidates = rootEl.querySelectorAll("span, div, p, small");
-  candidates.forEach((el) => {
-    if (el.children.length > 0) return;
-    const text = String(el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-    if (
-      text === "нет актуальных игр" ||
-      text === "нет доступных игр" ||
-      text === "нет доступных игр." ||
-      text === "нет актуальных игр."
-    ) {
-      el.style.display = "none";
-    }
-  });
-}
-
 function createVenuesSectionFactory() {
-  return () => {
-    const settingsStore = window.Alpine?.store?.("settings");
-    const initialDraft =
-      settingsStore?.draft?.venues && typeof settingsStore.draft.venues === "object"
-        ? settingsStore.draft.venues
-        : {};
-    const initialChatId = resolveChatId(null);
+  return () => ({
+    editingId: null,
+    name: "",
+    mapUrl: "",
+    venues: [],
+    isLoading: false,
+    submitting: false,
+    deletingId: null,
+    error: "",
+    statusMessage: "",
+    _activeChatId: null,
+    _unsubscribeStore: null,
 
-    return {
-      editingId: initialDraft.editingVenueId ?? initialDraft.id ?? null,
-      name: initialDraft.name ?? "",
-      mapUrl: initialDraft.map_link ?? initialDraft.mapUrl ?? initialDraft.map_url ?? "",
-      venues: [],
-      isLoading: false,
-      submitting: false,
-      deletingId: null,
-      error: "",
-      statusMessage: "",
-      _currentChatId: initialChatId,
-      _loadedChatId: null,
-      _inflightPromise: null,
-      _inflightChatId: null,
-      _lastStoreChatId: toValidChatId(store.getState()?.chatId),
-      _initialized: false,
-      _unsubscribeStore: null,
+    async loadVenues(explicitChatId = undefined) {
+      const chatId =
+        explicitChatId !== undefined
+          ? resolveChatId(explicitChatId)
+          : resolveChatId(this._activeChatId);
 
-      async loadVenues(targetChatId = undefined, { force = false } = {}) {
-        const chatId =
-          targetChatId !== undefined
-            ? resolveChatId(targetChatId)
-            : resolveChatId(this._currentChatId);
+      this._activeChatId = chatId;
 
-        if (chatId === null) {
-          this._currentChatId = null;
-          this._loadedChatId = null;
-          this._inflightPromise = null;
-          this._inflightChatId = null;
-          this.venues = [];
-          this.isLoading = false;
-          return [];
-        }
-
-        if (
-          !force &&
-          this._loadedChatId !== null &&
-          String(this._loadedChatId) === String(chatId)
-        ) {
-          this.isLoading = false;
-          return this.venues;
-        }
-
-        if (
-          !force &&
-          this._inflightPromise &&
-          String(this._inflightChatId) === String(chatId)
-        ) {
-          return this._inflightPromise;
-        }
-
-        this.isLoading = true;
-        this._inflightChatId = chatId;
-
-        const promise = (async () => {
-          try {
-            const res = await groupsApi.listVenues(chatId);
-            const list = extractVenuesList(res);
-            this._currentChatId = chatId;
-            this._loadedChatId = chatId;
-            this.venues = normalizeVenues(list);
-            this.isLoading = false;
-            return this.venues;
-          } catch (err) {
-            console.warn("Failed to load venues:", err);
-            this._loadedChatId = chatId;
-            this.isLoading = false;
-            return this.venues;
-          } finally {
-            if (this._inflightPromise === promise) {
-              this._inflightPromise = null;
-              this._inflightChatId = null;
-            }
-            this.isLoading = false;
-          }
-        })();
-
-        this._inflightPromise = promise;
-        return promise;
-      },
-
-      init() {
-        if (this._initialized) return;
-        this._initialized = true;
+      if (chatId === null) {
+        this.venues = [];
         this.isLoading = false;
+        return;
+      }
 
-        hideUnavailableGamesNotices(document.body);
-
-        const chatId = resolveChatId(null);
-        this._currentChatId = chatId;
-        this._lastStoreChatId = toValidChatId(store.getState()?.chatId);
-        this.loadVenues(chatId);
-
-        if (typeof this._unsubscribeStore === "function") {
-          this._unsubscribeStore();
-        }
-        this._unsubscribeStore = store.subscribe((nextState) => {
-          const nextStoreChatId = toValidChatId(nextState?.chatId);
-          if (String(nextStoreChatId) === String(this._lastStoreChatId)) {
-            return;
-          }
-          this._lastStoreChatId = nextStoreChatId;
-          const resolved = resolveChatId(nextStoreChatId);
-          if (String(resolved) !== String(this._currentChatId)) {
-            this._currentChatId = resolved;
-            this._loadedChatId = null;
-            this.loadVenues(resolved);
-          }
-        });
-      },
-
-      destroy() {
-        this._initialized = false;
-        this._inflightPromise = null;
-        this._inflightChatId = null;
+      this.isLoading = true;
+      try {
+        const res = await groupsApi.listVenues(chatId);
+        const list = extractVenuesList(res);
+        this.venues = list.map((v, idx) => normalizeVenue(v, idx));
+      } catch (err) {
+        console.warn("Failed to load venues:", err);
+      } finally {
         this.isLoading = false;
-        if (typeof this._unsubscribeStore === "function") {
-          this._unsubscribeStore();
-          this._unsubscribeStore = null;
+      }
+    },
+
+    init() {
+      this.isLoading = false;
+      const initialChatId = resolveChatId(null);
+      this.loadVenues(initialChatId);
+
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+      }
+      this._unsubscribeStore = store.subscribe((nextState) => {
+        const nextChatId = toValidChatId(nextState?.chatId);
+        if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
+          this.loadVenues(nextChatId);
         }
-      },
+      });
+    },
 
-      startEditVenue(venue) {
-        if (!venue) return;
-        this.editingId = getVenueId(venue);
-        this.name = venue.name ?? venue._title ?? "";
-        this.mapUrl = venue.map_link ?? venue._mapUrl ?? venue.mapUrl ?? venue.map_url ?? "";
-        this.error = "";
-        this.statusMessage = "";
-      },
+    destroy() {
+      this.isLoading = false;
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
+      }
+    },
 
-      resetVenue() {
+    startEditVenue(venue) {
+      if (!venue) return;
+      this.editingId = getVenueId(venue);
+      this.name = venue.name ?? venue._title ?? "";
+      this.mapUrl = venue.map_link ?? venue._mapUrl ?? venue.mapUrl ?? venue.map_url ?? "";
+      this.error = "";
+      this.statusMessage = "";
+    },
+
+    resetVenue() {
+      this.editingId = null;
+      this.name = "";
+      this.mapUrl = "";
+      this.error = "";
+      this.statusMessage = "";
+      window.dispatchEvent(
+        new CustomEvent("settings:action", {
+          detail: { action: "reset-venue" },
+        })
+      );
+    },
+
+    async saveVenue() {
+      if (this.submitting) return;
+
+      this.error = "";
+      this.statusMessage = "";
+      const cleanName = String(this.name || "").trim();
+      if (!cleanName) return;
+
+      const rawMapUrl = String(this.mapUrl || "").trim();
+      const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
+      const chatId = resolveChatId(this._activeChatId);
+      const isEditing =
+        this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
+
+      const payload = {
+        name: cleanName,
+        map_link: safeMapUrl || "",
+      };
+      if (chatId !== null) {
+        payload.chat_id = chatId;
+      }
+
+      this.submitting = true;
+      try {
+        let response;
+        if (isEditing) {
+          response = await apiRequest(
+            `/api/groups/venues/${encodeURIComponent(String(this.editingId))}`,
+            { method: "PATCH", body: payload }
+          );
+        } else {
+          response = await apiRequest("/api/groups/venues", {
+            method: "POST",
+            body: payload,
+          });
+        }
+
+        const savedVenue =
+          response?.venue && typeof response.venue === "object"
+            ? response.venue
+            : { ...(isEditing ? { id: this.editingId } : {}), ...payload };
+
         this.editingId = null;
         this.name = "";
         this.mapUrl = "";
-        this.error = "";
-        this.statusMessage = "";
+        this.statusMessage = isEditing ? "Площадка обновлена" : "Площадка добавлена";
+
+        await this.loadVenues(chatId);
+
         window.dispatchEvent(
           new CustomEvent("settings:action", {
-            detail: { action: "reset-venue" },
+            detail: { action: "save-venue", payload: savedVenue },
           })
         );
-      },
+      } catch (err) {
+        this.error = err?.message || "Не удалось сохранить площадку";
+        console.error("Failed to save venue:", err);
+      } finally {
+        this.submitting = false;
+      }
+    },
 
-      async saveVenue() {
-        if (this.submitting) return;
+    async deleteVenue(venue) {
+      const venueId = getVenueId(venue);
+      if (!venueId || this.deletingId !== null) return;
 
-        this.error = "";
-        this.statusMessage = "";
-        const cleanName = String(this.name || "").trim();
-        if (!cleanName) return;
+      this.error = "";
+      this.statusMessage = "";
+      this.deletingId = venueId;
 
-        const rawMapUrl = String(this.mapUrl || "").trim();
-        const safeMapUrl = isSafeHttpUrl(rawMapUrl) ? rawMapUrl : "";
-        const activeChatId = resolveChatId(this._currentChatId);
-        const isEditing =
-          this.editingId !== null && this.editingId !== undefined && this.editingId !== "";
-
-        const requestBody = {
-          name: cleanName,
-          map_link: safeMapUrl || "",
-        };
-        if (activeChatId !== null) {
-          requestBody.chat_id = activeChatId;
-        }
-
-        this.submitting = true;
-        try {
-          let response;
-          if (isEditing) {
-            response = await apiRequest(
-              `/api/groups/venues/${encodeURIComponent(String(this.editingId))}`,
-              {
-                method: "PATCH",
-                body: requestBody,
-              }
-            );
-          } else {
-            response = await apiRequest("/api/groups/venues", {
-              method: "POST",
-              body: requestBody,
-            });
-          }
-
-          const savedVenue =
-            response?.venue && typeof response.venue === "object"
-              ? response.venue
-              : {
-                  ...(isEditing ? { id: this.editingId } : {}),
-                  ...requestBody,
-                };
-
+      try {
+        await groupsApi.deleteVenue(venueId);
+        if (String(this.editingId) === String(venueId)) {
           this.editingId = null;
           this.name = "";
           this.mapUrl = "";
-          this.statusMessage = isEditing ? "Площадка обновлена" : "Площадка добавлена";
-
-          await this.loadVenues(activeChatId, { force: true });
-
-          window.dispatchEvent(
-            new CustomEvent("settings:action", {
-              detail: { action: "save-venue", payload: savedVenue },
-            })
-          );
-        } catch (err) {
-          this.error = err?.message || "Не удалось сохранить площадку";
-          console.error("Failed to save venue:", err);
-        } finally {
-          this.submitting = false;
         }
-      },
-
-      async deleteVenue(venue) {
-        const venueId = getVenueId(venue);
-        if (!venueId || this.deletingId !== null) return;
-
-        this.error = "";
-        this.statusMessage = "";
-        this.deletingId = venueId;
-
-        try {
-          await groupsApi.deleteVenue(venueId);
-          if (String(this.editingId) === String(venueId)) {
-            this.editingId = null;
-            this.name = "";
-            this.mapUrl = "";
-          }
-          this.statusMessage = "Площадка удалена";
-          const activeChatId = resolveChatId(this._currentChatId);
-          await this.loadVenues(activeChatId, { force: true });
-        } catch (err) {
-          this.error = err?.message || "Не удалось удалить площадку";
-          console.error("Failed to delete venue:", err);
-        } finally {
-          this.deletingId = null;
-        }
-      },
-    };
-  };
+        this.statusMessage = "Площадка удалена";
+        await this.loadVenues(this._activeChatId);
+      } catch (err) {
+        this.error = err?.message || "Не удалось удалить площадку";
+        console.error("Failed to delete venue:", err);
+      } finally {
+        this.deletingId = null;
+      }
+    },
+  });
 }
 
 export function registerVenuesAlpineData() {

@@ -113,6 +113,11 @@ function createVenuesSectionFactory() {
       _initialized: false,
       _unsubscribeStore: null,
 
+      setIdleFlags() {
+        this.loadingVenues = false;
+        this.refreshingVenues = false;
+      },
+
       async loadVenues(targetChatId = undefined, { silent = false, force = false } = {}) {
         const chatId =
           targetChatId !== undefined
@@ -122,19 +127,19 @@ function createVenuesSectionFactory() {
         if (chatId === null) {
           this._currentChatId = null;
           this._loadedChatId = null;
+          this._inflightPromise = null;
+          this._inflightChatId = null;
           this.venues = [];
-          this.loadingVenues = false;
-          this.refreshingVenues = false;
+          this.setIdleFlags();
           return [];
         }
 
         if (
           !force &&
           this._loadedChatId !== null &&
-          String(this._loadedChatId) === String(chatId) &&
-          !this.loadingVenues &&
-          !this.refreshingVenues
+          String(this._loadedChatId) === String(chatId)
         ) {
+          this.setIdleFlags();
           return this.venues;
         }
 
@@ -146,7 +151,7 @@ function createVenuesSectionFactory() {
           return this._inflightPromise;
         }
 
-        const hasExisting = this.venues.length > 0;
+        const hasExisting = Array.isArray(this.venues) && this.venues.length > 0;
         if (!silent && !hasExisting) {
           this.loadingVenues = true;
           this.refreshingVenues = false;
@@ -169,12 +174,11 @@ function createVenuesSectionFactory() {
             this._loadedChatId = chatId;
             return this.venues;
           } finally {
-            if (String(this._inflightChatId) === String(chatId)) {
+            if (this._inflightPromise === promise) {
               this._inflightPromise = null;
               this._inflightChatId = null;
             }
-            this.loadingVenues = false;
-            this.refreshingVenues = false;
+            this.setIdleFlags();
           }
         })();
 
@@ -185,6 +189,7 @@ function createVenuesSectionFactory() {
       init() {
         if (this._initialized) return;
         this._initialized = true;
+        this.setIdleFlags();
 
         hideUnavailableGamesNotices(document.body);
 
@@ -213,6 +218,9 @@ function createVenuesSectionFactory() {
 
       destroy() {
         this._initialized = false;
+        this._inflightPromise = null;
+        this._inflightChatId = null;
+        this.setIdleFlags();
         if (typeof this._unsubscribeStore === "function") {
           this._unsubscribeStore();
           this._unsubscribeStore = null;
@@ -348,7 +356,7 @@ export function renderVenuesSection() {
   registerVenuesAlpineData();
 
   return `
-    <div class="d-flex flex-column gap-3" x-data="settingsVenuesSection()" x-init="init()">
+    <div class="d-flex flex-column gap-3" x-data="settingsVenuesSection()">
       <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveVenue()">
         <div class="card-body d-flex flex-column gap-3">
           <template x-if="error">

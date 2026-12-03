@@ -1,5 +1,7 @@
 let started = false;
+let remountScheduled = false;
 const pendingComponents = [];
+const registeredFactories = new Map();
 
 function getAlpine() {
   return typeof window !== "undefined" ? window.Alpine : undefined;
@@ -11,7 +13,10 @@ function flushComponents() {
 
   while (pendingComponents.length > 0) {
     const { name, factory } = pendingComponents.shift();
-    alpine.data(name, factory);
+    if (registeredFactories.get(name) !== factory) {
+      registeredFactories.set(name, factory);
+      alpine.data(name, factory);
+    }
   }
 }
 
@@ -22,7 +27,11 @@ export function ensureAlpineStore(name, initialValue = {}) {
 
   const existing = alpine.store(name);
   if (existing) {
-    Object.assign(existing, initialValue);
+    Object.keys(initialValue || {}).forEach((key) => {
+      if (!(key in existing) || existing[key] === undefined) {
+        existing[key] = initialValue[key];
+      }
+    });
     return existing;
   }
 
@@ -47,18 +56,32 @@ export function remountAlpineRoots(selector = "[data-app-root]") {
   });
 }
 
+function scheduleRemount(selector = "[data-app-root]") {
+  if (remountScheduled) return;
+  remountScheduled = true;
+
+  Promise.resolve().then(() => {
+    remountScheduled = false;
+    remountAlpineRoots(selector);
+  });
+}
+
 export function registerAlpineComponent(name, factory) {
   if (typeof window === "undefined" || !name || typeof factory !== "function") return;
 
   window[name] = factory;
+  const alreadyRegistered = registeredFactories.get(name) === factory;
   const alpine = getAlpine();
 
   if (alpine && typeof alpine.data === "function") {
-    alpine.data(name, factory);
-    if (started || alpine.version) {
-      remountAlpineRoots();
+    if (!alreadyRegistered) {
+      registeredFactories.set(name, factory);
+      alpine.data(name, factory);
+      if (started || alpine.version) {
+        scheduleRemount();
+      }
     }
-  } else {
+  } else if (!alreadyRegistered && !pendingComponents.some((item) => item.name === name && item.factory === factory)) {
     pendingComponents.push({ name, factory });
   }
 }
@@ -86,7 +109,7 @@ export function startAlpineOnce() {
   }
 
   started = true;
-  remountAlpineRoots();
+  scheduleRemount();
 }
 
 function bootstrap() {

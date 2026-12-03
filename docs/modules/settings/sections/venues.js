@@ -189,6 +189,7 @@ export function registerVenuesAlpineData(draft, state = {}) {
       this._unsubscribeStore = store.subscribe(() => {
         const nextChatId = resolveChatId(initialChatId);
         if (String(nextChatId) !== String(this._currentChatId)) {
+          this._currentChatId = nextChatId;
           this.loadVenues(nextChatId);
         }
       });

@@ -103,6 +103,7 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
 
   if (["creator", "owner", "founder", "владелец", "создатель"].includes(normalized)) {
     return {
+      key: "owner",
       icon: "bi-star-fill",
       label: "Владелец",
       title: "Роль в группе: Владелец",
@@ -116,6 +117,7 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
     )
   ) {
     return {
+      key: "admin",
       icon: "bi-shield-lock-fill",
       label: "Админ",
       title: "Роль в группе: Администратор",
@@ -126,6 +128,7 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
   if (["moderator", "mod", "captain", "модератор", "капитан"].includes(normalized)) {
     const cleanLabel = decodeText(rawRole) || "Модератор";
     return {
+      key: "moderator",
       icon: "bi-person-badge-fill",
       label: cleanLabel,
       title: `Роль в группе: ${cleanLabel}`,
@@ -135,6 +138,7 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
 
   if (["guest", "гость"].includes(normalized)) {
     return {
+      key: "guest",
       icon: "bi-person",
       label: "Гость",
       title: "Роль в группе: Гость",
@@ -143,10 +147,35 @@ function resolveRoleBadge(group = null, me = null, groupsData = null, groupRoleD
   }
 
   return {
+    key: "member",
     icon: "bi-person-fill",
     label: "Участник",
     title: "Роль в группе: Участник",
     variant: "text-body-secondary",
+  };
+}
+
+function getUserNameColorConfig(roleBadge) {
+  const roleKey = String(roleBadge?.key || "").trim().toLowerCase();
+  const label = String(roleBadge?.label || "").trim().toLowerCase();
+
+  if (roleKey === "owner" || label === "владелец") {
+    return {
+      className: "",
+      style: "color: #a855f7;",
+    };
+  }
+
+  if (roleKey === "admin" || label === "админ" || label === "администратор") {
+    return {
+      className: "text-success",
+      style: "",
+    };
+  }
+
+  return {
+    className: "",
+    style: "",
   };
 }
 
@@ -252,6 +281,8 @@ export function menuApp() {
     loadingProfile: true,
     loadingGroups: true,
     userLabel: "Загрузка...",
+    userNameClass: "",
+    userNameStyle: "",
     currentProfile: null,
     groupsMeta: null,
     groups: [],
@@ -277,6 +308,10 @@ export function menuApp() {
         this.groupsMeta,
         groupRoleData
       );
+
+      const nameColor = getUserNameColorConfig(this.roleBadge);
+      this.userNameClass = nameColor.className;
+      this.userNameStyle = nameColor.style;
     },
 
     async refreshGroupRole(chatId) {

@@ -69,23 +69,11 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
     sections: SETTINGS_SECTIONS,
     activeSection: initialSection,
     draft: initialDraft,
-    sectionHtml: initialSection ? renderSectionBody(initialSection, initialDraft, initialState) : "",
     _lastChatId: initialState?.chatId ?? null,
     _unsubscribeStore: null,
 
     get currentSectionTitle() {
       return getSectionMeta(this.activeSection)?.title || "Настройки";
-    },
-
-    refreshSectionHtml(sectionId = this.activeSection) {
-      if (!sectionId) {
-        this.sectionHtml = "";
-        return "";
-      }
-      const latestState = store.getState() || {};
-      const html = renderSectionBody(sectionId, this.draft, latestState);
-      this.sectionHtml = html;
-      return html;
     },
 
     init() {
@@ -97,7 +85,6 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
         settingsStore.activeSection = this.activeSection;
         settingsStore.draft = this.draft;
       }
-      this.refreshSectionHtml(this.activeSection);
 
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
@@ -115,7 +102,6 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
             sStore.activeSection = nextSec;
             sStore.draft = this.draft;
           }
-          this.refreshSectionHtml(nextSec);
         }
       });
     },
@@ -132,18 +118,15 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       this.activeSection = nextSection;
       this.draft.gameDay.selectedGameDayId = null;
       this.draft.gameDay.confirmCloseId = null;
-      this.refreshSectionHtml(nextSection);
     },
 
     handleBack() {
       if (this.activeSection === "game_day" && this.draft.gameDay.selectedGameDayId !== null) {
         this.draft.gameDay.selectedGameDayId = null;
-        this.refreshSectionHtml("game_day");
         return;
       }
       const nextSection = setActiveSettingsSection(null);
       this.activeSection = nextSection;
-      this.refreshSectionHtml(null);
     },
 
     async handleSectionEvent(event) {
@@ -370,9 +353,16 @@ export async function renderSettingsView(containerEl) {
   const draft = createInitialSettingsDraft(currentState);
   const activeSection = getActiveSettingsSection();
 
-  registerSettingsShellComponent(currentState, draft, activeSection);
+  // Register all alpine components for sections
+  registerAnnouncementsAlpineData(draft, currentState);
+  registerGameDayAlpineData(draft, currentState);
+  registerScoreboardAlpineData(draft, currentState);
+  registerGroupConfigAlpineData(draft, currentState);
+  registerPlayersAlpineData(draft, currentState);
+  registerActivitiesAlpineData(draft, currentState);
+  registerVenuesAlpineData();
 
-  const sectionHtml = activeSection ? renderSectionBody(activeSection, draft, currentState) : "";
+  registerSettingsShellComponent(currentState, draft, activeSection);
 
   targetEl.innerHTML = `
     <div
@@ -412,7 +402,29 @@ export async function renderSettingsView(containerEl) {
             </button>
           </div>
 
-          <div data-settings-panel x-html="sectionHtml">${sectionHtml}</div>
+          <div data-settings-panel>
+            <template x-if="activeSection === 'announcements'">
+              <div>${renderAnnouncementsSection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'game_day'">
+              <div>${renderGameDaySection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'scoreboard'">
+              <div>${renderScoreboardSection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'group_config'">
+              <div>${renderGroupConfigSection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'players'">
+              <div>${renderPlayersSection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'activities'">
+              <div>${renderActivitiesSection(draft, currentState)}</div>
+            </template>
+            <template x-if="activeSection === 'venues'">
+              <div>${renderVenuesSection()}</div>
+            </template>
+          </div>
         </div>
       </template>
     </div>

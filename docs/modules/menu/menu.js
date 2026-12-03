@@ -268,7 +268,7 @@ export function menuApp() {
     navItems: [
       { route: "games", title: "Игра", href: "./index.html#/games" },
       { route: "matches", title: "Запись", href: "./index.html#/matches" },
-      { route: "payments", title: "Отчеты", href: "./index.html#/payments" },
+      { route: "reports", title: "Отчеты", href: "./index.html#/reports" },
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
     ],
 

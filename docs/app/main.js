@@ -1,6 +1,7 @@
 import { store } from "./store.js";
 import { renderRoute } from "./router.js";
 import { ensureAlpineStore, startAlpineOnce } from "./alpine.js";
+import { renderReportsTemplate } from "../modules/reports/reports.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
@@ -12,6 +13,7 @@ const VALID_ROUTES = new Set([
   "groups",
   "scoreboard",
   "payments",
+  "reports",
 ]);
 
 let renderScheduled = false;
@@ -91,6 +93,21 @@ function syncAlpineStore() {
   }
 }
 
+function renderReportsViewIfNeeded() {
+  const currentRoute = store.getState().route;
+  if (currentRoute !== "reports") return;
+
+  const appEl = document.getElementById("app");
+  if (!appEl) return;
+
+  appEl.innerHTML = renderReportsTemplate();
+
+  const alpine = window.Alpine;
+  if (alpine && typeof alpine.initTree === "function") {
+    alpine.initTree(appEl);
+  }
+}
+
 function runRenderRoute() {
   syncAlpineStore();
 
@@ -100,7 +117,9 @@ function runRenderRoute() {
   Promise.resolve()
     .then(() => {
       renderScheduled = false;
-      return renderRoute();
+      const result = renderRoute();
+      renderReportsViewIfNeeded();
+      return result;
     })
     .then(() => {
       syncAlpineStore();

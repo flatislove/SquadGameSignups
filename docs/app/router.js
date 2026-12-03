@@ -8,6 +8,7 @@ import { renderGamesView } from "../modules/games/view.js";
 import { renderMatchesView } from "../modules/matches/view.js";
 import { renderScoreboardView } from "../modules/scoreboard/view.js";
 import { renderPaymentsView } from "../modules/payments/view.js";
+import { renderReportsView } from "../modules/reports/reports.js";
 
 const ROUTES = {
   settings: renderSettingsView,
@@ -17,6 +18,7 @@ const ROUTES = {
   matches: renderMatchesView,
   scoreboard: renderScoreboardView,
   payments: renderPaymentsView,
+  reports: renderReportsView,
 };
 
 let activeRenderToken = 0;

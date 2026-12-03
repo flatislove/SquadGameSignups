@@ -21,8 +21,26 @@
       }
     })();
 
+    window.menuApp = window.menuApp || function () {
+      return {
+        loadingProfile: true,
+        loadingGroups: true,
+        userLabel: "Загрузка...",
+        groups: [],
+        selectedGroupId: "",
+        navItems: [],
+        init() {},
+        onGroupChange() {},
+        navigate() {},
+      };
+    };
+
     window.deferLoadingAlpine = function (callback) {
       window.__startAlpine = callback;
+      if (window.__menuModuleReady) {
+        window.__startAlpine = null;
+        callback();
+      }
     };
 
     function menuFallbackState() {
@@ -35,8 +53,8 @@
 
           const trigger = (message, error) => {
             const rootEl = document.querySelector("[data-app-root]");
-            const hasRenderedMenu = Boolean(rootEl && rootEl.textContent && rootEl.textContent.trim());
-            if (!hasRenderedMenu) {
+            const mounted = Boolean(rootEl && rootEl._x_dataStack);
+            if (!mounted) {
               this.hasFatalError = true;
             }
             console.error("[Menu error]", message || error || "Unknown error", error || "");

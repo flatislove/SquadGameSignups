@@ -139,7 +139,11 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       const user = latest.user;
 
       if (detail.payload && typeof detail.payload === "object") {
-        if (action === "save-announcement" || action === "publish-announcement") {
+        if (
+          action === "save-announcement" ||
+          action === "publish-announcement" ||
+          action === "schedule-announcement"
+        ) {
           Object.assign(this.draft.announcements, detail.payload);
         } else if (action === "save-group-config") {
           Object.assign(this.draft.groupConfig, detail.payload);
@@ -167,8 +171,12 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
         return;
       }
 
-      if (action === "save-announcement" || action === "publish-announcement") {
-        if (action === "save-announcement" && detail.handled) {
+      if (
+        action === "save-announcement" ||
+        action === "publish-announcement" ||
+        action === "schedule-announcement"
+      ) {
+        if (detail.handled) {
           const savedGame = detail.game && typeof detail.game === "object" ? detail.game : null;
           const nextGameId = savedGame?.id ?? savedGame?.game_id ?? this.draft.announcements.editingId;
           if (savedGame || nextGameId) {
@@ -197,7 +205,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
           return;
         }
 
-        const publish = action === "publish-announcement";
+        const publish = action === "publish-announcement" || action === "schedule-announcement";
         await runServiceAction(
           () =>
             settingsService.saveAnnouncement(this.draft.announcements, {
@@ -206,7 +214,12 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
               publish,
             }),
           {
-            successMessage: publish ? "Анонс опубликован" : "Анонс сохранён",
+            successMessage:
+              action === "schedule-announcement"
+                ? "Публикация запланирована"
+                : publish
+                  ? "Анонс опубликован"
+                  : "Анонс сохранён",
             onSuccess(data) {
               const savedGame = data?.game;
               const nextGameId = savedGame?.id ?? savedGame?.game_id;

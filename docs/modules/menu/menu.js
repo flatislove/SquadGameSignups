@@ -196,6 +196,15 @@ export function menuApp() {
   };
 }
 
+function startDeferredAlpine() {
+  if (typeof window === "undefined") return;
+  if (typeof window.__startAlpine === "function") {
+    const start = window.__startAlpine;
+    window.__startAlpine = null;
+    start();
+  }
+}
+
 function registerMenuApp() {
   if (typeof window === "undefined") return;
   window.menuApp = menuApp;
@@ -203,22 +212,12 @@ function registerMenuApp() {
   const alpine = window.Alpine;
   if (alpine && typeof alpine.data === "function") {
     alpine.data("menuApp", menuApp);
-    if (typeof alpine.initTree === "function" && document.body) {
-      document.querySelectorAll('[x-data*="menuApp"]').forEach((el) => {
-        if (!el._x_dataStack) {
-          alpine.initTree(el);
-        }
-      });
-    }
   }
 }
 
 if (typeof window !== "undefined") {
   window.menuApp = menuApp;
   document.addEventListener("alpine:init", registerMenuApp);
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", registerMenuApp, { once: true });
-  } else {
-    registerMenuApp();
-  }
+  registerMenuApp();
+  startDeferredAlpine();
 }

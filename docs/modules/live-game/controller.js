@@ -93,6 +93,7 @@ function resolveCurrentRoleInfo() {
 export function liveGameController() {
   return {
     step: "select",
+    pickerOpen: true,
     loading: false,
     errorMsg: "",
     gameFinished: false,
@@ -192,6 +193,7 @@ export function liveGameController() {
 
     async init() {
       this.step = "select";
+      this.pickerOpen = true;
       this.lineupsOpen = false;
       this._syncRoleFromContext();
 
@@ -297,10 +299,23 @@ export function liveGameController() {
       this._pushLog("Действие отменено");
     },
 
+    openPicker() {
+      this.errorMsg = "";
+      this.pickerOpen = true;
+      this.step = "select";
+    },
+
+    closePicker() {
+      this.errorMsg = "";
+      this.pickerOpen = false;
+      this.step = "board";
+    },
+
     cancelPicker() {
       this.errorMsg = "";
+      this.pickerOpen = false;
+      this.step = "board";
       if (this.currentGame) {
-        this.step = "board";
         return;
       }
       const stepEvent = new CustomEvent("shell:step-back", {
@@ -317,7 +332,7 @@ export function liveGameController() {
       if (alpineApp) {
         alpineApp.route = "menu";
       }
-      if (typeof window !== "undefined") {
+      if (typeof window !== "undefined" && window.location?.pathname?.endsWith("live-game.html")) {
         window.location.assign("./menu.html");
       }
     },
@@ -376,11 +391,13 @@ export function liveGameController() {
         }
 
         this.lineupsOpen = false;
+        this.pickerOpen = false;
         this.step = "board";
       } catch (err) {
         if (fallback) {
           this._applyGameData(fallback);
           this.lineupsOpen = false;
+          this.pickerOpen = false;
           this.step = "board";
         } else {
           this.errorMsg = err?.message || "Не удалось загрузить игру";
@@ -659,6 +676,7 @@ export function liveGameController() {
       this._swipeStartX = null;
       this._swipeSide = null;
       this.lineupsOpen = false;
+      this.pickerOpen = true;
       this.step = "select";
     },
   };

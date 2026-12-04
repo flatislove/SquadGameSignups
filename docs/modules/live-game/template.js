@@ -3,8 +3,10 @@ export function renderLiveGameTemplate() {
     <div x-data="liveGameController()" x-init="init()" class="w-100">
       <!-- ПОПАП / ОКНО ВЫБОРА АКТУАЛЬНОЙ ИГРЫ ГРУППЫ -->
       <div
-        x-show="step === 'select'"
+        x-show="step === 'select' && (typeof pickerOpen === 'undefined' || pickerOpen)"
         x-cloak
+        @keydown.escape.window="typeof closePicker === 'function' ? closePicker() : (step = 'board')"
+        @click.self="typeof closePicker === 'function' ? closePicker() : (step = 'board')"
         role="dialog"
         aria-modal="true"
         aria-label="Выбор игры"
@@ -69,7 +71,7 @@ export function renderLiveGameTemplate() {
                     <span
                       class="badge flex-shrink-0"
                       :class="String(selectedGameId) === String(g.id ?? g.game_id ?? '') ? 'text-bg-primary' : 'text-bg-secondary'"
-                      x-text="String(selectedGameId) === String(g.id ?? g.game_id ?? '') ? 'Выбрано' : (g.status || 'Активна')"
+                      x-text="String(selectedGameId) === String(g.id ?? g.game_id ?? '') ? 'Выбрано' : (typeof formatGameStatusLabel === 'function' ? formatGameStatusLabel(g.status) : (g.status || 'Активна'))"
                     ></span>
                   </button>
                 </template>

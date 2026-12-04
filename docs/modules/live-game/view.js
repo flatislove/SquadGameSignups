@@ -3,6 +3,22 @@ import { registerLiveGameAlpineData } from "./controller.js";
 
 registerLiveGameAlpineData();
 
+function initAlpineTreeSafely(target) {
+  if (typeof window === "undefined" || !target) return;
+  const runInit = () => {
+    registerLiveGameAlpineData();
+    if (typeof window.Alpine?.initTree === "function") {
+      window.Alpine.initTree(target);
+    }
+  };
+
+  if (window.Alpine && typeof window.Alpine.initTree === "function") {
+    runInit();
+  } else {
+    document.addEventListener("alpine:init", runInit, { once: true });
+  }
+}
+
 export function renderLiveGameView(container) {
   registerLiveGameAlpineData();
 
@@ -20,10 +36,7 @@ export function renderLiveGameView(container) {
   }
 
   target.innerHTML = renderLiveGameTemplate();
-
-  if (typeof window !== "undefined" && typeof window.Alpine?.initTree === "function") {
-    window.Alpine.initTree(target);
-  }
+  initAlpineTreeSafely(target);
 
   target.__liveGameCleanup = () => {
     if (typeof window !== "undefined" && typeof window.Alpine?.destroyTree === "function") {

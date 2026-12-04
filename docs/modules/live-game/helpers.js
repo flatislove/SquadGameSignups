@@ -24,6 +24,24 @@ function formatShortDate(val) {
   return raw;
 }
 
+export function formatGameStatusLabel(status) {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (!normalized) return "Активна";
+  if (normalized === "live" || normalized === "in_progress" || normalized === "active") {
+    return "Идёт";
+  }
+  if (normalized === "open" || normalized === "registration") {
+    return "Запись открыта";
+  }
+  if (normalized === "scheduled" || normalized === "planned") {
+    return "Запланирована";
+  }
+  if (normalized === "draft") {
+    return "Черновик";
+  }
+  return String(status).trim();
+}
+
 export function formatGameMeta(game) {
   if (!game || typeof game !== "object") return "";
   const dateStr = formatShortDate(game.date);
@@ -35,7 +53,7 @@ export function formatGameMeta(game) {
 }
 
 export function formatGameOption(game) {
-  if (!game) return "";
+  if (!game || typeof game !== "object") return "";
   const idPart = game.id ?? game.game_id ?? "";
   const title =
     String(game.title || game.name || "").trim() ||

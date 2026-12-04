@@ -224,6 +224,12 @@ class SignupsService:
         name = self._extract_player_name(user=user, tg_id=tg_id, request=request)
         raw_username = getattr(request, "username", None) or getattr(user, "username", None)
         username = str(raw_username).lstrip("@").strip() if raw_username else None
+        gender = (
+            str(getattr(request, "gender", None) or getattr(user, "gender", None) or "unknown")
+            .strip()
+            .lower()
+            or "unknown"
+        )
 
         payload_obj = SimpleNamespace(
             chat_id=chat_id,
@@ -232,6 +238,7 @@ class SignupsService:
             telegram_id=tg_id,
             telegram_username=username,
             username=username,
+            gender=gender,
         )
 
         players_svc = self._get_players_service()
@@ -252,6 +259,7 @@ class SignupsService:
                     chat_id=chat_id,
                     name=name,
                     telegram_username=username,
+                    gender=gender,
                 )
                 if isinstance(created, dict) and created.get("id"):
                     return created

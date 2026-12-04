@@ -1,4 +1,4 @@
-import { escapeHtml } from "../../../shared/ui/layout.js";
+import { escapeHtml } from "../../shared/ui/layout.js";
 
 export function renderGamesLoadingTemplate() {
   return `

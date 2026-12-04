@@ -145,3 +145,19 @@ async def update_activity(
         return {"success": True, "activity": await service.update_action(activity_id, payload, user)}
     except AppError as exc:
         raise exc.to_http() from exc
+
+
+@router.delete("/activities/{activity_id}")
+async def delete_activity(
+    activity_id: str,
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        deleter = getattr(service, "delete_action", None)
+        if callable(deleter):
+            await deleter(activity_id, user)
+        else:
+            await service.update_action(activity_id, ActivityUpdateSchema(is_active=False), user)
+        return {"success": True}
+    except AppError as exc:
+        raise exc.to_http() from exc

@@ -138,3 +138,11 @@ class GroupsRepo:
             lambda: db.table("community_actions").update(payload).eq("id", action_id).execute()
         )
         return res.data[0] if res.data else None
+
+    async def delete_action(self, action_id: int | str) -> bool:
+        db = get_db()
+        existing = await self.get_action(action_id)
+        if existing is None:
+            return False
+        await db_exec(lambda: db.table("community_actions").delete().eq("id", action_id).execute())
+        return True

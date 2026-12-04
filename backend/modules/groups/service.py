@@ -224,6 +224,8 @@ class GroupsService:
             payload["points"] = float(data.points)
         if data.chat_id is not None:
             payload["chat_id"] = data.chat_id
+        if getattr(data, "is_active", None) is not None:
+            payload["is_active"] = bool(data.is_active)
 
         if not payload:
             return existing
@@ -232,3 +234,22 @@ class GroupsService:
         if updated is None:
             raise NotFoundError("Активность не найдена")
         return updated
+
+    async def delete_action(self, action_id: int | str, user: CurrentUser) -> None:
+        existing = await self.repo.get_action(action_id)
+        if existing is None:
+            raise NotFoundError("Активность не найдена")
+
+        target_chat_id = existing.get("chat_id")
+        if target_chat_id is not None:
+            ctx = await resolve_access_context(user, target_chat_id)
+            if not ctx.is_admin:
+                raise ForbiddenError("Недостаточно прав для удаления активности")
+
+        deleter = getattr(self.repo, "delete_action", None)
+        if callable(deleter):
+            deleted = await deleter(action_id)
+            if not deleted:
+                raise NotFoundError("Активность не найдена")
+        else:
+            await self.repo.update_action(action_id, {"is_active": False})

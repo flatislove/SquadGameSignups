@@ -267,19 +267,10 @@ export function createSettingsGateway(deps = {}) {
       }
       const encodedId = requireId(normalizedId, "activity_id");
       const query = buildChatQuery(resolvedChatId);
-      const groupPart =
-        resolvedChatId !== null && resolvedChatId !== undefined
-          ? `/api/groups/${encodeURIComponent(String(resolvedChatId))}/activities/${encodedId}`
-          : null;
 
       return requestWith405Fallback([
         {
           path: `/api/groups/activities/${encodedId}`,
-          options: { method: "DELETE", query },
-        },
-        ...(groupPart ? [{ path: groupPart, options: { method: "DELETE" } }] : []),
-        {
-          path: `/api/activities/${encodedId}`,
           options: { method: "DELETE", query },
         },
         {

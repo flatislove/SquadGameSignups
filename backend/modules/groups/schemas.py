@@ -50,3 +50,5 @@ class ActivityUpdateSchema(BaseModel):
     chat_id: int | None = None
     title: str | None = Field(default=None, min_length=1, max_length=255)
     points: float | None = None
+    is_active: bool | None = None
+    archived: bool | None = None

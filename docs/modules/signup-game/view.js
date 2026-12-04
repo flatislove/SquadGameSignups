@@ -12,6 +12,9 @@ export async function renderSignupGameView(container) {
     window.Alpine.destroyTree(target);
   }
 
-  registerAlpineComponent("signupGameApp", createSignupGameController);
   target.innerHTML = renderSignupGameTemplate();
+
+  if (typeof window !== "undefined" && typeof window.Alpine?.initTree === "function") {
+    window.Alpine.initTree(target);
+  }
 }

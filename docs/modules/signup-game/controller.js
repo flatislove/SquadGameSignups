@@ -123,14 +123,16 @@ export function createSignupGameController() {
       const state = store?.getState?.() || {};
       const fallbackCard = state.selectedSignupGame || null;
       const initialGameId = getActiveGameId() || fallbackCard?.id || null;
-      const initialChatId = getActiveChatId() || fallbackCard?.raw?.chat_id || null;
+      const initialChatId =
+        getActiveChatId() || fallbackCard?.chatId || fallbackCard?.raw?.chat_id || null;
       const initialTgId = getCurrentTelegramId();
 
       if (fallbackCard && !this.game) {
         this.game = formatSignupGameDetail(
           fallbackCard.raw || fallbackCard,
           fallbackCard,
-          initialTgId
+          initialTgId,
+          initialChatId
         );
       }
 
@@ -146,7 +148,8 @@ export function createSignupGameController() {
       const state = store?.getState?.() || {};
       const fallbackCard = state.selectedSignupGame || null;
       const gameId = getActiveGameId() || fallbackCard?.id || null;
-      const chatId = getActiveChatId() || fallbackCard?.raw?.chat_id || null;
+      const chatId =
+        getActiveChatId() || fallbackCard?.chatId || fallbackCard?.raw?.chat_id || null;
 
       this.gameId = gameId ? String(gameId) : null;
       this.chatId = chatId;
@@ -212,7 +215,12 @@ export function createSignupGameController() {
           return;
         }
 
-        let formatted = formatSignupGameDetail(gamePayload, fallbackCard, currentTgId);
+        let formatted = formatSignupGameDetail(
+          gamePayload,
+          fallbackCard,
+          currentTgId,
+          chatId
+        );
         if (typeof forceSignedState === "boolean") {
           formatted = syncSignedState(formatted, forceSignedState);
         }
@@ -236,25 +244,26 @@ export function createSignupGameController() {
       this.infoMessage = "";
 
       const tgId = this.telegramId || getCurrentTelegramId();
+      const chatId = this.chatId || getActiveChatId();
       const requestBody = {
-        ...(this.chatId ? { chat_id: this.chatId } : {}),
+        ...(chatId ? { chat_id: chatId } : {}),
         ...(tgId ? { telegram_id: Number(tgId) } : {}),
       };
 
       try {
         let actionRes = null;
         if (typeof settingsGateway?.signupForGame === "function") {
-          actionRes = await settingsGateway.signupForGame(this.gameId, requestBody, this.chatId);
+          actionRes = await settingsGateway.signupForGame(this.gameId, requestBody, chatId);
         } else {
           actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "POST",
-            query: this.chatId ? { chat_id: this.chatId } : undefined,
+            query: chatId ? { chat_id: chatId } : undefined,
             body: requestBody,
           });
         }
 
         const baseGame = actionRes?.game
-          ? formatSignupGameDetail(actionRes.game, this.game, tgId)
+          ? formatSignupGameDetail(actionRes.game, this.game, tgId, chatId)
           : this.game;
         this.game = syncSignedState(baseGame, true);
 
@@ -283,23 +292,24 @@ export function createSignupGameController() {
       this.infoMessage = "";
 
       const tgId = this.telegramId || getCurrentTelegramId();
+      const chatId = this.chatId || getActiveChatId();
 
       try {
         let actionRes = null;
         if (typeof settingsGateway?.cancelGameSignup === "function") {
-          actionRes = await settingsGateway.cancelGameSignup(this.gameId, this.chatId, tgId);
+          actionRes = await settingsGateway.cancelGameSignup(this.gameId, chatId, tgId);
         } else {
           actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "DELETE",
             query: {
-              ...(this.chatId ? { chat_id: this.chatId } : {}),
+              ...(chatId ? { chat_id: chatId } : {}),
               ...(tgId ? { telegram_id: Number(tgId) } : {}),
             },
           });
         }
 
         const baseGame = actionRes?.game
-          ? formatSignupGameDetail(actionRes.game, this.game, tgId)
+          ? formatSignupGameDetail(actionRes.game, this.game, tgId, chatId)
           : this.game;
         this.game = syncSignedState(baseGame, false);
 
@@ -316,14 +326,19 @@ export function createSignupGameController() {
     },
 
     goBackToSignups() {
+      const chatId = this.chatId || getActiveChatId();
       store.setState({
         route: "signups",
         gameId: null,
+        ...(chatId ? { chatId } : {}),
       });
 
       const alpineApp = ensureAlpineStore("app");
       if (alpineApp) {
         alpineApp.gameId = null;
+        if (chatId) {
+          alpineApp.chatId = chatId;
+        }
         alpineApp.route = "signups";
       }
 
@@ -334,6 +349,7 @@ export function createSignupGameController() {
             detail: {
               route: "signups",
               gameId: null,
+              chatId,
             },
           })
         );

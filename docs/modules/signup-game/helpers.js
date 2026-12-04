@@ -9,6 +9,14 @@ function normalizeTgId(value) {
   return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : null;
 }
 
+function normalizeChatId(value) {
+  if (value === undefined || value === null || typeof value === "boolean") {
+    return null;
+  }
+  const str = String(value).trim();
+  return str.length > 0 ? str : null;
+}
+
 export function formatBalanceValue(rawBalance, currency = "KZT") {
   if (rawBalance && typeof rawBalance === "object") {
     const amount = rawBalance.balance ?? rawBalance.amount ?? 0;
@@ -18,7 +26,7 @@ export function formatBalanceValue(rawBalance, currency = "KZT") {
   return formatMoney(rawBalance ?? 0, currency);
 }
 
-export function normalizeSignupParticipants(game) {
+export function normalizeSignupParticipants(game, activeChatId = null) {
   const rawList = Array.isArray(game?.signups)
     ? game.signups
     : Array.isArray(game?.players)
@@ -26,6 +34,8 @@ export function normalizeSignupParticipants(game) {
       : Array.isArray(game?.participants)
         ? game.participants
         : [];
+
+  const groupId = normalizeChatId(activeChatId ?? game?.chat_id);
 
   return rawList
     .filter(
@@ -41,6 +51,7 @@ export function normalizeSignupParticipants(game) {
           id: `raw-${strId}-${index}`,
           playerId: strId,
           telegramId: null,
+          chatId: groupId,
           name: `Игрок #${strId}`,
           username: "",
           isPaid: false,
@@ -57,6 +68,11 @@ export function normalizeSignupParticipants(game) {
         normalizeTgId(nestedPlayer?.tg_id) ||
         normalizeTgId(item?.telegram_id) ||
         normalizeTgId(item?.tg_id);
+
+      const participantChatId =
+        normalizeChatId(item?.chat_id) ||
+        normalizeChatId(nestedPlayer?.chat_id) ||
+        groupId;
 
       const playerId = String(
         item?.player_id ??
@@ -103,17 +119,37 @@ export function normalizeSignupParticipants(game) {
         id: telegramId ? `tg-${telegramId}-${index}` : `${playerId}-${index}`,
         playerId,
         telegramId,
+        chatId: participantChatId,
         name: displayName,
         username: rawUsername ? `@${rawUsername}` : "",
         isPaid,
       };
+    })
+    .filter((p) => {
+      if (!groupId || !p.chatId) return true;
+      return String(p.chatId) === String(groupId);
     });
 }
 
-export function checkIsUserSignedUp(participants, telegramId) {
+export function checkIsUserSignedUp(participants, telegramId, chatId = null, game = null) {
   const targetTgId = normalizeTgId(telegramId);
-  if (!targetTgId) return false;
-  return (participants || []).some((p) => normalizeTgId(p?.telegramId) === targetTgId);
+  const targetChatId = normalizeChatId(chatId ?? game?.chat_id);
+
+  if (targetTgId) {
+    const matched = (participants || []).some((p) => {
+      if (normalizeTgId(p?.telegramId) !== targetTgId) return false;
+      const pChatId = normalizeChatId(p?.chatId);
+      if (targetChatId && pChatId && String(pChatId) !== String(targetChatId)) {
+        return false;
+      }
+      return true;
+    });
+    if (matched) return true;
+  }
+
+  return Boolean(
+    game?.is_signed_up ?? game?.isSignedUp ?? game?.signed_up ?? false
+  );
 }
 
 export function checkCanSignup(game, isSignedUp, isFull) {
@@ -132,7 +168,7 @@ export function checkCanSignup(game, isSignedUp, isFull) {
   return true;
 }
 
-export function formatSignupGameDetail(game, fallbackCard = null, telegramId = null) {
+export function formatSignupGameDetail(game, fallbackCard = null, telegramId = null, chatId = null) {
   const source = game && typeof game === "object" ? game : {};
   const fallback =
     fallbackCard?.raw && typeof fallbackCard.raw === "object"
@@ -140,6 +176,7 @@ export function formatSignupGameDetail(game, fallbackCard = null, telegramId = n
       : fallbackCard || {};
 
   const merged = { ...fallback, ...source };
+  const effectiveChatId = normalizeChatId(chatId ?? merged.chat_id);
   const id = String(merged.id ?? merged.game_id ?? fallbackCard?.id ?? "");
 
   const title =
@@ -169,7 +206,7 @@ export function formatSignupGameDetail(game, fallbackCard = null, telegramId = n
   const feeText = fee > 0 ? formatMoney(fee) : "Бесплатно";
   const statusText = formatGameStatus(merged.status) || fallbackCard?.statusText || "";
 
-  const participants = normalizeSignupParticipants(merged);
+  const participants = normalizeSignupParticipants(merged, effectiveChatId);
   const signedCount = Number(
     merged.signed_up_count ??
       merged.signups_count ??
@@ -179,11 +216,12 @@ export function formatSignupGameDetail(game, fallbackCard = null, telegramId = n
   const limit = Number(merged.player_limit ?? merged.spots_count ?? 0);
   const spotsText = limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`;
   const isFull = limit > 0 && signedCount >= limit;
-  const isSignedUp = checkIsUserSignedUp(participants, telegramId);
+  const isSignedUp = checkIsUserSignedUp(participants, telegramId, effectiveChatId, merged);
   const canSignup = checkCanSignup(merged, isSignedUp, isFull);
 
   return {
     id,
+    chatId: effectiveChatId,
     title,
     dateText,
     timeText,

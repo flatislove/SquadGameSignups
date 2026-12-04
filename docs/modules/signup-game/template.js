@@ -12,6 +12,14 @@ export function renderSignupGameTemplate() {
         </button>
       </div>
 
+      <template x-if="error">
+        <div class="alert alert-warning border rounded-4 mb-0" role="alert" x-text="error"></div>
+      </template>
+
+      <template x-if="infoMessage">
+        <div class="alert alert-info border rounded-4 mb-0" role="status" x-text="infoMessage"></div>
+      </template>
+
       <template x-if="loading && !game">
         <div class="card bg-body-tertiary border rounded-4">
           <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
@@ -36,7 +44,7 @@ export function renderSignupGameTemplate() {
                   </div>
                 </div>
                 <div class="d-flex align-items-center gap-2">
-                  <span class="badge text-bg-success" x-show="game.isSignedUp">Вы записаны</span>
+                  <span class="badge text-bg-success" x-show="Boolean(game.isSignedUp)">Вы записаны</span>
                   <span class="badge text-bg-secondary" x-show="game.statusText" x-text="game.statusText"></span>
                 </div>
               </div>
@@ -92,7 +100,10 @@ export function renderSignupGameTemplate() {
               </template>
 
               <div class="d-flex flex-column gap-2" x-show="game.participants.length > 0">
-                <template x-for="(p, idx) in game.participants" :key="p.id + '-' + idx">
+                <template
+                  x-for="(p, idx) in game.participants"
+                  :key="(p.id || p.telegramId || p.playerId || 'participant') + '-' + idx"
+                >
                   <div class="p-2 px-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2">
                     <div class="d-flex align-items-center gap-2 min-w-0">
                       <span class="text-body-secondary small" x-text="(idx + 1) + '.'"></span>

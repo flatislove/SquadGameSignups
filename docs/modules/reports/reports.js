@@ -92,14 +92,17 @@ function formatGameTitle(game, index = 0) {
 
 function formatWinrate(stats) {
   if (!stats || typeof stats !== "object") return "—";
-  if (typeof stats.winrate === "number") {
-    return `${stats.winrate.toFixed(1)}%`;
+  const rawRate = stats.win_rate ?? stats.winrate;
+  if (typeof rawRate === "number") {
+    return `${rawRate.toFixed(1)}%`;
   }
-  if (typeof stats.winrate === "string" && stats.winrate.trim()) {
-    return stats.winrate;
+  if (typeof rawRate === "string" && rawRate.trim()) {
+    return rawRate;
   }
   const wins = Number(stats.wins ?? stats.won_games ?? 0);
-  const games = Number(stats.visits ?? stats.games_played ?? stats.total_games ?? 0);
+  const games = Number(
+    stats.visits_count ?? stats.visits ?? stats.games_played ?? stats.total_games ?? 0
+  );
   if (!games) return "0%";
   return `${((wins / games) * 100).toFixed(1)}%`;
 }
@@ -493,9 +496,15 @@ export function reportsApp() {
           query: { chat_id: this.chatId },
         });
         const payload = data?.summary || data?.stats || data || {};
-        const visits = Number(payload.visits ?? payload.games_played ?? payload.total_games ?? 0);
+        const visits = Number(
+          payload.visits_count ?? payload.visits ?? payload.games_played ?? payload.total_games ?? 0
+        );
         const rawLastVisit =
-          payload.last_visit ?? payload.last_game_date ?? payload.last_played_at ?? null;
+          payload.last_visit_date ??
+          payload.last_visit ??
+          payload.last_game_date ??
+          payload.last_played_at ??
+          null;
 
         this.personalStats = {
           visits: Number.isFinite(visits) ? visits : 0,
@@ -539,7 +548,7 @@ export function reportsApp() {
       this.gameReportError = "";
 
       try {
-        const data = await apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/report`, {
+        const data = await apiRequest(`/api/reports/game/${encodeURIComponent(String(gameId))}`, {
           query: { chat_id: this.chatId },
         });
         const payload = extractReportPayload(data);

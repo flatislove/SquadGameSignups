@@ -17,6 +17,88 @@ function normalizeChatId(value) {
   return str.length > 0 ? str : null;
 }
 
+function normalizeSinglePlayerEntry(item, index = 0, groupId = null) {
+  if (typeof item === "string" || typeof item === "number") {
+    const strId = String(item);
+    return {
+      id: `raw-${strId}-${index}`,
+      playerId: strId,
+      telegramId: null,
+      chatId: groupId,
+      name: `Игрок #${strId}`,
+      username: "",
+      isPaid: false,
+    };
+  }
+
+  const nestedPlayer =
+    (item?.players && typeof item.players === "object" ? item.players : null) ||
+    (item?.player && typeof item.player === "object" ? item.player : null) ||
+    item;
+
+  const telegramId =
+    normalizeTgId(nestedPlayer?.telegram_id) ||
+    normalizeTgId(nestedPlayer?.tg_id) ||
+    normalizeTgId(item?.telegram_id) ||
+    normalizeTgId(item?.tg_id);
+
+  const participantChatId =
+    normalizeChatId(item?.chat_id) ||
+    normalizeChatId(nestedPlayer?.chat_id) ||
+    groupId;
+
+  const playerId = String(
+    item?.player_id ??
+      nestedPlayer?.player_id ??
+      nestedPlayer?.id ??
+      telegramId ??
+      `row-${index}`
+  );
+
+  const combinedName = [nestedPlayer?.first_name, nestedPlayer?.last_name]
+    .map((part) => (part ? String(part).trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+
+  const fullName = String(
+    nestedPlayer?.name ||
+      nestedPlayer?.full_name ||
+      item?.full_name ||
+      item?.name ||
+      combinedName ||
+      nestedPlayer?.first_name ||
+      ""
+  ).trim();
+
+  const rawUsername = String(
+    nestedPlayer?.telegram_username ||
+      nestedPlayer?.username ||
+      item?.telegram_username ||
+      item?.username ||
+      ""
+  )
+    .trim()
+    .replace(/^@/, "");
+
+  const displayName =
+    fullName ||
+    (rawUsername ? `@${rawUsername}` : telegramId ? `TG #${telegramId}` : `Игрок #${playerId}`);
+
+  const isPaid = Boolean(
+    item?.is_paid ?? item?.paid ?? nestedPlayer?.is_paid ?? false
+  );
+
+  return {
+    id: telegramId ? `tg-${telegramId}-${index}` : `${playerId}-${index}`,
+    playerId,
+    telegramId,
+    chatId: participantChatId,
+    name: displayName,
+    username: rawUsername ? `@${rawUsername}` : "",
+    isPaid,
+  };
+}
+
 export function formatBalanceValue(rawBalance, currency = "KZT") {
   if (rawBalance && typeof rawBalance === "object") {
     const amount = rawBalance.balance ?? rawBalance.amount ?? 0;
@@ -24,6 +106,28 @@ export function formatBalanceValue(rawBalance, currency = "KZT") {
     return formatMoney(amount, cur);
   }
   return formatMoney(rawBalance ?? 0, currency);
+}
+
+export function normalizeGroupPlayers(rawData, activeChatId = null) {
+  const groupId = normalizeChatId(activeChatId);
+  const rawList = Array.isArray(rawData)
+    ? rawData
+    : Array.isArray(rawData?.players)
+      ? rawData.players
+      : Array.isArray(rawData?.members)
+        ? rawData.members
+        : Array.isArray(rawData?.items)
+          ? rawData.items
+          : Array.isArray(rawData?.data)
+            ? rawData.data
+            : [];
+
+  return rawList
+    .map((item, idx) => normalizeSinglePlayerEntry(item, idx, groupId))
+    .filter((p) => {
+      if (!groupId || !p.chatId) return true;
+      return String(p.chatId) === String(groupId);
+    });
 }
 
 export function normalizeSignupParticipants(game, activeChatId = null) {
@@ -44,91 +148,50 @@ export function normalizeSignupParticipants(game, activeChatId = null) {
         typeof item !== "object" ||
         String(item.signup_status || "confirmed").trim().toLowerCase() !== "cancelled"
     )
-    .map((item, index) => {
-      if (typeof item === "string" || typeof item === "number") {
-        const strId = String(item);
-        return {
-          id: `raw-${strId}-${index}`,
-          playerId: strId,
-          telegramId: null,
-          chatId: groupId,
-          name: `Игрок #${strId}`,
-          username: "",
-          isPaid: false,
-        };
-      }
-
-      const nestedPlayer =
-        (item?.players && typeof item.players === "object" ? item.players : null) ||
-        (item?.player && typeof item.player === "object" ? item.player : null) ||
-        item;
-
-      const telegramId =
-        normalizeTgId(nestedPlayer?.telegram_id) ||
-        normalizeTgId(nestedPlayer?.tg_id) ||
-        normalizeTgId(item?.telegram_id) ||
-        normalizeTgId(item?.tg_id);
-
-      const participantChatId =
-        normalizeChatId(item?.chat_id) ||
-        normalizeChatId(nestedPlayer?.chat_id) ||
-        groupId;
-
-      const playerId = String(
-        item?.player_id ??
-          nestedPlayer?.player_id ??
-          nestedPlayer?.id ??
-          telegramId ??
-          `row-${index}`
-      );
-
-      const combinedName = [nestedPlayer?.first_name, nestedPlayer?.last_name]
-        .map((part) => (part ? String(part).trim() : ""))
-        .filter(Boolean)
-        .join(" ");
-
-      const fullName = String(
-        nestedPlayer?.name ||
-          nestedPlayer?.full_name ||
-          item?.full_name ||
-          item?.name ||
-          combinedName ||
-          nestedPlayer?.first_name ||
-          ""
-      ).trim();
-
-      const rawUsername = String(
-        nestedPlayer?.telegram_username ||
-          nestedPlayer?.username ||
-          item?.telegram_username ||
-          item?.username ||
-          ""
-      )
-        .trim()
-        .replace(/^@/, "");
-
-      const displayName =
-        fullName ||
-        (rawUsername ? `@${rawUsername}` : telegramId ? `TG #${telegramId}` : `Игрок #${playerId}`);
-
-      const isPaid = Boolean(
-        item?.is_paid ?? item?.paid ?? nestedPlayer?.is_paid ?? false
-      );
-
-      return {
-        id: telegramId ? `tg-${telegramId}-${index}` : `${playerId}-${index}`,
-        playerId,
-        telegramId,
-        chatId: participantChatId,
-        name: displayName,
-        username: rawUsername ? `@${rawUsername}` : "",
-        isPaid,
-      };
-    })
+    .map((item, index) => normalizeSinglePlayerEntry(item, index, groupId))
     .filter((p) => {
       if (!groupId || !p.chatId) return true;
       return String(p.chatId) === String(groupId);
     });
+}
+
+export function mergeSignedUpPlayer(gameDetail, playerItem, currentTelegramId = null) {
+  if (!gameDetail || !playerItem) return gameDetail;
+
+  const groupId = normalizeChatId(gameDetail.chatId ?? gameDetail.raw?.chat_id);
+  const existing = Array.isArray(gameDetail.participants) ? gameDetail.participants : [];
+  const candidate = normalizeSinglePlayerEntry(playerItem, existing.length, groupId);
+
+  const alreadyExists = existing.some((p) => {
+    if (candidate.telegramId && p.telegramId && String(p.telegramId) === String(candidate.telegramId)) {
+      return true;
+    }
+    if (candidate.playerId && p.playerId && String(p.playerId) === String(candidate.playerId)) {
+      return true;
+    }
+    return false;
+  });
+
+  const participants = alreadyExists ? existing : [...existing, candidate];
+  const signedCount = Math.max(Number(gameDetail.signedCount || 0) + (alreadyExists ? 0 : 1), participants.length);
+  const limit = Number(gameDetail.limit || 0);
+  const isFull = limit > 0 && signedCount >= limit;
+
+  const targetTg = normalizeTgId(currentTelegramId);
+  const addedSelf = Boolean(
+    targetTg && candidate.telegramId && String(candidate.telegramId) === targetTg
+  );
+  const isSignedUp = Boolean(gameDetail.isSignedUp || addedSelf);
+
+  return {
+    ...gameDetail,
+    participants,
+    signedCount,
+    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
+    isFull,
+    isSignedUp,
+    canSignup: !isSignedUp && !isFull,
+  };
 }
 
 export function checkIsUserSignedUp(participants, telegramId, chatId = null, game = null) {

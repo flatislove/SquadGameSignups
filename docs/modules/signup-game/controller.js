@@ -68,6 +68,74 @@ function getCurrentTelegramId(meData = null) {
   return null;
 }
 
+function resolveIsAdmin(meData = null) {
+  const state = store?.getState?.() || {};
+  const alpineApp = typeof window !== "undefined" ? window.Alpine?.store?.("app") : undefined;
+
+  if (typeof state.canManageGroupUi === "boolean") {
+    return state.canManageGroupUi;
+  }
+  if (typeof alpineApp?.canManageGroupUi === "boolean") {
+    return alpineApp.canManageGroupUi;
+  }
+
+  const roleCandidate =
+    alpineApp?.groupRole ||
+    state.groupRole ||
+    meData?.group_role ||
+    meData?.role ||
+    alpineApp?.user?.role ||
+    state.user?.role ||
+    "";
+
+  const role = String(roleCandidate).trim().toLowerCase();
+  return role === "owner" || role === "admin" || role === "administrator";
+}
+
+function normalizeGroupPlayer(item, idx = 0) {
+  const p = item?.players && typeof item.players === "object" ? item.players : item;
+  const id = p?.id ?? item?.player_id ?? item?.user_id ?? item?.telegram_id ?? `gp-${idx}`;
+  const telegramId = normalizeTgId(
+    p?.telegram_id ?? p?.tg_id ?? item?.telegram_id ?? item?.tg_id ?? p?.id
+  );
+  const name =
+    p?.name ||
+    p?.full_name ||
+    [p?.first_name, p?.last_name].filter(Boolean).join(" ") ||
+    p?.username ||
+    `Игрок #${id}`;
+  const rawUsername = p?.username || item?.username || "";
+  const username = rawUsername
+    ? String(rawUsername).startsWith("@")
+      ? String(rawUsername)
+      : `@${String(rawUsername)}`
+    : "";
+
+  return {
+    ...p,
+    id: String(id),
+    telegramId,
+    name: String(name),
+    username,
+    isPaid: Boolean(item?.is_paid ?? item?.isPaid ?? false),
+  };
+}
+
+function extractGroupPlayersList(data) {
+  const rawList = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.players)
+      ? data.players
+      : Array.isArray(data?.members)
+        ? data.members
+        : Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data?.data)
+            ? data.data
+            : [];
+  return rawList.map((item, idx) => normalizeGroupPlayer(item, idx));
+}
+
 function reportError(controller, message) {
   const text = message || "Произошла ошибка";
   if (typeof store?.setError === "function") {
@@ -102,23 +170,78 @@ function syncSignedState(gameDetail, isSignedUp) {
   };
 }
 
+function syncParticipantsCount(gameDetail, nextParticipants) {
+  if (!gameDetail) return gameDetail;
+  const participants = Array.isArray(nextParticipants) ? nextParticipants : [];
+  const signedCount = participants.length;
+  const limit = Number(gameDetail.limit || 0);
+  const isFull = limit > 0 && signedCount >= limit;
+
+  return {
+    ...gameDetail,
+    participants,
+    signedCount,
+    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
+    isFull,
+    canSignup: !gameDetail.isSignedUp && !isFull,
+  };
+}
+
 export function createSignupGameController() {
   return {
     chatId: null,
     gameId: null,
     telegramId: null,
+    isAdmin: false,
     loading: false,
     submitting: false,
     error: "",
     infoMessage: "",
     balanceText: "0.00 KZT",
     game: null,
+
+    groupPlayers: [],
+    groupPlayerSearch: "",
+    selectedGroupPlayerId: "",
+    loadingGroupPlayers: false,
+    addingGroupPlayer: false,
+    groupPlayerError: "",
+    groupPlayerNotice: "",
+
     _loadSeq: 0,
+
+    get filteredGroupPlayers() {
+      const participants = Array.isArray(this.game?.participants) ? this.game.participants : [];
+      const existingKeys = new Set();
+      for (const p of participants) {
+        if (p?.id !== undefined && p?.id !== null) existingKeys.add(String(p.id));
+        if (p?.playerId !== undefined && p?.playerId !== null) existingKeys.add(String(p.playerId));
+        if (p?.telegramId) existingKeys.add(String(p.telegramId));
+        const normTg = normalizeTgId(p?.telegram_id ?? p?.tg_id);
+        if (normTg) existingKeys.add(normTg);
+      }
+
+      const query = String(this.groupPlayerSearch || "").trim().toLowerCase();
+
+      return (this.groupPlayers || []).filter((gp) => {
+        const idKey = String(gp.id || "");
+        const tgKey = gp.telegramId ? String(gp.telegramId) : "";
+        if ((idKey && existingKeys.has(idKey)) || (tgKey && existingKeys.has(tgKey))) {
+          return false;
+        }
+        if (!query) return true;
+        const hay = `${gp.name || ""} ${gp.username || ""}`.toLowerCase();
+        return hay.includes(query);
+      });
+    },
 
     async init() {
       this.submitting = false;
       this.error = "";
       this.infoMessage = "";
+      this.groupPlayerError = "";
+      this.groupPlayerNotice = "";
+      this.isAdmin = resolveIsAdmin();
 
       const state = store?.getState?.() || {};
       const fallbackCard = state.selectedSignupGame || null;
@@ -143,6 +266,104 @@ export function createSignupGameController() {
       await this.reload();
     },
 
+    async loadGroupPlayers(chatId = this.chatId) {
+      if (!this.isAdmin || !chatId) {
+        this.groupPlayers = [];
+        return;
+      }
+
+      this.loadingGroupPlayers = true;
+      this.groupPlayerError = "";
+
+      try {
+        let data = null;
+        if (typeof settingsGateway?.listGroupPlayers === "function") {
+          data = await settingsGateway.listGroupPlayers(chatId);
+        } else if (typeof settingsGateway?.getGroupPlayers === "function") {
+          data = await settingsGateway.getGroupPlayers(chatId);
+        } else if (typeof settingsGateway?.listPlayers === "function") {
+          data = await settingsGateway.listPlayers(chatId);
+        } else {
+          data = await apiRequest("/api/players", {
+            query: { chat_id: chatId },
+          });
+        }
+
+        this.groupPlayers = extractGroupPlayersList(data);
+      } catch (err) {
+        this.groupPlayerError = err?.message || "Не удалось загрузить игроков группы";
+        this.groupPlayers = [];
+      } finally {
+        this.loadingGroupPlayers = false;
+      }
+    },
+
+    async addPlayerFromGroup() {
+      const selectedId = String(this.selectedGroupPlayerId || "").trim();
+      if (!selectedId || !this.gameId || this.addingGroupPlayer || !this.game) return;
+
+      const candidate = (this.groupPlayers || []).find(
+        (gp) => String(gp.id) === selectedId || String(gp.telegramId || "") === selectedId
+      );
+      if (!candidate) return;
+
+      this.addingGroupPlayer = true;
+      this.groupPlayerError = "";
+      this.groupPlayerNotice = "";
+
+      const chatId = this.chatId || getActiveChatId();
+      const requestBody = {
+        ...(chatId ? { chat_id: chatId } : {}),
+        player_id: candidate.id,
+        ...(candidate.telegramId ? { telegram_id: Number(candidate.telegramId) } : {}),
+      };
+
+      try {
+        let actionRes = null;
+        if (typeof settingsGateway?.addPlayerToGame === "function") {
+          actionRes = await settingsGateway.addPlayerToGame(this.gameId, requestBody, chatId);
+        } else if (typeof settingsGateway?.addGameSignup === "function") {
+          actionRes = await settingsGateway.addGameSignup(this.gameId, requestBody, chatId);
+        } else {
+          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
+            method: "POST",
+            query: chatId ? { chat_id: chatId } : undefined,
+            body: requestBody,
+          });
+        }
+
+        if (actionRes?.game) {
+          this.game = formatSignupGameDetail(
+            actionRes.game,
+            this.game,
+            this.telegramId,
+            chatId
+          );
+        } else {
+          const currentList = Array.isArray(this.game.participants) ? this.game.participants : [];
+          const exists = currentList.some(
+            (p) =>
+              String(p.id) === String(candidate.id) ||
+              (candidate.telegramId && String(p.telegramId || "") === String(candidate.telegramId))
+          );
+          const nextList = exists ? currentList : [...currentList, { ...candidate }];
+          this.game = syncParticipantsCount(this.game, nextList);
+        }
+
+        this.selectedGroupPlayerId = "";
+        this.groupPlayerNotice = `Добавлен: ${candidate.name}`;
+        reportInfo(this, `Игрок ${candidate.name} добавлен в игру`);
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("signups:refresh"));
+        }
+      } catch (err) {
+        this.groupPlayerError = err?.message || "Не удалось добавить игрока в игру";
+      } finally {
+        this.addingGroupPlayer = false;
+      }
+    },
+
     async reload({ forceSignedState = null } = {}) {
       const seq = ++this._loadSeq;
       const state = store?.getState?.() || {};
@@ -153,6 +374,7 @@ export function createSignupGameController() {
 
       this.gameId = gameId ? String(gameId) : null;
       this.chatId = chatId;
+      this.isAdmin = resolveIsAdmin();
       this.error = "";
 
       if (!this.gameId) {
@@ -186,6 +408,7 @@ export function createSignupGameController() {
           this.balanceText = formatBalanceValue(rawBalance);
         }
 
+        this.isAdmin = resolveIsAdmin(meData);
         const currentTgId = getCurrentTelegramId(meData) || this.telegramId;
         this.telegramId = currentTgId;
 
@@ -226,6 +449,10 @@ export function createSignupGameController() {
         }
 
         this.game = formatted;
+
+        if (this.isAdmin && chatId) {
+          await this.loadGroupPlayers(chatId);
+        }
       } catch (err) {
         if (seq !== this._loadSeq) return;
         reportError(this, err?.message || "Ошибка загрузки страницы записи");

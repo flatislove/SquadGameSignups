@@ -84,6 +84,66 @@ export function renderSignupGameTemplate() {
             </div>
           </section>
 
+          <!-- Блок добавления игрока из базы группы (только для админа) -->
+          <template x-if="isAdmin">
+            <section class="card bg-body-tertiary border rounded-4" aria-label="Добавить игрока из группы">
+              <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between gap-2">
+                <h4 class="h6 fw-bold mb-0">Добавить из базы группы</h4>
+                <span class="badge text-bg-secondary" x-text="filteredGroupPlayers.length"></span>
+              </div>
+              <div class="card-body d-flex flex-column gap-2 py-3">
+                <input
+                  type="search"
+                  class="form-control form-control-sm bg-body"
+                  placeholder="Поиск по имени или @username..."
+                  x-model="groupPlayerSearch"
+                />
+
+                <div class="input-group input-group-sm">
+                  <select
+                    class="form-select form-select-sm bg-body"
+                    x-model="selectedGroupPlayerId"
+                    :disabled="loadingGroupPlayers || addingGroupPlayer"
+                  >
+                    <option value="">
+                      <span x-text="loadingGroupPlayers ? 'Загрузка игроков группы...' : 'Выберите игрока из группы...'"></span>
+                    </option>
+                    <template
+                      x-for="gp in filteredGroupPlayers"
+                      :key="String(gp.id ?? gp.playerId ?? gp.telegramId)"
+                    >
+                      <option
+                        :value="String(gp.id ?? gp.playerId ?? gp.telegramId)"
+                        x-text="gp.username ? (gp.name + ' (' + gp.username + ')') : gp.name"
+                      ></option>
+                    </template>
+                  </select>
+                  <button
+                    type="button"
+                    class="btn btn-primary fw-semibold px-3"
+                    :disabled="addingGroupPlayer || !selectedGroupPlayerId"
+                    @click="addPlayerFromGroup()"
+                  >
+                    <span
+                      x-show="addingGroupPlayer"
+                      class="spinner-border spinner-border-sm me-1"
+                      role="status"
+                      aria-hidden="true"
+                    ></span>
+                    <span>+ Добавить</span>
+                  </button>
+                </div>
+
+                <template x-if="groupPlayerError">
+                  <div class="alert alert-danger py-1 px-2 small mb-0" x-text="groupPlayerError"></div>
+                </template>
+                <template x-if="groupPlayerNotice">
+                  <div class="text-success small" x-text="groupPlayerNotice"></div>
+                </template>
+              </div>
+            </section>
+          </template>
+
           <!-- Список записавшихся игроков -->
           <section class="card bg-body-tertiary border rounded-4" aria-label="Список записавшихся">
             <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between">

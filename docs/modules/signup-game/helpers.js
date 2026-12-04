@@ -173,7 +173,10 @@ export function mergeSignedUpPlayer(gameDetail, playerItem, currentTelegramId = 
   });
 
   const participants = alreadyExists ? existing : [...existing, candidate];
-  const signedCount = Math.max(Number(gameDetail.signedCount || 0) + (alreadyExists ? 0 : 1), participants.length);
+  const signedCount = Math.max(
+    Number(gameDetail.signedCount || 0) + (alreadyExists ? 0 : 1),
+    participants.length
+  );
   const limit = Number(gameDetail.limit || 0);
   const isFull = limit > 0 && signedCount >= limit;
 

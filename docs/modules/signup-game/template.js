@@ -103,11 +103,12 @@ export function renderSignupGameTemplate() {
                   <select
                     class="form-select form-select-sm bg-body"
                     x-model="selectedGroupPlayerId"
-                    :disabled="loadingGroupPlayers || addingGroupPlayer"
+                    :disabled="loadingGroupPlayers || addingGroupPlayer || filteredGroupPlayers.length === 0"
                   >
-                    <option value="">
-                      <span x-text="loadingGroupPlayers ? 'Загрузка игроков группы...' : 'Выберите игрока из группы...'"></span>
-                    </option>
+                    <option
+                      value=""
+                      x-text="loadingGroupPlayers ? 'Загрузка игроков группы...' : (filteredGroupPlayers.length === 0 ? 'Нет доступных игроков' : 'Выберите игрока из группы...')"
+                    ></option>
                     <template
                       x-for="gp in filteredGroupPlayers"
                       :key="String(gp.id ?? gp.playerId ?? gp.telegramId)"
@@ -121,7 +122,7 @@ export function renderSignupGameTemplate() {
                   <button
                     type="button"
                     class="btn btn-primary fw-semibold px-3"
-                    :disabled="addingGroupPlayer || !selectedGroupPlayerId"
+                    :disabled="addingGroupPlayer || !selectedGroupPlayerId || filteredGroupPlayers.length === 0"
                     @click="addPlayerFromGroup()"
                   >
                     <span

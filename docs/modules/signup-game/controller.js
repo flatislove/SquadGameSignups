@@ -170,23 +170,6 @@ function syncSignedState(gameDetail, isSignedUp) {
   };
 }
 
-function syncParticipantsCount(gameDetail, nextParticipants) {
-  if (!gameDetail) return gameDetail;
-  const participants = Array.isArray(nextParticipants) ? nextParticipants : [];
-  const signedCount = participants.length;
-  const limit = Number(gameDetail.limit || 0);
-  const isFull = limit > 0 && signedCount >= limit;
-
-  return {
-    ...gameDetail,
-    participants,
-    signedCount,
-    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
-    isFull,
-    canSignup: !gameDetail.isSignedUp && !isFull,
-  };
-}
-
 export function createSignupGameController() {
   return {
     chatId: null,
@@ -312,10 +295,13 @@ export function createSignupGameController() {
       this.groupPlayerNotice = "";
 
       const chatId = this.chatId || getActiveChatId();
+      const targetPlayerId = candidate.player_id ?? candidate.id;
+      const targetTgId = candidate.telegramId ? Number(candidate.telegramId) : null;
+
       const requestBody = {
         ...(chatId ? { chat_id: chatId } : {}),
-        player_id: candidate.id,
-        ...(candidate.telegramId ? { telegram_id: Number(candidate.telegramId) } : {}),
+        ...(targetPlayerId ? { player_id: targetPlayerId } : {}),
+        ...(targetTgId ? { telegram_id: targetTgId } : {}),
       };
 
       try {
@@ -325,7 +311,7 @@ export function createSignupGameController() {
         } else if (typeof settingsGateway?.addGameSignup === "function") {
           actionRes = await settingsGateway.addGameSignup(this.gameId, requestBody, chatId);
         } else {
-          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
+          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signups`, {
             method: "POST",
             query: chatId ? { chat_id: chatId } : undefined,
             body: requestBody,
@@ -340,14 +326,7 @@ export function createSignupGameController() {
             chatId
           );
         } else {
-          const currentList = Array.isArray(this.game.participants) ? this.game.participants : [];
-          const exists = currentList.some(
-            (p) =>
-              String(p.id) === String(candidate.id) ||
-              (candidate.telegramId && String(p.telegramId || "") === String(candidate.telegramId))
-          );
-          const nextList = exists ? currentList : [...currentList, { ...candidate }];
-          this.game = syncParticipantsCount(this.game, nextList);
+          await this.reload();
         }
 
         this.selectedGroupPlayerId = "";

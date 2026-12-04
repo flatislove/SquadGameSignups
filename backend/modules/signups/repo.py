@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from typing import Any
+
+from backend.core.db import db_exec, get_db
+
+
+class SignupsRepo:
+    async def get_player_by_telegram_id(
+        self,
+        telegram_id: int,
+        chat_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        db = get_db()
+
+        def _exec():
+            q = db.table("players").select("*").eq("telegram_id", telegram_id)
+            if chat_id is not None:
+                q = q.eq("chat_id", chat_id)
+            return q.limit(1).execute()
+
+        res = await db_exec(_exec)
+        rows = res.data or []
+        if rows:
+            return rows[0]
+
+        if chat_id is not None:
+            def _fallback():
+                return (
+                    db.table("players")
+                    .select("*")
+                    .eq("telegram_id", telegram_id)
+                    .limit(1)
+                    .execute()
+                )
+
+            fb_res = await db_exec(_fallback)
+            return fb_res.data[0] if fb_res.data else None
+
+        return None
+
+    async def get_game_with_venue(self, game_id: str) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("games")
+            .select("*, venues(name, map_link)")
+            .eq("id", game_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    async def get_game_signups(self, game_id: str) -> list[dict[str, Any]]:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, created_at, players(id, name, telegram_username)")
+            .eq("game_id", game_id)
+            .order("created_at")
+            .execute()
+        )
+        return res.data or []
+
+    async def get_signup_record(self, game_id: str, player_id: str) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, created_at")
+            .eq("game_id", game_id)
+            .eq("player_id", player_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    async def insert_signup(
+        self,
+        game_id: str,
+        player_id: str,
+        signup_status: str = "confirmed",
+    ) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .insert(
+                {
+                    "game_id": game_id,
+                    "player_id": player_id,
+                    "signup_status": signup_status,
+                }
+            )
+            .execute()
+        )
+        return res.data[0] if res.data else {}
+
+    async def update_signup_status(self, signup_id: str, signup_status: str) -> dict[str, Any]:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .update({"signup_status": signup_status})
+            .eq("id", signup_id)
+            .execute()
+        )
+        return res.data[0] if res.data else {}
+
+    async def delete_signup(self, signup_id: str) -> None:
+        db = get_db()
+        await db_exec(lambda: db.table("signups").delete().eq("id", signup_id).execute())

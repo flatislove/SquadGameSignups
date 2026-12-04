@@ -4,7 +4,6 @@ from typing import Any
 
 from backend.core.auth import CurrentUser
 from backend.core.permissions import resolve_access_context
-from backend.modules.players.service import PlayersService
 from backend.modules.signups.repo import SignupsRepo
 from backend.modules.signups.schemas import (
     GameSignupDetailsDTO,
@@ -29,10 +28,23 @@ class SignupsService:
     def __init__(
         self,
         repo: SignupsRepo | None = None,
-        players_service: PlayersService | None = None,
+        players_service: Any | None = None,
     ) -> None:
         self.repo = repo or SignupsRepo()
-        self.players_service = players_service or PlayersService()
+        self.players_service = players_service
+        self._players_service_initialized = players_service is not None
+
+    def _get_players_service(self) -> Any | None:
+        if self._players_service_initialized:
+            return self.players_service
+        self._players_service_initialized = True
+        try:
+            from backend.modules.players.service import PlayersService
+
+            self.players_service = PlayersService()
+        except Exception:
+            self.players_service = None
+        return self.players_service
 
     @staticmethod
     def _is_active_signup(row: dict[str, Any]) -> bool:
@@ -161,6 +173,42 @@ class SignupsService:
             return {"id": str(pid)}
         return None
 
+    async def _call_players_service_create(
+        self,
+        players_svc: Any,
+        payload: dict[str, Any],
+        user: CurrentUser,
+        chat_id: int | None,
+    ) -> dict[str, Any] | None:
+        create_fn = getattr(players_svc, "create_player", None)
+        if not callable(create_fn):
+            return None
+
+        call_variants = [
+            lambda: create_fn(payload, user),
+            lambda: create_fn(payload, user=user),
+            lambda: create_fn(user=user, payload=payload),
+            lambda: create_fn(payload=payload, user=user, chat_id=chat_id),
+            lambda: create_fn(**payload, user=user),
+        ]
+
+        last_exc: Exception | None = None
+        for call in call_variants:
+            try:
+                created = await call()
+                if isinstance(created, dict) and created.get("id"):
+                    return created
+            except TypeError as exc:
+                last_exc = exc
+                continue
+            except Exception as exc:
+                last_exc = exc
+                break
+
+        if last_exc is not None:
+            raise SignupError(f"Ошибка создания игрока: {last_exc}", status_code=400) from last_exc
+        return None
+
     async def _ensure_player_in_db(
         self,
         user: CurrentUser,
@@ -176,40 +224,39 @@ class SignupsService:
         raw_username = getattr(request, "username", None) or getattr(user, "username", None)
         username = str(raw_username).lstrip("@").strip() if raw_username else None
 
-        if self.players_service and hasattr(self.players_service, "ensure_player"):
-            created = await self.players_service.ensure_player(
-                telegram_id=tg_id,
-                chat_id=chat_id,
-                name=name,
-                username=username,
-                user=user,
-            )
-            if created and created.get("id"):
-                return created
+        payload: dict[str, Any] = {
+            "name": name,
+            "telegram_id": tg_id,
+            "telegram_username": username,
+        }
+        if chat_id is not None:
+            payload["chat_id"] = chat_id
 
-        if self.players_service and hasattr(self.players_service, "create_player"):
-            created = await self.players_service.create_player(
-                {
-                    "telegram_id": tg_id,
-                    "chat_id": chat_id,
-                    "name": name,
-                    "telegram_username": username,
-                }
+        players_svc = self._get_players_service()
+        if players_svc is not None:
+            created = await self._call_players_service_create(
+                players_svc=players_svc,
+                payload=payload,
+                user=user,
+                chat_id=chat_id,
             )
             if created and created.get("id"):
                 return created
 
         if hasattr(self.repo, "create_player"):
-            created = await self.repo.create_player(
-                telegram_id=tg_id,
-                chat_id=chat_id,
-                name=name,
-                telegram_username=username,
-            )
-            if created and created.get("id"):
-                return created
+            try:
+                created = await self.repo.create_player(
+                    telegram_id=tg_id,
+                    chat_id=chat_id,
+                    name=name,
+                    telegram_username=username,
+                )
+                if isinstance(created, dict) and created.get("id"):
+                    return created
+            except Exception as exc:
+                raise SignupError(f"Ошибка создания игрока: {exc}", status_code=400) from exc
 
-        raise SignupError("Не удалось создать запись игрока в базе", status_code=500)
+        raise SignupError("Не удалось создать запись игрока в базе", status_code=400)
 
     async def _build_details(
         self,

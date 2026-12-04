@@ -6,6 +6,22 @@ from backend.core.db import db_exec, get_db
 
 
 class SignupsRepo:
+    async def get_player_by_id(self, player_id: str) -> dict[str, Any] | None:
+        cleaned_id = str(player_id or "").strip()
+        if not cleaned_id:
+            return None
+
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("players")
+            .select("*")
+            .eq("id", cleaned_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return rows[0] if rows else None
+
     async def get_player_by_telegram_id(
         self,
         telegram_id: int,

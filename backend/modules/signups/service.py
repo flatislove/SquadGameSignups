@@ -16,6 +16,7 @@ from backend.modules.signups.schemas import (
 ACTIVE_SIGNUP_STATUSES = {"confirmed", "active", "signed_up"}
 CLOSED_GAME_STATUSES = {"closed", "finished", "cancelled", "canceled", "archived"}
 NON_MEMBER_STATUSES = {"left", "kicked", "banned", "nonmember"}
+ADMIN_ROLES = {"owner", "admin", "administrator"}
 
 
 class SignupError(Exception):
@@ -173,7 +174,7 @@ class SignupsService:
     @classmethod
     def _extract_telegram_id(
         cls,
-        user: CurrentUser,
+        user: CurrentUser | Any,
         request: SignupRequest | None = None,
         explicit_telegram_id: int | None = None,
     ) -> int | None:
@@ -191,7 +192,7 @@ class SignupsService:
 
     @staticmethod
     def _extract_player_name(
-        user: CurrentUser,
+        user: CurrentUser | Any,
         tg_id: int | None,
         request: SignupRequest | None = None,
     ) -> str:
@@ -207,7 +208,43 @@ class SignupsService:
         return name or "Игрок"
 
     @staticmethod
-    def _is_member_of_group(access_ctx: Any, chat_id: int | None) -> bool:
+    def _extract_role(access_ctx: Any) -> str:
+        if access_ctx is None:
+            return ""
+        if isinstance(access_ctx, dict):
+            return str(
+                access_ctx.get("role")
+                or access_ctx.get("member_role")
+                or access_ctx.get("group_role")
+                or ""
+            ).strip().lower()
+        for attr in ("role", "member_role", "group_role"):
+            val = getattr(access_ctx, attr, None)
+            if val:
+                return str(val).strip().lower()
+        return ""
+
+    @classmethod
+    def _is_admin_of_group(cls, access_ctx: Any, user: CurrentUser) -> bool:
+        if cls._extract_role(access_ctx) in ADMIN_ROLES:
+            return True
+        if isinstance(access_ctx, dict):
+            if any(
+                bool(access_ctx.get(k))
+                for k in ("is_admin", "is_owner", "can_manage_group", "can_manage_signups")
+            ):
+                return True
+        elif access_ctx is not None:
+            if any(
+                bool(getattr(access_ctx, k, False))
+                for k in ("is_admin", "is_owner", "can_manage_group", "can_manage_signups")
+            ):
+                return True
+        user_role = str(getattr(user, "role", None) or "").strip().lower()
+        return user_role in ADMIN_ROLES
+
+    @classmethod
+    def _is_member_of_group(cls, access_ctx: Any, chat_id: int | None) -> bool:
         if chat_id is None:
             return True
         if access_ctx is None:
@@ -223,7 +260,7 @@ class SignupsService:
             ).strip().lower()
             if status in NON_MEMBER_STATUSES:
                 return False
-            role = str(access_ctx.get("role") or "").strip().lower()
+            role = cls._extract_role(access_ctx)
             return bool(role or status or access_ctx.get("allowed") or access_ctx.get("can_view"))
 
         for attr in ("is_member", "in_group", "is_group_member"):
@@ -238,25 +275,36 @@ class SignupsService:
         if status in NON_MEMBER_STATUSES:
             return False
 
-        role = str(getattr(access_ctx, "role", None) or "").strip().lower()
+        role = cls._extract_role(access_ctx)
         return bool(role or status)
 
     async def _resolve_player(
         self,
-        user: CurrentUser,
+        user: CurrentUser | Any,
         chat_id: int | None = None,
         request: SignupRequest | None = None,
         explicit_telegram_id: int | None = None,
+        explicit_player_id: Any = None,
     ) -> dict[str, Any] | None:
+        target_chat = self._parse_int_id(chat_id)
+        raw_pid = explicit_player_id if explicit_player_id is not None else getattr(request, "player_id", None)
+
+        if raw_pid is not None and str(raw_pid).strip() and hasattr(self.repo, "get_player_by_id"):
+            try:
+                by_id = await self.repo.get_player_by_id(str(raw_pid).strip())
+                if isinstance(by_id, dict) and by_id.get("id"):
+                    return by_id
+            except Exception:
+                pass
+
         tg_id = self._extract_telegram_id(
             user=user,
-            request=request,
+            request=request if explicit_telegram_id is None else None,
             explicit_telegram_id=explicit_telegram_id,
         )
         if tg_id is None:
             return None
 
-        target_chat = self._parse_int_id(chat_id)
         try:
             player = await self.repo.get_player_by_telegram_id(
                 telegram_id=int(tg_id),
@@ -278,7 +326,7 @@ class SignupsService:
         self,
         players_svc: Any,
         payload_obj: SimpleNamespace,
-        user: CurrentUser,
+        user: CurrentUser | Any,
         chat_id: int | None,
     ) -> dict[str, Any] | None:
         create_fn = getattr(players_svc, "create_player", None)
@@ -312,16 +360,28 @@ class SignupsService:
 
     async def _ensure_player_in_db(
         self,
-        user: CurrentUser,
+        user: CurrentUser | Any,
         chat_id: int | None = None,
         request: SignupRequest | None = None,
+        explicit_telegram_id: int | None = None,
+        explicit_player_id: Any = None,
     ) -> dict[str, Any]:
         target_chat = self._parse_int_id(chat_id)
-        existing = await self._resolve_player(user=user, chat_id=target_chat, request=request)
+        existing = await self._resolve_player(
+            user=user,
+            chat_id=target_chat,
+            request=request,
+            explicit_telegram_id=explicit_telegram_id,
+            explicit_player_id=explicit_player_id,
+        )
         if existing and existing.get("id"):
             return existing
 
-        tg_id = self._extract_telegram_id(user=user, request=request)
+        tg_id = self._extract_telegram_id(
+            user=user,
+            request=request if explicit_telegram_id is None else None,
+            explicit_telegram_id=explicit_telegram_id,
+        )
         name = self._extract_player_name(user=user, tg_id=tg_id, request=request)
         raw_username = getattr(request, "username", None) or getattr(user, "username", None)
         username = str(raw_username).lstrip("@").strip() if raw_username else None
@@ -375,12 +435,9 @@ class SignupsService:
         row: dict[str, Any],
         current_telegram_id: int | None,
         target_chat_id: int | None,
+        target_player_id: str | None = None,
     ) -> bool:
-        if not cls._is_active_signup(row) or current_telegram_id is None:
-            return False
-
-        row_tg_id = cls._extract_row_telegram_id(row)
-        if row_tg_id is None or int(row_tg_id) != int(current_telegram_id):
+        if not cls._is_active_signup(row):
             return False
 
         if target_chat_id is not None:
@@ -388,7 +445,16 @@ class SignupsService:
             if row_chat_id is not None and int(row_chat_id) != int(target_chat_id):
                 return False
 
-        return True
+        row_tg_id = cls._extract_row_telegram_id(row)
+        if current_telegram_id is not None and row_tg_id is not None:
+            return int(row_tg_id) == int(current_telegram_id)
+
+        if target_player_id:
+            row_pid = str(row.get("player_id") or "").strip()
+            if row_pid and row_pid == str(target_player_id).strip():
+                return True
+
+        return False
 
     async def _build_details(
         self,
@@ -500,26 +566,95 @@ class SignupsService:
 
         self._ensure_game_open(game)
 
-        current_tg_id = self._extract_telegram_id(user=user, request=request)
+        actor_tg_id = self._extract_telegram_id(user=user)
+        requested_tg_id = self._parse_int_id(getattr(request, "telegram_id", None))
+        requested_player_id = getattr(request, "player_id", None)
+
+        has_explicit_target = requested_tg_id is not None or (
+            requested_player_id is not None and str(requested_player_id).strip() != ""
+        )
+        is_adding_other = False
+
+        if requested_tg_id is not None and actor_tg_id is not None:
+            is_adding_other = int(requested_tg_id) != int(actor_tg_id)
+        elif has_explicit_target and requested_tg_id is None and requested_player_id is not None:
+            resolved_by_pid = await self._resolve_player(
+                user=user,
+                chat_id=effective_chat_id,
+                request=request,
+                explicit_player_id=requested_player_id,
+            )
+            pid_tg = (
+                self._parse_int_id(resolved_by_pid.get("telegram_id"))
+                if isinstance(resolved_by_pid, dict)
+                else None
+            )
+            if pid_tg is not None and actor_tg_id is not None and int(pid_tg) != int(actor_tg_id):
+                is_adding_other = True
+            elif resolved_by_pid is not None and actor_tg_id is not None:
+                actor_player = await self._resolve_player(user=user, chat_id=effective_chat_id)
+                actor_pid = str(actor_player.get("id")) if isinstance(actor_player, dict) else None
+                if actor_pid and str(resolved_by_pid.get("id")) != actor_pid:
+                    is_adding_other = True
+
+        if is_adding_other and not self._is_admin_of_group(access_ctx, user):
+            raise SignupError(
+                "Только администратор может записывать других игроков",
+                status_code=403,
+            )
+
+        target_tg_id = requested_tg_id if is_adding_other else (requested_tg_id or actor_tg_id)
+        target_player_id = requested_player_id if is_adding_other else None
+        target_identity = (
+            SimpleNamespace(
+                id=requested_player_id or requested_tg_id,
+                telegram_id=requested_tg_id,
+                tg_id=requested_tg_id,
+                full_name=getattr(request, "full_name", None),
+                first_name=getattr(request, "first_name", None),
+                last_name=getattr(request, "last_name", None),
+                username=getattr(request, "username", None),
+            )
+            if is_adding_other
+            else user
+        )
+
         player = await self._ensure_player_in_db(
-            user=user,
+            user=target_identity,
             chat_id=effective_chat_id,
             request=request,
+            explicit_telegram_id=target_tg_id,
+            explicit_player_id=target_player_id,
         )
         pid = str(player["id"])
-        resolved_tg_id = self._parse_int_id(player.get("telegram_id")) or current_tg_id
+        resolved_tg_id = self._parse_int_id(player.get("telegram_id")) or target_tg_id
 
         current_rows = await self.repo.get_game_signups(str(game_id))
         already_in_game = any(
-            self._is_row_for_telegram_id_and_group(row, resolved_tg_id, effective_chat_id)
+            self._is_row_for_telegram_id_and_group(
+                row,
+                resolved_tg_id,
+                effective_chat_id,
+                target_player_id=pid,
+            )
             for row in (current_rows or [])
         )
         if already_in_game:
-            raise SignupError("Вы уже записаны на эту игру", status_code=409)
+            msg = (
+                "Этот игрок уже записан на эту игру"
+                if is_adding_other
+                else "Вы уже записаны на эту игру"
+            )
+            raise SignupError(msg, status_code=409)
 
         existing = await self.repo.get_signup_record(str(game_id), pid)
         if existing and self._is_active_signup(existing):
-            raise SignupError("Вы уже записаны на эту игру", status_code=409)
+            msg = (
+                "Этот игрок уже записан на эту игру"
+                if is_adding_other
+                else "Вы уже записаны на эту игру"
+            )
+            raise SignupError(msg, status_code=409)
 
         active_count = len(
             self._build_participants(current_rows, game_chat_id=effective_chat_id)
@@ -532,17 +667,29 @@ class SignupsService:
             await self.repo.delete_signup(str(existing["id"]))
         await self.repo.insert_signup(str(game_id), pid, signup_status="confirmed")
 
+        actor_player = (
+            await self._resolve_player(user=user, chat_id=effective_chat_id)
+            if is_adding_other
+            else player
+        )
+        actor_resolved_tg_id = (
+            self._parse_int_id(actor_player.get("telegram_id"))
+            if isinstance(actor_player, dict)
+            else None
+        ) or actor_tg_id
+
         details = await self._build_details(
             game,
-            current_telegram_id=resolved_tg_id,
+            current_telegram_id=actor_resolved_tg_id,
             effective_chat_id=effective_chat_id,
         )
-        balance_val = player.get("balance")
+        balance_source = actor_player if isinstance(actor_player, dict) else player
+        balance_val = balance_source.get("balance") if isinstance(balance_source, dict) else None
         return SignupActionResponse(
             ok=True,
             action="signup",
             game_id=str(game_id),
-            is_signed_up=True,
+            is_signed_up=details.is_signed_up,
             signed_up_count=details.signed_up_count,
             player_limit=details.player_limit,
             balance=float(balance_val) if balance_val is not None else None,

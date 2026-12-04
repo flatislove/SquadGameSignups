@@ -199,6 +199,7 @@ export function createSignupGameController() {
       for (const p of participants) {
         if (p?.id !== undefined && p?.id !== null) existingKeys.add(String(p.id));
         if (p?.playerId !== undefined && p?.playerId !== null) existingKeys.add(String(p.playerId));
+        if (p?.player_id !== undefined && p?.player_id !== null) existingKeys.add(String(p.player_id));
         if (p?.telegramId) existingKeys.add(String(p.telegramId));
         const normTg = normalizeTgId(p?.telegram_id ?? p?.tg_id);
         if (normTg) existingKeys.add(normTg);
@@ -208,8 +209,13 @@ export function createSignupGameController() {
 
       return (this.groupPlayers || []).filter((gp) => {
         const idKey = String(gp.id || "");
+        const pidKey = gp.player_id !== undefined && gp.player_id !== null ? String(gp.player_id) : "";
         const tgKey = gp.telegramId ? String(gp.telegramId) : "";
-        if ((idKey && existingKeys.has(idKey)) || (tgKey && existingKeys.has(tgKey))) {
+        if (
+          (idKey && existingKeys.has(idKey)) ||
+          (pidKey && existingKeys.has(pidKey)) ||
+          (tgKey && existingKeys.has(tgKey))
+        ) {
           return false;
         }
         if (!query) return true;
@@ -286,7 +292,10 @@ export function createSignupGameController() {
       if (!selectedId || !this.gameId || this.addingGroupPlayer || !this.game) return;
 
       const candidate = (this.groupPlayers || []).find(
-        (gp) => String(gp.id) === selectedId || String(gp.telegramId || "") === selectedId
+        (gp) =>
+          String(gp.id) === selectedId ||
+          String(gp.player_id ?? "") === selectedId ||
+          String(gp.telegramId || "") === selectedId
       );
       if (!candidate) return;
 
@@ -295,13 +304,20 @@ export function createSignupGameController() {
       this.groupPlayerNotice = "";
 
       const chatId = this.chatId || getActiveChatId();
+      const targetTgId = normalizeTgId(
+        candidate.telegramId ?? candidate.telegram_id ?? candidate.tg_id
+      );
       const targetPlayerId = candidate.player_id ?? candidate.id;
-      const targetTgId = candidate.telegramId ? Number(candidate.telegramId) : null;
+      const actorSignedState = Boolean(this.game.isSignedUp);
 
       const requestBody = {
-        ...(chatId ? { chat_id: chatId } : {}),
+        ...(chatId ? { chat_id: Number(chatId) || chatId } : {}),
         ...(targetPlayerId ? { player_id: targetPlayerId } : {}),
-        ...(targetTgId ? { telegram_id: targetTgId } : {}),
+        ...(targetTgId ? { telegram_id: Number(targetTgId) } : {}),
+        ...(candidate.name ? { full_name: candidate.name } : {}),
+        ...(candidate.username
+          ? { username: String(candidate.username).replace(/^@/, "") }
+          : {}),
       };
 
       try {
@@ -311,7 +327,7 @@ export function createSignupGameController() {
         } else if (typeof settingsGateway?.addGameSignup === "function") {
           actionRes = await settingsGateway.addGameSignup(this.gameId, requestBody, chatId);
         } else {
-          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signups`, {
+          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "POST",
             query: chatId ? { chat_id: chatId } : undefined,
             body: requestBody,
@@ -325,9 +341,9 @@ export function createSignupGameController() {
             this.telegramId,
             chatId
           );
-        } else {
-          await this.reload();
         }
+
+        await this.reload({ forceSignedState: actorSignedState });
 
         this.selectedGroupPlayerId = "";
         this.groupPlayerNotice = `Добавлен: ${candidate.name}`;

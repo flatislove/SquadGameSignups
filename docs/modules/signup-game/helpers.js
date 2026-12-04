@@ -272,13 +272,16 @@ export function formatSignupGameDetail(game, fallbackCard = null, telegramId = n
   const feeText = fee > 0 ? formatMoney(fee) : "Бесплатно";
   const statusText = formatGameStatus(merged.status) || fallbackCard?.statusText || "";
 
+  const hasSignupsArray =
+    Array.isArray(source.signups) ||
+    Array.isArray(source.players) ||
+    Array.isArray(source.participants);
+
   const participants = normalizeSignupParticipants(merged, effectiveChatId);
-  const signedCount = Number(
-    merged.signed_up_count ??
-      merged.signups_count ??
-      (participants.length > 0 ? participants.length : null) ??
-      0
-  );
+  const rawCount = Number(merged.signed_up_count ?? merged.signups_count ?? 0);
+  const signedCount = hasSignupsArray
+    ? Math.max(participants.length, rawCount)
+    : rawCount || participants.length;
   const limit = Number(merged.player_limit ?? merged.spots_count ?? 0);
   const spotsText = limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`;
   const isFull = limit > 0 && signedCount >= limit;

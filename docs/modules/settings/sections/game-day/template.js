@@ -3,9 +3,6 @@ import { escapeHtml } from "../../../../shared/ui/layout.js";
 export function renderGamesLoadingTemplate() {
   return `
     <div class="container px-0">
-      <div class="d-flex align-items-center justify-content-between mb-3">
-        <h3 class="h4 fw-bold mb-0">Игровые дни</h3>
-      </div>
       <div class="card bg-body-tertiary border rounded-4">
         <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
           <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
@@ -19,7 +16,6 @@ export function renderGamesLoadingTemplate() {
 export function renderGamesErrorTemplate(loadError) {
   return `
     <div class="container px-0">
-      <h3 class="h4 fw-bold mb-3">Игровые дни</h3>
       <div class="alert alert-danger border rounded-4 mb-0" role="alert">
         Не удалось загрузить игры: ${escapeHtml(loadError)}
       </div>
@@ -274,17 +270,14 @@ export function renderGamesContentTemplate() {
       <!-- Уровень 1: Список игровых дней с пометкой Активна / Завершена -->
       <template x-if="selectedDayId === null">
         <div class="d-flex flex-column gap-3">
-          <div class="d-flex align-items-center justify-content-between gap-2">
-            <h3 class="h4 fw-bold mb-0">Игровые дни</h3>
-            <button
-              type="button"
-              class="btn btn-outline-secondary btn-sm"
-              @click="reloadGames()"
-              :disabled="loading"
-            >
-              <span x-show="loading" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-              <span>Обновить</span>
-            </button>
+          <div
+            x-show="loading"
+            class="d-flex align-items-center justify-content-end gap-2 text-body-secondary small"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+            <span>Загрузка...</span>
           </div>
 
           <template x-if="showCreateForm">

@@ -107,12 +107,17 @@ export function registerGamesComponent(payload) {
       this.canSignupBase = isAuthenticated(st.user);
       this.showCreateForm = Boolean(this.canManage && this.chatId);
 
-      if (chatChanged && st.route === "games") {
-        this.selectedDayId = null;
-        this.selectedSubGameId = null;
-        this.subGames = [];
-        this.subGameActivities = [];
-        this.reloadGames();
+      if (
+        (chatChanged && st.route === "games") ||
+        (this.chatId && !this.loading && (!Array.isArray(this.games) || this.games.length === 0))
+      ) {
+        if (chatChanged) {
+          this.selectedDayId = null;
+          this.selectedSubGameId = null;
+          this.subGames = [];
+          this.subGameActivities = [];
+        }
+        void this.reloadGames();
       }
     },
 
@@ -124,6 +129,9 @@ export function registerGamesComponent(payload) {
       this._unsubscribeStore = store.subscribe(() => {
         this.syncFromStore();
       });
+      if (!this.loading && (!Array.isArray(this.games) || this.games.length === 0)) {
+        void this.reloadGames();
+      }
     },
 
     destroy() {

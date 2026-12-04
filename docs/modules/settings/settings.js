@@ -7,7 +7,7 @@ const ACTIVE_SECTION_STORAGE_KEY = "settingsActiveSection";
 
 export const SETTINGS_SECTIONS = [
   { id: "announcements", title: "Анонсы" },
-  { id: "game_day", title: "Игровой день" },
+  { id: "game_day", title: "Игровые дни" },
   { id: "scoreboard", title: "Табло" },
   { id: "group_config", title: "Настройки группы" },
   { id: "players", title: "Игроки" },

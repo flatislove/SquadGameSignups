@@ -247,7 +247,7 @@ function createPlayersSectionFactory() {
 
         try {
           if (typeof settingsGateway?.deletePlayer === "function") {
-            await settingsGateway.deletePlayer(playerId);
+            await settingsGateway.deletePlayer(playerId, chatId ?? undefined);
           } else if (typeof apiRequest === "function") {
             const query =
               chatId !== null ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";

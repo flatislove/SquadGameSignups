@@ -43,6 +43,27 @@ class PlayersRepo:
             return res.data[0]
         return await self.get_player(player_id)
 
+    async def delete_player(
+        self,
+        player_id: str,
+        chat_id: int | None = None,
+    ) -> bool:
+        db = get_db()
+        existing = await self.get_player(player_id)
+        if existing is None:
+            return False
+
+        target_chat_id = chat_id if chat_id is not None else existing.get("chat_id")
+
+        def _exec():
+            q = db.table("players").delete().eq("id", player_id)
+            if target_chat_id is not None:
+                q = q.eq("chat_id", target_chat_id)
+            return q.execute()
+
+        await db_exec(_exec)
+        return True
+
     async def list_ratings(self, chat_id: int) -> list[dict[str, Any]]:
         db = get_db()
         res = await db_exec(

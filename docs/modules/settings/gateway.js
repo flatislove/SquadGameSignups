@@ -278,7 +278,7 @@ export function createSettingsGateway(deps = {}) {
           options: {
             method: "PATCH",
             query,
-            body: withResolvedChatId({ is_active: false, archived: true }, resolvedChatId),
+            body: withResolvedChatId({ is_active: false }, resolvedChatId),
           },
         },
       ]);
@@ -504,13 +504,18 @@ export function createSettingsGateway(deps = {}) {
         "Добавление игрока не поддерживается текущим API"
       );
     },
-    updatePlayer(playerId, payload) {
-      return callOrThrow(
-        players,
-        "updatePlayer",
-        [normalizeId(playerId), payload],
-        "Обновление игрока не поддерживается текущим API"
-      );
+    updatePlayer(playerId, payload, chatId = undefined) {
+      const normalizedId = normalizeId(playerId);
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      const body = withResolvedChatId(payload, resolvedChatId);
+      if (typeof players?.updatePlayer === "function") {
+        return players.updatePlayer(normalizedId, body, resolvedChatId);
+      }
+      return apiRequest(`/api/players/${requireId(normalizedId, "player_id")}`, {
+        method: "PATCH",
+        query: buildChatQuery(resolvedChatId),
+        body,
+      });
     },
     deletePlayer(playerId, chatId = undefined) {
       const normalizedId = normalizeId(playerId);
@@ -520,27 +525,18 @@ export function createSettingsGateway(deps = {}) {
       }
       const encodedId = requireId(normalizedId, "player_id");
       const query = buildChatQuery(resolvedChatId);
-      const groupPart =
-        resolvedChatId !== null && resolvedChatId !== undefined
-          ? `/api/groups/${encodeURIComponent(String(resolvedChatId))}/players/${encodedId}`
-          : null;
 
       return requestWith405Fallback([
-        {
-          path: `/api/groups/players/${encodedId}`,
-          options: { method: "DELETE", query },
-        },
-        ...(groupPart ? [{ path: groupPart, options: { method: "DELETE" } }] : []),
         {
           path: `/api/players/${encodedId}`,
           options: { method: "DELETE", query },
         },
         {
-          path: `/api/groups/players/${encodedId}`,
+          path: `/api/players/${encodedId}`,
           options: {
             method: "PATCH",
             query,
-            body: withResolvedChatId({ is_active: false, archived: true }, resolvedChatId),
+            body: withResolvedChatId({ is_active: false }, resolvedChatId),
           },
         },
       ]);

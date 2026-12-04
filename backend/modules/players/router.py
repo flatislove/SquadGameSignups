@@ -87,6 +87,27 @@ async def update_player(
         raise exc.to_http() from exc
 
 
+@router.delete("/{player_id}")
+async def delete_player(
+    player_id: str,
+    chat_id: int | None = Query(default=None),
+    user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        deleter = getattr(service, "delete_player", None)
+        if callable(deleter):
+            await deleter(player_id, user, chat_id=chat_id)
+        else:
+            await service.update_player(
+                player_id,
+                PlayerUpdateSchema(chat_id=chat_id, is_active=False),
+                user,
+            )
+        return {"success": True}
+    except AppError as exc:
+        raise exc.to_http() from exc
+
+
 @router.get("/ratings")
 async def list_ratings(
     chat_id: int = Query(...),

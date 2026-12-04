@@ -60,6 +60,8 @@ class PlayersService:
             update_payload["name"] = data.name.strip()
         if "gender" in fields_set and data.gender is not None:
             update_payload["gender"] = data.gender
+        if "is_active" in fields_set and data.is_active is not None:
+            update_payload["is_active"] = bool(data.is_active)
 
         if not update_payload:
             return existing
@@ -72,6 +74,34 @@ class PlayersService:
         if not updated:
             raise NotFoundError("Игрок не найден")
         return updated
+
+    async def delete_player(
+        self,
+        player_id: str,
+        user: CurrentUser,
+        chat_id: int | None = None,
+    ) -> None:
+        existing = await self.repo.get_player(player_id)
+        if not existing:
+            raise NotFoundError("Игрок не найден")
+
+        target_chat_id = chat_id if chat_id is not None else existing.get("chat_id")
+        if target_chat_id is not None:
+            ctx = await resolve_access_context(user, int(target_chat_id))
+            if not ctx.is_stats:
+                raise ForbiddenError("Недостаточно прав для удаления игрока")
+
+        deleter = getattr(self.repo, "delete_player", None)
+        if callable(deleter):
+            deleted = await deleter(player_id=player_id, chat_id=existing.get("chat_id"))
+            if not deleted:
+                raise NotFoundError("Игрок не найден")
+        else:
+            await self.repo.update_player(
+                player_id=player_id,
+                payload={"is_active": False},
+                chat_id=existing.get("chat_id"),
+            )
 
     async def list_ratings(self, chat_id: int) -> list[dict[str, Any]]:
         return await self.repo.list_ratings(chat_id=chat_id)

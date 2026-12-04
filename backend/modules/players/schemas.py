@@ -18,3 +18,4 @@ class PlayerUpdateSchema(BaseModel):
     telegram_username: str | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     gender: Literal["male", "female", "unknown"] | None = None
+    is_active: bool | None = None

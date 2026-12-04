@@ -19,6 +19,18 @@ export function navigateToMenu() {
   }
 }
 
+function clearGlobalBanners() {
+  const appStore = ensureAlpineStore("app");
+  if (appStore) {
+    appStore.bannerError = null;
+    appStore.bannerInfo = null;
+  }
+  store?.setState?.({
+    bannerError: null,
+    bannerInfo: null,
+  });
+}
+
 function normalizeGamesOptions(games = []) {
   if (!Array.isArray(games)) return [];
   return games.map((game, idx) => {
@@ -103,6 +115,10 @@ function createShellLayoutFactory(state = {}) {
         }
       }
 
+      clearGlobalBanners();
+      this.bannerError = null;
+      this.bannerInfo = null;
+
       const stepEvent = new CustomEvent("shell:step-back", {
         cancelable: true,
         detail: { source: "header-back" },
@@ -176,6 +192,7 @@ export function bindLayoutEvents(root = document, handlers = {}) {
     const menuBtn = event.target?.closest?.("[data-back-menu], [data-action='menu'], [data-go-menu]");
     if (menuBtn) {
       event.preventDefault();
+      clearGlobalBanners();
       if (typeof onMenuClick === "function") {
         onMenuClick(event);
       } else {
@@ -191,16 +208,22 @@ export function bindLayoutEvents(root = document, handlers = {}) {
     }
 
     const dismissErrorBtn = event.target?.closest?.("[data-dismiss='error']");
-    if (dismissErrorBtn && typeof onDismissError === "function") {
+    if (dismissErrorBtn) {
       event.preventDefault();
-      onDismissError(event);
+      clearGlobalBanners();
+      if (typeof onDismissError === "function") {
+        onDismissError(event);
+      }
       return;
     }
 
     const dismissInfoBtn = event.target?.closest?.("[data-dismiss='info']");
-    if (dismissInfoBtn && typeof onDismissInfo === "function") {
+    if (dismissInfoBtn) {
       event.preventDefault();
-      onDismissInfo(event);
+      clearGlobalBanners();
+      if (typeof onDismissInfo === "function") {
+        onDismissInfo(event);
+      }
       return;
     }
 
@@ -208,6 +231,7 @@ export function bindLayoutEvents(root = document, handlers = {}) {
     if (routeEl && typeof onRouteSelect === "function") {
       const route = routeEl.getAttribute("data-route");
       if (route && route !== "menu") {
+        clearGlobalBanners();
         onRouteSelect(route, event);
       }
     }

@@ -1,11 +1,58 @@
 import { formatDate, formatTimeRange, formatMoney, formatGameStatus } from "../../shared/lib/format.js";
 import { normalizeGameStatus, GAME_STATUS } from "../../shared/api/types.js";
 
-export function isGameSignedUp(game, currentUserId) {
-  if (!game || typeof game !== "object") return false;
-  if (Boolean(game.is_signed_up ?? game.signed_up ?? game.is_registered ?? game.registered)) {
-    return true;
+function normalizeIdValue(value) {
+  if (value === undefined || value === null || typeof value === "boolean") {
+    return null;
   }
+  const str = String(value).trim();
+  return str.length > 0 ? str : null;
+}
+
+function collectParticipantIds(item) {
+  if (typeof item === "string" || typeof item === "number") {
+    const single = normalizeIdValue(item);
+    return {
+      allIds: single ? [single] : [],
+      tgIds: [],
+    };
+  }
+  if (!item || typeof item !== "object") {
+    return { allIds: [], tgIds: [] };
+  }
+
+  const playerObj = item.players && typeof item.players === "object" ? item.players : null;
+  const tgCandidates = [
+    item.telegram_id,
+    item.tg_id,
+    playerObj?.telegram_id,
+    playerObj?.tg_id,
+  ]
+    .map(normalizeIdValue)
+    .filter(Boolean);
+
+  const otherCandidates = [
+    item.player_id,
+    item.user_id,
+    item.id,
+    playerObj?.id,
+    playerObj?.player_id,
+    playerObj?.user_id,
+  ]
+    .map(normalizeIdValue)
+    .filter(Boolean);
+
+  return {
+    allIds: [...new Set([...tgCandidates, ...otherCandidates])],
+    tgIds: [...new Set(tgCandidates)],
+  };
+}
+
+export function isGameSignedUpByTelegramId(game, telegramId) {
+  if (!game || typeof game !== "object") return false;
+  const targetTgId = normalizeIdValue(telegramId);
+  if (!targetTgId) return false;
+
   const participants = Array.isArray(game.signups)
     ? game.signups
     : Array.isArray(game.players)
@@ -13,16 +60,35 @@ export function isGameSignedUp(game, currentUserId) {
       : Array.isArray(game.participants)
         ? game.participants
         : [];
-  if (!currentUserId || participants.length === 0) return false;
 
-  const targetId = String(currentUserId);
-  return participants.some((item) => {
-    if (typeof item === "string" || typeof item === "number") {
-      return String(item) === targetId;
-    }
-    const candidateId = item?.player_id ?? item?.user_id ?? item?.telegram_id ?? item?.id;
-    return candidateId !== undefined && candidateId !== null && String(candidateId) === targetId;
-  });
+  return participants.some((item) => collectParticipantIds(item).tgIds.includes(targetTgId));
+}
+
+export function isGameSignedUp(game, currentUserId, telegramId = null) {
+  if (!game || typeof game !== "object") return false;
+  if (Boolean(game.is_signed_up ?? game.signed_up ?? game.is_registered ?? game.registered)) {
+    return true;
+  }
+
+  if (isGameSignedUpByTelegramId(game, telegramId)) {
+    return true;
+  }
+
+  const targetId = normalizeIdValue(currentUserId);
+  if (targetId && isGameSignedUpByTelegramId(game, targetId)) {
+    return true;
+  }
+
+  const participants = Array.isArray(game.signups)
+    ? game.signups
+    : Array.isArray(game.players)
+      ? game.players
+      : Array.isArray(game.participants)
+        ? game.participants
+        : [];
+  if (!targetId || participants.length === 0) return false;
+
+  return participants.some((item) => collectParticipantIds(item).allIds.includes(targetId));
 }
 
 export function isGameOpenForSignup(game) {
@@ -65,6 +131,9 @@ export function formatSignupGameCard(game) {
   );
   const limit = Number(game?.player_limit ?? game?.spots_count ?? 0);
   const spotsText = limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`;
+  const isSignedUpFlag = Boolean(
+    game?.is_signed_up ?? game?.isSignedUp ?? game?.signed_up ?? false
+  );
 
   return {
     id,
@@ -75,6 +144,8 @@ export function formatSignupGameCard(game) {
     feeText,
     statusText,
     spotsText,
+    is_signed_up: isSignedUpFlag,
+    isSignedUp: isSignedUpFlag,
     isFull: limit > 0 && signedCount >= limit,
     raw: game,
   };

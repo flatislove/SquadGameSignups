@@ -35,6 +35,17 @@ function getCurrentUserId() {
   return user?.player_id ?? user?.id ?? user?.telegram_id ?? null;
 }
 
+function getCurrentTelegramId() {
+  const state = store?.getState?.() || {};
+  const alpineUser =
+    typeof window !== "undefined" ? window.Alpine?.store?.("app")?.user : undefined;
+  const user = alpineUser || state.user || null;
+  const raw = user?.telegram_id ?? user?.tg_id ?? null;
+  return raw !== undefined && raw !== null && String(raw).trim() !== ""
+    ? String(raw).trim()
+    : null;
+}
+
 function normalizeGameWithSignups(game) {
   const rawSignups = Array.isArray(game?.signups)
     ? game.signups
@@ -61,17 +72,34 @@ function normalizeGameWithSignups(game) {
   };
 }
 
-function checkIsSignedUp(game, mePayload, fallbackUserId) {
+function checkIsSignedUp(game, mePayload, fallbackUserId, fallbackTelegramId) {
+  if (game?.is_signed_up === true || game?.isSignedUp === true) {
+    return true;
+  }
+
   const candidateIds = [
+    mePayload?.telegram_id,
+    mePayload?.tg_id,
+    mePayload?.player?.telegram_id,
+    mePayload?.player?.tg_id,
+    fallbackTelegramId,
     mePayload?.player_id,
     mePayload?.player?.id,
     mePayload?.id,
-    mePayload?.telegram_id,
-    mePayload?.player?.telegram_id,
     fallbackUserId,
   ]
     .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
-    .map((v) => String(v));
+    .map((v) => String(v).trim());
+
+  const candidateTgIds = [
+    mePayload?.telegram_id,
+    mePayload?.tg_id,
+    mePayload?.player?.telegram_id,
+    mePayload?.player?.tg_id,
+    fallbackTelegramId,
+  ]
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    .map((v) => String(v).trim());
 
   for (const id of candidateIds) {
     if (isGameSignedUp(game, id)) {
@@ -81,15 +109,24 @@ function checkIsSignedUp(game, mePayload, fallbackUserId) {
 
   const activeSignups = Array.isArray(game?.signups) ? game.signups : [];
   return activeSignups.some((row) => {
-    const rowIds = [
-      row?.player_id,
-      row?.players?.id,
+    const rowTgIds = [
       row?.telegram_id,
+      row?.tg_id,
       row?.players?.telegram_id,
+      row?.players?.tg_id,
     ]
       .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
-      .map((v) => String(v));
-    return rowIds.some((rid) => candidateIds.includes(rid));
+      .map((v) => String(v).trim());
+
+    if (rowTgIds.some((tid) => candidateTgIds.includes(tid))) {
+      return true;
+    }
+
+    const rowPlayerIds = [row?.player_id, row?.players?.id]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+      .map((v) => String(v).trim());
+
+    return rowPlayerIds.some((pid) => candidateIds.includes(pid));
   });
 }
 
@@ -190,13 +227,29 @@ export function createSignupsController() {
             : [];
 
         const fallbackUserId = getCurrentUserId();
+        const fallbackTelegramId = getCurrentTelegramId();
         const signed = [];
         const available = [];
 
         for (const rawGame of rawGames) {
           const normalizedGame = normalizeGameWithSignups(rawGame);
-          const card = formatSignupGameCard(normalizedGame);
-          if (checkIsSignedUp(normalizedGame, meData, fallbackUserId)) {
+          const signedByTgOrId = checkIsSignedUp(
+            normalizedGame,
+            meData,
+            fallbackUserId,
+            fallbackTelegramId
+          );
+          const baseCard = formatSignupGameCard({
+            ...normalizedGame,
+            is_signed_up: signedByTgOrId,
+          });
+          const card = {
+            ...baseCard,
+            is_signed_up: signedByTgOrId,
+            isSignedUp: signedByTgOrId,
+          };
+
+          if (signedByTgOrId) {
             signed.push(card);
           } else if (isGameOpenForSignup(normalizedGame)) {
             available.push(card);

@@ -271,7 +271,7 @@ export function renderGamesContentTemplate() {
       <template x-if="selectedDayId === null">
         <div class="d-flex flex-column gap-3">
           <div
-            x-show="loading"
+            x-show="loading && games.length === 0"
             class="d-flex align-items-center justify-content-end gap-2 text-body-secondary small"
             role="status"
             aria-live="polite"
@@ -326,7 +326,7 @@ export function renderGamesContentTemplate() {
             </div>
           </template>
 
-          <div class="d-flex flex-column gap-2" x-show="!loading && games.length > 0">
+          <div class="d-flex flex-column gap-2" x-show="games.length > 0">
             <template x-for="g in games" :key="String(g.id)">
               <div class="card bg-body-tertiary border rounded-4">
                 <div class="card-body d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 py-3">

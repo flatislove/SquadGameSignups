@@ -76,19 +76,45 @@ export function createAnnouncementsSectionFactory(getContext) {
             const selectEl = this.$root?.querySelector?.('select[name="annVenueId"]');
             if (selectEl && selectEl.value !== String(this.venueId)) {
               selectEl.value = String(this.venueId);
+              selectEl.dispatchEvent(new Event("change", { bubbles: true }));
             }
           });
         }
       },
 
+      _syncFormInputsToDom() {
+        this._syncSelectedVenue();
+        const root = this.$root;
+        if (!root) return;
+
+        const setInputValue = (selector, val) => {
+          const el = root.querySelector(selector);
+          if (!el || val === undefined || val === null) return;
+          const nextStr = String(val);
+          if (el.value !== nextStr) {
+            el.value = nextStr;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        };
+
+        setInputValue('input[name="annDate"]', this.date || "");
+        setInputValue('input[name="annStartTime"]', this.startTime || "");
+        setInputValue('input[name="annEndTime"]', this.endTime || "");
+        setInputValue('input[name="annPrice"]', this.price ?? 0);
+        setInputValue('input[name="annSpotsLimit"]', this.spotsLimit ?? 18);
+        setInputValue('input[name="annOrganizerName"]', this.organizerName || "");
+        setInputValue('input[name="annOrganizerRequisites"]', this.organizerRequisites || "");
+      },
+
       applyGroupDefaults(rawSettings = {}, overwriteExisting = false) {
         applyGroupDefaultsToTarget(this, rawSettings, overwriteExisting);
-        this._syncSelectedVenue();
+        this._syncFormInputsToDom();
       },
 
       async loadGroupDefaultsForChat(explicitChatId = undefined, overwriteExisting = false) {
         const result = await loadGroupDefaultsForTarget(this, explicitChatId, overwriteExisting);
-        this._syncSelectedVenue();
+        this._syncFormInputsToDom();
         return result;
       },
 
@@ -167,11 +193,17 @@ export function createAnnouncementsSectionFactory(getContext) {
         this._activeChatId = chatId;
         this.resetAnnouncement(false);
         this.formOpen = true;
+
         await Promise.all([
           this.loadGroupDefaultsForChat(chatId, true),
           this.loadVenuesForChat(chatId),
         ]);
-        this._syncSelectedVenue();
+
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => this._syncFormInputsToDom());
+        } else {
+          this._syncFormInputsToDom();
+        }
       },
 
       openEditForm(ann) {
@@ -191,8 +223,13 @@ export function createAnnouncementsSectionFactory(getContext) {
         this.publishMode = ann.publishMode === "scheduled" ? "scheduled" : "immediate";
         this.publishDate = ann.publishDate || "";
         this.publishTime = ann.publishTime || "";
-        this._syncSelectedVenue();
         this.formOpen = true;
+
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => this._syncFormInputsToDom());
+        } else {
+          this._syncFormInputsToDom();
+        }
       },
 
       closeForm() {

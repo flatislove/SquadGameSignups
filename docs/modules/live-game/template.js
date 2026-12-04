@@ -1,40 +1,98 @@
 export function renderLiveGameTemplate() {
   return `
     <div x-data="liveGameController()" x-init="init()" class="w-100">
-      <!-- ЭКРАН 1: Выбор актуальной игры из анонса -->
-      <div x-show="step === 'select'" class="container py-3" style="max-width: 720px;">
-        <div class="card border-secondary-subtle rounded-4 shadow-sm">
-          <div class="card-body p-3">
-            <h2 class="h6 fw-semibold mb-2">Выбор игры из анонса</h2>
-
-            <div
-              x-show="errorMsg"
-              x-cloak
-              class="alert alert-danger py-2 px-3 small mb-2"
-              x-text="errorMsg"
-            ></div>
-
-            <div class="d-flex align-items-center gap-2">
-              <select
-                x-model="selectedGameId"
-                :disabled="loading || activeGames.length === 0"
-                class="form-select form-select-sm"
-              >
-                <option value="">Выберите активную игру...</option>
-                <template x-for="g in activeGames" :key="g.id">
-                  <option :value="String(g.id)" x-text="formatGameOption(g)"></option>
-                </template>
-              </select>
-
-              <button
-                type="button"
-                @click="applyGameSelection()"
-                :disabled="!selectedGameId || loading"
-                class="btn btn-primary btn-sm text-nowrap px-3"
-              >
-                Применить
-              </button>
+      <!-- ПОПАП / ОКНО ВЫБОРА АКТУАЛЬНОЙ ИГРЫ ГРУППЫ -->
+      <div
+        x-show="step === 'select'"
+        x-cloak
+        role="dialog"
+        aria-modal="true"
+        aria-label="Выбор игры"
+        class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
+        style="z-index: 1050; background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px);"
+      >
+        <div class="card bg-body-tertiary border border-secondary-subtle rounded-4 shadow-lg w-100" style="max-width: 540px; max-height: 85dvh; display: flex; flex-direction: column;">
+          <div class="card-header bg-transparent border-bottom border-secondary-subtle d-flex align-items-center justify-content-between gap-2 py-3 px-3">
+            <div>
+              <h3 class="h6 fw-bold mb-0">Выберите игру</h3>
+              <div class="small text-body-secondary">Актуальные игры и анонсы группы</div>
             </div>
+            <button
+              type="button"
+              class="btn-close"
+              aria-label="Закрыть"
+              @click="typeof cancelPicker === 'function' ? cancelPicker() : (step = 'board')"
+            ></button>
+          </div>
+
+          <div class="card-body p-3 d-flex flex-column gap-2" style="overflow-y: auto;">
+            <template x-if="errorMsg">
+              <div class="alert alert-danger py-2 px-3 small mb-0" x-text="errorMsg"></div>
+            </template>
+
+            <template x-if="loading && activeGames.length === 0">
+              <div class="d-flex align-items-center gap-2 text-body-secondary small py-3">
+                <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                <span>Загрузка игр группы...</span>
+              </div>
+            </template>
+
+            <template x-if="!loading && activeGames.length === 0">
+              <div class="text-body-secondary small py-3">
+                В выбранной группе сейчас нет актуальных игр.
+              </div>
+            </template>
+
+            <template x-if="activeGames.length > 0">
+              <div class="d-flex flex-column gap-2">
+                <template x-for="g in activeGames" :key="g.id">
+                  <button
+                    type="button"
+                    @click="selectedGameId = String(g.id)"
+                    :class="String(selectedGameId) === String(g.id)
+                      ? 'w-100 text-start p-3 rounded-3 border border-primary bg-primary bg-opacity-10 d-flex align-items-center justify-content-between gap-2'
+                      : 'w-100 text-start p-3 rounded-3 border border-secondary-subtle bg-body d-flex align-items-center justify-content-between gap-2'"
+                  >
+                    <div class="min-w-0">
+                      <div class="fw-semibold text-truncate" x-text="formatGameOption(g)"></div>
+                      <div class="small text-body-secondary" x-show="Boolean(g.date)">
+                        <span x-text="g.date"></span>
+                        <span x-show="Boolean(g.start_time)" x-text="' · ' + g.start_time"></span>
+                      </div>
+                    </div>
+                    <span
+                      class="badge flex-shrink-0"
+                      :class="String(selectedGameId) === String(g.id) ? 'text-bg-primary' : 'text-bg-secondary'"
+                      x-text="String(selectedGameId) === String(g.id) ? 'Выбрано' : (g.status || 'Активна')"
+                    ></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+          </div>
+
+          <div class="card-footer bg-transparent border-top border-secondary-subtle d-flex align-items-center justify-content-end gap-2 py-2 px-3">
+            <button
+              type="button"
+              @click="typeof cancelPicker === 'function' ? cancelPicker() : (step = 'board')"
+              class="btn btn-outline-secondary btn-sm px-3"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              @click="applyGameSelection()"
+              :disabled="!selectedGameId || loading"
+              class="btn btn-primary btn-sm px-3 fw-semibold"
+            >
+              <span
+                x-show="loading"
+                class="spinner-border spinner-border-sm me-1"
+                role="status"
+                aria-hidden="true"
+              ></span>
+              Открыть игру
+            </button>
           </div>
         </div>
       </div>
@@ -56,9 +114,9 @@ export function renderLiveGameTemplate() {
               @click="backToSelector()"
               class="btn btn-outline-secondary btn-sm py-0 px-2"
             >
-              ← Назад
+              ← Игры
             </button>
-            <span class="small fw-medium text-truncate" x-text="currentGameTitle"></span>
+            <span class="small fw-medium text-truncate" x-text="currentGameTitle || 'Выберите игру'"></span>
           </div>
 
           <div class="d-flex align-items-center gap-1 flex-shrink-0">
@@ -133,7 +191,7 @@ export function renderLiveGameTemplate() {
                   <span class="text-truncate" x-text="p.name"></span>
                   <span
                     class="badge text-bg-dark ms-1"
-                    x-show="(p.actionsCount || 0) > 0"
+                    x-show="Boolean((p.actionsCount || 0) > 0)"
                     x-text="p.actionsCount"
                   ></span>
                 </button>
@@ -190,7 +248,7 @@ export function renderLiveGameTemplate() {
                   <span class="text-truncate" x-text="p.name"></span>
                   <span
                     class="badge text-bg-dark ms-1"
-                    x-show="(p.actionsCount || 0) > 0"
+                    x-show="Boolean((p.actionsCount || 0) > 0)"
                     x-text="p.actionsCount"
                   ></span>
                 </button>

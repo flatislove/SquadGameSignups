@@ -8,6 +8,7 @@ let liveGameComponentRegistered = false;
 function extractItems(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.games)) return data.games;
+  if (Array.isArray(data?.announcements)) return data.announcements;
   if (Array.isArray(data?.items)) return data.items;
   if (Array.isArray(data?.data)) return data.data;
   return [];
@@ -116,6 +117,7 @@ export function liveGameController() {
 
     logs: [],
     historyStack: [],
+    _activeChatId: null,
     _swipeStartX: null,
     _swipeSide: null,
     _unsubscribeStore: null,
@@ -126,6 +128,49 @@ export function liveGameController() {
       const info = resolveCurrentRoleInfo();
       this.userRole = info.role;
       this.isAdminOrOwner = info.isAdminOrOwner;
+    },
+
+    _resolvePresetGameId() {
+      const state = store.getState() || {};
+      const alpineApp = ensureAlpineStore("app");
+      const params =
+        typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      return (
+        alpineApp?.gameId ||
+        state.gameId ||
+        params?.get("game_id") ||
+        params?.get("gameId") ||
+        ""
+      );
+    },
+
+    async loadActiveGames(force = false) {
+      const chatId = this._getChatId();
+      if (!force && String(chatId || "") === String(this._activeChatId || "") && this.activeGames.length > 0) {
+        return this.activeGames;
+      }
+
+      this._activeChatId = chatId;
+      this.loading = true;
+      this.errorMsg = "";
+      try {
+        const data = await settingsGateway.listGames(chatId ?? undefined);
+        const list = extractItems(data).filter(isActiveAnnouncementGame);
+        this.activeGames = list;
+
+        const presetId = String(this._resolvePresetGameId() || "").trim();
+        if (presetId && list.some((g) => String(g.id) === presetId)) {
+          this.selectedGameId = presetId;
+        } else if (list.length > 0 && !this.selectedGameId) {
+          this.selectedGameId = String(list[0].id);
+        }
+        return list;
+      } catch (_) {
+        this.activeGames = [];
+        return [];
+      } finally {
+        this.loading = false;
+      }
     },
 
     async init() {
@@ -139,33 +184,51 @@ export function liveGameController() {
       if (typeof store?.subscribe === "function") {
         this._unsubscribeStore = store.subscribe(() => {
           this._syncRoleFromContext();
+          const nextChatId = this._getChatId();
+          if (String(nextChatId || "") !== String(this._activeChatId || "")) {
+            void this.loadActiveGames(true);
+          }
         });
       }
 
-      this.loading = true;
-      this.errorMsg = "";
-      try {
-        const chatId = this._getChatId();
-        const data = await settingsGateway.listGames(chatId ?? undefined);
-        const list = extractItems(data).filter(isActiveAnnouncementGame);
-        this.activeGames = list;
-        if (list.length > 0 && !this.selectedGameId) {
-          this.selectedGameId = String(list[0].id);
+      const list = await this.loadActiveGames(true);
+      const presetId = String(this._resolvePresetGameId() || "").trim();
+      if (presetId) {
+        this.selectedGameId = presetId;
+        const matched = list.find((g) => String(g.id) === presetId);
+        if (matched) {
+          await this.applyGameSelection();
         }
-      } catch (_) {
-        this.activeGames = [];
-      } finally {
-        this.loading = false;
+      }
+    },
+
+    destroy() {
+      if (typeof this._unsubscribeStore === "function") {
+        this._unsubscribeStore();
+        this._unsubscribeStore = null;
       }
     },
 
     _getChatId() {
       const alpineChatId = ensureAlpineStore("app")?.chatId;
-      if (alpineChatId) return alpineChatId;
+      if (alpineChatId !== undefined && alpineChatId !== null && String(alpineChatId).trim() !== "") {
+        return String(alpineChatId).trim();
+      }
       const storeChatId = store.getState()?.chatId;
-      if (storeChatId) return storeChatId;
-      const params = new URLSearchParams(window.location.search);
-      return params.get("chat_id") || window.__CHAT_ID__ || null;
+      if (storeChatId !== undefined && storeChatId !== null && String(storeChatId).trim() !== "") {
+        return String(storeChatId).trim();
+      }
+      try {
+        const stored = localStorage.getItem("activeGroupId");
+        if (stored && stored.trim()) return stored.trim();
+      } catch (_) {
+        // Игнорируем недоступность localStorage
+      }
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        return params.get("chat_id") || window.__CHAT_ID__ || null;
+      }
+      return null;
     },
 
     _pushLog(text) {

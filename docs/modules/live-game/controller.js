@@ -1,9 +1,7 @@
 import { store } from "../../app/store.js";
-import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
 import { settingsGateway } from "../settings/gateway.js";
 import { canManageLineups, formatGameOption, formatTimeNow } from "./helpers.js";
-
-let liveGameComponentRegistered = false;
+import { renderLiveGameTemplate } from "./template.js";
 
 function getGameEntityId(game) {
   if (!game || typeof game !== "object") return "";
@@ -66,22 +64,16 @@ function extractTeams(game) {
 
 function resolveCurrentRoleInfo() {
   const state = store.getState() || {};
-  const alpineApp = ensureAlpineStore("app");
-  const groupRole = alpineApp?.groupRole || state.groupRole || "";
-  const canManage =
-    typeof alpineApp?.canManageGroupUi === "boolean"
-      ? alpineApp.canManageGroupUi
-      : typeof state.canManageGroupUi === "boolean"
-        ? state.canManageGroupUi
-        : false;
-
+  const groupRole = state.groupRole || "";
+  const canManage = typeof state.canManageGroupUi === "boolean" ? state.canManageGroupUi : false;
   const fallbackRole =
     groupRole ||
-    alpineApp?.user?.role ||
     state.user?.role ||
-    window.__APP_USER__?.role ||
-    window.__CURRENT_USER__?.role ||
-    new URLSearchParams(window.location.search).get("role") ||
+    (typeof window !== "undefined"
+      ? window.__APP_USER__?.role ||
+        window.__CURRENT_USER__?.role ||
+        new URLSearchParams(window.location.search).get("role")
+      : "") ||
     "member";
 
   return {
@@ -90,9 +82,8 @@ function resolveCurrentRoleInfo() {
   };
 }
 
-export function liveGameController() {
-  return {
-    step: "select",
+export function createLiveGameController(container) {
+  const state = {
     pickerOpen: true,
     loading: false,
     errorMsg: "",
@@ -124,566 +115,615 @@ export function liveGameController() {
 
     logs: [],
     historyStack: [],
-    _activeChatId: null,
-    _swipeStartX: null,
-    _swipeSide: null,
-    _unsubscribeStore: null,
+  };
 
-    formatGameOption,
+  let activeChatId = null;
+  let swipeStartX = null;
+  let swipeSide = null;
+  let unsubscribeStore = null;
+  let destroyed = false;
 
-    _syncRoleFromContext() {
-      const info = resolveCurrentRoleInfo();
-      this.userRole = info.role;
-      this.isAdminOrOwner = info.isAdminOrOwner;
-    },
+  function render() {
+    if (destroyed || !container) return;
+    container.innerHTML = renderLiveGameTemplate(state);
+  }
 
-    _resolvePresetGameId() {
-      const params =
-        typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      return params?.get("game_id") || params?.get("gameId") || "";
-    },
+  function getChatId() {
+    const storeChatId = store.getState()?.chatId;
+    if (storeChatId !== undefined && storeChatId !== null && String(storeChatId).trim() !== "") {
+      return String(storeChatId).trim();
+    }
+    try {
+      const stored = localStorage.getItem("activeGroupId");
+      if (stored && stored.trim()) return stored.trim();
+    } catch (_) {
+      // Игнорируем недоступность localStorage
+    }
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("chat_id") || window.__CHAT_ID__ || null;
+    }
+    return null;
+  }
 
-    async loadActiveGames(force = false) {
-      const chatId = this._getChatId();
-      if (
-        !force &&
-        String(chatId || "") === String(this._activeChatId || "") &&
-        this.activeGames.length > 0
-      ) {
-        return this.activeGames;
+  function resolvePresetGameId() {
+    const params =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    return params?.get("game_id") || params?.get("gameId") || "";
+  }
+
+  function syncRoleFromContext() {
+    const info = resolveCurrentRoleInfo();
+    state.userRole = info.role;
+    state.isAdminOrOwner = info.isAdminOrOwner;
+  }
+
+  function pushLog(text) {
+    state.logs.unshift({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      text,
+      time: formatTimeNow(),
+    });
+    if (state.logs.length > 100) {
+      state.logs.pop();
+    }
+  }
+
+  function snapshot() {
+    return {
+      teams: JSON.parse(JSON.stringify(state.teams)),
+      leftTeamId: state.leftTeamId,
+      rightTeamId: state.rightTeamId,
+      leftPlayers: JSON.parse(JSON.stringify(state.leftPlayers)),
+      rightPlayers: JSON.parse(JSON.stringify(state.rightPlayers)),
+      selectedLeftPlayerId: state.selectedLeftPlayerId,
+      selectedRightPlayerId: state.selectedRightPlayerId,
+      leftScore: state.leftScore,
+      rightScore: state.rightScore,
+      gameFinished: state.gameFinished,
+      logs: JSON.parse(JSON.stringify(state.logs)),
+    };
+  }
+
+  function recordHistory(actionText) {
+    state.historyStack.push(snapshot());
+    pushLog(actionText);
+  }
+
+  function undoLastAction() {
+    const prev = state.historyStack.pop();
+    if (!prev) return;
+    Object.assign(state, prev);
+    pushLog("Действие отменено");
+    render();
+  }
+
+  function extractTeamPlayers(teamId) {
+    const team = state.teams.find((t) => String(t.id) === String(teamId));
+    const list = Array.isArray(team?.players) ? team.players : [];
+    return list.map((p, idx) => normalizePlayer(p, idx));
+  }
+
+  function syncSidePlayersFromTeams() {
+    if (state.leftTeamId) {
+      state.leftPlayers = extractTeamPlayers(state.leftTeamId);
+    }
+    if (state.rightTeamId) {
+      state.rightPlayers = extractTeamPlayers(state.rightTeamId);
+    }
+  }
+
+  function applyGameData(game) {
+    const safeGame = game && typeof game === "object" ? game : {};
+    state.currentGame = safeGame;
+    state.currentGameTitle = formatGameOption(safeGame) || `Игра #${state.selectedGameId}`;
+    state.gameFinished = Boolean(safeGame?.is_finished || safeGame?.status === "finished");
+    state.lineupsOpen = false;
+    state.signedUpPlayers = extractSignedUpPlayers(safeGame);
+    state.teams = extractTeams(safeGame);
+    state.leftScore = Number(safeGame.left_score ?? 0);
+    state.rightScore = Number(safeGame.right_score ?? 0);
+    state.presetLeftScore = 0;
+    state.presetRightScore = 0;
+    state.logs = [];
+    state.historyStack = [];
+
+    if (state.teams.length > 0) {
+      state.leftTeamId = String(safeGame.left_team_id || state.teams[0].id);
+      state.leftPlayers = extractTeamPlayers(state.leftTeamId);
+    } else {
+      state.leftTeamId = "";
+      state.leftPlayers = [];
+    }
+
+    if (state.teams.length > 1) {
+      state.rightTeamId = String(safeGame.right_team_id || state.teams[1].id);
+      state.rightPlayers = extractTeamPlayers(state.rightTeamId);
+    } else {
+      state.rightTeamId = "";
+      state.rightPlayers = [];
+    }
+
+    pushLog(`Открыта игра: ${state.currentGameTitle}`);
+  }
+
+  async function loadActiveGames(force = false) {
+    const chatId = getChatId();
+    if (!force && String(chatId || "") === String(activeChatId || "") && state.activeGames.length > 0) {
+      return state.activeGames;
+    }
+
+    activeChatId = chatId;
+    state.loading = true;
+    state.errorMsg = "";
+    render();
+
+    try {
+      const data = await settingsGateway.listGames(chatId ?? undefined);
+      const list = extractItems(data)
+        .filter(isActiveAnnouncementGame)
+        .map((g) => ({
+          ...g,
+          id: getGameEntityId(g),
+        }))
+        .filter((g) => Boolean(g.id));
+
+      state.activeGames = list;
+
+      const presetId = String(resolvePresetGameId() || "").trim();
+      if (presetId && list.some((g) => String(g.id) === presetId)) {
+        state.selectedGameId = presetId;
+      } else if (list.length > 0 && !state.selectedGameId) {
+        state.selectedGameId = String(list[0].id);
       }
+      return list;
+    } catch (_) {
+      state.activeGames = [];
+      return [];
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
 
-      this._activeChatId = chatId;
-      this.loading = true;
-      this.errorMsg = "";
-      try {
-        const data = await settingsGateway.listGames(chatId ?? undefined);
-        const list = extractItems(data)
-          .filter(isActiveAnnouncementGame)
-          .map((g) => ({
-            ...g,
-            id: getGameEntityId(g),
-          }))
-          .filter((g) => Boolean(g.id));
+  async function applyGameSelection() {
+    const targetId = String(state.selectedGameId || "").trim();
+    if (!targetId) {
+      state.errorMsg = "Выберите игру из списка";
+      render();
+      return;
+    }
 
-        this.activeGames = list;
+    state.selectedGameId = targetId;
+    state.loading = true;
+    state.errorMsg = "";
+    render();
 
-        const presetId = String(this._resolvePresetGameId() || "").trim();
-        if (presetId && list.some((g) => String(g.id) === presetId)) {
-          this.selectedGameId = presetId;
-        } else if (list.length > 0 && !this.selectedGameId) {
-          this.selectedGameId = String(list[0].id);
+    const fallback = state.activeGames.find((g) => getGameEntityId(g) === targetId) || null;
+    const chatId = getChatId();
+
+    try {
+      let game = null;
+      if (typeof settingsGateway?.getGameDetails === "function") {
+        try {
+          game = await settingsGateway.getGameDetails(targetId, chatId ?? undefined);
+        } catch (_) {
+          game = null;
         }
-        return list;
-      } catch (_) {
-        this.activeGames = [];
-        return [];
-      } finally {
-        this.loading = false;
       }
-    },
-
-    async init() {
-      this.step = "select";
-      this.pickerOpen = true;
-      this.lineupsOpen = false;
-      this._syncRoleFromContext();
-
-      if (typeof this._unsubscribeStore === "function") {
-        this._unsubscribeStore();
+      if (!game && typeof settingsGateway?.getGame === "function") {
+        try {
+          game = await settingsGateway.getGame(targetId);
+        } catch (_) {
+          game = null;
+        }
       }
-      if (typeof store?.subscribe === "function") {
-        this._unsubscribeStore = store.subscribe(() => {
-          this._syncRoleFromContext();
-          const nextChatId = this._getChatId();
-          if (String(nextChatId || "") !== String(this._activeChatId || "")) {
-            void this.loadActiveGames(true);
+
+      const resolvedGame = game?.game && typeof game.game === "object" ? game.game : game;
+      applyGameData(
+        resolvedGame ||
+          fallback || {
+            id: targetId,
+            title: `Игра #${targetId}`,
           }
+      );
+
+      if (typeof store?.setState === "function") {
+        store.setState({
+          gameId: targetId,
+          ...(chatId ? { chatId } : {}),
         });
       }
 
-      const list = await this.loadActiveGames(true);
-      const presetId = String(this._resolvePresetGameId() || "").trim();
-      if (presetId) {
-        this.selectedGameId = presetId;
-        const matched = list.find((g) => String(g.id) === presetId);
-        if (matched) {
-          await this.applyGameSelection();
-        }
-      }
-    },
-
-    destroy() {
-      if (typeof this._unsubscribeStore === "function") {
-        this._unsubscribeStore();
-        this._unsubscribeStore = null;
-      }
-    },
-
-    _getChatId() {
-      const alpineChatId = ensureAlpineStore("app")?.chatId;
-      if (alpineChatId !== undefined && alpineChatId !== null && String(alpineChatId).trim() !== "") {
-        return String(alpineChatId).trim();
-      }
-      const storeChatId = store.getState()?.chatId;
-      if (storeChatId !== undefined && storeChatId !== null && String(storeChatId).trim() !== "") {
-        return String(storeChatId).trim();
-      }
-      try {
-        const stored = localStorage.getItem("activeGroupId");
-        if (stored && stored.trim()) return stored.trim();
-      } catch (_) {
-        // Игнорируем недоступность localStorage
-      }
-      if (typeof window !== "undefined") {
-        const params = new URLSearchParams(window.location.search);
-        return params.get("chat_id") || window.__CHAT_ID__ || null;
-      }
-      return null;
-    },
-
-    _pushLog(text) {
-      this.logs.unshift({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        text,
-        time: formatTimeNow(),
-      });
-      if (this.logs.length > 100) {
-        this.logs.pop();
-      }
-    },
-
-    _snapshot() {
-      return {
-        teams: JSON.parse(JSON.stringify(this.teams)),
-        leftTeamId: this.leftTeamId,
-        rightTeamId: this.rightTeamId,
-        leftPlayers: JSON.parse(JSON.stringify(this.leftPlayers)),
-        rightPlayers: JSON.parse(JSON.stringify(this.rightPlayers)),
-        selectedLeftPlayerId: this.selectedLeftPlayerId,
-        selectedRightPlayerId: this.selectedRightPlayerId,
-        leftScore: this.leftScore,
-        rightScore: this.rightScore,
-        gameFinished: this.gameFinished,
-        logs: JSON.parse(JSON.stringify(this.logs)),
-      };
-    },
-
-    _recordHistory(actionText) {
-      this.historyStack.push(this._snapshot());
-      this._pushLog(actionText);
-    },
-
-    undoLastAction() {
-      const prev = this.historyStack.pop();
-      if (!prev) return;
-      this.teams = prev.teams;
-      this.leftTeamId = prev.leftTeamId;
-      this.rightTeamId = prev.rightTeamId;
-      this.leftPlayers = prev.leftPlayers;
-      this.rightPlayers = prev.rightPlayers;
-      this.selectedLeftPlayerId = prev.selectedLeftPlayerId;
-      this.selectedRightPlayerId = prev.selectedRightPlayerId;
-      this.leftScore = prev.leftScore;
-      this.rightScore = prev.rightScore;
-      this.gameFinished = prev.gameFinished;
-      this.logs = prev.logs;
-      this._pushLog("Действие отменено");
-    },
-
-    openPicker() {
-      this.errorMsg = "";
-      this.pickerOpen = true;
-      this.step = "select";
-    },
-
-    closePicker() {
-      this.errorMsg = "";
-      this.pickerOpen = false;
-      this.step = "board";
-    },
-
-    cancelPicker() {
-      this.errorMsg = "";
-      this.pickerOpen = false;
-      this.step = "board";
-      if (this.currentGame) {
-        return;
-      }
-      const stepEvent = new CustomEvent("shell:step-back", {
-        cancelable: true,
-        detail: { source: "live-game-picker-cancel" },
-      });
-      if (
-        typeof window !== "undefined" &&
-        (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented)
-      ) {
-        return;
-      }
-      const alpineApp = ensureAlpineStore("app");
-      if (alpineApp) {
-        alpineApp.route = "menu";
-      }
-      if (typeof window !== "undefined" && window.location?.pathname?.endsWith("live-game.html")) {
-        window.location.assign("./menu.html");
-      }
-    },
-
-    async applyGameSelection() {
-      const targetId = String(this.selectedGameId || "").trim();
-      if (!targetId) {
-        this.errorMsg = "Выберите игру из списка";
-        return;
-      }
-
-      this.selectedGameId = targetId;
-      this.loading = true;
-      this.errorMsg = "";
-
-      const fallback =
-        this.activeGames.find((g) => getGameEntityId(g) === targetId) || null;
-      const chatId = this._getChatId();
-
-      try {
-        let game = null;
-        if (typeof settingsGateway?.getGameDetails === "function") {
-          try {
-            game = await settingsGateway.getGameDetails(targetId, chatId ?? undefined);
-          } catch (_) {
-            game = null;
-          }
-        }
-        if (!game && typeof settingsGateway?.getGame === "function") {
-          try {
-            game = await settingsGateway.getGame(targetId);
-          } catch (_) {
-            game = null;
-          }
-        }
-
-        const resolvedGame = game?.game && typeof game.game === "object" ? game.game : game;
-        this._applyGameData(
-          resolvedGame ||
-            fallback || {
-              id: targetId,
-              title: `Игра #${targetId}`,
-            }
-        );
-
-        if (typeof store?.setState === "function") {
-          store.setState({
-            gameId: targetId,
-            ...(chatId ? { chatId } : {}),
-          });
-        }
-        const alpineApp = ensureAlpineStore("app");
-        if (alpineApp) {
-          alpineApp.gameId = targetId;
-          if (chatId) alpineApp.chatId = chatId;
-        }
-
-        this.lineupsOpen = false;
-        this.pickerOpen = false;
-        this.step = "board";
-      } catch (err) {
-        if (fallback) {
-          this._applyGameData(fallback);
-          this.lineupsOpen = false;
-          this.pickerOpen = false;
-          this.step = "board";
-        } else {
-          this.errorMsg = err?.message || "Не удалось загрузить игру";
-        }
-      } finally {
-        this.loading = false;
-      }
-    },
-
-    _applyGameData(game) {
-      const safeGame = game && typeof game === "object" ? game : {};
-      this.currentGame = safeGame;
-      this.currentGameTitle = formatGameOption(safeGame) || `Игра #${this.selectedGameId}`;
-      this.gameFinished = Boolean(safeGame?.is_finished || safeGame?.status === "finished");
-      this.lineupsOpen = false;
-      this.signedUpPlayers = extractSignedUpPlayers(safeGame);
-      this.teams = extractTeams(safeGame);
-      this.leftScore = Number(safeGame.left_score ?? 0);
-      this.rightScore = Number(safeGame.right_score ?? 0);
-      this.presetLeftScore = 0;
-      this.presetRightScore = 0;
-      this.logs = [];
-      this.historyStack = [];
-
-      if (this.teams.length > 0) {
-        this.leftTeamId = String(safeGame.left_team_id || this.teams[0].id);
-        this.leftPlayers = this._extractTeamPlayers(this.leftTeamId);
+      state.lineupsOpen = false;
+      state.pickerOpen = false;
+    } catch (err) {
+      if (fallback) {
+        applyGameData(fallback);
+        state.lineupsOpen = false;
+        state.pickerOpen = false;
       } else {
-        this.leftTeamId = "";
-        this.leftPlayers = [];
+        state.errorMsg = err?.message || "Не удалось загрузить игру";
       }
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
 
-      if (this.teams.length > 1) {
-        this.rightTeamId = String(safeGame.right_team_id || this.teams[1].id);
-        this.rightPlayers = this._extractTeamPlayers(this.rightTeamId);
-      } else {
-        this.rightTeamId = "";
-        this.rightPlayers = [];
-      }
+  function closePicker() {
+    state.errorMsg = "";
+    state.pickerOpen = false;
+    render();
+  }
 
-      this._pushLog(`Открыта игра: ${this.currentGameTitle}`);
-    },
+  function cancelPicker() {
+    closePicker();
+    if (state.currentGame) return;
 
-    _extractTeamPlayers(teamId) {
-      const team = this.teams.find((t) => String(t.id) === String(teamId));
-      const list = Array.isArray(team?.players) ? team.players : [];
-      return list.map((p, idx) => normalizePlayer(p, idx));
-    },
+    const stepEvent = new CustomEvent("shell:step-back", {
+      cancelable: true,
+      detail: { source: "live-game-picker-cancel" },
+    });
+    if (
+      typeof window !== "undefined" &&
+      (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented)
+    ) {
+      return;
+    }
+    if (typeof window !== "undefined" && window.location?.pathname?.endsWith("live-game.html")) {
+      window.location.assign("./menu.html");
+    }
+  }
 
-    _syncSidePlayersFromTeams() {
-      if (this.leftTeamId) {
-        this.leftPlayers = this._extractTeamPlayers(this.leftTeamId);
-      }
-      if (this.rightTeamId) {
-        this.rightPlayers = this._extractTeamPlayers(this.rightTeamId);
-      }
-    },
+  async function openLineupsView() {
+    if (state.pickerOpen) return;
+    state.lineupsOpen = true;
+    pushLog("Открыты составы");
+    render();
 
-    async openLineupsView() {
-      if (this.step !== "board") return;
-      this.lineupsOpen = true;
-      this._pushLog("Открыты составы");
-
-      const gameId = getGameEntityId(this.currentGame) || this.selectedGameId;
-      if (!gameId) return;
-      try {
-        const chatId = this._getChatId();
-        const details = await settingsGateway.getGameDetails(gameId, chatId ?? undefined);
-        if (details && typeof details === "object") {
-          const freshSignups = extractSignedUpPlayers(details);
-          if (freshSignups.length > 0) {
-            this.signedUpPlayers = freshSignups;
-          }
-          const freshTeams = extractTeams(details);
-          if (freshTeams.length > 0) {
-            this.teams = freshTeams;
-            if (!this.leftTeamId && this.teams.length > 0) {
-              this.leftTeamId = String(this.teams[0].id);
-            }
-            if (!this.rightTeamId && this.teams.length > 1) {
-              this.rightTeamId = String(this.teams[1].id);
-            }
-            this._syncSidePlayersFromTeams();
-          }
+    const gameId = getGameEntityId(state.currentGame) || state.selectedGameId;
+    if (!gameId) return;
+    try {
+      const chatId = getChatId();
+      const details = await settingsGateway.getGameDetails(gameId, chatId ?? undefined);
+      if (details && typeof details === "object") {
+        const freshSignups = extractSignedUpPlayers(details);
+        if (freshSignups.length > 0) {
+          state.signedUpPlayers = freshSignups;
         }
-      } catch (_) {
-        // Оставляем уже загруженные данные игры
-      }
-    },
-
-    closeLineupsView() {
-      this.lineupsOpen = false;
-      this._syncSidePlayersFromTeams();
-    },
-
-    getPlayerTeamId(playerId) {
-      const pid = String(playerId);
-      const found = this.teams.find((t) =>
-        (t.players || []).some((p) => String(p.id) === pid)
-      );
-      return found ? String(found.id) : "";
-    },
-
-    assignPlayerToTeam(playerId, targetTeamId) {
-      const pid = String(playerId);
-      const playerObj = this.signedUpPlayers.find((p) => String(p.id) === pid);
-      if (!playerObj) return;
-
-      const targetTeam = this.teams.find((t) => String(t.id) === String(targetTeamId));
-      const targetName = targetTeam ? targetTeam.name : "Без команды";
-      this._recordHistory(`Игрок ${playerObj.name} → ${targetName}`);
-
-      this.teams = this.teams.map((t) => {
-        const filtered = (t.players || []).filter((p) => String(p.id) !== pid);
-        if (targetTeam && String(t.id) === String(targetTeam.id)) {
-          return {
-            ...t,
-            players: [...filtered, { ...playerObj }],
-          };
+        const freshTeams = extractTeams(details);
+        if (freshTeams.length > 0) {
+          state.teams = freshTeams;
+          if (!state.leftTeamId && state.teams.length > 0) {
+            state.leftTeamId = String(state.teams[0].id);
+          }
+          if (!state.rightTeamId && state.teams.length > 1) {
+            state.rightTeamId = String(state.teams[1].id);
+          }
+          syncSidePlayersFromTeams();
         }
-        return { ...t, players: filtered };
-      });
-
-      this._syncSidePlayersFromTeams();
-    },
-
-    removePlayerFromTeam(teamId, playerId) {
-      const pid = String(playerId);
-      const team = this.teams.find((t) => String(t.id) === String(teamId));
-      const playerObj = (team?.players || []).find((p) => String(p.id) === pid);
-      if (playerObj) {
-        this._recordHistory(`Убран из ${team.name}: ${playerObj.name}`);
+        render();
       }
-      this.teams = this.teams.map((t) => {
-        if (String(t.id) !== String(teamId)) return t;
+    } catch (_) {
+      // Оставляем уже загруженные данные
+    }
+  }
+
+  function closeLineupsView() {
+    state.lineupsOpen = false;
+    syncSidePlayersFromTeams();
+    render();
+  }
+
+  function assignPlayerToTeam(playerId, targetTeamId) {
+    const pid = String(playerId);
+    const playerObj = state.signedUpPlayers.find((p) => String(p.id) === pid);
+    if (!playerObj) return;
+
+    const targetTeam = state.teams.find((t) => String(t.id) === String(targetTeamId));
+    const targetName = targetTeam ? targetTeam.name : "Без команды";
+    recordHistory(`Игрок ${playerObj.name} → ${targetName}`);
+
+    state.teams = state.teams.map((t) => {
+      const filtered = (t.players || []).filter((p) => String(p.id) !== pid);
+      if (targetTeam && String(t.id) === String(targetTeam.id)) {
         return {
           ...t,
-          players: (t.players || []).filter((p) => String(p.id) !== pid),
+          players: [...filtered, { ...playerObj }],
         };
-      });
-      this._syncSidePlayersFromTeams();
-    },
-
-    onTeamChange(side, teamId) {
-      const team = this.teams.find((t) => String(t.id) === String(teamId));
-      const teamName = team?.name || "—";
-      this._recordHistory(
-        side === "left" ? `Левая команда: ${teamName}` : `Правая команда: ${teamName}`
-      );
-      if (side === "left") {
-        this.leftPlayers = this._extractTeamPlayers(teamId);
-        this.selectedLeftPlayerId = "";
-      } else {
-        this.rightPlayers = this._extractTeamPlayers(teamId);
-        this.selectedRightPlayerId = "";
       }
-    },
+      return { ...t, players: filtered };
+    });
 
-    onPlayerClick(side, player) {
-      if (!player) return;
-      const pid = String(player.id);
-      if (side === "left") {
-        this.selectedLeftPlayerId = pid;
-        this.leftPlayers = this.leftPlayers.map((item) =>
-          String(item.id) === pid
-            ? { ...item, actionsCount: Number(item.actionsCount || 0) + 1 }
-            : item
-        );
-      } else {
-        this.selectedRightPlayerId = pid;
-        this.rightPlayers = this.rightPlayers.map((item) =>
-          String(item.id) === pid
-            ? { ...item, actionsCount: Number(item.actionsCount || 0) + 1 }
-            : item
-        );
-      }
-      this._recordHistory(`Активность (${side === "left" ? "левая" : "правая"}): ${player.name}`);
-    },
+    syncSidePlayersFromTeams();
+    render();
+  }
 
-    substitutePlayer(side) {
-      const isLeft = side === "left";
-      const selectedId = isLeft ? this.selectedLeftPlayerId : this.selectedRightPlayerId;
-      if (!selectedId) return;
-
-      const list = isLeft ? this.leftPlayers : this.rightPlayers;
-      const idx = list.findIndex((p) => String(p.id) === String(selectedId));
-      if (idx === -1) return;
-
-      const currentPlayer = list[idx];
-      const replacementName = window.prompt(
-        `Заменить игрока "${currentPlayer.name}" на:`,
-        ""
-      );
-      if (!replacementName || !replacementName.trim()) return;
-
-      this._recordHistory(
-        `Замена (${isLeft ? "левая" : "правая"}): ${currentPlayer.name} → ${replacementName.trim()}`
-      );
-      list[idx] = {
-        ...currentPlayer,
-        id: `${currentPlayer.id}-sub-${Date.now()}`,
-        name: replacementName.trim(),
-        actionsCount: 0,
+  function removePlayerFromTeam(teamId, playerId) {
+    const pid = String(playerId);
+    const team = state.teams.find((t) => String(t.id) === String(teamId));
+    const playerObj = (team?.players || []).find((p) => String(p.id) === pid);
+    if (playerObj) {
+      recordHistory(`Убран из ${team.name}: ${playerObj.name}`);
+    }
+    state.teams = state.teams.map((t) => {
+      if (String(t.id) !== String(teamId)) return t;
+      return {
+        ...t,
+        players: (t.players || []).filter((p) => String(p.id) !== pid),
       };
-      if (isLeft) {
-        this.selectedLeftPlayerId = String(list[idx].id);
-      } else {
-        this.selectedRightPlayerId = String(list[idx].id);
+    });
+    syncSidePlayersFromTeams();
+    render();
+  }
+
+  function onTeamChange(side, teamId) {
+    const team = state.teams.find((t) => String(t.id) === String(teamId));
+    const teamName = team?.name || "—";
+    recordHistory(side === "left" ? `Левая команда: ${teamName}` : `Правая команда: ${teamName}`);
+    if (side === "left") {
+      state.leftTeamId = String(teamId || "");
+      state.leftPlayers = extractTeamPlayers(teamId);
+      state.selectedLeftPlayerId = "";
+    } else {
+      state.rightTeamId = String(teamId || "");
+      state.rightPlayers = extractTeamPlayers(teamId);
+      state.selectedRightPlayerId = "";
+    }
+    render();
+  }
+
+  function onPlayerClick(side, playerId) {
+    const pid = String(playerId);
+    const list = side === "left" ? state.leftPlayers : state.rightPlayers;
+    const player = list.find((p) => String(p.id) === pid);
+    if (!player) return;
+
+    if (side === "left") {
+      state.selectedLeftPlayerId = pid;
+      state.leftPlayers = state.leftPlayers.map((item) =>
+        String(item.id) === pid
+          ? { ...item, actionsCount: Number(item.actionsCount || 0) + 1 }
+          : item
+      );
+    } else {
+      state.selectedRightPlayerId = pid;
+      state.rightPlayers = state.rightPlayers.map((item) =>
+        String(item.id) === pid
+          ? { ...item, actionsCount: Number(item.actionsCount || 0) + 1 }
+          : item
+      );
+    }
+    recordHistory(`Активность (${side === "left" ? "левая" : "правая"}): ${player.name}`);
+    render();
+  }
+
+  function substitutePlayer(side) {
+    const isLeft = side === "left";
+    const selectedId = isLeft ? state.selectedLeftPlayerId : state.selectedRightPlayerId;
+    if (!selectedId) return;
+
+    const list = isLeft ? state.leftPlayers : state.rightPlayers;
+    const idx = list.findIndex((p) => String(p.id) === String(selectedId));
+    if (idx === -1) return;
+
+    const currentPlayer = list[idx];
+    const replacementName = window.prompt(`Заменить игрока "${currentPlayer.name}" на:`, "");
+    if (!replacementName || !replacementName.trim()) return;
+
+    const nextId = `${currentPlayer.id}-sub-${Date.now()}`;
+    const nextPlayer = {
+      ...currentPlayer,
+      id: nextId,
+      name: replacementName.trim(),
+      actionsCount: 0,
+    };
+
+    recordHistory(
+      `Замена (${isLeft ? "левая" : "правая"}): ${currentPlayer.name} → ${nextPlayer.name}`
+    );
+
+    if (isLeft) {
+      state.leftPlayers = state.leftPlayers.map((p, i) => (i === idx ? nextPlayer : p));
+      state.selectedLeftPlayerId = nextId;
+    } else {
+      state.rightPlayers = state.rightPlayers.map((p, i) => (i === idx ? nextPlayer : p));
+      state.selectedRightPlayerId = nextId;
+    }
+    render();
+  }
+
+  async function createAndStartGame() {
+    const startLeft = Math.max(0, Number(state.presetLeftScore) || 0);
+    const startRight = Math.max(0, Number(state.presetRightScore) || 0);
+    recordHistory(`Заведена новая партия со счётом ${startLeft}:${startRight}`);
+    state.leftScore = startLeft;
+    state.rightScore = startRight;
+    state.gameFinished = false;
+    render();
+
+    const gameDayId = getGameEntityId(state.currentGame) || state.selectedGameId;
+    if (!gameDayId) return;
+    try {
+      await settingsGateway.createSubGame(gameDayId, {
+        left_team_id: state.leftTeamId || null,
+        right_team_id: state.rightTeamId || null,
+        left_score: startLeft,
+        right_score: startRight,
+      });
+    } catch (_) {
+      // Локальный старт партии остаётся активным
+    }
+  }
+
+  async function finishGame() {
+    if (state.gameFinished) return;
+    recordHistory(`Игра завершена (${state.leftScore}:${state.rightScore})`);
+    state.gameFinished = true;
+    render();
+
+    const gameId = getGameEntityId(state.currentGame) || state.selectedGameId;
+    if (!gameId) return;
+    try {
+      await settingsGateway.updateGame(gameId, {
+        status: "finished",
+        is_finished: true,
+        left_score: state.leftScore,
+        right_score: state.rightScore,
+      });
+    } catch (_) {
+      // Игнорируем ошибку сохранения при частичном API
+    }
+  }
+
+  function handleClick(event) {
+    const backdrop = event.target.closest("[data-role='picker-backdrop']");
+    if (backdrop && event.target === backdrop) {
+      closePicker();
+      return;
+    }
+
+    const actionEl = event.target.closest("[data-action]");
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+
+    if (action === "select-game") {
+      state.selectedGameId = String(actionEl.dataset.gameId || "");
+      render();
+    } else if (action === "open-game") {
+      void applyGameSelection();
+    } else if (action === "cancel-picker") {
+      cancelPicker();
+    } else if (action === "back-to-selector") {
+      swipeStartX = null;
+      swipeSide = null;
+      state.lineupsOpen = false;
+      state.pickerOpen = true;
+      render();
+    } else if (action === "open-lineups") {
+      void openLineupsView();
+    } else if (action === "close-lineups") {
+      closeLineupsView();
+    } else if (action === "finish-game") {
+      void finishGame();
+    } else if (action === "player-click") {
+      onPlayerClick(actionEl.dataset.side, actionEl.dataset.playerId);
+    } else if (action === "substitute") {
+      substitutePlayer(actionEl.dataset.side);
+    } else if (action === "remove-player") {
+      removePlayerFromTeam(actionEl.dataset.teamId, actionEl.dataset.playerId);
+    } else if (action === "undo") {
+      undoLastAction();
+    } else if (action === "start-subgame") {
+      void createAndStartGame();
+    }
+  }
+
+  function handleChange(event) {
+    const actionEl = event.target.closest("[data-action]");
+    if (actionEl) {
+      const action = actionEl.dataset.action;
+      if (action === "team-change") {
+        onTeamChange(actionEl.dataset.side, event.target.value);
+      } else if (action === "assign-player") {
+        assignPlayerToTeam(actionEl.dataset.playerId, event.target.value);
       }
-    },
+      return;
+    }
 
-    startSwipe(event, side) {
-      this._swipeStartX = event.clientX;
-      this._swipeSide = side;
-    },
-
-    endSwipe(event, side) {
-      if (this._swipeStartX === null || this._swipeSide !== side) return;
-      const deltaX = event.clientX - this._swipeStartX;
-      this._swipeStartX = null;
-      this._swipeSide = null;
-
-      const threshold = 24;
-      if (Math.abs(deltaX) < threshold) return;
-
-      const delta = deltaX > 0 ? 1 : -1;
-      if (side === "left") {
-        const next = Math.max(0, this.leftScore + delta);
-        if (next === this.leftScore) return;
-        this._recordHistory(`Счёт левой команды: ${this.leftScore} → ${next}`);
-        this.leftScore = next;
-      } else {
-        const next = Math.max(0, this.rightScore + delta);
-        if (next === this.rightScore) return;
-        this._recordHistory(`Счёт правой команды: ${this.rightScore} → ${next}`);
-        this.rightScore = next;
+    const fieldEl = event.target.closest("[data-field]");
+    if (fieldEl) {
+      const field = fieldEl.dataset.field;
+      if (field === "presetLeftScore") {
+        state.presetLeftScore = Math.max(0, Number(event.target.value) || 0);
+      } else if (field === "presetRightScore") {
+        state.presetRightScore = Math.max(0, Number(event.target.value) || 0);
       }
-    },
+    }
+  }
 
-    async createAndStartGame() {
-      const startLeft = Math.max(0, Number(this.presetLeftScore) || 0);
-      const startRight = Math.max(0, Number(this.presetRightScore) || 0);
-      this._recordHistory(`Заведена новая партия со счётом ${startLeft}:${startRight}`);
-      this.leftScore = startLeft;
-      this.rightScore = startRight;
-      this.gameFinished = false;
+  function handlePointerDown(event) {
+    const swipeZone = event.target.closest("[data-swipe-side]");
+    if (!swipeZone) return;
+    swipeStartX = event.clientX;
+    swipeSide = swipeZone.dataset.swipeSide;
+  }
 
-      const gameDayId = getGameEntityId(this.currentGame) || this.selectedGameId;
-      if (!gameDayId) return;
-      try {
-        await settingsGateway.createSubGame(gameDayId, {
-          left_team_id: this.leftTeamId || null,
-          right_team_id: this.rightTeamId || null,
-          left_score: startLeft,
-          right_score: startRight,
-        });
-      } catch (_) {
-        // Локальный старт партии остаётся активным даже при ошибке сохранения
+  function handlePointerUp(event) {
+    if (swipeStartX === null || !swipeSide) return;
+    const deltaX = event.clientX - swipeStartX;
+    const side = swipeSide;
+    swipeStartX = null;
+    swipeSide = null;
+
+    if (Math.abs(deltaX) < 24) return;
+    const delta = deltaX > 0 ? 1 : -1;
+
+    if (side === "left") {
+      const next = Math.max(0, state.leftScore + delta);
+      if (next === state.leftScore) return;
+      recordHistory(`Счёт левой команды: ${state.leftScore} → ${next}`);
+      state.leftScore = next;
+    } else {
+      const next = Math.max(0, state.rightScore + delta);
+      if (next === state.rightScore) return;
+      recordHistory(`Счёт правой команды: ${state.rightScore} → ${next}`);
+      state.rightScore = next;
+    }
+    render();
+  }
+
+  function handleKeyDown(event) {
+    if (event.key === "Escape" && state.pickerOpen) {
+      closePicker();
+    }
+  }
+
+  container.addEventListener("click", handleClick);
+  container.addEventListener("change", handleChange);
+  container.addEventListener("pointerdown", handlePointerDown);
+  container.addEventListener("pointerup", handlePointerUp);
+  window.addEventListener("keydown", handleKeyDown);
+
+  async function init() {
+    syncRoleFromContext();
+    render();
+
+    if (typeof store?.subscribe === "function") {
+      unsubscribeStore = store.subscribe(() => {
+        syncRoleFromContext();
+        const nextChatId = getChatId();
+        if (String(nextChatId || "") !== String(activeChatId || "")) {
+          void loadActiveGames(true);
+        } else {
+          render();
+        }
+      });
+    }
+
+    const list = await loadActiveGames(true);
+    const presetId = String(resolvePresetGameId() || "").trim();
+    if (presetId) {
+      state.selectedGameId = presetId;
+      if (list.some((g) => String(g.id) === presetId)) {
+        await applyGameSelection();
       }
-    },
+    }
+  }
 
-    async finishGame() {
-      if (this.gameFinished) return;
-      this._recordHistory(`Игра завершена (${this.leftScore}:${this.rightScore})`);
-      this.gameFinished = true;
+  void init();
 
-      const gameId = getGameEntityId(this.currentGame) || this.selectedGameId;
-      if (!gameId) return;
-      try {
-        await settingsGateway.updateGame(gameId, {
-          status: "finished",
-          is_finished: true,
-          left_score: this.leftScore,
-          right_score: this.rightScore,
-        });
-      } catch (_) {
-        // Игнорируем ошибку сохранения при оффлайн/частичном API
-      }
-    },
-
-    backToSelector() {
-      this._swipeStartX = null;
-      this._swipeSide = null;
-      this.lineupsOpen = false;
-      this.pickerOpen = true;
-      this.step = "select";
-    },
+  return () => {
+    destroyed = true;
+    container.removeEventListener("click", handleClick);
+    container.removeEventListener("change", handleChange);
+    container.removeEventListener("pointerdown", handlePointerDown);
+    container.removeEventListener("pointerup", handlePointerUp);
+    window.removeEventListener("keydown", handleKeyDown);
+    if (typeof unsubscribeStore === "function") {
+      unsubscribeStore();
+      unsubscribeStore = null;
+    }
   };
 }
-
-export function registerLiveGameAlpineData() {
-  if (liveGameComponentRegistered) return;
-  liveGameComponentRegistered = true;
-  registerAlpineComponent("liveGameController", liveGameController);
-}
-
-registerLiveGameAlpineData();

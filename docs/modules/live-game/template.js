@@ -70,7 +70,7 @@ function renderPickerModal(state) {
       aria-modal="true"
       aria-label="Выбор игры"
       class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
-      style="z-index: 1050; background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px);"
+      style="z-index: 1050; background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(3px);"
     >
       <div
         class="card bg-body-tertiary border border-secondary-subtle rounded-4 shadow-lg w-100"
@@ -108,6 +108,73 @@ function renderPickerModal(state) {
             class="btn btn-primary btn-sm px-3 fw-semibold"
           >
             ${spinnerHtml}Открыть игру
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderPlayerActionModal(state) {
+  const modal = state.playerModal;
+  if (!modal) return "";
+
+  return `
+    <div
+      data-role="player-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
+      style="z-index: 1070; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(2px);"
+    >
+      <div
+        class="card bg-body-tertiary border border-secondary-subtle rounded-4 shadow-lg w-100 p-3"
+        style="max-width: 400px;"
+      >
+        <div class="text-center mb-3">
+          <div class="h5 fw-bold text-primary mb-0">${escapeHtml(modal.playerName)}</div>
+          <div class="small text-secondary">${modal.side === "left" ? "Левая команда" : "Правая команда"}</div>
+        </div>
+
+        <div class="d-flex flex-column gap-2">
+          <button
+            type="button"
+            data-action="player-stat"
+            data-stat="goal"
+            class="btn btn-success py-2 fw-bold text-uppercase"
+          >
+            ГОЛ
+          </button>
+          <button
+            type="button"
+            data-action="player-stat"
+            data-stat="assist"
+            class="btn btn-success py-2 fw-bold text-uppercase"
+          >
+            ПАС
+          </button>
+          <button
+            type="button"
+            data-action="player-stat"
+            data-stat="save"
+            class="btn btn-success py-2 fw-bold text-uppercase"
+          >
+            ОТБОР
+          </button>
+          <button
+            type="button"
+            data-action="player-stat"
+            data-stat="foul"
+            class="btn btn-danger py-2 fw-bold text-uppercase"
+          >
+            ФОЛ
+          </button>
+          <button
+            type="button"
+            data-action="close-player-modal"
+            class="btn btn-outline-secondary py-2 fw-semibold text-uppercase mt-1"
+          >
+            ЗАКРЫТЬ
           </button>
         </div>
       </div>
@@ -195,7 +262,7 @@ function renderLineupsOverlay(state) {
         <button
           type="button"
           data-action="close-lineups"
-          class="btn btn-outline-secondary btn-sm py-0 px-2"
+          class="btn btn-outline-secondary btn-sm py-1 px-2"
         >
           ← Назад к игре
         </button>
@@ -204,6 +271,26 @@ function renderLineupsOverlay(state) {
       </div>
 
       <div class="flex-grow-1 p-2 d-flex flex-column gap-3" style="overflow-y: auto;">
+        <div class="border border-secondary-subtle rounded-3 p-2 bg-body-tertiary">
+          <label class="form-label small fw-semibold text-secondary mb-1">Новая команда</label>
+          <div class="input-group input-group-sm">
+            <input
+              type="text"
+              data-field="newTeamName"
+              value="${escapeHtml(state.newTeamName)}"
+              placeholder="Например, К3 или Белые"
+              class="form-control bg-body"
+            />
+            <button
+              type="button"
+              data-action="add-team"
+              class="btn btn-primary fw-semibold"
+            >
+              + Добавить команду
+            </button>
+          </div>
+        </div>
+
         <div>
           <div class="small fw-semibold text-secondary mb-1">
             Записались на игру (${state.signedUpPlayers.length})
@@ -236,13 +323,11 @@ function renderTeamColumn(state, side) {
   const playersHtml = players
     .map((p) => {
       const pid = String(p.id);
-      const active = selectedPlayerId === pid;
-      const btnClass = active
-        ? isLeft
-          ? "btn btn-primary btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2"
-          : "btn btn-danger btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2"
-        : "btn btn-outline-secondary btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2";
+      const isSelected = selectedPlayerId === pid;
       const count = Number(p.actionsCount || 0);
+      const btnClass = isSelected
+        ? "btn btn-primary w-100 py-2 px-2 fw-semibold rounded-3 d-flex align-items-center justify-content-between gap-1"
+        : "btn btn-outline-primary w-100 py-2 px-2 fw-semibold rounded-3 d-flex align-items-center justify-content-between gap-1 bg-primary bg-opacity-10 text-body border-primary border-opacity-25";
 
       return `
         <button
@@ -251,49 +336,54 @@ function renderTeamColumn(state, side) {
           data-side="${side}"
           data-player-id="${escapeHtml(pid)}"
           class="${btnClass}"
+          style="min-height: 44px;"
         >
-          <span class="text-truncate">${escapeHtml(p.name)}</span>
-          ${count > 0 ? `<span class="badge text-bg-dark ms-1">${count}</span>` : ""}
+          <span class="text-truncate mx-auto">${escapeHtml(p.name)}</span>
+          ${count > 0 ? `<span class="badge text-bg-dark flex-shrink-0">${count}</span>` : ""}
         </button>
       `;
     })
     .join("");
 
   const colBorder = isLeft ? "border-end border-secondary-subtle" : "";
+  const scoreAccent = isLeft ? "text-primary" : "text-danger";
   const scoreBg = isLeft ? "bg-primary bg-opacity-10" : "bg-danger bg-opacity-10";
-  const scoreColor = isLeft ? "text-primary" : "text-danger";
 
   return `
     <div class="col-6 h-100 d-flex flex-column ${colBorder}" style="min-height: 0; overflow: hidden;">
-      <div class="p-2 border-bottom border-secondary-subtle bg-body-tertiary d-flex flex-column gap-1 flex-shrink-0">
-        <select data-action="team-change" data-side="${side}" class="form-select form-select-sm">
-          ${teamOptions}
-        </select>
-
+      <div class="p-2 border-bottom border-secondary-subtle bg-body-tertiary d-flex flex-column gap-2 flex-shrink-0">
         <button
           type="button"
           data-action="substitute"
           data-side="${side}"
           ${!selectedPlayerId ? "disabled" : ""}
-          class="btn btn-outline-warning btn-sm py-1"
+          class="btn btn-dark border border-secondary-subtle btn-sm py-2 fw-medium rounded-3"
         >
-          Замена
+          ⇄ Замена
         </button>
-      </div>
 
-      <div
-        data-swipe-side="${side}"
-        title="Свайп влево/вправо для изменения счёта"
-        class="py-2 px-2 text-center border-bottom border-secondary-subtle ${scoreBg} flex-shrink-0"
-        style="touch-action: none; cursor: ew-resize;"
-      >
-        <div class="text-secondary" style="font-size: 0.65rem; letter-spacing: 0.04em;">
-          СЧЁТ ПАРТИИ (СВАЙП)
+        <select
+          data-action="team-change"
+          data-side="${side}"
+          class="form-select form-select-sm bg-dark text-body border-secondary-subtle rounded-3 py-2"
+        >
+          ${teamOptions}
+        </select>
+
+        <div
+          data-swipe-side="${side}"
+          title="Свайп влево (-1) или вправо (+1) для изменения счёта"
+          class="rounded-3 border border-secondary-subtle ${scoreBg} py-2 px-2 text-center user-select-none"
+          style="touch-action: none; cursor: ew-resize;"
+        >
+          <div class="text-secondary fw-semibold" style="font-size: 0.65rem; letter-spacing: 0.04em;">
+            ← СЧЁТ →
+          </div>
+          <div class="fs-2 fw-bold lh-1 ${scoreAccent} mt-1">${score}</div>
         </div>
-        <div class="fs-2 fw-bold lh-1 ${scoreColor} mt-1">${score}</div>
       </div>
 
-      <div class="flex-grow-1 p-1 d-flex flex-column gap-1" style="min-height: 0; overflow-y: auto;">
+      <div class="flex-grow-1 p-2 d-flex flex-column gap-2" style="min-height: 0; overflow-y: auto;">
         ${playersHtml}
       </div>
     </div>
@@ -306,28 +396,20 @@ export function renderLiveGameTemplate(state) {
       <button
         type="button"
         data-action="open-lineups"
-        class="btn btn-primary btn-sm py-0 px-2"
+        class="btn btn-primary btn-sm py-1 px-2 fw-semibold"
       >
         Составы
-      </button>
-      <button
-        type="button"
-        data-action="finish-game"
-        ${state.gameFinished ? "disabled" : ""}
-        class="btn btn-outline-danger btn-sm py-0 px-2"
-      >
-        ${state.gameFinished ? "Завершена" : "Завершить игру"}
       </button>
     `
     : "";
 
   const logsHtml =
     state.logs.length === 0
-      ? `<div class="text-secondary small">Лог пуст</div>`
+      ? `<div class="text-secondary small">Лог событий пуст</div>`
       : state.logs
           .map(
             (entry) => `
-              <div class="d-flex align-items-center justify-content-between gap-2 small">
+              <div class="d-flex align-items-center justify-content-between gap-2 small py-0">
                 <span class="text-truncate">${escapeHtml(entry.text)}</span>
                 <span class="text-secondary flex-shrink-0" style="font-size: 0.7rem;">${escapeHtml(entry.time)}</span>
               </div>
@@ -336,23 +418,23 @@ export function renderLiveGameTemplate(state) {
           .join("");
 
   return `
-    <div class="w-100">
+    <div data-bs-theme="dark" class="w-100">
       ${renderPickerModal(state)}
 
       <section
-        class="position-fixed top-0 start-0 w-100 bg-body text-body d-flex flex-column user-select-none"
+        class="position-fixed top-0 start-0 w-100 bg-dark text-light d-flex flex-column user-select-none"
         style="height: 100dvh; overflow: hidden; z-index: 1040;"
       >
-        <header class="d-flex align-items-center justify-content-between gap-2 px-2 py-1 border-bottom border-secondary-subtle bg-body-tertiary flex-shrink-0">
+        <header class="d-flex align-items-center justify-content-between gap-2 px-2 py-2 border-bottom border-secondary-subtle bg-body-tertiary flex-shrink-0">
           <div class="d-flex align-items-center gap-2 min-w-0">
             <button
               type="button"
               data-action="back-to-selector"
-              class="btn btn-outline-secondary btn-sm py-0 px-2"
+              class="btn btn-outline-secondary btn-sm py-1 px-2"
             >
               ← Игры
             </button>
-            <span class="small fw-medium text-truncate">${escapeHtml(state.currentGameTitle || "Выберите игру")}</span>
+            <span class="small fw-semibold text-truncate">${escapeHtml(state.currentGameTitle || "Игра")}</span>
           </div>
 
           <div class="d-flex align-items-center gap-1 flex-shrink-0">
@@ -367,8 +449,8 @@ export function renderLiveGameTemplate(state) {
 
         <div class="border-top border-secondary-subtle bg-body-tertiary p-2 d-flex flex-column gap-2 flex-shrink-0">
           <div
-            class="border border-secondary-subtle rounded-3 bg-body px-2 py-1 small"
-            style="height: 64px; overflow-y: auto;"
+            class="border border-secondary-subtle rounded-3 bg-dark px-2 py-1 small"
+            style="height: 68px; overflow-y: auto;"
           >
             ${logsHtml}
           </div>
@@ -377,48 +459,36 @@ export function renderLiveGameTemplate(state) {
             type="button"
             data-action="undo"
             ${state.historyStack.length === 0 ? "disabled" : ""}
-            class="btn btn-secondary btn-sm w-100 fw-semibold"
+            class="btn btn-dark border border-secondary-subtle btn-sm w-100 py-2 fw-semibold text-uppercase"
           >
-            Отменить действие
+            ↺ ОТМЕНИТЬ ДЕЙСТВИЕ
           </button>
 
-          <div class="d-flex align-items-center justify-content-between gap-2 border border-secondary-subtle rounded-3 bg-body px-2 py-1">
-            <div class="d-flex align-items-center gap-1 min-w-0">
-              <span class="small text-secondary text-nowrap">Старт партии:</span>
-              <input
-                type="number"
-                min="0"
-                max="99"
-                data-field="presetLeftScore"
-                value="${Number(state.presetLeftScore || 0)}"
-                aria-label="Начальный счёт левой команды"
-                class="form-control form-control-sm text-center fw-bold text-primary px-1"
-                style="width: 48px;"
-              />
-              <span class="small text-secondary">:</span>
-              <input
-                type="number"
-                min="0"
-                max="99"
-                data-field="presetRightScore"
-                value="${Number(state.presetRightScore || 0)}"
-                aria-label="Начальный счёт правой команды"
-                class="form-control form-control-sm text-center fw-bold text-danger px-1"
-                style="width: 48px;"
-              />
+          <div class="row g-2">
+            <div class="col-4">
+              <button
+                type="button"
+                data-action="reset-score"
+                class="btn btn-dark border border-secondary-subtle w-100 py-2 fw-bold text-uppercase"
+              >
+                СБРОС
+              </button>
             </div>
-
-            <button
-              type="button"
-              data-action="start-subgame"
-              class="btn btn-success btn-sm text-nowrap fw-semibold"
-            >
-              Завести игру
-            </button>
+            <div class="col-8">
+              <button
+                type="button"
+                data-action="finish-game"
+                ${state.gameFinished ? "disabled" : ""}
+                class="btn btn-success w-100 py-2 fw-bold text-uppercase"
+              >
+                ${state.gameFinished ? "ЗАВЕРШЕНА" : "ЗАВЕРШИТЬ"}
+              </button>
+            </div>
           </div>
         </div>
 
         ${renderLineupsOverlay(state)}
+        ${renderPlayerActionModal(state)}
       </section>
     </div>
   `;

@@ -56,24 +56,37 @@ export function mapAnnouncementItems(state = {}, venues = []) {
   const result = [];
 
   for (let i = 0; i < rawItems.length; i += 1) {
-    const item = rawItems[i];
-    if (!item || typeof item !== "object") continue;
+    const rawEntry = rawItems[i];
+    if (!rawEntry || typeof rawEntry !== "object") continue;
 
-    const id = String(item.id ?? item.game_id ?? item.announcement_id ?? `ann_${i}`);
+    const item =
+      rawEntry.game && typeof rawEntry.game === "object"
+        ? { ...rawEntry, ...rawEntry.game }
+        : rawEntry;
+    const annNested =
+      item.announcement && typeof item.announcement === "object" ? item.announcement : {};
+
+    const id = String(
+      item.id ??
+        item.game_id ??
+        item.announcement_id ??
+        annNested.id ??
+        `ann_${i}`
+    );
     if (seen.has(id)) continue;
     seen.add(id);
 
     const date = resolveDateValue(
-      pickFirst([item], ["date", "game_date", "day"], "")
+      pickFirst([item, annNested], ["date", "game_date", "day"], "")
     );
     const startTime = normalizeTimeValue(
-      pickFirst([item], ["startTime", "start_time", "time_start"], "")
+      pickFirst([item, annNested], ["startTime", "start_time", "time_start"], "")
     );
     const endTime = normalizeTimeValue(
-      pickFirst([item], ["endTime", "end_time", "time_end"], "")
+      pickFirst([item, annNested], ["endTime", "end_time", "time_end"], "")
     );
     const venueRaw = pickFirst(
-      [item],
+      [item, annNested],
       ["venueId", "venue_id", "venue_name", "venue"],
       ""
     );
@@ -88,30 +101,30 @@ export function mapAnnouncementItems(state = {}, venues = []) {
       "Без площадки";
 
     const price = toNonNegativeNumber(
-      pickFirst([item], ["price", "entry_fee", "base_price", "cost"], 0),
+      pickFirst([item, annNested], ["price", "entry_fee", "base_price", "cost"], 0),
       0
     );
     const spotsLimit = toPositiveInt(
-      pickFirst([item], ["spotsLimit", "player_limit", "spots_count", "max_players"], 18),
+      pickFirst([item, annNested], ["spotsLimit", "player_limit", "spots_count", "max_players"], 18),
       18
     );
     const organizerName = String(
-      pickFirst([item], ["organizerName", "organizer_name", "organizer"], "") ?? ""
+      pickFirst([item, annNested], ["organizerName", "organizer_name", "organizer"], "") ?? ""
     );
     const organizerRequisites = String(
-      pickFirst([item], ["organizerRequisites", "payment_details", "requisites"], "") ?? ""
+      pickFirst([item, annNested], ["organizerRequisites", "payment_details", "requisites"], "") ?? ""
     );
 
     const rawPublishAt = pickFirst(
-      [item],
+      [annNested, item],
       ["publishAt", "publish_at", "scheduled_at"],
       ""
     );
     let publishDate = resolveDateValue(
-      pickFirst([item], ["publishDate", "publish_date"], "")
+      pickFirst([annNested, item], ["publishDate", "publish_date"], "")
     );
     let publishTime = normalizeTimeValue(
-      pickFirst([item], ["publishTime", "publish_time"], "")
+      pickFirst([annNested, item], ["publishTime", "publish_time"], "")
     );
     if (rawPublishAt && (!publishDate || !publishTime)) {
       const dt = new Date(rawPublishAt);
@@ -124,19 +137,20 @@ export function mapAnnouncementItems(state = {}, venues = []) {
     }
 
     const status = normalizeAnnouncementStatus(
-      pickFirst([item], ["status", "announcement_status", "state"], ""),
+      pickFirst([annNested, item], ["status", "announcement_status", "state"], ""),
       rawPublishAt
     );
     const publishMode =
       status === "scheduled" || publishDate || publishTime ? "scheduled" : "immediate";
 
-    const reminders = normalizeReminders(
-      Array.isArray(item.reminders)
+    const rawReminders = Array.isArray(annNested.payment_reminders)
+      ? annNested.payment_reminders
+      : Array.isArray(item.reminders)
         ? item.reminders
         : Array.isArray(item.payment_reminders)
           ? item.payment_reminders
-          : []
-    );
+          : [];
+    const reminders = normalizeReminders(rawReminders);
 
     const timeRange =
       startTime && endTime ? `${startTime}–${endTime}` : startTime || "";

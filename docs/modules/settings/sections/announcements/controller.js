@@ -13,6 +13,7 @@ import {
   applyGroupDefaultsToTarget,
   loadGroupDefaultsForTarget,
   loadVenuesForTarget,
+  loadAnnouncementsForTarget,
 } from "./defaults.js";
 import { persistAnnouncement } from "./persistence.js";
 
@@ -97,6 +98,10 @@ export function createAnnouncementsSectionFactory(getContext) {
         return result;
       },
 
+      async loadAnnouncementsForChat(explicitChatId = undefined) {
+        return loadAnnouncementsForTarget(this, explicitChatId);
+      },
+
       async init() {
         const latestState = store.getState() || {};
         this._activeChatId = resolveChatId(latestState.chatId);
@@ -119,6 +124,7 @@ export function createAnnouncementsSectionFactory(getContext) {
             Promise.all([
               this.loadGroupDefaultsForChat(nextChatId, true),
               this.loadVenuesForChat(nextChatId),
+              this.loadAnnouncementsForChat(nextChatId),
             ]);
           } else if (Array.isArray(nextState?.venues)) {
             this.venues = normalizeVenuesList(nextState.venues, this._activeChatId);
@@ -136,6 +142,7 @@ export function createAnnouncementsSectionFactory(getContext) {
         await Promise.all([
           this.loadGroupDefaultsForChat(this._activeChatId, false),
           this.loadVenuesForChat(this._activeChatId),
+          this.loadAnnouncementsForChat(this._activeChatId),
         ]);
       },
 

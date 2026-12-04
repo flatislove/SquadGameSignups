@@ -9,6 +9,7 @@ import {
   normalizeTimeValue,
   normalizeReminders,
   normalizeVenuesList,
+  extractGroupSettingsObject,
   pickFirst,
 } from "./helpers.js";
 import { mapAnnouncementItems } from "./list.js";
@@ -41,10 +42,24 @@ export async function fetchGroupVenues(chatId) {
   });
 }
 
+export async function fetchGroupAnnouncementsSource(chatId) {
+  if (typeof settingsGateway?.listGames === "function") {
+    return settingsGateway.listGames(chatId);
+  }
+  if (typeof apiRequest !== "function") return [];
+  return apiRequest("/api/games", {
+    method: "GET",
+    query: chatId !== null && chatId !== undefined ? { chat_id: chatId } : undefined,
+  });
+}
+
 function unwrapSettings(res) {
   if (!res || typeof res !== "object") return null;
   if (res.settings && typeof res.settings === "object" && !Array.isArray(res.settings)) {
     return { ...res, ...res.settings };
+  }
+  if (res.group?.settings && typeof res.group.settings === "object" && !Array.isArray(res.group.settings)) {
+    return { ...res, ...res.group.settings };
   }
   return res;
 }
@@ -145,10 +160,10 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
   ) {
     target.spotsLimit = toPositiveInt(spotsVal, 18);
   }
-  if ((overwriteExisting || !target.organizerName) && orgVal) {
+  if ((overwriteExisting || !target.organizerName) && orgVal !== "") {
     target.organizerName = String(orgVal);
   }
-  if ((overwriteExisting || !target.organizerRequisites) && reqVal) {
+  if ((overwriteExisting || !target.organizerRequisites) && reqVal !== "") {
     target.organizerRequisites = String(reqVal);
   }
 
@@ -160,8 +175,8 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
         ? settingsObj.default_reminders
         : null;
 
-  if (overwriteExisting && rawReminders) {
-    target.reminders = normalizeReminders(rawReminders);
+  if (overwriteExisting) {
+    target.reminders = rawReminders ? normalizeReminders(rawReminders) : [];
   }
 
   target._syncSelectedVenue?.();
@@ -172,6 +187,12 @@ export async function loadGroupDefaultsForTarget(target, explicitChatId = undefi
     explicitChatId !== undefined
       ? resolveChatId(explicitChatId)
       : resolveChatId(target._activeChatId);
+
+  const localSettings = extractGroupSettingsObject(store.getState() || {});
+  if (Object.keys(localSettings).length > 0) {
+    target.applyGroupDefaults(localSettings, overwriteExisting);
+  }
+
   if (chatId === null) return;
 
   try {
@@ -207,6 +228,7 @@ export async function loadVenuesForTarget(target, explicitChatId = undefined) {
 
   if (chatId === null) {
     target.venues = normalizeVenuesList(store.getState()?.venues, chatId);
+    target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
     target._syncSelectedVenue?.();
     return;
   }
@@ -228,5 +250,46 @@ export async function loadVenuesForTarget(target, explicitChatId = undefined) {
   } catch (err) {
     if (!target._isMounted?.()) return;
     console.warn("Failed to load venues for announcement:", err);
+  }
+}
+
+export async function loadAnnouncementsForTarget(target, explicitChatId = undefined) {
+  const chatId =
+    explicitChatId !== undefined
+      ? resolveChatId(explicitChatId)
+      : resolveChatId(target._activeChatId);
+
+  const currentState = store.getState() || {};
+  target.announcementsList = mapAnnouncementItems(currentState, target.venues);
+
+  if (chatId === null) return;
+
+  try {
+    const res = await fetchGroupAnnouncementsSource(chatId);
+    if (!target._isMounted?.()) return;
+
+    const gamesList = Array.isArray(res)
+      ? res
+      : Array.isArray(res?.games)
+        ? res.games
+        : Array.isArray(res?.items)
+          ? res.items
+          : [];
+
+    if (gamesList.length > 0) {
+      const latestState = store.getState() || {};
+      if (typeof store?.setState === "function") {
+        store.setState({ games: gamesList });
+      }
+      target.announcementsList = mapAnnouncementItems(
+        { ...latestState, games: gamesList },
+        target.venues
+      );
+    } else {
+      target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
+    }
+  } catch (err) {
+    if (!target._isMounted?.()) return;
+    console.warn("Failed to load announcements/games list:", err);
   }
 }

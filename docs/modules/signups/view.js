@@ -9,9 +9,12 @@ function navigateToGameSignup(detail = {}) {
   const gameId = detail?.gameId ? String(detail.gameId) : null;
   if (!gameId) return;
 
+  const resolvedChatId = detail?.chatId ?? detail?.card?.chatId ?? detail?.card?.raw?.chat_id ?? null;
+
   store.setState({
     route: "signup-game",
     gameId,
+    chatId: resolvedChatId ?? store?.getState?.()?.chatId ?? null,
     matchId: null,
     selectedSignupGame: detail?.card || null,
   });
@@ -19,20 +22,25 @@ function navigateToGameSignup(detail = {}) {
   const alpineApp = ensureAlpineStore("app");
   if (alpineApp) {
     alpineApp.gameId = gameId;
+    if (resolvedChatId !== null && resolvedChatId !== undefined && resolvedChatId !== "") {
+      alpineApp.chatId = resolvedChatId;
+    }
     alpineApp.matchId = null;
     alpineApp.route = "signup-game";
   }
 
-  window.dispatchEvent(
-    new CustomEvent("route:navigate", {
-      detail: {
-        route: "signup-game",
-        gameId,
-        chatId: detail?.chatId ?? null,
-        card: detail?.card ?? null,
-      },
-    })
-  );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("route:navigate", {
+        detail: {
+          route: "signup-game",
+          gameId,
+          chatId: resolvedChatId,
+          card: detail?.card ?? null,
+        },
+      })
+    );
+  }
 }
 
 export async function renderSignupsView(container) {
@@ -44,7 +52,6 @@ export async function renderSignupsView(container) {
     target.__signupsCleanup = null;
   }
 
-  registerAlpineComponent("signupsApp", createSignupsController);
   target.innerHTML = renderSignupsTemplate();
 
   const onOpenGame = (event) => {

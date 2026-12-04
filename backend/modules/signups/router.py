@@ -33,8 +33,10 @@ async def signup_for_game(
     chat_id: int | None = Query(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> SignupActionResponse:
-    req = payload or SignupRequest()
+    req = payload.model_copy(deep=True) if payload is not None else SignupRequest()
     resolved_chat_id = chat_id if chat_id is not None else req.chat_id
+    if resolved_chat_id is not None and req.chat_id is None:
+        req.chat_id = resolved_chat_id
     try:
         return await service.signup(
             game_id=game_id,

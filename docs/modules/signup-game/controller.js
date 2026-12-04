@@ -85,60 +85,17 @@ function reportInfo(controller, message) {
   }
 }
 
-function applySignedUpState(gameDetail, telegramId) {
+function syncSignedState(gameDetail, isSignedUp) {
   if (!gameDetail) return gameDetail;
-  const tgNorm = normalizeTgId(telegramId);
-  const participants = Array.isArray(gameDetail.participants) ? [...gameDetail.participants] : [];
-  const exists = tgNorm
-    ? participants.some((p) => normalizeTgId(p?.telegramId) === tgNorm)
-    : false;
-
-  if (!exists && tgNorm) {
-    participants.push({
-      id: `tg-${tgNorm}-${participants.length}`,
-      playerId: tgNorm,
-      telegramId: tgNorm,
-      name: `TG #${tgNorm}`,
-      username: "",
-      isPaid: false,
-    });
-  }
-
-  const signedCount = Math.max(
-    Number(gameDetail.signedCount || 0),
-    participants.length,
-    gameDetail.isSignedUp ? 0 : Number(gameDetail.signedCount || 0) + 1
-  );
-  const limit = Number(gameDetail.limit || 0);
-
-  return {
-    ...gameDetail,
-    isSignedUp: true,
-    canSignup: false,
-    participants,
-    signedCount,
-    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
-    isFull: limit > 0 && signedCount >= limit,
-  };
-}
-
-function applyCancelledState(gameDetail, telegramId) {
-  if (!gameDetail) return gameDetail;
-  const tgNorm = normalizeTgId(telegramId);
-  const currentList = Array.isArray(gameDetail.participants) ? gameDetail.participants : [];
-  const participants = tgNorm
-    ? currentList.filter((p) => normalizeTgId(p?.telegramId) !== tgNorm)
-    : currentList;
-
-  const signedCount = Math.max(0, participants.length);
+  const participants = Array.isArray(gameDetail.participants) ? gameDetail.participants : [];
+  const signedCount = Math.max(Number(gameDetail.signedCount || 0), participants.length);
   const limit = Number(gameDetail.limit || 0);
   const isFull = limit > 0 && signedCount >= limit;
 
   return {
     ...gameDetail,
-    isSignedUp: false,
-    canSignup: !isFull,
-    participants,
+    isSignedUp: Boolean(isSignedUp),
+    canSignup: !isSignedUp && !isFull,
     signedCount,
     spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
     isFull,
@@ -184,7 +141,7 @@ export function createSignupGameController() {
       await this.reload();
     },
 
-    async reload({ preserveSignedState = null } = {}) {
+    async reload({ forceSignedState = null } = {}) {
       const seq = ++this._loadSeq;
       const state = store?.getState?.() || {};
       const fallbackCard = state.selectedSignupGame || null;
@@ -256,10 +213,8 @@ export function createSignupGameController() {
         }
 
         let formatted = formatSignupGameDetail(gamePayload, fallbackCard, currentTgId);
-        if (preserveSignedState === true && !formatted.isSignedUp) {
-          formatted = applySignedUpState(formatted, currentTgId);
-        } else if (preserveSignedState === false && formatted.isSignedUp) {
-          formatted = applyCancelledState(formatted, currentTgId);
+        if (typeof forceSignedState === "boolean") {
+          formatted = syncSignedState(formatted, forceSignedState);
         }
 
         this.game = formatted;
@@ -301,18 +256,18 @@ export function createSignupGameController() {
         const baseGame = actionRes?.game
           ? formatSignupGameDetail(actionRes.game, this.game, tgId)
           : this.game;
-        this.game = applySignedUpState(baseGame, tgId);
+        this.game = syncSignedState(baseGame, true);
 
         reportInfo(this, "Вы записаны на игру");
-        await this.reload({ preserveSignedState: true });
+        await this.reload({ forceSignedState: true });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("signups:refresh"));
         }
       } catch (err) {
         const msg = err?.message || "Не удалось записаться на игру";
         if (String(msg).toLowerCase().includes("уже записан")) {
-          this.game = applySignedUpState(this.game, tgId);
-          await this.reload({ preserveSignedState: true });
+          this.game = syncSignedState(this.game, true);
+          await this.reload({ forceSignedState: true });
         }
         reportError(this, msg);
       } finally {
@@ -346,10 +301,10 @@ export function createSignupGameController() {
         const baseGame = actionRes?.game
           ? formatSignupGameDetail(actionRes.game, this.game, tgId)
           : this.game;
-        this.game = applyCancelledState(baseGame, tgId);
+        this.game = syncSignedState(baseGame, false);
 
         reportInfo(this, "Запись на игру отменена");
-        await this.reload({ preserveSignedState: false });
+        await this.reload({ forceSignedState: false });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("signups:refresh"));
         }

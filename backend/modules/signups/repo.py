@@ -89,18 +89,39 @@ class SignupsRepo:
 
     async def get_game_signups(self, game_id: str) -> list[dict[str, Any]]:
         db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .select(
-                "id, game_id, player_id, signup_status, created_at, "
-                "players!inner(id, name, telegram_id, telegram_username)"
+
+        def _with_chat_id():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, created_at, "
+                    "players!inner(id, name, telegram_id, telegram_username, chat_id)"
+                )
+                .eq("game_id", game_id)
+                .neq("signup_status", "cancelled")
+                .order("created_at")
+                .execute()
             )
-            .eq("game_id", game_id)
-            .neq("signup_status", "cancelled")
-            .order("created_at")
-            .execute()
-        )
-        return res.data or []
+
+        def _without_chat_id():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, created_at, "
+                    "players!inner(id, name, telegram_id, telegram_username)"
+                )
+                .eq("game_id", game_id)
+                .neq("signup_status", "cancelled")
+                .order("created_at")
+                .execute()
+            )
+
+        try:
+            res = await db_exec(_with_chat_id)
+            return res.data or []
+        except Exception:
+            res = await db_exec(_without_chat_id)
+            return res.data or []
 
     async def get_signup_record(self, game_id: str, player_id: str) -> dict[str, Any] | None:
         db = get_db()
@@ -118,21 +139,43 @@ class SignupsRepo:
         self,
         game_id: str,
         telegram_id: int,
+        chat_id: int | None = None,
     ) -> dict[str, Any] | None:
         db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .select(
-                "id, game_id, player_id, signup_status, created_at, "
-                "players!inner(id, name, telegram_id, telegram_username)"
+
+        def _exec():
+            q = (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, created_at, "
+                    "players!inner(id, name, telegram_id, telegram_username, chat_id)"
+                )
+                .eq("game_id", game_id)
+                .eq("players.telegram_id", telegram_id)
+                .neq("signup_status", "cancelled")
             )
-            .eq("game_id", game_id)
-            .eq("players.telegram_id", telegram_id)
-            .neq("signup_status", "cancelled")
-            .limit(1)
-            .execute()
-        )
-        return res.data[0] if res.data else None
+            if chat_id is not None:
+                q = q.eq("players.chat_id", chat_id)
+            return q.limit(1).execute()
+
+        try:
+            res = await db_exec(_exec)
+            rows = res.data or []
+            return rows[0] if rows else None
+        except Exception:
+            fallback_res = await db_exec(
+                lambda: db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, created_at, "
+                    "players!inner(id, name, telegram_id, telegram_username)"
+                )
+                .eq("game_id", game_id)
+                .eq("players.telegram_id", telegram_id)
+                .neq("signup_status", "cancelled")
+                .limit(1)
+                .execute()
+            )
+            return fallback_res.data[0] if fallback_res.data else None
 
     async def insert_signup(
         self,

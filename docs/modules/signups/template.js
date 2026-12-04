@@ -22,8 +22,9 @@ export function renderSignupsTemplate() {
 
       <!-- Блок 2: Игры, на которые игрок уже записан -->
       <section class="card bg-body-tertiary border rounded-4" aria-label="Мои записи">
-        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between">
           <h4 class="h6 fw-bold mb-0">Вы записаны</h4>
+          <span class="badge text-bg-success" x-text="signedUpGames.length"></span>
         </div>
         <div class="card-body">
           <template x-if="loading && signedUpGames.length === 0">
@@ -37,40 +38,46 @@ export function renderSignupsTemplate() {
             <div class="text-body-secondary small py-2">Вы пока не записаны ни на одну игру.</div>
           </template>
 
-          <div class="d-flex flex-column gap-2" x-show="signedUpGames.length > 0">
-            <template x-for="game in signedUpGames" :key="game.id">
-              <div
-                role="button"
-                tabindex="0"
-                class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
-                style="cursor: pointer;"
-                @click="openGameSignup(game)"
-                @keydown.enter.prevent="openGameSignup(game)"
-                @keydown.space.prevent="openGameSignup(game)"
+          <template x-if="signedUpGames.length > 0">
+            <div class="d-flex flex-column gap-2">
+              <template
+                x-for="(game, idx) in signedUpGames"
+                :key="(game.id || game.game_id || 'signed') + '-' + idx"
               >
-                <div>
-                  <div class="fw-semibold" x-text="game.title"></div>
-                  <div class="small text-body-secondary">
-                    <span x-text="game.dateText"></span>
-                    <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
-                    <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
+                  style="cursor: pointer;"
+                  @click="openGameSignup(game)"
+                  @keydown.enter.prevent="openGameSignup(game)"
+                  @keydown.space.prevent="openGameSignup(game)"
+                >
+                  <div>
+                    <div class="fw-semibold" x-text="game.title"></div>
+                    <div class="small text-body-secondary">
+                      <span x-text="game.dateText"></span>
+                      <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
+                      <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                    </div>
+                    <div class="small mt-1">
+                      <span class="badge text-bg-success me-1">Записан</span>
+                      <span class="text-body-secondary" x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
+                    </div>
                   </div>
-                  <div class="small mt-1">
-                    <span class="badge text-bg-success me-1">Записан</span>
-                    <span class="text-body-secondary" x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
-                  </div>
+                  <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
                 </div>
-                <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
-              </div>
-            </template>
-          </div>
+              </template>
+            </div>
+          </template>
         </div>
       </section>
 
       <!-- Блок 3: Актуальные игры, на которые игрок ещё не записан -->
       <section class="card bg-body-tertiary border rounded-4" aria-label="Доступные игры">
-        <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+        <div class="card-header bg-transparent border-bottom pt-3 pb-2 d-flex align-items-center justify-content-between">
           <h4 class="h6 fw-bold mb-0">Актуальные игры (без записи)</h4>
+          <span class="badge text-bg-secondary" x-text="availableGames.length"></span>
         </div>
         <div class="card-body">
           <template x-if="loading && availableGames.length === 0">
@@ -84,32 +91,37 @@ export function renderSignupsTemplate() {
             <div class="text-body-secondary small py-2">Сейчас нет открытых игр без записи.</div>
           </template>
 
-          <div class="d-flex flex-column gap-2" x-show="availableGames.length > 0">
-            <template x-for="game in availableGames" :key="game.id">
-              <div
-                role="button"
-                tabindex="0"
-                class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
-                style="cursor: pointer;"
-                @click="openGameSignup(game)"
-                @keydown.enter.prevent="openGameSignup(game)"
-                @keydown.space.prevent="openGameSignup(game)"
+          <template x-if="availableGames.length > 0">
+            <div class="d-flex flex-column gap-2">
+              <template
+                x-for="(game, idx) in availableGames"
+                :key="(game.id || game.game_id || 'available') + '-' + idx"
               >
-                <div>
-                  <div class="fw-semibold" x-text="game.title"></div>
-                  <div class="small text-body-secondary">
-                    <span x-text="game.dateText"></span>
-                    <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
-                    <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
+                  style="cursor: pointer;"
+                  @click="openGameSignup(game)"
+                  @keydown.enter.prevent="openGameSignup(game)"
+                  @keydown.space.prevent="openGameSignup(game)"
+                >
+                  <div>
+                    <div class="fw-semibold" x-text="game.title"></div>
+                    <div class="small text-body-secondary">
+                      <span x-text="game.dateText"></span>
+                      <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
+                      <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                    </div>
+                    <div class="small mt-1 text-body-secondary">
+                      <span x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
+                    </div>
                   </div>
-                  <div class="small mt-1 text-body-secondary">
-                    <span x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
-                  </div>
+                  <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
                 </div>
-                <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
-              </div>
-            </template>
-          </div>
+              </template>
+            </div>
+          </template>
         </div>
       </section>
     </div>

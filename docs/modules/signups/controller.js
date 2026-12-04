@@ -261,10 +261,15 @@ export function createSignupsController() {
             fallbackTelegramId,
             chatId
           );
-          const baseCard = formatSignupGameCard({
-            ...normalizedGame,
-            is_signed_up: signedByTgAndGroup,
-          });
+          const baseCard = formatSignupGameCard(
+            {
+              ...normalizedGame,
+              is_signed_up: signedByTgAndGroup,
+            },
+            null,
+            fallbackTelegramId,
+            chatId
+          );
           const card = {
             ...baseCard,
             is_signed_up: signedByTgAndGroup,
@@ -295,6 +300,7 @@ export function createSignupsController() {
       if (!gameId) return;
 
       const normalizedId = String(gameId);
+      const telegramId = getCurrentTelegramId();
       store.setState({
         gameId: normalizedId,
         matchId: null,
@@ -313,6 +319,7 @@ export function createSignupsController() {
             detail: {
               gameId: normalizedId,
               chatId: this.chatId,
+              telegramId,
               card,
             },
           })

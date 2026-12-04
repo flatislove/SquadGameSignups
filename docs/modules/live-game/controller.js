@@ -138,17 +138,9 @@ export function liveGameController() {
     },
 
     _resolvePresetGameId() {
-      const state = store.getState() || {};
-      const alpineApp = ensureAlpineStore("app");
       const params =
         typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      return (
-        alpineApp?.gameId ||
-        state.gameId ||
-        params?.get("game_id") ||
-        params?.get("gameId") ||
-        ""
-      );
+      return params?.get("game_id") || params?.get("gameId") || "";
     },
 
     async loadActiveGames(force = false) {
@@ -472,8 +464,14 @@ export function liveGameController() {
             this.signedUpPlayers = freshSignups;
           }
           const freshTeams = extractTeams(details);
-          if (freshTeams.length > 0 && this.teams.length === 0) {
+          if (freshTeams.length > 0) {
             this.teams = freshTeams;
+            if (!this.leftTeamId && this.teams.length > 0) {
+              this.leftTeamId = String(this.teams[0].id);
+            }
+            if (!this.rightTeamId && this.teams.length > 1) {
+              this.rightTeamId = String(this.teams[1].id);
+            }
             this._syncSidePlayersFromTeams();
           }
         }

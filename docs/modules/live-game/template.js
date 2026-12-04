@@ -24,7 +24,7 @@ export function renderLiveGameTemplate() {
             </div>
             <button
               type="button"
-              class="btn-close"
+              class="btn-close btn-close-white"
               aria-label="Закрыть"
               @click="typeof cancelPicker === 'function' ? cancelPicker() : (step = 'board')"
             ></button>
@@ -63,10 +63,11 @@ export function renderLiveGameTemplate() {
                   >
                     <div class="min-w-0">
                       <div class="fw-semibold text-truncate" x-text="formatGameOption(g)"></div>
-                      <div class="small text-body-secondary" x-show="Boolean(g.date)">
-                        <span x-text="g.date"></span>
-                        <span x-show="Boolean(g.start_time)" x-text="' · ' + g.start_time"></span>
-                      </div>
+                      <div
+                        class="small text-body-secondary"
+                        x-show="Boolean(g.date || g.start_time || g.venue_name)"
+                        x-text="typeof formatGameMeta === 'function' ? formatGameMeta(g) : [g.date, g.start_time].filter(Boolean).join(' · ')"
+                      ></div>
                     </div>
                     <span
                       class="badge flex-shrink-0"

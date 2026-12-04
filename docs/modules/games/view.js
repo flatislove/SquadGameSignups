@@ -1,5 +1,5 @@
 import { store } from "../../app/store.js";
-import { gamesApi } from "../api.js";
+import { gamesApi } from "./api.js";
 import { canEditGame, canManageGroup, isAuthenticated } from "../../shared/lib/permissions.js";
 import { registerGamesComponent } from "./controller.js";
 import {

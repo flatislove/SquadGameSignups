@@ -17,6 +17,29 @@ import {
 } from "./defaults.js";
 import { persistAnnouncement } from "./persistence.js";
 
+function runAfterRender(component, fn) {
+  const execute = () => {
+    try {
+      fn();
+    } catch (err) {
+      console.warn("Announcements UI sync error:", err);
+    }
+  };
+
+  if (typeof component?.$nextTick === "function") {
+    component.$nextTick(() => {
+      execute();
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(execute);
+      } else {
+        setTimeout(execute, 0);
+      }
+    });
+  } else {
+    execute();
+  }
+}
+
 export function createAnnouncementsSectionFactory(getContext) {
   return () => {
     const { draft: fallbackDraft, state: fallbackState } = getContext();
@@ -56,55 +79,81 @@ export function createAnnouncementsSectionFactory(getContext) {
         return Boolean(this.$root && this.$root.isConnected);
       },
 
-      _syncSelectedVenue() {
-        if (!this.venueId || !Array.isArray(this.venues) || this.venues.length === 0) return;
+      _resolveVenueMatch() {
+        if (!this.venueId || !Array.isArray(this.venues) || this.venues.length === 0) {
+          return;
+        }
         const target = String(this.venueId).trim();
-        const byId = this.venues.find((v) => String(v.id) === target);
+        const byId = this.venues.find((v) => String(v.id).trim() === target);
         if (byId) {
           this.venueId = String(byId.id);
-        } else {
-          const byName = this.venues.find(
-            (v) => v.name.trim().toLowerCase() === target.toLowerCase()
-          );
-          if (byName) {
-            this.venueId = String(byName.id);
-          }
+          return;
         }
-
-        if (typeof this.$nextTick === "function") {
-          this.$nextTick(() => {
-            const selectEl = this.$root?.querySelector?.('select[name="annVenueId"]');
-            if (selectEl && selectEl.value !== String(this.venueId)) {
-              selectEl.value = String(this.venueId);
-              selectEl.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-          });
+        const byName = this.venues.find(
+          (v) => String(v.name || "").trim().toLowerCase() === target.toLowerCase()
+        );
+        if (byName) {
+          this.venueId = String(byName.id);
         }
       },
 
-      _syncFormInputsToDom() {
-        this._syncSelectedVenue();
-        const root = this.$root;
-        if (!root) return;
+      _syncSelectedVenue() {
+        this._resolveVenueMatch();
 
-        const setInputValue = (selector, val) => {
-          const el = root.querySelector(selector);
-          if (!el || val === undefined || val === null) return;
-          const nextStr = String(val);
-          if (el.value !== nextStr) {
-            el.value = nextStr;
-            el.dispatchEvent(new Event("input", { bubbles: true }));
-            el.dispatchEvent(new Event("change", { bubbles: true }));
+        runAfterRender(this, () => {
+          const selectEl = this.$root?.querySelector?.('select[name="annVenueId"]');
+          if (!selectEl) return;
+          const desired = this.venueId ? String(this.venueId) : "";
+          if (desired && selectEl.value !== desired) {
+            const hasOption = Array.from(selectEl.options || []).some(
+              (opt) => String(opt.value) === desired
+            );
+            if (hasOption) {
+              selectEl.value = desired;
+              selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+            }
           }
-        };
+        });
+      },
 
-        setInputValue('input[name="annDate"]', this.date || "");
-        setInputValue('input[name="annStartTime"]', this.startTime || "");
-        setInputValue('input[name="annEndTime"]', this.endTime || "");
-        setInputValue('input[name="annPrice"]', this.price ?? 0);
-        setInputValue('input[name="annSpotsLimit"]', this.spotsLimit ?? 18);
-        setInputValue('input[name="annOrganizerName"]', this.organizerName || "");
-        setInputValue('input[name="annOrganizerRequisites"]', this.organizerRequisites || "");
+      _syncFormInputsToDom() {
+        this._resolveVenueMatch();
+
+        runAfterRender(this, () => {
+          const root = this.$root;
+          if (!root) return;
+
+          const syncField = (selector, value) => {
+            const el = root.querySelector(selector);
+            if (!el || value === undefined || value === null) return;
+            const nextVal = String(value);
+            if (el.value !== nextVal) {
+              el.value = nextVal;
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+          };
+
+          syncField('input[name="annDate"]', this.date ?? "");
+          syncField('input[name="annStartTime"]', this.startTime ?? "");
+          syncField('input[name="annEndTime"]', this.endTime ?? "");
+          syncField('input[name="annPrice"]', this.price ?? 0);
+          syncField('input[name="annSpotsLimit"]', this.spotsLimit ?? 18);
+          syncField('input[name="annOrganizerName"]', this.organizerName ?? "");
+          syncField('input[name="annOrganizerRequisites"]', this.organizerRequisites ?? "");
+
+          const selectEl = root.querySelector('select[name="annVenueId"]');
+          if (selectEl && this.venueId) {
+            const desiredVenue = String(this.venueId);
+            const hasOption = Array.from(selectEl.options || []).some(
+              (opt) => String(opt.value) === desiredVenue
+            );
+            if (hasOption && selectEl.value !== desiredVenue) {
+              selectEl.value = desiredVenue;
+              selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+          }
+        });
       },
 
       applyGroupDefaults(rawSettings = {}, overwriteExisting = false) {
@@ -120,7 +169,7 @@ export function createAnnouncementsSectionFactory(getContext) {
 
       async loadVenuesForChat(explicitChatId = undefined) {
         const result = await loadVenuesForTarget(this, explicitChatId);
-        this._syncSelectedVenue();
+        this._syncFormInputsToDom();
         return result;
       },
 
@@ -140,19 +189,25 @@ export function createAnnouncementsSectionFactory(getContext) {
 
         this._unsubscribeStore = store.subscribe((nextState) => {
           if (!this._isMounted()) return;
+
           const nextChatId = toValidChatId(nextState?.chatId);
           if (nextChatId !== null && String(nextChatId) !== String(this._activeChatId)) {
             this._activeChatId = nextChatId;
             this.error = "";
             this.statusMessage = "";
-            this.resetAnnouncement(false);
-            this.applyGroupDefaults(extractGroupSettingsObject(nextState), true);
+            if (!this.formOpen) {
+              this.resetAnnouncement(false);
+              this.applyGroupDefaults(extractGroupSettingsObject(nextState), true);
+            }
             Promise.all([
-              this.loadGroupDefaultsForChat(nextChatId, true),
+              this.loadGroupDefaultsForChat(nextChatId, !this.formOpen || !this.editingId),
               this.loadVenuesForChat(nextChatId),
               this.loadAnnouncementsForChat(nextChatId),
             ]);
-          } else if (Array.isArray(nextState?.venues)) {
+            return;
+          }
+
+          if (Array.isArray(nextState?.venues)) {
             this.venues = normalizeVenuesList(nextState.venues, this._activeChatId);
             this._syncSelectedVenue();
           }
@@ -199,11 +254,7 @@ export function createAnnouncementsSectionFactory(getContext) {
           this.loadVenuesForChat(chatId),
         ]);
 
-        if (typeof this.$nextTick === "function") {
-          this.$nextTick(() => this._syncFormInputsToDom());
-        } else {
-          this._syncFormInputsToDom();
-        }
+        this._syncFormInputsToDom();
       },
 
       openEditForm(ann) {
@@ -225,11 +276,7 @@ export function createAnnouncementsSectionFactory(getContext) {
         this.publishTime = ann.publishTime || "";
         this.formOpen = true;
 
-        if (typeof this.$nextTick === "function") {
-          this.$nextTick(() => this._syncFormInputsToDom());
-        } else {
-          this._syncFormInputsToDom();
-        }
+        this._syncFormInputsToDom();
       },
 
       closeForm() {

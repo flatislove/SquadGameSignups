@@ -90,36 +90,17 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
   );
   const spotsVal = pickFirst(
     [settingsObj],
-    [
-      "spots_count",
-      "spotsCount",
-      "player_limit",
-      "spotsLimit",
-      "max_players",
-      "default_spots",
-    ],
+    ["spots_count", "spotsCount", "player_limit", "spotsLimit", "max_players", "default_spots"],
     null
   );
   const orgVal = pickFirst(
     [settingsObj],
-    [
-      "organizer",
-      "organizer_name",
-      "organizerName",
-      "default_organizer",
-      "organizer_title",
-    ],
+    ["organizer", "organizer_name", "organizerName", "default_organizer", "organizer_title"],
     ""
   );
   const reqVal = pickFirst(
     [settingsObj],
-    [
-      "requisites",
-      "payment_details",
-      "organizerRequisites",
-      "default_requisites",
-      "card_details",
-    ],
+    ["requisites", "payment_details", "organizerRequisites", "default_requisites", "card_details"],
     ""
   );
 
@@ -143,10 +124,7 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
     target.price = toNonNegativeNumber(priceVal, 0);
   }
   if (
-    (overwriteExisting ||
-      target.spotsLimit === 18 ||
-      target.spotsLimit === "" ||
-      target.spotsLimit == null) &&
+    (overwriteExisting || target.spotsLimit === 18 || target.spotsLimit === "" || target.spotsLimit == null) &&
     spotsVal !== null &&
     spotsVal !== ""
   ) {
@@ -171,7 +149,7 @@ export function applyGroupDefaultsToTarget(target, rawSettings = {}, overwriteEx
     target.reminders = rawReminders ? normalizeReminders(rawReminders) : [];
   }
 
-  target._syncSelectedVenue?.();
+  target._syncFormInputsToDom?.();
 }
 
 export async function loadGroupDefaultsForTarget(target, explicitChatId = undefined, overwriteExisting = false) {
@@ -182,21 +160,18 @@ export async function loadGroupDefaultsForTarget(target, explicitChatId = undefi
 
   const localSettings = extractGroupSettingsObject(store.getState() || {});
   if (Object.keys(localSettings).length > 0) {
-    target.applyGroupDefaults(localSettings, overwriteExisting);
+    applyGroupDefaultsToTarget(target, localSettings, overwriteExisting);
   }
 
   if (chatId === null) return;
 
   try {
     const groupRes = await fetchGroupSettings(chatId);
-    if (!target._isMounted?.()) return;
-
     const groupSettings = unwrapSettings(groupRes);
     if (groupSettings) {
-      target.applyGroupDefaults(groupSettings, overwriteExisting);
+      applyGroupDefaultsToTarget(target, groupSettings, overwriteExisting);
     }
   } catch (err) {
-    if (!target._isMounted?.()) return;
     console.warn("Failed to load group settings for announcement:", err);
   }
 }
@@ -211,13 +186,12 @@ export async function loadVenuesForTarget(target, explicitChatId = undefined) {
   if (chatId === null) {
     target.venues = normalizeVenuesList(store.getState()?.venues, chatId);
     target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
-    target._syncSelectedVenue?.();
+    target._syncFormInputsToDom?.();
     return;
   }
 
   try {
     const res = await fetchGroupVenues(chatId);
-    if (!target._isMounted?.()) return;
     const list = Array.isArray(res)
       ? res
       : Array.isArray(res?.venues)
@@ -228,9 +202,8 @@ export async function loadVenuesForTarget(target, explicitChatId = undefined) {
       target.venueId = String(target.venues[0].id);
     }
     target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
-    target._syncSelectedVenue?.();
+    target._syncFormInputsToDom?.();
   } catch (err) {
-    if (!target._isMounted?.()) return;
     console.warn("Failed to load venues for announcement:", err);
   }
 }
@@ -248,8 +221,6 @@ export async function loadAnnouncementsForTarget(target, explicitChatId = undefi
 
   try {
     const res = await fetchGroupAnnouncementsSource(chatId);
-    if (!target._isMounted?.()) return;
-
     const gamesList = Array.isArray(res)
       ? res
       : Array.isArray(res?.games)
@@ -271,7 +242,6 @@ export async function loadAnnouncementsForTarget(target, explicitChatId = undefi
       target.announcementsList = mapAnnouncementItems(store.getState() || {}, target.venues);
     }
   } catch (err) {
-    if (!target._isMounted?.()) return;
     console.warn("Failed to load announcements/games list:", err);
   }
 }

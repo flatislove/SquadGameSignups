@@ -1,57 +1,95 @@
 import { registerAlpineComponent } from "../../../app/alpine.js";
-import { createGameDaySectionFactory } from "./game-day/controller.js";
-import { renderGameDayTemplate } from "./game-day/template.js";
 import { gamesApi } from "./game-day/api.js";
-import { registerGamesComponent } from "./game-day/controller.js";
+import {
+  registerGamesComponent,
+  formatDayStatusLabel,
+  dayStatusBadgeClass,
+} from "./game-day/controller.js";
+import {
+  normalizeSubGame,
+  normalizeGameActivity,
+  extractSubGamesList,
+  extractActivitiesFromSubGame,
+  requestSubGames,
+  requestSaveSubGame,
+  requestDeleteSubGame,
+  requestSaveSubGameActivity,
+  requestDeleteSubGameActivity,
+} from "./game-day/helpers.js";
 import {
   renderGamesLoadingTemplate,
   renderGamesErrorTemplate,
   renderGamesContentTemplate,
 } from "./game-day/template.js";
-import * as gameDayHelpers from "./game-day/helpers.js";
+import { renderGamesView } from "./game-day/view.js";
 
-let gameDayComponentRegistered = false;
 let gamesComponentRegistered = false;
-let fallbackDraft = null;
-let fallbackState = null;
+let fallbackPayload = null;
 
-function getContext() {
-  return { draft: fallbackDraft, state: fallbackState };
+function getInitialPayload() {
+  return fallbackPayload || {};
 }
 
-export function registerGameDayAlpineData(draft, state = {}) {
-  if (draft !== undefined) fallbackDraft = draft;
-  if (state !== undefined) fallbackState = state;
-  if (!gameDayComponentRegistered) {
-    gameDayComponentRegistered = true;
-    registerAlpineComponent(
-      "settingsGameDaySection",
-      createGameDaySectionFactory(getContext)
-    );
-  }
-  if (!gamesComponentRegistered) {
+export function registerGameDayAlpineData(payload = {}) {
+  fallbackPayload = {
+    ...getInitialPayload(),
+    ...payload,
+  };
+
+  if (!gamesComponentRegistered && typeof registerAlpineComponent === "function") {
     gamesComponentRegistered = true;
-    registerGamesComponent({
-      chatId: state?.chatId ?? null,
-      canManage: Boolean(state?.canManage),
-      canSignupBase: Boolean(state?.canSignupBase),
-      games: Array.isArray(state?.games) ? state.games : [],
+    registerAlpineComponent("gamesView", () => {
+      const alpine = window.Alpine;
+      const originalData = alpine?.data;
+      let factory = null;
+
+      if (alpine && typeof alpine.data === "function") {
+        alpine.data = (name, fn) => {
+          if (name === "gamesView") {
+            factory = fn;
+          }
+          return originalData ? originalData.call(alpine, name, fn) : undefined;
+        };
+      }
+
+      try {
+        registerGamesComponent(getInitialPayload());
+      } finally {
+        if (alpine && originalData) {
+          alpine.data = originalData;
+        }
+      }
+
+      return typeof factory === "function" ? factory() : {};
     });
   }
+
+  registerGamesComponent(getInitialPayload());
 }
 
-export function renderGameDaySection(draft, state = {}) {
-  registerGameDayAlpineData(draft, state);
-  return renderGameDayTemplate();
+export async function renderGameDaySection(container, payload = {}) {
+  registerGameDayAlpineData(payload);
+  return renderGamesView(container);
 }
 
 export {
   gamesApi,
   registerGamesComponent,
+  formatDayStatusLabel,
+  dayStatusBadgeClass,
+  normalizeSubGame,
+  normalizeGameActivity,
+  extractSubGamesList,
+  extractActivitiesFromSubGame,
+  requestSubGames,
+  requestSaveSubGame,
+  requestDeleteSubGame,
+  requestSaveSubGameActivity,
+  requestDeleteSubGameActivity,
   renderGamesLoadingTemplate,
   renderGamesErrorTemplate,
   renderGamesContentTemplate,
-  gameDayHelpers,
+  renderGamesView,
 };
 
 registerGameDayAlpineData();

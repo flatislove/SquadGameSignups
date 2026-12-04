@@ -270,16 +270,6 @@ export function renderGamesContentTemplate() {
       <!-- Уровень 1: Список игровых дней с пометкой Активна / Завершена -->
       <template x-if="selectedDayId === null">
         <div class="d-flex flex-column gap-3">
-          <div
-            x-show="loading && games.length === 0"
-            class="d-flex align-items-center justify-content-end gap-2 text-body-secondary small"
-            role="status"
-            aria-live="polite"
-          >
-            <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-            <span>Загрузка...</span>
-          </div>
-
           <template x-if="showCreateForm">
             <form class="card bg-body-tertiary border rounded-4" @submit.prevent="createGame()">
               <div class="card-header bg-transparent border-bottom pt-3 pb-2">

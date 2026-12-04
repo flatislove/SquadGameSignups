@@ -24,15 +24,22 @@ import {
 import { renderGamesView } from "./game-day/view.js";
 
 let gamesComponentRegistered = false;
-let fallbackPayload = null;
+let fallbackPayload = {
+  chatId: null,
+  canManage: false,
+  canSignupBase: false,
+  loading: false,
+  errorMessage: "",
+  games: [],
+};
 
 function getInitialPayload() {
-  return fallbackPayload || {};
+  return fallbackPayload;
 }
 
 export function registerGameDayAlpineData(payload = {}) {
   fallbackPayload = {
-    ...getInitialPayload(),
+    ...fallbackPayload,
     ...payload,
   };
 
@@ -60,7 +67,30 @@ export function registerGameDayAlpineData(payload = {}) {
         }
       }
 
-      return typeof factory === "function" ? factory() : {};
+      const baseComponent = typeof factory === "function" ? factory() : {};
+      const initial = getInitialPayload();
+
+      return {
+        ...baseComponent,
+        chatId: initial.chatId ?? baseComponent.chatId ?? null,
+        canManage: initial.canManage ?? baseComponent.canManage ?? false,
+        canSignupBase: initial.canSignupBase ?? baseComponent.canSignupBase ?? false,
+        loading: initial.loading ?? baseComponent.loading ?? false,
+        errorMessage: initial.errorMessage ?? baseComponent.errorMessage ?? "",
+        games: Array.isArray(initial.games) && initial.games.length > 0
+          ? initial.games
+          : (baseComponent.games || []),
+        async init() {
+          if (typeof baseComponent.init === "function") {
+            baseComponent.init.call(this);
+          }
+          if (!Array.isArray(this.games) || this.games.length === 0) {
+            if (typeof this.reloadGames === "function") {
+              await this.reloadGames();
+            }
+          }
+        },
+      };
     });
   }
 

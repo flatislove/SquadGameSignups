@@ -1,150 +1,166 @@
-export function isClosedStatusValue(val) {
-  const st = String(val || "").trim().toLowerCase();
-  return (
-    st === "closed" ||
-    st === "finished" ||
-    st === "completed" ||
-    st === "закрыта" ||
-    st === "закрыт" ||
-    st === "завершена" ||
-    st === "завершён"
-  );
-}
+import { gamesApi } from "./api.js";
+import { apiRequest } from "../../../../shared/api/client.js";
 
-export function isClosedGame(g) {
-  return Boolean(
-    g?.closed ||
-      g?.is_closed ||
-      isClosedStatusValue(g?.status) ||
-      isClosedStatusValue(g?.match_status) ||
-      isClosedStatusValue(g?.state)
-  );
-}
-
-export function normalizeNullableId(val) {
-  if (val === undefined || val === null) return null;
-  const str = String(val).trim();
-  return str === "" ? null : str;
-}
-
-function parseActivityPoints(act, fallback = 1) {
-  const raw = act?.points ?? act?.weight ?? act?.value;
-  if (raw === "" || raw === null || raw === undefined) return fallback;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : fallback;
-}
-
-export function normalizeActivitiesList(rawActs) {
-  if (!Array.isArray(rawActs)) return [];
-  return rawActs.map((act, idx) => {
-    const rawPlayerId = act?.player_id ?? act?.playerId ?? act?.player?.id ?? null;
-    return {
-      id: String(act?.id ?? act?.activity_id ?? `act_${idx}`),
-      title: String(act?.title ?? act?.name ?? act?.activity_name ?? `Активность #${idx + 1}`),
-      playerId:
-        rawPlayerId !== null && rawPlayerId !== undefined && String(rawPlayerId).trim() !== ""
-          ? String(rawPlayerId).trim()
-          : null,
-      playerName: String(
-        act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
-      ),
-      points: parseActivityPoints(act, 1),
-    };
-  });
-}
-
-export function formatMatchScore(match) {
-  const scoreA =
-    match?.score_a ?? match?.scoreA ?? match?.home_score ?? match?.team_a_score ?? null;
-  const scoreB =
-    match?.score_b ?? match?.scoreB ?? match?.away_score ?? match?.team_b_score ?? null;
-  if (scoreA !== null && scoreA !== undefined && scoreB !== null && scoreB !== undefined) {
-    return `${scoreA} : ${scoreB}`;
+function unwrapEntity(item, keys = []) {
+  if (!item || typeof item !== "object") return item;
+  for (const key of keys) {
+    if (item[key] && typeof item[key] === "object") {
+      return item[key];
+    }
   }
-  return String(match?.score || "").trim();
+  return item;
 }
 
-export function normalizeMatchesForGame(g, gameId) {
-  const rawItems = Array.isArray(g?.matches)
-    ? g.matches
-    : Array.isArray(g?.games)
-      ? g.games
-      : Array.isArray(g?.sub_games)
-        ? g.sub_games
-        : [];
+export function normalizeSubGame(rawItem, idx = 0) {
+  const item = unwrapEntity(rawItem, ["match", "sub_game", "game"]);
+  const scoreFromParts =
+    item?.team_a_score !== undefined && item?.team_b_score !== undefined
+      ? `${item.team_a_score}:${item.team_b_score}`
+      : "";
 
-  return rawItems.map((item, sIdx) => {
-    const id = String(item?.id ?? item?.match_id ?? `${gameId}_match_${sIdx}`);
-    const title = String(
+  return {
+    id: String(item?.id ?? item?.match_id ?? item?.sub_game_id ?? `sub_${idx}`),
+    title: String(
       item?.title ||
         item?.name ||
-        (item?.team_a && item?.team_b ? `${item.team_a} — ${item.team_b}` : `Матч #${sIdx + 1}`)
-    );
-    const startTime = String(item?.start_time || item?.time || "");
-    const endTime = String(item?.end_time || "");
-    const timeRange = [startTime, endTime].filter(Boolean).join(" – ");
-    const scoreText = formatMatchScore(item);
-    const itemClosed = isClosedGame(item);
-    const status = item?.status || item?.match_status || (itemClosed ? "closed" : "active");
-    const statusText =
-      item?.statusText ||
-      (item?.status === "closed" ||
-      item?.status === "finished" ||
-      item?.match_status === "finished" ||
-      itemClosed
-        ? "Завершена"
-        : "Активна");
-
-    const activities = normalizeActivitiesList(
-      item?.activities || item?.match_activities || item?.actions || []
-    );
-
-    const metaParts = [
-      timeRange || g?.date || "",
-      scoreText ? `Счёт: ${scoreText}` : "",
-      `${activities.length} акт.`,
-    ].filter(Boolean);
-
-    return {
-      ...item,
-      id,
-      gameId: String(gameId),
-      title,
-      startTime,
-      endTime,
-      scoreText,
-      status,
-      statusText,
-      activities,
-      meta: metaParts.join(" · "),
-    };
-  });
+        (item?.team_a && item?.team_b ? `${item.team_a} — ${item.team_b}` : `Игра #${idx + 1}`)
+    ),
+    score: String(item?.score ?? scoreFromParts ?? "").trim(),
+    status: String(item?.status ?? item?.match_status ?? "active"),
+    raw: item,
+  };
 }
 
-export function normalizeGames(list) {
-  if (!Array.isArray(list)) return [];
-  const mapped = list.map((g, idx) => {
-    const rawId = g?._gid ?? g?.id ?? g?.game_id;
-    const id =
-      rawId !== undefined && rawId !== null && String(rawId).trim() !== ""
-        ? String(rawId).trim()
-        : `game_${idx}`;
-    const title = g?.title || g?.name || g?.date || `Игра #${idx + 1}`;
-    const meta = [g?.date, g?.time || g?.start_time].filter(Boolean).join(" · ");
-    const closed = isClosedGame(g);
-    const matches = normalizeMatchesForGame(g, id);
+export function normalizeGameActivity(rawAct, idx = 0) {
+  const act = unwrapEntity(rawAct, ["activity", "log", "item"]);
+  const rawPts = act?.points ?? act?.weight ?? act?.value ?? 1;
+  const numPts = Number(rawPts);
+  return {
+    id: String(act?.id ?? act?.activity_id ?? `act_${idx}`),
+    title: String(act?.title ?? act?.name ?? act?.activity_name ?? `Активность #${idx + 1}`),
+    playerName: String(
+      act?.player_name ?? act?.playerName ?? act?.player?.name ?? act?.username ?? ""
+    ),
+    points: Number.isFinite(numPts) ? numPts : 1,
+    raw: act,
+  };
+}
 
-    return {
-      ...g,
-      _gid: id,
-      _title: title,
-      _meta: meta,
-      _closed: closed,
-      _statusLabel: closed ? "Завершена" : "Активна",
-      _matches: matches,
-    };
-  });
+export function extractSubGamesList(gameDay) {
+  const raw = Array.isArray(gameDay?.sub_games)
+    ? gameDay.sub_games
+    : Array.isArray(gameDay?.matches)
+      ? gameDay.matches
+      : Array.isArray(gameDay?.games)
+        ? gameDay.games
+        : [];
+  return raw.map((item, idx) => normalizeSubGame(item, idx));
+}
 
-  // Актуальные игровые дни всегда вверху
-  return [...mapped.filter((g) => !g._closed), ...mapped.filter((g) => g._closed)];
+export function extractActivitiesFromSubGame(subGame) {
+  const raw = Array.isArray(subGame?.raw?.activities)
+    ? subGame.raw.activities
+    : Array.isArray(subGame?.raw?.match_activities)
+      ? subGame.raw.match_activities
+      : Array.isArray(subGame?.raw?.actions)
+        ? subGame.raw.actions
+        : [];
+  return raw.map((item, idx) => normalizeGameActivity(item, idx));
+}
+
+export async function requestSubGames(gameDayId, chatId) {
+  if (typeof gamesApi?.listSubGames === "function") {
+    const res = await gamesApi.listSubGames(gameDayId, chatId);
+    return Array.isArray(res?.games)
+      ? res.games
+      : Array.isArray(res?.matches)
+        ? res.matches
+        : Array.isArray(res)
+          ? res
+          : [];
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    const res = await apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches${query}`,
+      { method: "GET" }
+    ).catch(() => null);
+    if (Array.isArray(res?.matches)) return res.matches;
+    if (Array.isArray(res?.games)) return res.games;
+    if (Array.isArray(res)) return res;
+  }
+  return null;
+}
+
+export async function requestSaveSubGame(gameDayId, subGameId, payload, chatId) {
+  const isEdit = Boolean(subGameId);
+  if (isEdit && typeof gamesApi?.updateSubGame === "function") {
+    return gamesApi.updateSubGame(gameDayId, subGameId, payload, chatId);
+  }
+  if (!isEdit && typeof gamesApi?.createSubGame === "function") {
+    return gamesApi.createSubGame(gameDayId, payload, chatId);
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    return isEdit
+      ? apiRequest(
+          `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}${query}`,
+          { method: "PATCH", body: payload }
+        )
+      : apiRequest(`/api/games/${encodeURIComponent(String(gameDayId))}/matches${query}`, {
+          method: "POST",
+          body: payload,
+        });
+  }
+  return { id: subGameId || `sub_${Date.now()}`, ...payload };
+}
+
+export async function requestDeleteSubGame(gameDayId, subGameId, chatId) {
+  if (typeof gamesApi?.deleteSubGame === "function") {
+    return gamesApi.deleteSubGame(gameDayId, subGameId, chatId);
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    await apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}${query}`,
+      { method: "DELETE" }
+    );
+  }
+}
+
+export async function requestSaveSubGameActivity(gameDayId, subGameId, activityId, payload, chatId) {
+  const isEdit = Boolean(activityId);
+  if (isEdit && typeof gamesApi?.updateMatchActivity === "function") {
+    return gamesApi.updateMatchActivity(gameDayId, subGameId, activityId, payload, chatId);
+  }
+  if (!isEdit && typeof gamesApi?.createMatchActivity === "function") {
+    return gamesApi.createMatchActivity(gameDayId, subGameId, payload, chatId);
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    const base = `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities`;
+    return isEdit
+      ? apiRequest(`${base}/${encodeURIComponent(String(activityId))}${query}`, {
+          method: "PATCH",
+          body: payload,
+        })
+      : apiRequest(`${base}${query}`, {
+          method: "POST",
+          body: payload,
+        });
+  }
+  return { id: activityId || `act_${Date.now()}`, ...payload };
+}
+
+export async function requestDeleteSubGameActivity(gameDayId, subGameId, activityId, chatId) {
+  if (typeof gamesApi?.deleteMatchActivity === "function") {
+    return gamesApi.deleteMatchActivity(gameDayId, subGameId, activityId, chatId);
+  }
+  if (typeof apiRequest === "function") {
+    const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
+    await apiRequest(
+      `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities/${encodeURIComponent(String(activityId))}${query}`,
+      { method: "DELETE" }
+    );
+  }
 }

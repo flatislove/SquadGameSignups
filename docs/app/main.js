@@ -45,7 +45,6 @@ function destroyAlpineTree(el) {
   try {
     alpine.destroyTree(el);
   } catch {
-    // игнорируем ошибки при размонтировании узла
   }
 }
 
@@ -196,7 +195,6 @@ function syncStoredGroupId() {
       return true;
     }
   } catch {
-    // игнорируем ошибки доступа к localStorage
   }
   return false;
 }

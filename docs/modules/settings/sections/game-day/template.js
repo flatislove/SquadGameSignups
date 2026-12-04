@@ -1,145 +1,149 @@
-export function renderGameDayTemplate() {
+import { escapeHtml } from "../../../../shared/ui/layout.js";
+
+export function renderGamesLoadingTemplate() {
+  return `
+    <div class="container px-0">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h3 class="h4 fw-bold mb-0">Игровые дни</h3>
+      </div>
+      <div class="card bg-body-tertiary border rounded-4">
+        <div class="card-body d-flex align-items-center gap-2 text-body-secondary">
+          <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+          <span>Загрузка...</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderGamesErrorTemplate(loadError) {
+  return `
+    <div class="container px-0">
+      <h3 class="h4 fw-bold mb-3">Игровые дни</h3>
+      <div class="alert alert-danger border rounded-4 mb-0" role="alert">
+        Не удалось загрузить игры: ${escapeHtml(loadError)}
+      </div>
+    </div>
+  `;
+}
+
+export function renderGamesContentTemplate() {
   return `
     <div
-      class="d-flex flex-column gap-3"
-      x-data="settingsGameDaySection()"
+      class="container px-0 d-flex flex-column gap-3"
+      x-data="gamesView()"
+      x-init="init()"
       @shell:step-back.window="handleStepBack($event)"
-      @keydown.escape.window="if (activityFormOpen) cancelActivityForm(); else if (gameFormOpen) cancelGameForm(); else if (level === 3) backToDayGames(); else if (level === 2) backToGameDays();"
     >
-      <!-- Уровень 3: Активности игроков внутри игры -->
-      <template x-if="level === 3 && selectedDay && selectedGame">
-        <section class="card bg-body-tertiary border rounded-4">
-          <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between gap-2 pt-3 pb-2">
+      <template x-if="errorMessage">
+        <div class="alert alert-danger border rounded-4 mb-0" role="alert" x-text="errorMessage"></div>
+      </template>
+
+      <template x-if="statusMessage">
+        <div class="alert alert-success border rounded-4 mb-0" role="status" x-text="statusMessage"></div>
+      </template>
+
+      <!-- Уровень 3: Активности игроков внутри конкретной игры -->
+      <template x-if="selectedDayId !== null && selectedSubGameId !== null">
+        <div class="d-flex flex-column gap-3">
+          <div class="d-flex align-items-center justify-content-between gap-2">
             <div>
-              <h3 class="h6 fw-bold mb-0" x-text="selectedGameTitle"></h3>
-              <p class="small text-body-secondary mb-0">
-                <span x-text="selectedDayTitle"></span>
-                <span> · Активности игроков</span>
-              </p>
+              <h3 class="h5 fw-bold mb-0" x-text="selectedSubGame ? selectedSubGame.title : 'Активности игры'"></h3>
+              <div class="small text-body-secondary">Активности игроков внутри игры</div>
             </div>
-            <button
-              type="button"
-              class="btn btn-outline-secondary btn-sm"
-              data-settings-action="back-to-day-games"
-              @click="backToDayGames()"
-            >
-              ← К играм дня
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="backToSubGames()">
+              ← Назад к играм
             </button>
           </div>
 
-          <div class="card-body d-flex flex-column gap-3">
-            <!-- Верхний блок: Добавить активность -->
-            <div class="p-3 rounded-3 bg-body border d-flex flex-column gap-2">
-              <div class="d-flex align-items-center justify-content-between gap-2">
-                <div class="small fw-semibold" x-text="activityForm.id ? 'Редактировать активность' : 'Добавить активность'"></div>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  x-show="!activityFormOpen"
-                  @click="openCreateActivityForm()"
-                >
-                  + Добавить активность
-                </button>
-              </div>
-
-              <template x-if="activityFormOpen">
-                <form class="d-flex flex-column gap-2 pt-2 border-top" @submit.prevent="saveActivityForm()">
-                  <template x-if="activityFormError">
-                    <div class="alert alert-danger py-2 px-3 small mb-0" x-text="activityFormError"></div>
-                  </template>
-
-                  <div class="row g-2">
-                    <div class="col-12 col-sm-5">
-                      <label class="form-label small text-body-secondary mb-1">Активность</label>
-                      <input
-                        type="text"
-                        class="form-control form-control-sm"
-                        placeholder="Например: Атака / Подача / Пас"
-                        list="gameActivitiesCatalog"
-                        x-model="activityForm.title"
-                        :disabled="savingActivityForm"
-                        required
-                      />
-                      <datalist id="gameActivitiesCatalog">
-                        <template x-for="act in availableActivities" :key="String(act.id ?? act.title ?? act.name)">
-                          <option :value="act.title || act.name || ''"></option>
-                        </template>
-                      </datalist>
-                    </div>
-
-                    <div class="col-12 col-sm-4">
-                      <label class="form-label small text-body-secondary mb-1">Игрок</label>
-                      <input
-                        type="text"
-                        class="form-control form-control-sm"
-                        placeholder="Имя игрока"
-                        list="gamePlayersCatalog"
-                        x-model="activityForm.playerName"
-                        :disabled="savingActivityForm"
-                      />
-                      <datalist id="gamePlayersCatalog">
-                        <template x-for="pl in availablePlayers" :key="String(pl.id ?? pl.name)">
-                          <option :value="pl.name || pl.full_name || pl.first_name || ''"></option>
-                        </template>
-                      </datalist>
-                    </div>
-
-                    <div class="col-12 col-sm-3">
-                      <label class="form-label small text-body-secondary mb-1">Показатель / баллы</label>
-                      <input
-                        type="number"
-                        step="any"
-                        class="form-control form-control-sm"
-                        x-model.number="activityForm.points"
-                        :disabled="savingActivityForm"
-                      />
-                    </div>
-                  </div>
-
-                  <div class="d-flex justify-content-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      class="btn btn-outline-secondary btn-sm"
-                      :disabled="savingActivityForm"
-                      @click="cancelActivityForm()"
-                    >
-                      Отмена
-                    </button>
-                    <button
-                      type="submit"
-                      class="btn btn-primary btn-sm px-3"
-                      :disabled="savingActivityForm"
-                    >
-                      <span x-show="!savingActivityForm">Сохранить</span>
-                      <span x-show="savingActivityForm">Сохранение...</span>
-                    </button>
-                  </div>
-                </form>
-              </template>
+          <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveActivity()">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h4 class="h6 fw-bold mb-0" x-text="activityForm.editingId ? 'Редактировать активность' : 'Добавить активность'"></h4>
             </div>
+            <div class="card-body">
+              <div class="row g-2 align-items-end">
+                <div class="col-12 col-sm-5">
+                  <label class="form-label small text-body-secondary mb-1">Игрок</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    x-model="activityForm.playerName"
+                    placeholder="Имя или @username"
+                    :disabled="savingActivity"
+                  />
+                </div>
+                <div class="col-8 col-sm-4">
+                  <label class="form-label small text-body-secondary mb-1">Активность</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    x-model="activityForm.title"
+                    placeholder="Например: Атака / Эйс / Блок"
+                    :disabled="savingActivity"
+                  />
+                </div>
+                <div class="col-4 col-sm-3">
+                  <label class="form-label small text-body-secondary mb-1">Баллы</label>
+                  <input
+                    type="number"
+                    step="any"
+                    class="form-control form-control-sm"
+                    x-model.number="activityForm.points"
+                    :disabled="savingActivity"
+                  />
+                </div>
+                <div class="col-12 d-flex justify-content-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    x-show="activityForm.editingId"
+                    :disabled="savingActivity"
+                    @click="resetActivityForm()"
+                  >
+                    Отмена
+                  </button>
+                  <button type="submit" class="btn btn-primary btn-sm px-3" :disabled="savingActivity">
+                    <span x-show="savingActivity" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                    <span x-text="activityForm.editingId ? 'Сохранить' : 'Добавить'"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
 
-            <!-- Нижний блок: Список активностей -->
-            <div class="d-flex flex-column gap-2">
-              <template x-if="gameActivities.length === 0">
-                <div class="text-center text-body-secondary py-3 small">
-                  Активности игроков в этой игре пока не добавлены
+          <section class="card bg-body-tertiary border rounded-4">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h4 class="h6 fw-bold mb-0">Активности игроков</h4>
+            </div>
+            <div class="card-body d-flex flex-column gap-2">
+              <template x-if="loadingActivities">
+                <div class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-3 small">
+                  <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                  <span>Загрузка активностей...</span>
                 </div>
               </template>
 
-              <template x-for="act in gameActivities" :key="String(act.id)">
-                <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2 p-3 rounded-3 bg-body border">
+              <template x-if="!loadingActivities && subGameActivities.length === 0">
+                <div class="text-center text-body-secondary py-3 small">
+                  Активности пока не добавлены
+                </div>
+              </template>
+
+              <template x-for="act in subGameActivities" :key="String(act.id)">
+                <div class="border rounded-3 p-3 bg-body d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
                   <div>
-                    <div class="fw-semibold" x-text="act.title"></div>
+                    <div class="fw-semibold small" x-text="act.title"></div>
                     <div class="small text-body-secondary">
-                      <span x-text="act.playerName ? ('Игрок: ' + act.playerName) : 'Игрок не указан'"></span>
-                      <span x-text="' · Баллы: ' + (act.points ?? 0)"></span>
+                      <span x-text="act.playerName || 'Без игрока'"></span>
+                      <span> · </span>
+                      <span x-text="'Баллы: ' + act.points"></span>
                     </div>
                   </div>
-
                   <div class="d-flex align-items-center gap-2">
                     <button
                       type="button"
                       class="btn btn-outline-primary btn-sm"
+                      :disabled="savingActivity || deletingActivityId !== null"
                       @click="startEditActivity(act)"
                     >
                       Редактировать
@@ -147,7 +151,7 @@ export function renderGameDayTemplate() {
                     <button
                       type="button"
                       class="btn btn-outline-danger btn-sm"
-                      :disabled="deletingActivityId === String(act.id)"
+                      :disabled="savingActivity || deletingActivityId !== null"
                       @click="deleteActivity(act)"
                     >
                       <span x-show="deletingActivityId === String(act.id)" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
@@ -157,250 +161,206 @@ export function renderGameDayTemplate() {
                 </div>
               </template>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </template>
 
-      <!-- Уровень 2: Игры внутри игрового дня -->
-      <template x-if="level === 2 && selectedGameDayId !== null">
-        <section class="card bg-body-tertiary border rounded-4">
-          <div class="card-header bg-transparent border-bottom d-flex align-items-center justify-content-between gap-2 pt-3 pb-2">
+      <!-- Уровень 2: Игры внутри выбранного игрового дня -->
+      <template x-if="selectedDayId !== null && selectedSubGameId === null">
+        <div class="d-flex flex-column gap-3">
+          <div class="d-flex align-items-center justify-content-between gap-2">
             <div>
-              <h3 class="h6 fw-bold mb-0" x-text="selectedDayTitle"></h3>
-              <p class="small text-body-secondary mb-0">Игры игрового дня</p>
+              <h3 class="h5 fw-bold mb-0" x-text="selectedDay ? formatDate(selectedDay.date) : 'Игры дня'"></h3>
+              <div class="small text-body-secondary">Игры внутри игрового дня</div>
             </div>
-            <button
-              type="button"
-              class="btn btn-outline-secondary btn-sm"
-              data-settings-action="back-to-gamedays"
-              @click="backToGameDays()"
-            >
-              ← К игровым дням
+            <button type="button" class="btn btn-outline-secondary btn-sm" @click="backToGameDays()">
+              ← Назад к дням
             </button>
           </div>
 
-          <div class="card-body d-flex flex-column gap-3">
-            <!-- Сверху — блок «Добавить игру» -->
-            <div class="p-3 rounded-3 bg-body border d-flex flex-column gap-2">
-              <div class="d-flex align-items-center justify-content-between gap-2">
-                <div class="small fw-semibold" x-text="gameForm.id ? 'Редактировать игру' : 'Добавить игру'"></div>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  x-show="!gameFormOpen"
-                  @click="openCreateGameForm()"
-                >
-                  + Добавить игру
-                </button>
-              </div>
-
-              <template x-if="gameFormOpen">
-                <form class="d-flex flex-column gap-2 pt-2 border-top" @submit.prevent="saveGameForm()">
-                  <template x-if="gameFormError">
-                    <div class="alert alert-danger py-2 px-3 small mb-0" x-text="gameFormError"></div>
-                  </template>
-
-                  <div class="row g-2">
-                    <div class="col-12 col-sm-6">
-                      <label class="form-label small text-body-secondary mb-1">Название игры</label>
-                      <input
-                        type="text"
-                        class="form-control form-control-sm"
-                        placeholder="Например: Сет 1 / Команда А — Команда Б"
-                        x-model="gameForm.title"
-                        :disabled="savingGameForm"
-                        required
-                      />
-                    </div>
-                    <div class="col-6 col-sm-3">
-                      <label class="form-label small text-body-secondary mb-1">Начало</label>
-                      <input
-                        type="time"
-                        class="form-control form-control-sm"
-                        x-model="gameForm.startTime"
-                        :disabled="savingGameForm"
-                      />
-                    </div>
-                    <div class="col-6 col-sm-3">
-                      <label class="form-label small text-body-secondary mb-1">Окончание</label>
-                      <input
-                        type="time"
-                        class="form-control form-control-sm"
-                        x-model="gameForm.endTime"
-                        :disabled="savingGameForm"
-                      />
-                    </div>
-                  </div>
-
-                  <div class="row g-2">
-                    <div class="col-6">
-                      <label class="form-label small text-body-secondary mb-1">Счёт</label>
-                      <input
-                        type="text"
-                        class="form-control form-control-sm"
-                        placeholder="Например: 18 : 14"
-                        x-model="gameForm.score"
-                        :disabled="savingGameForm"
-                      />
-                    </div>
-                    <div class="col-6">
-                      <label class="form-label small text-body-secondary mb-1">Статус</label>
-                      <select
-                        class="form-select form-select-sm"
-                        x-model="gameForm.status"
-                        :disabled="savingGameForm"
-                      >
-                        <option value="active">Активна</option>
-                        <option value="closed">Завершена</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="d-flex justify-content-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      class="btn btn-outline-secondary btn-sm"
-                      :disabled="savingGameForm"
-                      @click="cancelGameForm()"
-                    >
-                      Отмена
-                    </button>
-                    <button
-                      type="submit"
-                      class="btn btn-primary btn-sm px-3"
-                      :disabled="savingGameForm"
-                    >
-                      <span x-show="!savingGameForm">Сохранить</span>
-                      <span x-show="savingGameForm">Сохранение...</span>
-                    </button>
-                  </div>
-                </form>
-              </template>
+          <form class="card bg-body-tertiary border rounded-4" @submit.prevent="saveSubGame()">
+            <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+              <h4 class="h6 fw-bold mb-0" x-text="subGameForm.editingId ? 'Редактировать игру' : 'Добавить игру'"></h4>
             </div>
-
-            <!-- Список игр внутри игрового дня -->
-            <template x-if="dayGames.length === 0">
-              <div class="text-center text-body-secondary py-3 small">
-                Игры в этом игровом дне пока не добавлены
-              </div>
-            </template>
-
-            <template x-for="match in dayGames" :key="String(match.id)">
-              <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2 p-3 rounded-3 bg-body border">
-                <button
-                  type="button"
-                  class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
-                  @click="openGameActivities(match)"
-                >
-                  <span class="fw-semibold text-body" x-text="match.title"></span>
-                  <span class="small text-body-secondary" x-text="match.meta"></span>
-                </button>
-
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                  <span
-                    class="badge"
-                    :class="(match.status === 'closed' || match.status === 'finished') ? 'text-bg-secondary' : 'text-bg-success'"
-                    x-text="(match.status === 'closed' || match.status === 'finished') ? 'Завершена' : 'Активна'"
-                  ></span>
+            <div class="card-body">
+              <div class="row g-2 align-items-end">
+                <div class="col-12 col-sm-7">
+                  <label class="form-label small text-body-secondary mb-1">Название игры</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    x-model="subGameForm.title"
+                    placeholder="Например: Команда А — Команда Б"
+                    :disabled="savingSubGame"
+                  />
+                </div>
+                <div class="col-12 col-sm-5">
+                  <label class="form-label small text-body-secondary mb-1">Счёт (необязательно)</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-sm"
+                    x-model="subGameForm.score"
+                    placeholder="Например: 18 : 14"
+                    :disabled="savingSubGame"
+                  />
+                </div>
+                <div class="col-12 d-flex justify-content-end gap-2 pt-1">
                   <button
                     type="button"
-                    class="btn btn-outline-primary btn-sm"
-                    @click.stop="startEditGame(match)"
+                    class="btn btn-outline-secondary btn-sm"
+                    x-show="subGameForm.editingId"
+                    :disabled="savingSubGame"
+                    @click="resetSubGameForm()"
                   >
-                    Редактировать
+                    Отмена
                   </button>
-                  <button
-                    type="button"
-                    class="btn btn-outline-danger btn-sm"
-                    :disabled="deletingGameId === String(match.id)"
-                    @click.stop="deleteGame(match)"
-                  >
-                    <span x-show="deletingGameId === String(match.id)" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                    <span>Удалить</span>
+                  <button type="submit" class="btn btn-primary btn-sm px-3" :disabled="savingSubGame">
+                    <span x-show="savingSubGame" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                    <span x-text="subGameForm.editingId ? 'Сохранить' : 'Добавить игру'"></span>
                   </button>
                 </div>
               </div>
-            </template>
-          </div>
-        </section>
-      </template>
+            </div>
+          </form>
 
-      <!-- Уровень 1: Игровые дни -->
-      <template x-if="level === 1 && selectedGameDayId === null">
-        <div class="d-flex flex-column gap-3">
           <section class="card bg-body-tertiary border rounded-4">
             <div class="card-header bg-transparent border-bottom pt-3 pb-2">
-              <h3 class="h6 fw-bold mb-0">Игровые дни</h3>
+              <h4 class="h6 fw-bold mb-0">Игры дня</h4>
             </div>
             <div class="card-body d-flex flex-column gap-2">
-              <template x-if="games.length === 0">
+              <template x-if="subGames.length === 0">
                 <div class="text-center text-body-secondary py-3 small">
-                  Игровых дней пока нет
+                  В этом игровом дне пока нет игр
                 </div>
               </template>
 
-              <template x-for="g in games" :key="g._gid">
-                <div
-                  class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 p-3 rounded-3 bg-body border"
-                  :data-game-id="g._gid"
-                >
+              <template x-for="subGame in subGames" :key="String(subGame.id)">
+                <div class="border rounded-3 p-3 bg-body d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
                   <button
                     type="button"
                     class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
-                    data-settings-action="open-gameday"
-                    :data-game-id="g._gid"
-                    @click="openGameDay(g._gid)"
+                    @click="openSubGame(subGame)"
                   >
-                    <span class="fw-semibold text-body" x-text="g._title"></span>
-                    <span class="small text-body-secondary" x-text="g._meta || 'Открыть игры дня'"></span>
+                    <span class="fw-semibold text-body" x-text="subGame.title"></span>
+                    <span class="small text-body-secondary" x-text="subGame.score ? 'Счёт: ' + subGame.score : 'Открыть активности игроков'"></span>
                   </button>
 
-                  <div class="d-flex flex-wrap align-items-center gap-2">
-                    <span
-                      class="badge"
-                      :class="g._closed ? 'text-bg-secondary' : 'text-bg-success'"
-                      x-text="g._closed ? 'Завершена' : 'Активна'"
-                    ></span>
-
-                    <template x-if="!g._closed && confirmCloseId === g._gid">
-                      <div class="d-flex flex-wrap align-items-center gap-2">
-                        <span class="small text-warning" x-text="'Завершить «' + g._title + '»?'"></span>
-                        <button
-                          type="button"
-                          class="btn btn-outline-secondary btn-sm"
-                          data-settings-action="cancel-close-game"
-                          @click="cancelCloseGame()"
-                        >
-                          Отмена
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-danger btn-sm"
-                          data-settings-action="confirm-close-game"
-                          :data-game-id="g._gid"
-                          @click="confirmCloseGame(g._gid)"
-                        >
-                          Подтвердить
-                        </button>
-                      </div>
-                    </template>
-
-                    <template x-if="!g._closed && confirmCloseId !== g._gid">
-                      <button
-                        type="button"
-                        class="btn btn-outline-danger btn-sm"
-                        data-settings-action="ask-close-game"
-                        :data-game-id="g._gid"
-                        @click="askCloseGame(g._gid)"
-                      >
-                        Завершить
-                      </button>
-                    </template>
+                  <div class="d-flex align-items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-outline-primary btn-sm"
+                      :disabled="savingSubGame || deletingSubGameId !== null"
+                      @click.stop="startEditSubGame(subGame)"
+                    >
+                      Редактировать
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-danger btn-sm"
+                      :disabled="savingSubGame || deletingSubGameId !== null"
+                      @click.stop="deleteSubGame(subGame)"
+                    >
+                      <span x-show="deletingSubGameId === String(subGame.id)" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                      <span>Удалить</span>
+                    </button>
                   </div>
                 </div>
               </template>
             </div>
           </section>
+        </div>
+      </template>
+
+      <!-- Уровень 1: Список игровых дней с пометкой Активна / Завершена -->
+      <template x-if="selectedDayId === null">
+        <div class="d-flex flex-column gap-3">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <h3 class="h4 fw-bold mb-0">Игровые дни</h3>
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm"
+              @click="reloadGames()"
+              :disabled="loading"
+            >
+              <span x-show="loading" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+              <span>Обновить</span>
+            </button>
+          </div>
+
+          <template x-if="showCreateForm">
+            <form class="card bg-body-tertiary border rounded-4" @submit.prevent="createGame()">
+              <div class="card-header bg-transparent border-bottom pt-3 pb-2">
+                <h4 class="h6 fw-bold mb-0">Новый игровой день</h4>
+              </div>
+              <div class="card-body">
+                <div class="row g-2 align-items-end">
+                  <div class="col-12 col-sm-6 col-md-4">
+                    <label class="form-label small text-body-secondary mb-1">Дата</label>
+                    <input type="date" class="form-control form-control-sm" x-model="form.date" required />
+                  </div>
+                  <div class="col-6 col-sm-3 col-md-2">
+                    <label class="form-label small text-body-secondary mb-1">Начало</label>
+                    <input type="time" class="form-control form-control-sm" x-model="form.start_time" required />
+                  </div>
+                  <div class="col-6 col-sm-3 col-md-2">
+                    <label class="form-label small text-body-secondary mb-1">Конец</label>
+                    <input type="time" class="form-control form-control-sm" x-model="form.end_time" required />
+                  </div>
+                  <div class="col-6 col-sm-4 col-md-2">
+                    <label class="form-label small text-body-secondary mb-1">Взнос</label>
+                    <input type="number" min="0" step="100" class="form-control form-control-sm" x-model.number="form.entry_fee" placeholder="Взнос" />
+                  </div>
+                  <div class="col-6 col-sm-4 col-md-2">
+                    <label class="form-label small text-body-secondary mb-1">Лимит</label>
+                    <input type="number" min="1" max="60" class="form-control form-control-sm" x-model.number="form.player_limit" placeholder="Лимит" />
+                  </div>
+                  <div class="col-12 col-sm-4 col-md-12 d-flex justify-content-end pt-1">
+                    <button type="submit" class="btn btn-primary btn-sm px-4" :disabled="creating">
+                      <span x-show="creating" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                      <span>Создать</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </template>
+
+          <template x-if="!loading && games.length === 0">
+            <div class="card bg-body-tertiary border rounded-4">
+              <div class="card-body text-center text-body-secondary py-4">
+                Игры не найдены
+              </div>
+            </div>
+          </template>
+
+          <div class="d-flex flex-column gap-2" x-show="!loading && games.length > 0">
+            <template x-for="g in games" :key="String(g.id)">
+              <div class="card bg-body-tertiary border rounded-4">
+                <div class="card-body d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 py-3">
+                  <button
+                    type="button"
+                    class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
+                    @click="openGameDay(g)"
+                  >
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                      <strong class="text-body" x-text="formatDate(g.date)"></strong>
+                      <span class="text-body-secondary small" x-text="formatTimeRange(g.start_time, g.end_time)"></span>
+                      <span class="badge" :class="dayStatusBadgeClass(g)" x-text="formatDayStatusLabel(g)"></span>
+                      <span class="badge text-bg-success" x-show="g._canEdit">Редактор</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    @click="openGameDay(g)"
+                  >
+                    Открыть игры
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
         </div>
       </template>
     </div>

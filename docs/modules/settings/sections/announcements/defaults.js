@@ -24,14 +24,6 @@ export async function fetchGroupSettings(chatId) {
   });
 }
 
-export async function fetchDefaultGroupSettings() {
-  if (typeof settingsGateway?.getDefaultGroupSettings === "function") {
-    return settingsGateway.getDefaultGroupSettings();
-  }
-  if (typeof apiRequest !== "function") return null;
-  return apiRequest("/api/groups/settings/defaults", { method: "GET" });
-}
-
 export async function fetchGroupVenues(chatId) {
   if (typeof settingsGateway?.listVenues === "function") {
     return settingsGateway.listVenues(chatId);
@@ -196,20 +188,10 @@ export async function loadGroupDefaultsForTarget(target, explicitChatId = undefi
   if (chatId === null) return;
 
   try {
-    const [globalRes, groupRes] = await Promise.allSettled([
-      fetchDefaultGroupSettings(),
-      fetchGroupSettings(chatId),
-    ]);
+    const groupRes = await fetchGroupSettings(chatId);
     if (!target._isMounted?.()) return;
 
-    const globalSettings =
-      globalRes.status === "fulfilled" ? unwrapSettings(globalRes.value) : null;
-    if (globalSettings) {
-      target.applyGroupDefaults(globalSettings, false);
-    }
-
-    const groupSettings =
-      groupRes.status === "fulfilled" ? unwrapSettings(groupRes.value) : null;
+    const groupSettings = unwrapSettings(groupRes);
     if (groupSettings) {
       target.applyGroupDefaults(groupSettings, overwriteExisting);
     }

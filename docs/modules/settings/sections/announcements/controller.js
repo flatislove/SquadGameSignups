@@ -133,9 +133,11 @@ export function createAnnouncementsSectionFactory(getContext) {
 
           this.announcementsList = mapAnnouncementItems(nextState || {}, this.venues);
 
-          const extracted = extractGroupSettingsObject(nextState);
-          if (Object.keys(extracted).length > 0) {
-            this.applyGroupDefaults(extracted, !this.editingId);
+          if (!this.formOpen && !this.editingId) {
+            const extracted = extractGroupSettingsObject(nextState);
+            if (Object.keys(extracted).length > 0) {
+              this.applyGroupDefaults(extracted, false);
+            }
           }
         });
 
@@ -169,6 +171,7 @@ export function createAnnouncementsSectionFactory(getContext) {
           this.loadGroupDefaultsForChat(chatId, true),
           this.loadVenuesForChat(chatId),
         ]);
+        this._syncSelectedVenue();
       },
 
       openEditForm(ann) {

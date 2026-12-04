@@ -12,10 +12,6 @@ export function renderSignupGameTemplate() {
         </button>
       </div>
 
-      <template x-if="infoMessage">
-        <div class="alert alert-success border rounded-4 mb-0" role="status" x-text="infoMessage"></div>
-      </template>
-
       <template x-if="loading && !game">
         <div class="card bg-body-tertiary border rounded-4">
           <div class="card-body d-flex align-items-center gap-2 text-body-secondary">

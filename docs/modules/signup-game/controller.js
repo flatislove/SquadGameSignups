@@ -85,6 +85,66 @@ function reportInfo(controller, message) {
   }
 }
 
+function applySignedUpState(gameDetail, telegramId) {
+  if (!gameDetail) return gameDetail;
+  const tgNorm = normalizeTgId(telegramId);
+  const participants = Array.isArray(gameDetail.participants) ? [...gameDetail.participants] : [];
+  const exists = tgNorm
+    ? participants.some((p) => normalizeTgId(p?.telegramId) === tgNorm)
+    : false;
+
+  if (!exists && tgNorm) {
+    participants.push({
+      id: `tg-${tgNorm}-${participants.length}`,
+      playerId: tgNorm,
+      telegramId: tgNorm,
+      name: `TG #${tgNorm}`,
+      username: "",
+      isPaid: false,
+    });
+  }
+
+  const signedCount = Math.max(
+    Number(gameDetail.signedCount || 0),
+    participants.length,
+    gameDetail.isSignedUp ? 0 : Number(gameDetail.signedCount || 0) + 1
+  );
+  const limit = Number(gameDetail.limit || 0);
+
+  return {
+    ...gameDetail,
+    isSignedUp: true,
+    canSignup: false,
+    participants,
+    signedCount,
+    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
+    isFull: limit > 0 && signedCount >= limit,
+  };
+}
+
+function applyCancelledState(gameDetail, telegramId) {
+  if (!gameDetail) return gameDetail;
+  const tgNorm = normalizeTgId(telegramId);
+  const currentList = Array.isArray(gameDetail.participants) ? gameDetail.participants : [];
+  const participants = tgNorm
+    ? currentList.filter((p) => normalizeTgId(p?.telegramId) !== tgNorm)
+    : currentList;
+
+  const signedCount = Math.max(0, participants.length);
+  const limit = Number(gameDetail.limit || 0);
+  const isFull = limit > 0 && signedCount >= limit;
+
+  return {
+    ...gameDetail,
+    isSignedUp: false,
+    canSignup: !isFull,
+    participants,
+    signedCount,
+    spotsText: limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`,
+    isFull,
+  };
+}
+
 export function createSignupGameController() {
   return {
     chatId: null,
@@ -124,7 +184,7 @@ export function createSignupGameController() {
       await this.reload();
     },
 
-    async reload() {
+    async reload({ preserveSignedState = null } = {}) {
       const seq = ++this._loadSeq;
       const state = store?.getState?.() || {};
       const fallbackCard = state.selectedSignupGame || null;
@@ -166,7 +226,7 @@ export function createSignupGameController() {
           this.balanceText = formatBalanceValue(rawBalance);
         }
 
-        const currentTgId = getCurrentTelegramId(meData);
+        const currentTgId = getCurrentTelegramId(meData) || this.telegramId;
         this.telegramId = currentTgId;
 
         let gamePayload = gameRes.status === "fulfilled" ? gameRes.value : null;
@@ -195,7 +255,14 @@ export function createSignupGameController() {
           return;
         }
 
-        this.game = formatSignupGameDetail(gamePayload, fallbackCard, currentTgId);
+        let formatted = formatSignupGameDetail(gamePayload, fallbackCard, currentTgId);
+        if (preserveSignedState === true && !formatted.isSignedUp) {
+          formatted = applySignedUpState(formatted, currentTgId);
+        } else if (preserveSignedState === false && formatted.isSignedUp) {
+          formatted = applyCancelledState(formatted, currentTgId);
+        }
+
+        this.game = formatted;
       } catch (err) {
         if (seq !== this._loadSeq) return;
         reportError(this, err?.message || "Ошибка загрузки страницы записи");
@@ -231,22 +298,21 @@ export function createSignupGameController() {
           });
         }
 
-        if (actionRes?.game) {
-          this.game = formatSignupGameDetail(actionRes.game, this.game, tgId);
-        }
+        const baseGame = actionRes?.game
+          ? formatSignupGameDetail(actionRes.game, this.game, tgId)
+          : this.game;
+        this.game = applySignedUpState(baseGame, tgId);
 
         reportInfo(this, "Вы записаны на игру");
-        await this.reload();
+        await this.reload({ preserveSignedState: true });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("signups:refresh"));
         }
       } catch (err) {
         const msg = err?.message || "Не удалось записаться на игру";
         if (String(msg).toLowerCase().includes("уже записан")) {
-          await this.reload();
-          if (this.game && !this.game.isSignedUp) {
-            this.game = { ...this.game, isSignedUp: true, canSignup: false };
-          }
+          this.game = applySignedUpState(this.game, tgId);
+          await this.reload({ preserveSignedState: true });
         }
         reportError(this, msg);
       } finally {
@@ -277,12 +343,13 @@ export function createSignupGameController() {
           });
         }
 
-        if (actionRes?.game) {
-          this.game = formatSignupGameDetail(actionRes.game, this.game, tgId);
-        }
+        const baseGame = actionRes?.game
+          ? formatSignupGameDetail(actionRes.game, this.game, tgId)
+          : this.game;
+        this.game = applyCancelledState(baseGame, tgId);
 
         reportInfo(this, "Запись на игру отменена");
-        await this.reload();
+        await this.reload({ preserveSignedState: false });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("signups:refresh"));
         }

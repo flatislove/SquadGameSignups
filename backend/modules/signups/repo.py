@@ -93,9 +93,10 @@ class SignupsRepo:
             lambda: db.table("signups")
             .select(
                 "id, game_id, player_id, signup_status, created_at, "
-                "players(id, name, telegram_id, telegram_username)"
+                "players!inner(id, name, telegram_id, telegram_username)"
             )
             .eq("game_id", game_id)
+            .neq("signup_status", "cancelled")
             .order("created_at")
             .execute()
         )
@@ -108,6 +109,26 @@ class SignupsRepo:
             .select("id, game_id, player_id, signup_status, created_at")
             .eq("game_id", game_id)
             .eq("player_id", player_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    async def get_active_signup_by_telegram_id(
+        self,
+        game_id: str,
+        telegram_id: int,
+    ) -> dict[str, Any] | None:
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .select(
+                "id, game_id, player_id, signup_status, created_at, "
+                "players!inner(id, name, telegram_id, telegram_username)"
+            )
+            .eq("game_id", game_id)
+            .eq("players.telegram_id", telegram_id)
+            .neq("signup_status", "cancelled")
             .limit(1)
             .execute()
         )
@@ -133,16 +154,16 @@ class SignupsRepo:
         )
         return res.data[0] if res.data else {}
 
-    async def update_signup_status(self, signup_id: str, signup_status: str) -> dict[str, Any]:
-        db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .update({"signup_status": signup_status})
-            .eq("id", signup_id)
-            .execute()
-        )
-        return res.data[0] if res.data else {}
-
     async def delete_signup(self, signup_id: str) -> None:
         db = get_db()
         await db_exec(lambda: db.table("signups").delete().eq("id", signup_id).execute())
+
+    async def delete_signup_by_game_and_player(self, game_id: str, player_id: str) -> None:
+        db = get_db()
+        await db_exec(
+            lambda: db.table("signups")
+            .delete()
+            .eq("game_id", game_id)
+            .eq("player_id", player_id)
+            .execute()
+        )

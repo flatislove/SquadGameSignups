@@ -6,6 +6,14 @@ import { formatBalanceValue, formatSignupGameDetail } from "./helpers.js";
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
+function normalizeTgId(value) {
+  if (value === undefined || value === null || typeof value === "boolean") {
+    return null;
+  }
+  const parsed = Number.parseInt(String(value).trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : null;
+}
+
 function getActiveChatId() {
   const alpineChatId =
     typeof window !== "undefined" ? window.Alpine?.store?.("app")?.chatId : undefined;
@@ -36,33 +44,28 @@ function getActiveGameId() {
   return null;
 }
 
-function getCurrentUser() {
+function getCurrentTelegramId(meData = null) {
+  const tgUser =
+    typeof window !== "undefined" ? window.Telegram?.WebApp?.initDataUnsafe?.user : null;
   const state = store?.getState?.() || {};
   const alpineUser =
     typeof window !== "undefined" ? window.Alpine?.store?.("app")?.user : undefined;
-  return alpineUser || state.user || null;
-}
+  const user = alpineUser || state.user || null;
 
-function getCurrentUserId() {
-  const user = getCurrentUser();
-  return user?.player_id ?? user?.id ?? user?.telegram_id ?? null;
-}
-
-function getCurrentTelegramId(meData = null) {
-  const user = getCurrentUser();
-  const raw =
-    meData?.telegram_id ??
-    meData?.tg_id ??
-    meData?.player?.telegram_id ??
-    meData?.player?.tg_id ??
-    user?.telegram_id ??
-    user?.tg_id ??
-    null;
-  if (raw === undefined || raw === null || typeof raw === "boolean") {
-    return null;
+  for (const candidate of [
+    tgUser?.id,
+    meData?.telegram_id,
+    meData?.tg_id,
+    meData?.player?.telegram_id,
+    meData?.player?.tg_id,
+    user?.telegram_id,
+    user?.tg_id,
+    user?.id,
+  ]) {
+    const normalized = normalizeTgId(candidate);
+    if (normalized) return normalized;
   }
-  const str = String(raw).trim();
-  return str.length > 0 ? str : null;
+  return null;
 }
 
 function reportError(controller, message) {
@@ -86,6 +89,7 @@ export function createSignupGameController() {
   return {
     chatId: null,
     gameId: null,
+    telegramId: null,
     loading: false,
     submitting: false,
     error: "",
@@ -103,18 +107,19 @@ export function createSignupGameController() {
       const fallbackCard = state.selectedSignupGame || null;
       const initialGameId = getActiveGameId() || fallbackCard?.id || null;
       const initialChatId = getActiveChatId() || fallbackCard?.raw?.chat_id || null;
+      const initialTgId = getCurrentTelegramId();
 
       if (fallbackCard && !this.game) {
         this.game = formatSignupGameDetail(
           fallbackCard.raw || fallbackCard,
           fallbackCard,
-          getCurrentUserId(),
-          getCurrentTelegramId()
+          initialTgId
         );
       }
 
       this.gameId = initialGameId ? String(initialGameId) : null;
       this.chatId = initialChatId;
+      this.telegramId = initialTgId;
 
       await this.reload();
     },
@@ -155,14 +160,14 @@ export function createSignupGameController() {
         if (seq !== this._loadSeq) return;
 
         const meData = meRes.status === "fulfilled" && meRes.value ? meRes.value : null;
-        let currentUserId = getCurrentUserId();
         if (meData) {
-          currentUserId = meData.id ?? meData.player_id ?? meData.player?.id ?? currentUserId;
           const rawBalance =
             meData.balance ?? meData.player?.balance ?? meData.wallet?.balance ?? 0;
           this.balanceText = formatBalanceValue(rawBalance);
         }
-        const currentTelegramId = getCurrentTelegramId(meData);
+
+        const currentTgId = getCurrentTelegramId(meData);
+        this.telegramId = currentTgId;
 
         let gamePayload = gameRes.status === "fulfilled" ? gameRes.value : null;
         if (gamePayload && typeof gamePayload === "object" && gamePayload.game) {
@@ -190,12 +195,7 @@ export function createSignupGameController() {
           return;
         }
 
-        this.game = formatSignupGameDetail(
-          gamePayload,
-          fallbackCard,
-          currentUserId,
-          currentTelegramId
-        );
+        this.game = formatSignupGameDetail(gamePayload, fallbackCard, currentTgId);
       } catch (err) {
         if (seq !== this._loadSeq) return;
         reportError(this, err?.message || "Ошибка загрузки страницы записи");
@@ -213,10 +213,10 @@ export function createSignupGameController() {
       this.error = "";
       this.infoMessage = "";
 
-      const telegramId = getCurrentTelegramId();
+      const tgId = this.telegramId || getCurrentTelegramId();
       const requestBody = {
         ...(this.chatId ? { chat_id: this.chatId } : {}),
-        ...(telegramId ? { telegram_id: Number(telegramId) || telegramId } : {}),
+        ...(tgId ? { telegram_id: Number(tgId) } : {}),
       };
 
       try {
@@ -232,12 +232,7 @@ export function createSignupGameController() {
         }
 
         if (actionRes?.game) {
-          this.game = formatSignupGameDetail(
-            actionRes.game,
-            this.game,
-            getCurrentUserId(),
-            telegramId
-          );
+          this.game = formatSignupGameDetail(actionRes.game, this.game, tgId);
         }
 
         reportInfo(this, "Вы записаны на игру");
@@ -246,39 +241,44 @@ export function createSignupGameController() {
           window.dispatchEvent(new CustomEvent("signups:refresh"));
         }
       } catch (err) {
-        reportError(this, err?.message || "Не удалось записаться на игру");
+        const msg = err?.message || "Не удалось записаться на игру";
+        if (String(msg).toLowerCase().includes("уже записан")) {
+          await this.reload();
+          if (this.game && !this.game.isSignedUp) {
+            this.game = { ...this.game, isSignedUp: true, canSignup: false };
+          }
+        }
+        reportError(this, msg);
       } finally {
         this.submitting = false;
       }
     },
 
     async cancelSignup() {
-      if (!this.gameId || this.submitting || !this.game?.isSignedUp) return;
+      if (!this.gameId || this.submitting) return;
 
       this.submitting = true;
       this.error = "";
       this.infoMessage = "";
 
-      const telegramId = getCurrentTelegramId();
+      const tgId = this.telegramId || getCurrentTelegramId();
 
       try {
         let actionRes = null;
         if (typeof settingsGateway?.cancelGameSignup === "function") {
-          actionRes = await settingsGateway.cancelGameSignup(this.gameId, this.chatId);
+          actionRes = await settingsGateway.cancelGameSignup(this.gameId, this.chatId, tgId);
         } else {
           actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "DELETE",
-            query: this.chatId ? { chat_id: this.chatId } : undefined,
+            query: {
+              ...(this.chatId ? { chat_id: this.chatId } : {}),
+              ...(tgId ? { telegram_id: Number(tgId) } : {}),
+            },
           });
         }
 
         if (actionRes?.game) {
-          this.game = formatSignupGameDetail(
-            actionRes.game,
-            this.game,
-            getCurrentUserId(),
-            telegramId
-          );
+          this.game = formatSignupGameDetail(actionRes.game, this.game, tgId);
         }
 
         reportInfo(this, "Запись на игру отменена");

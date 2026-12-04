@@ -86,7 +86,11 @@ class SignupsService:
             for part in (player.get("first_name"), player.get("last_name"))
             if part and str(part).strip()
         ).strip()
-        raw_username = player.get("telegram_username") or player.get("username") or row.get("telegram_username")
+        raw_username = (
+            player.get("telegram_username")
+            or player.get("username")
+            or row.get("telegram_username")
+        )
         username = str(raw_username).lstrip("@").strip() if raw_username else ""
         tg_id = cls._extract_row_telegram_id(row)
 
@@ -145,8 +149,10 @@ class SignupsService:
         cls,
         user: CurrentUser,
         request: SignupRequest | None = None,
+        explicit_telegram_id: int | None = None,
     ) -> int | None:
         for raw_tg_id in (
+            explicit_telegram_id,
             getattr(request, "telegram_id", None),
             getattr(user, "telegram_id", None),
             getattr(user, "tg_id", None),
@@ -214,8 +220,13 @@ class SignupsService:
         user: CurrentUser,
         chat_id: int | None = None,
         request: SignupRequest | None = None,
+        explicit_telegram_id: int | None = None,
     ) -> dict[str, Any] | None:
-        tg_id = self._extract_telegram_id(user=user, request=request)
+        tg_id = self._extract_telegram_id(
+            user=user,
+            request=request,
+            explicit_telegram_id=explicit_telegram_id,
+        )
         if tg_id is not None:
             for target_chat in ([chat_id, None] if chat_id is not None else [None]):
                 try:
@@ -233,9 +244,6 @@ class SignupsService:
                 except (ValueError, Exception):
                     pass
 
-        pid = getattr(request, "player_id", None) or getattr(user, "player_id", None)
-        if pid:
-            return {"id": str(pid), "telegram_id": tg_id}
         return None
 
     async def _call_players_service_create(
@@ -333,41 +341,26 @@ class SignupsService:
         raise SignupError("Не удалось создать запись игрока в базе", status_code=400)
 
     @classmethod
-    def _is_row_for_current_user(
+    def _is_row_for_telegram_id(
         cls,
         row: dict[str, Any],
-        current_player_id: str | None = None,
-        current_telegram_id: int | None = None,
+        current_telegram_id: int | None,
     ) -> bool:
-        if not cls._is_active_signup(row):
+        if not cls._is_active_signup(row) or current_telegram_id is None:
             return False
-
         row_tg_id = cls._extract_row_telegram_id(row)
-        if current_telegram_id is not None and row_tg_id is not None:
-            if int(row_tg_id) == int(current_telegram_id):
-                return True
-
-        row_pid = row.get("player_id")
-        if current_player_id and row_pid is not None and str(row_pid) == str(current_player_id):
-            return True
-
-        return False
+        return row_tg_id is not None and int(row_tg_id) == int(current_telegram_id)
 
     async def _build_details(
         self,
         game: dict[str, Any],
-        current_player_id: str | None = None,
         current_telegram_id: int | None = None,
     ) -> GameSignupDetailsDTO:
         game_id = str(game.get("id"))
         signup_rows = await self.repo.get_game_signups(game_id)
         participants = self._build_participants(signup_rows)
         is_signed_up = any(
-            self._is_row_for_current_user(
-                row,
-                current_player_id=current_player_id,
-                current_telegram_id=current_telegram_id,
-            )
+            self._is_row_for_telegram_id(row, current_telegram_id)
             for row in (signup_rows or [])
         )
 
@@ -418,18 +411,13 @@ class SignupsService:
         await resolve_access_context(user=user, chat_id=effective_chat_id)
 
         current_tg_id = self._extract_telegram_id(user=user)
-        player = await self._resolve_player(
-            user=user,
-            chat_id=effective_chat_id,
-        )
-        current_pid = str(player["id"]) if player and player.get("id") else None
+        player = await self._resolve_player(user=user, chat_id=effective_chat_id)
         resolved_tg_id = (
             self._parse_int_id(player.get("telegram_id")) if isinstance(player, dict) else None
         ) or current_tg_id
 
         return await self._build_details(
             game,
-            current_player_id=current_pid,
             current_telegram_id=resolved_tg_id,
         )
 
@@ -474,11 +462,7 @@ class SignupsService:
 
         current_rows = await self.repo.get_game_signups(str(game_id))
         already_in_game = any(
-            self._is_row_for_current_user(
-                row,
-                current_player_id=pid,
-                current_telegram_id=resolved_tg_id,
-            )
+            self._is_row_for_telegram_id(row, resolved_tg_id)
             for row in (current_rows or [])
         )
         if already_in_game:
@@ -494,13 +478,11 @@ class SignupsService:
             raise SignupError("Свободных мест на игру нет", status_code=409)
 
         if existing:
-            await self.repo.update_signup_status(str(existing["id"]), "confirmed")
-        else:
-            await self.repo.insert_signup(str(game_id), pid, signup_status="confirmed")
+            await self.repo.delete_signup(str(existing["id"]))
+        await self.repo.insert_signup(str(game_id), pid, signup_status="confirmed")
 
         details = await self._build_details(
             game,
-            current_player_id=pid,
             current_telegram_id=resolved_tg_id,
         )
         balance_val = player.get("balance")
@@ -520,6 +502,7 @@ class SignupsService:
         game_id: str,
         user: CurrentUser,
         chat_id: int | None = None,
+        telegram_id: int | None = None,
     ) -> SignupActionResponse:
         game = await self.repo.get_game_with_venue(str(game_id))
         if not game:
@@ -536,41 +519,43 @@ class SignupsService:
 
         self._ensure_game_open(game)
 
-        current_tg_id = self._extract_telegram_id(user=user)
-        player = await self._resolve_player(user=user, chat_id=effective_chat_id)
-        if not player or not player.get("id"):
-            raise SignupError("Игрок не найден", status_code=404)
+        resolved_tg_id = self._extract_telegram_id(
+            user=user,
+            explicit_telegram_id=telegram_id,
+        )
+        player = await self._resolve_player(
+            user=user,
+            chat_id=effective_chat_id,
+            explicit_telegram_id=resolved_tg_id,
+        )
+        if resolved_tg_id is None and isinstance(player, dict):
+            resolved_tg_id = self._parse_int_id(player.get("telegram_id"))
 
-        pid = str(player["id"])
-        resolved_tg_id = self._parse_int_id(player.get("telegram_id")) or current_tg_id
+        if resolved_tg_id is None:
+            raise SignupError("Не определён telegram_id игрока", status_code=400)
 
         current_rows = await self.repo.get_game_signups(str(game_id))
         matching_rows = [
             row
             for row in (current_rows or [])
-            if self._is_row_for_current_user(
-                row,
-                current_player_id=pid,
-                current_telegram_id=resolved_tg_id,
-            )
+            if self._is_row_for_telegram_id(row, resolved_tg_id)
         ]
 
-        existing = await self.repo.get_signup_record(str(game_id), pid)
-        if not matching_rows and (not existing or not self._is_active_signup(existing)):
+        if not matching_rows:
             raise SignupError("Вы не записаны на эту игру", status_code=404)
 
-        if existing and existing.get("id"):
-            await self.repo.delete_signup(str(existing["id"]))
+        deleted_ids: set[str] = set()
         for row in matching_rows:
-            if row.get("id") and (not existing or str(row["id"]) != str(existing.get("id"))):
-                await self.repo.delete_signup(str(row["id"]))
+            signup_id = str(row.get("id") or "").strip()
+            if signup_id and signup_id not in deleted_ids:
+                await self.repo.delete_signup(signup_id)
+                deleted_ids.add(signup_id)
 
         details = await self._build_details(
             game,
-            current_player_id=pid,
             current_telegram_id=resolved_tg_id,
         )
-        balance_val = player.get("balance")
+        balance_val = player.get("balance") if isinstance(player, dict) else None
         return SignupActionResponse(
             ok=True,
             action="cancel",

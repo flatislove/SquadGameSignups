@@ -50,9 +50,15 @@ async def signup_for_game(
 async def cancel_game_signup(
     game_id: str,
     chat_id: int | None = Query(default=None),
+    telegram_id: int | None = Query(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> SignupActionResponse:
     try:
-        return await service.cancel_signup(game_id=game_id, user=user, chat_id=chat_id)
+        return await service.cancel_signup(
+            game_id=game_id,
+            user=user,
+            chat_id=chat_id,
+            telegram_id=telegram_id,
+        )
     except SignupError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

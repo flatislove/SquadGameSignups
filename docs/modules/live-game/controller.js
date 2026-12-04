@@ -1,6 +1,6 @@
 import { store } from "../../app/store.js";
 import { registerAlpineComponent, ensureAlpineStore } from "../../app/alpine.js";
-import { settingsGateway } from "../../shared/api/settingsGateway.js";
+import { settingsGateway } from "../settings/gateway.js";
 import { canManageLineups, formatGameOption, formatTimeNow } from "./helpers.js";
 
 let liveGameComponentRegistered = false;

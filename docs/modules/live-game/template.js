@@ -1,78 +1,84 @@
 export function renderLiveGameTemplate() {
   return `
-    <div x-data="liveGameController()" x-init="init()" class="w-full">
+    <div x-data="liveGameController()" x-init="init()" class="w-100">
       <!-- ЭКРАН 1: Выбор актуальной игры -->
-      <div x-show="step === 'select'" class="max-w-xl mx-auto p-4">
-        <div class="rounded-2xl border border-slate-700/70 bg-slate-900/90 p-4 shadow-lg">
-          <h2 class="text-lg font-semibold text-white mb-3">Выбор игры</h2>
+      <div x-show="step === 'select'" class="container py-3" style="max-width: 720px;">
+        <div class="card border-secondary-subtle rounded-4 shadow-sm">
+          <div class="card-body p-3">
+            <h2 class="h6 fw-semibold mb-3">Выбор игры</h2>
 
-          <div x-show="errorMsg" class="mb-3 rounded-xl border border-red-500/50 bg-red-950/60 px-3 py-2 text-sm text-red-200" x-text="errorMsg"></div>
+            <div
+              x-show="errorMsg"
+              x-cloak
+              class="alert alert-danger py-2 px-3 small mb-3"
+              x-text="errorMsg"
+            ></div>
 
-          <div class="flex items-center gap-2">
-            <select
-              x-model="selectedGameId"
-              class="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-            >
-              <option value="">Выберите игру из списка актуальных...</option>
-              <template x-for="g in activeGames" :key="g.id">
-                <option :value="String(g.id)" x-text="formatGameOption(g)"></option>
-              </template>
-            </select>
+            <div class="d-flex align-items-center gap-2">
+              <select
+                x-model="selectedGameId"
+                class="form-select form-select-sm"
+              >
+                <option value="">Выберите игру из списка актуальных...</option>
+                <template x-for="g in activeGames" :key="g.id">
+                  <option :value="String(g.id)" x-text="formatGameOption(g)"></option>
+                </template>
+              </select>
 
-            <button
-              type="button"
-              @click="applyGameSelection()"
-              :disabled="!selectedGameId || loading"
-              class="shrink-0 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-40"
-            >
-              Применить
-            </button>
+              <button
+                type="button"
+                @click="applyGameSelection()"
+                :disabled="!selectedGameId || loading"
+                class="btn btn-primary btn-sm text-nowrap px-3"
+              >
+                Применить
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- ЭКРАН 2: Полноэкранный блок ведения игры без прокрутки -->
+      <!-- ЭКРАН 2: Один блок на всю страницу без прокрутки -->
       <section
         x-show="step === 'board'"
         x-cloak
-        class="fixed inset-0 z-40 flex flex-col h-dvh w-screen overflow-hidden select-none bg-slate-950 text-slate-100"
+        class="position-fixed top-0 start-0 w-100 bg-body text-body d-flex flex-column user-select-none"
+        style="height: 100dvh; overflow: hidden; z-index: 1040;"
       >
         <!-- ВЕРХНИЙ ОБЩИЙ БЛОК ДЛЯ АДМИНА (только владелец и админ) -->
         <header
           x-show="isAdminOrOwner"
-          class="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 bg-slate-900/95"
+          class="d-flex align-items-center justify-content-between gap-2 px-2 py-1 border-bottom border-secondary-subtle bg-body-tertiary flex-shrink-0"
         >
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="d-flex align-items-center gap-2 min-w-0">
             <button
               type="button"
               @click="backToSelector()"
-              class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              class="btn btn-outline-secondary btn-sm py-0 px-2"
             >
               ← Игры
             </button>
-            <span class="truncate text-xs font-medium text-slate-300" x-text="currentGameTitle"></span>
+            <span class="small fw-medium text-truncate" x-text="currentGameTitle"></span>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              @click="toggleLineupsModal()"
-              class="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              Составы
-            </button>
-          </div>
+          <button
+            type="button"
+            @click="toggleLineupsModal()"
+            class="btn btn-primary btn-sm py-0 px-3 flex-shrink-0"
+          >
+            Составы
+          </button>
         </header>
 
         <!-- ОСНОВНОЕ ПОЛЕ: 2 ЧАСТИ (ЛЕВАЯ И ПРАВАЯ КОМАНДЫ) -->
-        <div class="flex-1 min-h-0 grid grid-cols-2 divide-x divide-slate-800 overflow-hidden">
+        <div class="row g-0 flex-grow-1" style="min-height: 0; overflow: hidden;">
           <!-- ЛЕВАЯ КОМАНДА -->
-          <div class="flex flex-col min-h-0 overflow-hidden bg-slate-950">
-            <div class="shrink-0 p-2 border-b border-slate-800/80 bg-slate-900/50 space-y-1.5">
+          <div class="col-6 h-100 d-flex flex-column border-end border-secondary-subtle" style="min-height: 0; overflow: hidden;">
+            <div class="p-2 border-bottom border-secondary-subtle bg-body-tertiary d-flex flex-column gap-1 flex-shrink-0">
               <select
                 x-model="leftTeamId"
                 @change="onTeamChange('left', leftTeamId)"
-                class="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-white focus:border-blue-500 focus:outline-none"
+                class="form-select form-select-sm"
               >
                 <option value="">Левая команда</option>
                 <template x-for="t in teams" :key="t.id">
@@ -84,7 +90,7 @@ export function renderLiveGameTemplate() {
                 type="button"
                 @click="substitutePlayer('left')"
                 :disabled="!selectedLeftPlayerId"
-                class="w-full rounded-lg border border-amber-500/40 bg-amber-500/15 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-35"
+                class="btn btn-outline-warning btn-sm py-1"
               >
                 Замена
               </button>
@@ -95,37 +101,43 @@ export function renderLiveGameTemplate() {
               @pointerdown="startSwipe($event, 'left')"
               @pointerup="endSwipe($event, 'left')"
               title="Свайп влево/вправо для изменения счёта"
-              class="shrink-0 py-2 px-2 text-center border-b border-slate-800/80 bg-blue-950/25 touch-none cursor-ew-resize"
+              class="py-2 px-2 text-center border-bottom border-secondary-subtle bg-primary bg-opacity-10 flex-shrink-0"
+              style="touch-action: none; cursor: ew-resize;"
             >
-              <div class="text-[10px] uppercase tracking-wider text-slate-400">Счёт партии (свайп)</div>
-              <div class="text-3xl font-extrabold leading-tight text-blue-400" x-text="leftScore"></div>
+              <div class="text-secondary" style="font-size: 0.65rem; letter-spacing: 0.04em;">
+                СЧЁТ ПАРТИИ (СВАЙП)
+              </div>
+              <div class="fs-2 fw-bold lh-1 text-primary mt-1" x-text="leftScore"></div>
             </div>
 
             <!-- Список игроков левой команды в столбик (кликабельные) -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1">
+            <div class="flex-grow-1 p-1 d-flex flex-column gap-1" style="min-height: 0; overflow-y: auto;">
               <template x-for="p in leftPlayers" :key="p.id">
                 <button
                   type="button"
                   @click="onPlayerClick('left', p)"
                   :class="selectedLeftPlayerId === String(p.id)
-                    ? 'border-blue-400 bg-blue-600/25 text-white'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-200 hover:bg-slate-800/80'"
-                  class="w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition"
+                    ? 'btn btn-primary btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2'
+                    : 'btn btn-outline-secondary btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2'"
                 >
-                  <span class="truncate font-medium" x-text="p.name"></span>
-                  <span class="ml-1 shrink-0 text-[10px] text-slate-400" x-show="(p.actionsCount || 0) > 0" x-text="p.actionsCount"></span>
+                  <span class="text-truncate" x-text="p.name"></span>
+                  <span
+                    class="badge text-bg-dark ms-1"
+                    x-show="(p.actionsCount || 0) > 0"
+                    x-text="p.actionsCount"
+                  ></span>
                 </button>
               </template>
             </div>
           </div>
 
           <!-- ПРАВАЯ КОМАНДА -->
-          <div class="flex flex-col min-h-0 overflow-hidden bg-slate-950">
-            <div class="shrink-0 p-2 border-b border-slate-800/80 bg-slate-900/50 space-y-1.5">
+          <div class="col-6 h-100 d-flex flex-column" style="min-height: 0; overflow: hidden;">
+            <div class="p-2 border-bottom border-secondary-subtle bg-body-tertiary d-flex flex-column gap-1 flex-shrink-0">
               <select
                 x-model="rightTeamId"
                 @change="onTeamChange('right', rightTeamId)"
-                class="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-white focus:border-rose-500 focus:outline-none"
+                class="form-select form-select-sm"
               >
                 <option value="">Правая команда</option>
                 <template x-for="t in teams" :key="t.id">
@@ -137,7 +149,7 @@ export function renderLiveGameTemplate() {
                 type="button"
                 @click="substitutePlayer('right')"
                 :disabled="!selectedRightPlayerId"
-                class="w-full rounded-lg border border-amber-500/40 bg-amber-500/15 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-35"
+                class="btn btn-outline-warning btn-sm py-1"
               >
                 Замена
               </button>
@@ -148,25 +160,31 @@ export function renderLiveGameTemplate() {
               @pointerdown="startSwipe($event, 'right')"
               @pointerup="endSwipe($event, 'right')"
               title="Свайп влево/вправо для изменения счёта"
-              class="shrink-0 py-2 px-2 text-center border-b border-slate-800/80 bg-rose-950/25 touch-none cursor-ew-resize"
+              class="py-2 px-2 text-center border-bottom border-secondary-subtle bg-danger bg-opacity-10 flex-shrink-0"
+              style="touch-action: none; cursor: ew-resize;"
             >
-              <div class="text-[10px] uppercase tracking-wider text-slate-400">Счёт партии (свайп)</div>
-              <div class="text-3xl font-extrabold leading-tight text-rose-400" x-text="rightScore"></div>
+              <div class="text-secondary" style="font-size: 0.65rem; letter-spacing: 0.04em;">
+                СЧЁТ ПАРТИИ (СВАЙП)
+              </div>
+              <div class="fs-2 fw-bold lh-1 text-danger mt-1" x-text="rightScore"></div>
             </div>
 
             <!-- Список игроков правой команды в столбик (кликабельные) -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1">
+            <div class="flex-grow-1 p-1 d-flex flex-column gap-1" style="min-height: 0; overflow-y: auto;">
               <template x-for="p in rightPlayers" :key="p.id">
                 <button
                   type="button"
                   @click="onPlayerClick('right', p)"
                   :class="selectedRightPlayerId === String(p.id)
-                    ? 'border-rose-400 bg-rose-600/25 text-white'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-200 hover:bg-slate-800/80'"
-                  class="w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition"
+                    ? 'btn btn-danger btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2'
+                    : 'btn btn-outline-secondary btn-sm w-100 d-flex align-items-center justify-content-between text-start py-1 px-2'"
                 >
-                  <span class="truncate font-medium" x-text="p.name"></span>
-                  <span class="ml-1 shrink-0 text-[10px] text-slate-400" x-show="(p.actionsCount || 0) > 0" x-text="p.actionsCount"></span>
+                  <span class="text-truncate" x-text="p.name"></span>
+                  <span
+                    class="badge text-bg-dark ms-1"
+                    x-show="(p.actionsCount || 0) > 0"
+                    x-text="p.actionsCount"
+                  ></span>
                 </button>
               </template>
             </div>
@@ -174,16 +192,19 @@ export function renderLiveGameTemplate() {
         </div>
 
         <!-- НИЖНЯЯ ЗОНА: ЛОГИ + ОТМЕНИТЬ ДЕЙСТВИЕ + ЗАВЕДЕНИЕ ИГРЫ С ПРЕДВАРИТЕЛЬНЫМ СЧЁТОМ -->
-        <div class="shrink-0 border-t border-slate-800 bg-slate-900/95 p-2 space-y-2">
+        <div class="border-top border-secondary-subtle bg-body-tertiary p-2 d-flex flex-column gap-2 flex-shrink-0">
           <!-- Блок логов -->
-          <div class="h-16 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/90 px-2.5 py-1.5 text-[11px] space-y-0.5">
+          <div
+            class="border border-secondary-subtle rounded-3 bg-body px-2 py-1 small"
+            style="height: 64px; overflow-y: auto;"
+          >
             <template x-if="logs.length === 0">
-              <div class="text-slate-500">Лог активностей и счёта пуст</div>
+              <div class="text-secondary small">Лог активностей и счёта пуст</div>
             </template>
             <template x-for="entry in logs" :key="entry.id">
-              <div class="flex items-center justify-between gap-2 text-slate-300">
-                <span class="truncate" x-text="entry.text"></span>
-                <span class="shrink-0 text-[10px] text-slate-500" x-text="entry.time"></span>
+              <div class="d-flex align-items-center justify-content-between gap-2 small">
+                <span class="text-truncate" x-text="entry.text"></span>
+                <span class="text-secondary flex-shrink-0" style="font-size: 0.7rem;" x-text="entry.time"></span>
               </div>
             </template>
           </div>
@@ -193,38 +214,40 @@ export function renderLiveGameTemplate() {
             type="button"
             @click="undoLastAction()"
             :disabled="historyStack.length === 0"
-            class="w-full rounded-lg border border-slate-700 bg-slate-800 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-35"
+            class="btn btn-secondary btn-sm w-100 fw-semibold"
           >
             Отменить действие
           </button>
 
           <!-- Блок заведения игры с предварительным вводом счёта партии -->
-          <div class="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[11px] text-slate-400 shrink-0">Старт партии:</span>
+          <div class="d-flex align-items-center justify-content-between gap-2 border border-secondary-subtle rounded-3 bg-body px-2 py-1">
+            <div class="d-flex align-items-center gap-1 min-w-0">
+              <span class="small text-secondary text-nowrap">Старт партии:</span>
               <input
                 type="number"
                 min="0"
                 max="99"
                 x-model.number="presetLeftScore"
                 aria-label="Начальный счёт левой команды"
-                class="w-12 rounded-md border border-slate-700 bg-slate-800 px-1.5 py-1 text-center text-xs font-bold text-blue-300 focus:border-blue-500 focus:outline-none"
+                class="form-control form-control-sm text-center fw-bold text-primary px-1"
+                style="width: 48px;"
               />
-              <span class="text-xs text-slate-500">:</span>
+              <span class="small text-secondary">:</span>
               <input
                 type="number"
                 min="0"
                 max="99"
                 x-model.number="presetRightScore"
                 aria-label="Начальный счёт правой команды"
-                class="w-12 rounded-md border border-slate-700 bg-slate-800 px-1.5 py-1 text-center text-xs font-bold text-rose-300 focus:border-rose-500 focus:outline-none"
+                class="form-control form-control-sm text-center fw-bold text-danger px-1"
+                style="width: 48px;"
               />
             </div>
 
             <button
               type="button"
               @click="createAndStartGame()"
-              class="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              class="btn btn-success btn-sm text-nowrap fw-semibold"
             >
               Завести игру
             </button>

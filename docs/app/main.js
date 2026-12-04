@@ -2,13 +2,18 @@ import { store } from "./store.js";
 import { renderRoute } from "./router.js";
 import { ensureAlpineStore, startAlpineOnce } from "./alpine.js";
 import { renderReportsTemplate } from "../modules/reports/reports.js";
+import { registerLiveGameAlpineData } from "../modules/live-game/controller.js";
+
+registerLiveGameAlpineData();
 
 const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
 
 const VALID_ROUTES = new Set([
   "settings",
   "games",
+  "live-game",
   "signups",
+  "signup-game",
   "matches",
   "players",
   "groups",

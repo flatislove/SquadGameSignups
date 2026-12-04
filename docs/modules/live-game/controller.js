@@ -5,6 +5,12 @@ import { canManageLineups, formatGameOption, formatTimeNow } from "./helpers.js"
 
 let liveGameComponentRegistered = false;
 
+function getGameEntityId(game) {
+  if (!game || typeof game !== "object") return "";
+  const rawId = game.id ?? game.game_id ?? "";
+  return rawId === undefined || rawId === null ? "" : String(rawId).trim();
+}
+
 function extractItems(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.games)) return data.games;
@@ -146,7 +152,11 @@ export function liveGameController() {
 
     async loadActiveGames(force = false) {
       const chatId = this._getChatId();
-      if (!force && String(chatId || "") === String(this._activeChatId || "") && this.activeGames.length > 0) {
+      if (
+        !force &&
+        String(chatId || "") === String(this._activeChatId || "") &&
+        this.activeGames.length > 0
+      ) {
         return this.activeGames;
       }
 
@@ -155,7 +165,14 @@ export function liveGameController() {
       this.errorMsg = "";
       try {
         const data = await settingsGateway.listGames(chatId ?? undefined);
-        const list = extractItems(data).filter(isActiveAnnouncementGame);
+        const list = extractItems(data)
+          .filter(isActiveAnnouncementGame)
+          .map((g) => ({
+            ...g,
+            id: getGameEntityId(g),
+          }))
+          .filter((g) => Boolean(g.id));
+
         this.activeGames = list;
 
         const presetId = String(this._resolvePresetGameId() || "").trim();
@@ -280,23 +297,87 @@ export function liveGameController() {
       this._pushLog("Действие отменено");
     },
 
+    cancelPicker() {
+      this.errorMsg = "";
+      if (this.currentGame) {
+        this.step = "board";
+        return;
+      }
+      const stepEvent = new CustomEvent("shell:step-back", {
+        cancelable: true,
+        detail: { source: "live-game-picker-cancel" },
+      });
+      if (
+        typeof window !== "undefined" &&
+        (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented)
+      ) {
+        return;
+      }
+      const alpineApp = ensureAlpineStore("app");
+      if (alpineApp) {
+        alpineApp.route = "menu";
+      }
+      if (typeof window !== "undefined") {
+        window.location.assign("./menu.html");
+      }
+    },
+
     async applyGameSelection() {
-      if (!this.selectedGameId) return;
+      const targetId = String(this.selectedGameId || "").trim();
+      if (!targetId) {
+        this.errorMsg = "Выберите игру из списка";
+        return;
+      }
+
+      this.selectedGameId = targetId;
       this.loading = true;
       this.errorMsg = "";
+
+      const fallback =
+        this.activeGames.find((g) => getGameEntityId(g) === targetId) || null;
+      const chatId = this._getChatId();
+
       try {
-        const chatId = this._getChatId();
         let game = null;
-        try {
-          game = await settingsGateway.getGameDetails(this.selectedGameId, chatId ?? undefined);
-        } catch (_) {
-          game = await settingsGateway.getGame(this.selectedGameId);
+        if (typeof settingsGateway?.getGameDetails === "function") {
+          try {
+            game = await settingsGateway.getGameDetails(targetId, chatId ?? undefined);
+          } catch (_) {
+            game = null;
+          }
         }
-        this._applyGameData(game || { id: this.selectedGameId, title: `Игра #${this.selectedGameId}` });
+        if (!game && typeof settingsGateway?.getGame === "function") {
+          try {
+            game = await settingsGateway.getGame(targetId);
+          } catch (_) {
+            game = null;
+          }
+        }
+
+        const resolvedGame = game?.game && typeof game.game === "object" ? game.game : game;
+        this._applyGameData(
+          resolvedGame ||
+            fallback || {
+              id: targetId,
+              title: `Игра #${targetId}`,
+            }
+        );
+
+        if (typeof store?.setState === "function") {
+          store.setState({
+            gameId: targetId,
+            ...(chatId ? { chatId } : {}),
+          });
+        }
+        const alpineApp = ensureAlpineStore("app");
+        if (alpineApp) {
+          alpineApp.gameId = targetId;
+          if (chatId) alpineApp.chatId = chatId;
+        }
+
         this.lineupsOpen = false;
         this.step = "board";
       } catch (err) {
-        const fallback = this.activeGames.find((g) => String(g.id) === String(this.selectedGameId));
         if (fallback) {
           this._applyGameData(fallback);
           this.lineupsOpen = false;
@@ -310,21 +391,22 @@ export function liveGameController() {
     },
 
     _applyGameData(game) {
-      this.currentGame = game;
-      this.currentGameTitle = formatGameOption(game);
-      this.gameFinished = Boolean(game?.is_finished || game?.status === "finished");
+      const safeGame = game && typeof game === "object" ? game : {};
+      this.currentGame = safeGame;
+      this.currentGameTitle = formatGameOption(safeGame) || `Игра #${this.selectedGameId}`;
+      this.gameFinished = Boolean(safeGame?.is_finished || safeGame?.status === "finished");
       this.lineupsOpen = false;
-      this.signedUpPlayers = extractSignedUpPlayers(game);
-      this.teams = extractTeams(game);
-      this.leftScore = Number(game.left_score ?? 0);
-      this.rightScore = Number(game.right_score ?? 0);
+      this.signedUpPlayers = extractSignedUpPlayers(safeGame);
+      this.teams = extractTeams(safeGame);
+      this.leftScore = Number(safeGame.left_score ?? 0);
+      this.rightScore = Number(safeGame.right_score ?? 0);
       this.presetLeftScore = 0;
       this.presetRightScore = 0;
       this.logs = [];
       this.historyStack = [];
 
       if (this.teams.length > 0) {
-        this.leftTeamId = String(game.left_team_id || this.teams[0].id);
+        this.leftTeamId = String(safeGame.left_team_id || this.teams[0].id);
         this.leftPlayers = this._extractTeamPlayers(this.leftTeamId);
       } else {
         this.leftTeamId = "";
@@ -332,7 +414,7 @@ export function liveGameController() {
       }
 
       if (this.teams.length > 1) {
-        this.rightTeamId = String(game.right_team_id || this.teams[1].id);
+        this.rightTeamId = String(safeGame.right_team_id || this.teams[1].id);
         this.rightPlayers = this._extractTeamPlayers(this.rightTeamId);
       } else {
         this.rightTeamId = "";
@@ -362,7 +444,7 @@ export function liveGameController() {
       this.lineupsOpen = true;
       this._pushLog("Открыты составы");
 
-      const gameId = this.currentGame?.id || this.selectedGameId;
+      const gameId = getGameEntityId(this.currentGame) || this.selectedGameId;
       if (!gameId) return;
       try {
         const chatId = this._getChatId();
@@ -540,7 +622,7 @@ export function liveGameController() {
       this.rightScore = startRight;
       this.gameFinished = false;
 
-      const gameDayId = this.currentGame?.id || this.selectedGameId;
+      const gameDayId = getGameEntityId(this.currentGame) || this.selectedGameId;
       if (!gameDayId) return;
       try {
         await settingsGateway.createSubGame(gameDayId, {
@@ -559,7 +641,7 @@ export function liveGameController() {
       this._recordHistory(`Игра завершена (${this.leftScore}:${this.rightScore})`);
       this.gameFinished = true;
 
-      const gameId = this.currentGame?.id || this.selectedGameId;
+      const gameId = getGameEntityId(this.currentGame) || this.selectedGameId;
       if (!gameId) return;
       try {
         await settingsGateway.updateGame(gameId, {

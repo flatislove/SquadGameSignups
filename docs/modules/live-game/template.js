@@ -11,7 +11,10 @@ export function renderLiveGameTemplate() {
         class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
         style="z-index: 1050; background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px);"
       >
-        <div class="card bg-body-tertiary border border-secondary-subtle rounded-4 shadow-lg w-100" style="max-width: 540px; max-height: 85dvh; display: flex; flex-direction: column;">
+        <div
+          class="card bg-body-tertiary border border-secondary-subtle rounded-4 shadow-lg w-100"
+          style="max-width: 540px; max-height: 85dvh; display: flex; flex-direction: column;"
+        >
           <div class="card-header bg-transparent border-bottom border-secondary-subtle d-flex align-items-center justify-content-between gap-2 py-3 px-3">
             <div>
               <h3 class="h6 fw-bold mb-0">Выберите игру</h3>
@@ -45,11 +48,14 @@ export function renderLiveGameTemplate() {
 
             <template x-if="activeGames.length > 0">
               <div class="d-flex flex-column gap-2">
-                <template x-for="g in activeGames" :key="g.id">
+                <template
+                  x-for="(g, idx) in activeGames"
+                  :key="String(g.id ?? g.game_id ?? idx)"
+                >
                   <button
                     type="button"
-                    @click="selectedGameId = String(g.id)"
-                    :class="String(selectedGameId) === String(g.id)
+                    @click="selectedGameId = String(g.id ?? g.game_id ?? '')"
+                    :class="String(selectedGameId) === String(g.id ?? g.game_id ?? '')
                       ? 'w-100 text-start p-3 rounded-3 border border-primary bg-primary bg-opacity-10 d-flex align-items-center justify-content-between gap-2'
                       : 'w-100 text-start p-3 rounded-3 border border-secondary-subtle bg-body d-flex align-items-center justify-content-between gap-2'"
                   >
@@ -62,8 +68,8 @@ export function renderLiveGameTemplate() {
                     </div>
                     <span
                       class="badge flex-shrink-0"
-                      :class="String(selectedGameId) === String(g.id) ? 'text-bg-primary' : 'text-bg-secondary'"
-                      x-text="String(selectedGameId) === String(g.id) ? 'Выбрано' : (g.status || 'Активна')"
+                      :class="String(selectedGameId) === String(g.id ?? g.game_id ?? '') ? 'text-bg-primary' : 'text-bg-secondary'"
+                      x-text="String(selectedGameId) === String(g.id ?? g.game_id ?? '') ? 'Выбрано' : (g.status || 'Активна')"
                     ></span>
                   </button>
                 </template>

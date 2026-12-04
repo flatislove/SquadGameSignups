@@ -14,12 +14,32 @@ function formatShortTime(val) {
   return match ? match[1] : str;
 }
 
+function formatShortDate(val) {
+  if (!val) return "";
+  const raw = String(val).trim();
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}.${isoMatch[2]}.${isoMatch[1]}`;
+  }
+  return raw;
+}
+
+export function formatGameMeta(game) {
+  if (!game || typeof game !== "object") return "";
+  const dateStr = formatShortDate(game.date);
+  const start = formatShortTime(game.start_time);
+  const end = formatShortTime(game.end_time);
+  const timeRange = start && end ? `${start}–${end}` : start || end;
+  const venue = String(game.venue_name || game.venue?.name || game.location || "").trim();
+  return [dateStr, timeRange, venue].filter(Boolean).join(" · ");
+}
+
 export function formatGameOption(game) {
   if (!game) return "";
   const idPart = game.id ?? game.game_id ?? "";
   const title =
     String(game.title || game.name || "").trim() ||
-    (game.date ? `Игра от ${game.date}` : `Игра #${idPart}`);
+    (game.date ? `Игра от ${formatShortDate(game.date)}` : `Игра #${idPart}`);
 
   const start = formatShortTime(game.start_time);
   const end = formatShortTime(game.end_time);

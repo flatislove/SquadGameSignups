@@ -1,11 +1,15 @@
 import { store } from "../../../../app/store.js";
 import { normalizeGames } from "./helpers.js";
 
+function ensureArray(val) {
+  return Array.isArray(val) ? val : [];
+}
+
 export function createNavigationMethods() {
   return {
     get selectedDay() {
-      if (this.selectedGameDayId === null) return null;
-      return this.games.find((g) => g._gid === String(this.selectedGameDayId)) || null;
+      if (this.selectedGameDayId === null || this.selectedGameDayId === undefined) return null;
+      return ensureArray(this.games).find((g) => g?._gid === String(this.selectedGameDayId)) || null;
     },
 
     get selectedDayTitle() {
@@ -24,9 +28,9 @@ export function createNavigationMethods() {
     },
 
     get selectedGame() {
-      if (this.selectedGameId === null) return null;
+      if (this.selectedGameId === null || this.selectedGameId === undefined) return null;
       return (
-        this.dayGames.find((m) => String(m.id) === String(this.selectedGameId)) || null
+        ensureArray(this.dayGames).find((m) => String(m?.id) === String(this.selectedGameId)) || null
       );
     },
 
@@ -41,18 +45,18 @@ export function createNavigationMethods() {
     },
 
     get activeGames() {
-      return this.games.filter((g) => !g._closed);
+      return ensureArray(this.games).filter((g) => !g?._closed);
     },
 
     get closedGames() {
-      return this.games.filter((g) => g._closed);
+      return ensureArray(this.games).filter((g) => Boolean(g?._closed));
     },
 
     get activeMatch() {
       if (!this.selectedDay || !this.activeMatchId) return null;
       return (
-        (this.selectedDay._matches || []).find(
-          (m) => String(m.id) === String(this.activeMatchId)
+        ensureArray(this.selectedDay._matches).find(
+          (m) => String(m?.id) === String(this.activeMatchId)
         ) || null
       );
     },
@@ -90,7 +94,7 @@ export function createNavigationMethods() {
 
     _syncGameInStoreAndList(updatedGame) {
       this.games = normalizeGames(
-        this.games.map((g) => (g._gid === updatedGame._gid ? updatedGame : g))
+        ensureArray(this.games).map((g) => (g?._gid === updatedGame._gid ? updatedGame : g))
       );
       if (typeof store?.setState === "function") {
         const prev = store.getState() || {};
@@ -174,7 +178,8 @@ export function createNavigationMethods() {
 
     confirmCloseGame(gid) {
       const targetId = String(gid);
-      const current = this.games.find((g) => g._gid === targetId);
+      const currentList = ensureArray(this.games);
+      const current = currentList.find((g) => g?._gid === targetId);
       if (current) {
         this._syncGameInStoreAndList({
           ...current,
@@ -185,8 +190,8 @@ export function createNavigationMethods() {
         });
       } else {
         this.games = normalizeGames(
-          this.games.map((g) => {
-            if (g._gid !== targetId) return g;
+          currentList.map((g) => {
+            if (g?._gid !== targetId) return g;
             return {
               ...g,
               _closed: true,

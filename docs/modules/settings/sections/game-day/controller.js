@@ -4,6 +4,10 @@ import { createNavigationMethods } from "./navigation.js";
 import { createEmptyGameForm, createGamesCrudMethods } from "./games-crud.js";
 import { createEmptyActivityForm, createActivitiesCrudMethods } from "./activities-crud.js";
 
+function toSafeArray(val) {
+  return Array.isArray(val) ? val : [];
+}
+
 function resolveComponentChatId(component, state) {
   const raw =
     component?.chatId ??
@@ -23,13 +27,16 @@ export function createGameDaySectionFactory(getContext) {
   const activitiesCrudMethods = createActivitiesCrudMethods();
 
   return () => {
-    const { draft, state } = getContext();
+    const ctx = typeof getContext === "function" ? getContext() : {};
+    const draft = ctx?.draft && typeof ctx.draft === "object" ? ctx.draft : {};
+    const state = ctx?.state && typeof ctx.state === "object" ? ctx.state : {};
     const initialDraft = draft?.gameDay && typeof draft.gameDay === "object" ? draft.gameDay : {};
-    const normalized = normalizeGames(state?.games);
-    const catalogActivities = Array.isArray(state?.activities) ? state.activities : [];
-    const catalogPlayers = Array.isArray(state?.players) ? state.players : [];
+    const normalized = normalizeGames(toSafeArray(state?.games));
+    const catalogActivities = toSafeArray(state?.activities);
+    const catalogPlayers = toSafeArray(state?.players);
     const initialDayId = normalizeNullableId(initialDraft.selectedGameDayId);
-    const initialGameId = normalizeNullableId(initialDraft.selectedGameId);
+    const initialGameId =
+      initialDayId !== null ? normalizeNullableId(initialDraft.selectedGameId) : null;
 
     return {
       chatId: state?.chatId ?? state?.chat_id ?? null,
@@ -135,9 +142,7 @@ export function createGameDaySectionFactory(getContext) {
               });
 
           const savedMatch = res?.match && typeof res.match === "object" ? res.match : res;
-          const currentMatches = Array.isArray(this.selectedDay._matches)
-            ? this.selectedDay._matches
-            : [];
+          const currentMatches = toSafeArray(this.selectedDay._matches);
           const nextMatches = isEdit
             ? currentMatches.map((m) =>
                 String(m.id) === matchId
@@ -241,7 +246,7 @@ export function createGameDaySectionFactory(getContext) {
             });
           }
 
-          const nextMatches = (this.selectedDay._matches || []).map((m) =>
+          const nextMatches = toSafeArray(this.selectedDay._matches).map((m) =>
             String(m.id) === matchId
               ? this._refreshMatchMeta({ ...m, activities: normalized })
               : m

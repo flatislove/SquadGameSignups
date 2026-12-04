@@ -9,7 +9,8 @@ function navigateToGameSignup(detail = {}) {
   const gameId = detail?.gameId ? String(detail.gameId) : null;
   if (!gameId) return;
 
-  const resolvedChatId = detail?.chatId ?? detail?.card?.chatId ?? detail?.card?.raw?.chat_id ?? null;
+  const resolvedChatId =
+    detail?.chatId ?? detail?.card?.chatId ?? detail?.card?.raw?.chat_id ?? null;
 
   store.setState({
     route: "signup-game",
@@ -52,7 +53,15 @@ export async function renderSignupsView(container) {
     target.__signupsCleanup = null;
   }
 
+  if (typeof window !== "undefined" && typeof window.Alpine?.destroyTree === "function") {
+    window.Alpine.destroyTree(target);
+  }
+
   target.innerHTML = renderSignupsTemplate();
+
+  if (typeof window !== "undefined" && typeof window.Alpine?.initTree === "function") {
+    window.Alpine.initTree(target);
+  }
 
   const onOpenGame = (event) => {
     navigateToGameSignup(event?.detail || {});

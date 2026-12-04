@@ -459,9 +459,23 @@ async def save_announcement(
 
 
 @router.get("/{game_id}/signups")
-async def list_signups(game_id: str, _: CurrentUser = Depends(get_current_user)):
+async def list_signups(
+    game_id: str,
+    chat_id: int | None = Query(default=None),
+    _: CurrentUser = Depends(get_current_user),
+):
     try:
-        return {"signups": await service.list_signups(game_id)}
+        signups = await service.list_signups(game_id)
+        target_chat_id = parse_int_or_none(chat_id)
+        if target_chat_id is not None:
+            filtered: list[dict[str, Any]] = []
+            for row in signups:
+                player_obj = row.get("players") if isinstance(row.get("players"), dict) else {}
+                row_chat_id = parse_int_or_none(row.get("chat_id") or player_obj.get("chat_id"))
+                if row_chat_id is None or row_chat_id == target_chat_id:
+                    filtered.append(row)
+            signups = filtered
+        return {"signups": signups}
     except AppError as exc:
         raise exc.to_http() from exc
 
@@ -469,6 +483,26 @@ async def list_signups(game_id: str, _: CurrentUser = Depends(get_current_user))
 @router.post("/signups")
 async def upsert_signup(payload: SignupCreateSchema, user: CurrentUser = Depends(get_current_user)):
     try:
-        return {"success": True, "signup": await service.upsert_signup(payload, user)}
+        resolved_tg_id = parse_int_or_none(
+            payload.telegram_id
+            if payload.telegram_id is not None
+            else (
+                getattr(user, "telegram_id", None)
+                or getattr(user, "tg_id", None)
+                or getattr(user, "id", None)
+            )
+        )
+        resolved_chat_id = parse_int_or_none(payload.chat_id)
+        if resolved_chat_id is None:
+            game = await service.get_game(payload.game_id)
+            resolved_chat_id = parse_int_or_none(game.get("chat_id"))
+
+        enriched_payload = payload.model_copy(
+            update={
+                "telegram_id": resolved_tg_id,
+                "chat_id": resolved_chat_id,
+            }
+        )
+        return {"success": True, "signup": await service.upsert_signup(enriched_payload, user)}
     except AppError as exc:
         raise exc.to_http() from exc

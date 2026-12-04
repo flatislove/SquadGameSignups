@@ -42,7 +42,7 @@ export function renderSignupsTemplate() {
             <div class="d-flex flex-column gap-2">
               <template
                 x-for="(game, idx) in signedUpGames"
-                :key="(game.id || game.game_id || 'signed') + '-' + idx"
+                :key="(game.id || game.game_id || 'signed') + '-' + (game.chatId || '') + '-' + idx"
               >
                 <div
                   role="button"
@@ -57,8 +57,8 @@ export function renderSignupsTemplate() {
                     <div class="fw-semibold" x-text="game.title"></div>
                     <div class="small text-body-secondary">
                       <span x-text="game.dateText"></span>
-                      <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
-                      <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                      <span x-show="Boolean(game.timeText && game.timeText !== '-')" x-text="' · ' + game.timeText"></span>
+                      <span x-show="Boolean(game.venueName)" x-text="' · ' + game.venueName"></span>
                     </div>
                     <div class="small mt-1">
                       <span class="badge text-bg-success me-1">Записан</span>
@@ -95,7 +95,7 @@ export function renderSignupsTemplate() {
             <div class="d-flex flex-column gap-2">
               <template
                 x-for="(game, idx) in availableGames"
-                :key="(game.id || game.game_id || 'available') + '-' + idx"
+                :key="(game.id || game.game_id || 'available') + '-' + (game.chatId || '') + '-' + idx"
               >
                 <div
                   role="button"
@@ -110,8 +110,8 @@ export function renderSignupsTemplate() {
                     <div class="fw-semibold" x-text="game.title"></div>
                     <div class="small text-body-secondary">
                       <span x-text="game.dateText"></span>
-                      <span x-show="game.timeText && game.timeText !== '-'" x-text="' · ' + game.timeText"></span>
-                      <span x-show="game.venueName" x-text="' · ' + game.venueName"></span>
+                      <span x-show="Boolean(game.timeText && game.timeText !== '-')" x-text="' · ' + game.timeText"></span>
+                      <span x-show="Boolean(game.venueName)" x-text="' · ' + game.venueName"></span>
                     </div>
                     <div class="small mt-1 text-body-secondary">
                       <span x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>

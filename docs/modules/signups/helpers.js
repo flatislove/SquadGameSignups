@@ -144,13 +144,14 @@ export function formatSignupGameCard(game, currentUserId = null, telegramId = nu
   const feeText = fee > 0 ? formatMoney(fee) : "Бесплатно";
   const statusText = formatGameStatus(game?.status);
 
+  const hasExplicitList =
+    Array.isArray(game?.signups) ||
+    Array.isArray(game?.players) ||
+    Array.isArray(game?.participants);
   const filteredParticipants = getGameParticipantsList(game, effectiveChatId);
-  const signedCount = Number(
-    game?.signed_up_count ??
-      game?.signups_count ??
-      (filteredParticipants.length > 0 ? filteredParticipants.length : null) ??
-      0
-  );
+  const signedCount = hasExplicitList
+    ? filteredParticipants.length
+    : Number(game?.signed_up_count ?? game?.signups_count ?? 0);
   const limit = Number(game?.player_limit ?? game?.spots_count ?? 0);
   const spotsText = limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`;
   const isSignedUpFlag = isGameSignedUp(game, currentUserId, telegramId, effectiveChatId);

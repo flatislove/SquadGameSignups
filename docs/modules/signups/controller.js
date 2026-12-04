@@ -25,6 +25,14 @@ function normalizeChatId(value) {
   return str.length > 0 ? str : null;
 }
 
+function normalizePlayerId(value) {
+  if (value === undefined || value === null || typeof value === "boolean") {
+    return null;
+  }
+  const str = String(value).trim();
+  return str.length > 0 ? str : null;
+}
+
 function getActiveChatId() {
   const alpineChatId =
     typeof window !== "undefined" ? window.Alpine?.store?.("app")?.chatId : undefined;
@@ -61,6 +69,19 @@ function getCurrentTelegramId(mePayload = null) {
     user?.id,
   ]) {
     const normalized = normalizeTgId(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
+}
+
+function getCurrentPlayerId(mePayload = null) {
+  for (const candidate of [
+    mePayload?.player_id,
+    mePayload?.player?.id,
+    mePayload?.player?.player_id,
+    mePayload?.id,
+  ]) {
+    const normalized = normalizePlayerId(candidate);
     if (normalized) return normalized;
   }
   return null;
@@ -109,41 +130,73 @@ function normalizeGameWithSignups(game, activeChatId = null) {
 
 function checkIsSignedUp(game, mePayload, fallbackTelegramId, activeChatId = null) {
   const targetTgId = getCurrentTelegramId(mePayload) || normalizeTgId(fallbackTelegramId);
-  if (!targetTgId) {
-    return game?.is_signed_up === true || game?.isSignedUp === true;
-  }
-
+  const targetPlayerId = getCurrentPlayerId(mePayload);
   const targetChatId = normalizeChatId(activeChatId ?? game?.chat_id);
   const activeSignups = Array.isArray(game?.signups) ? game.signups : [];
 
-  const matchedInSignups = activeSignups.some((row) => {
-    const rowTgId =
-      normalizeTgId(row?.telegram_id) ||
-      normalizeTgId(row?.tg_id) ||
-      normalizeTgId(row?.players?.telegram_id) ||
-      normalizeTgId(row?.players?.tg_id) ||
-      normalizeTgId(row?.player?.telegram_id) ||
-      normalizeTgId(row?.player?.tg_id);
+  if (targetTgId) {
+    const matchedByTg = activeSignups.some((row) => {
+      const rowTgId =
+        normalizeTgId(row?.telegram_id) ||
+        normalizeTgId(row?.tg_id) ||
+        normalizeTgId(row?.players?.telegram_id) ||
+        normalizeTgId(row?.players?.tg_id) ||
+        normalizeTgId(row?.player?.telegram_id) ||
+        normalizeTgId(row?.player?.tg_id);
 
-    if (!rowTgId || rowTgId !== targetTgId) {
-      return false;
+      if (!rowTgId || rowTgId !== targetTgId) {
+        return false;
+      }
+
+      const rowChatId =
+        normalizeChatId(row?.chat_id) ||
+        normalizeChatId(row?.players?.chat_id) ||
+        normalizeChatId(row?.player?.chat_id) ||
+        targetChatId;
+
+      if (targetChatId && rowChatId && String(rowChatId) !== String(targetChatId)) {
+        return false;
+      }
+
+      return true;
+    });
+
+    if (matchedByTg) {
+      return true;
     }
+  }
 
-    const rowChatId =
-      normalizeChatId(row?.chat_id) ||
-      normalizeChatId(row?.players?.chat_id) ||
-      normalizeChatId(row?.player?.chat_id) ||
-      targetChatId;
+  if (targetPlayerId) {
+    const matchedByPlayer = activeSignups.some((row) => {
+      const rowPlayerId =
+        normalizePlayerId(row?.player_id) ||
+        normalizePlayerId(row?.players?.id) ||
+        normalizePlayerId(row?.player?.id);
 
-    if (targetChatId && rowChatId && String(rowChatId) !== String(targetChatId)) {
-      return false;
+      if (!rowPlayerId || rowPlayerId !== targetPlayerId) {
+        return false;
+      }
+
+      const rowChatId =
+        normalizeChatId(row?.chat_id) ||
+        normalizeChatId(row?.players?.chat_id) ||
+        normalizeChatId(row?.player?.chat_id) ||
+        targetChatId;
+
+      if (targetChatId && rowChatId && String(rowChatId) !== String(targetChatId)) {
+        return false;
+      }
+
+      return true;
+    });
+
+    if (matchedByPlayer) {
+      return true;
     }
+  }
 
-    return true;
-  });
-
-  if (matchedInSignups) {
-    return true;
+  if (!targetTgId && !targetPlayerId) {
+    return game?.is_signed_up === true || game?.isSignedUp === true;
   }
 
   if (activeSignups.length > 0) {

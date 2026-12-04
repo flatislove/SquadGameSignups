@@ -52,7 +52,9 @@ class AnnouncementSaveSchema(BaseModel):
 
 class SignupCreateSchema(BaseModel):
     game_id: str
-    player_id: str
+    player_id: Optional[str] = None
+    telegram_id: Optional[int] = None
+    chat_id: Optional[int] = None
     signup_status: Literal["confirmed", "reserve", "cancelled"] = "confirmed"
 
 

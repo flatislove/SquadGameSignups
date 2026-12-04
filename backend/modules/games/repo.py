@@ -2,11 +2,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.core.db import db_exec, get_db
+from backend.core.db import db_exec, get_db, parse_int_or_none
 
 __all__ = ["GamesRepo", "AnnouncementsRepo"]
 
 ACTIVE_SIGNUP_STATUSES = {"confirmed", "reserve"}
+
+
+def _normalize_signup_row(row: dict[str, Any]) -> dict[str, Any]:
+    item = dict(row)
+    player_obj = item.get("players")
+    if isinstance(player_obj, dict):
+        if player_obj.get("telegram_id") is not None and item.get("telegram_id") is None:
+            item["telegram_id"] = player_obj.get("telegram_id")
+        if player_obj.get("chat_id") is not None and item.get("chat_id") is None:
+            item["chat_id"] = player_obj.get("chat_id")
+    return item
 
 
 class GamesRepo:
@@ -28,14 +39,37 @@ class GamesRepo:
             return games
 
         db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
-            .in_("game_id", game_ids)
-            .order("created_at")
-            .execute()
-        )
-        all_signups = res.data or []
+
+        def _query_with_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username, chat_id)"
+                )
+                .in_("game_id", game_ids)
+                .order("created_at")
+                .execute()
+            )
+
+        def _query_without_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username)"
+                )
+                .in_("game_id", game_ids)
+                .order("created_at")
+                .execute()
+            )
+
+        try:
+            res = await db_exec(_query_with_chat)
+        except Exception:
+            res = await db_exec(_query_without_chat)
+
+        all_signups = [_normalize_signup_row(r) for r in (res.data or []) if isinstance(r, dict)]
 
         by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
         for row in all_signups:
@@ -52,7 +86,14 @@ class GamesRepo:
         enriched: list[dict[str, Any]] = []
         for game in games:
             gid = str(game.get("id") or "")
-            active_rows = by_game.get(gid, [])
+            game_chat_id = parse_int_or_none(game.get("chat_id"))
+            active_rows = [
+                r
+                for r in by_game.get(gid, [])
+                if game_chat_id is None
+                or parse_int_or_none(r.get("chat_id")) is None
+                or parse_int_or_none(r.get("chat_id")) == game_chat_id
+            ]
             count = len(active_rows)
             item = dict(game)
             item["signups"] = active_rows
@@ -149,14 +190,37 @@ class GamesRepo:
 
     async def list_signups(self, game_id: str) -> list[dict[str, Any]]:
         db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
-            .eq("game_id", game_id)
-            .order("created_at")
-            .execute()
-        )
-        return res.data or []
+
+        def _query_with_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username, chat_id)"
+                )
+                .eq("game_id", game_id)
+                .order("created_at")
+                .execute()
+            )
+
+        def _query_without_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username)"
+                )
+                .eq("game_id", game_id)
+                .order("created_at")
+                .execute()
+            )
+
+        try:
+            res = await db_exec(_query_with_chat)
+        except Exception:
+            res = await db_exec(_query_without_chat)
+
+        return [_normalize_signup_row(r) for r in (res.data or []) if isinstance(r, dict)]
 
     async def upsert_signup(self, payload: dict[str, Any]) -> dict[str, Any]:
         db = get_db()

@@ -42,13 +42,36 @@ class GamesService:
             return games
 
         db = get_db()
-        res = await db_exec(
-            lambda: db.table("signups")
-            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
-            .in_("game_id", game_ids)
-            .order("created_at")
-            .execute()
-        )
+
+        def _query_with_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username, chat_id)"
+                )
+                .in_("game_id", game_ids)
+                .order("created_at")
+                .execute()
+            )
+
+        def _query_without_chat():
+            return (
+                db.table("signups")
+                .select(
+                    "id, game_id, player_id, signup_status, payment_status, created_at, "
+                    "players(id, name, telegram_id, telegram_username)"
+                )
+                .in_("game_id", game_ids)
+                .order("created_at")
+                .execute()
+            )
+
+        try:
+            res = await db_exec(_query_with_chat)
+        except Exception:
+            res = await db_exec(_query_without_chat)
+
         rows = res.data or []
 
         by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
@@ -59,12 +82,28 @@ class GamesService:
             status_val = str(row.get("signup_status") or "confirmed").strip().lower()
             if status_val == "cancelled" or status_val not in ACTIVE_SIGNUP_STATUSES:
                 continue
-            by_game[gid].append(row)
+
+            item_row = dict(row)
+            player_obj = item_row.get("players")
+            if isinstance(player_obj, dict):
+                if player_obj.get("telegram_id") is not None and item_row.get("telegram_id") is None:
+                    item_row["telegram_id"] = player_obj.get("telegram_id")
+                if player_obj.get("chat_id") is not None and item_row.get("chat_id") is None:
+                    item_row["chat_id"] = player_obj.get("chat_id")
+
+            by_game[gid].append(item_row)
 
         enriched: list[dict[str, Any]] = []
         for game in games:
             gid = str(game.get("id") or "")
-            active_rows = by_game.get(gid, [])
+            game_chat_id = parse_int_or_none(game.get("chat_id"))
+            active_rows = [
+                r
+                for r in by_game.get(gid, [])
+                if game_chat_id is None
+                or parse_int_or_none(r.get("chat_id")) is None
+                or parse_int_or_none(r.get("chat_id")) == game_chat_id
+            ]
             count = len(active_rows)
             item = dict(game)
             item["signups"] = active_rows
@@ -72,6 +111,64 @@ class GamesService:
             item["signups_count"] = count
             enriched.append(item)
         return enriched
+
+    async def _resolve_player_id_by_telegram(
+        self,
+        telegram_id: int,
+        chat_id: int | None,
+        user: CurrentUser,
+    ) -> str:
+        db = get_db()
+
+        def _find_player():
+            q = db.table("players").select("id, chat_id").eq("telegram_id", telegram_id)
+            if chat_id is not None:
+                q = q.eq("chat_id", chat_id)
+            return q.limit(1).execute()
+
+        try:
+            res = await db_exec(_find_player)
+            if res.data and res.data[0].get("id") is not None:
+                return str(res.data[0]["id"])
+        except Exception:
+            if chat_id is None:
+                raise
+
+        if chat_id is not None:
+            fb_res = await db_exec(
+                lambda: db.table("players")
+                .select("id")
+                .eq("telegram_id", telegram_id)
+                .limit(1)
+                .execute()
+            )
+            if fb_res.data and fb_res.data[0].get("id") is not None:
+                return str(fb_res.data[0]["id"])
+
+        full_name = (
+            str(getattr(user, "full_name", None) or getattr(user, "name", None) or "").strip()
+            or (f"@{user.username}" if getattr(user, "username", None) else f"TG #{telegram_id}")
+        )
+        insert_payload: dict[str, Any] = {
+            "telegram_id": telegram_id,
+            "name": full_name,
+            "gender": "unknown",
+        }
+        if getattr(user, "username", None):
+            insert_payload["telegram_username"] = user.username
+
+        with_chat = dict(insert_payload)
+        if chat_id is not None:
+            with_chat["chat_id"] = chat_id
+
+        try:
+            created = await db_exec(lambda: db.table("players").insert(with_chat).execute())
+        except Exception:
+            created = await db_exec(lambda: db.table("players").insert(insert_payload).execute())
+
+        if created.data and created.data[0].get("id") is not None:
+            return str(created.data[0]["id"])
+        raise NotFoundError("Не удалось найти или создать игрока")
 
     async def get_game(self, game_id: str) -> dict[str, Any]:
         game = await self.repo.get_game(game_id)
@@ -207,11 +304,24 @@ class GamesService:
         return await self.repo.list_signups(game_id)
 
     async def upsert_signup(self, data: SignupCreateSchema, user: CurrentUser) -> dict[str, Any]:
-        await self.ensure_game_writable(data.game_id, user)
+        game = await self.ensure_game_writable(data.game_id, user)
+        effective_chat_id = parse_int_or_none(data.chat_id) or parse_int_or_none(game.get("chat_id"))
+
+        player_id = str(data.player_id).strip() if data.player_id else None
+        if not player_id and data.telegram_id is not None:
+            player_id = await self._resolve_player_id_by_telegram(
+                telegram_id=int(data.telegram_id),
+                chat_id=effective_chat_id,
+                user=user,
+            )
+
+        if not player_id:
+            raise NotFoundError("Не указан player_id или telegram_id")
+
         return await self.repo.upsert_signup(
             {
                 "game_id": data.game_id,
-                "player_id": data.player_id,
+                "player_id": player_id,
                 "signup_status": data.signup_status,
             }
         )

@@ -387,7 +387,7 @@ export function menuApp() {
     _roleSeq: 0,
     _unsubscribeStore: null,
     navItems: [
-      { route: "games", title: "Игра", href: "./index.html#/games" },
+      { route: "live-game", title: "Игра", href: "./index.html#/live-game" },
       { route: "signups", title: "Запись", href: "./index.html#/signups" },
       { route: "reports", title: "Отчеты", href: "./index.html#/reports" },
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
@@ -533,6 +533,7 @@ export function menuApp() {
 
     navigate(route, href) {
       if (route) {
+        store.setState({ route });
         const alpineApp = ensureAlpineStore("app");
         if (alpineApp && alpineApp.route !== route) {
           alpineApp.route = route;

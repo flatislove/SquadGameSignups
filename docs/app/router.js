@@ -8,6 +8,7 @@ import { renderGamesView } from "../modules/games/view.js";
 import { renderSignupsView } from "../modules/signups/view.js";
 import { renderSignupGameView } from "../modules/signup-game/view.js";
 import { renderMatchesView } from "../modules/matches/view.js";
+import { renderLiveGameView } from "../modules/live-game/view.js";
 import { renderScoreboardView } from "../modules/scoreboard/view.js";
 import { renderPaymentsView } from "../modules/payments/view.js";
 import { renderReportsView } from "../modules/reports/reports.js";
@@ -20,6 +21,7 @@ const ROUTES = {
   signups: renderSignupsView,
   "signup-game": renderSignupGameView,
   matches: renderMatchesView,
+  "live-game": renderLiveGameView,
   scoreboard: renderScoreboardView,
   payments: renderPaymentsView,
   reports: renderReportsView,

@@ -67,9 +67,12 @@ export function registerGameDayAlpineData(payload = {}) {
   registerGamesComponent(getInitialPayload());
 }
 
-export async function renderGameDaySection(container, payload = {}) {
+export function renderGameDaySection(container, payload = {}) {
   registerGameDayAlpineData(payload);
-  return renderGamesView(container);
+  if (container) {
+    void renderGamesView(container);
+  }
+  return renderGamesContentTemplate();
 }
 
 export {

@@ -325,7 +325,7 @@ function createPlayersSectionFactory() {
           if (isEditing) {
             response =
               typeof settingsGateway?.updatePlayer === "function"
-                ? await settingsGateway.updatePlayer(editingPlayerId, apiBody)
+                ? await settingsGateway.updatePlayer(editingPlayerId, apiBody, chatId ?? undefined)
                 : await apiRequest(
                     `/api/players/${encodeURIComponent(String(editingPlayerId))}`,
                     { method: "PATCH", body: apiBody }
@@ -390,7 +390,7 @@ export function renderPlayersSection(draft, state) {
           </template>
 
           <div class="row g-2">
-            <div class="col-12 col-sm-5">
+            <div class="col-12 col-sm-4">
               <label class="form-label small text-body-secondary mb-1">Имя</label>
               <input
                 type="text"
@@ -402,7 +402,7 @@ export function renderPlayersSection(draft, state) {
               />
             </div>
 
-            <div class="col-12 col-sm-4">
+            <div class="col-12 col-sm-3">
               <label class="form-label small text-body-secondary mb-1">Username</label>
               <input
                 type="text"
@@ -425,6 +425,20 @@ export function renderPlayersSection(draft, state) {
                 :disabled="submitting"
                 placeholder="123456789"
               />
+            </div>
+
+            <div class="col-12 col-sm-2">
+              <label class="form-label small text-body-secondary mb-1">Пол</label>
+              <select
+                class="form-select form-select-sm"
+                name="playerGender"
+                x-model="gender"
+                :disabled="submitting"
+              >
+                <option value="unknown">Не указан</option>
+                <option value="male">Мужской</option>
+                <option value="female">Женский</option>
+              </select>
             </div>
           </div>
 

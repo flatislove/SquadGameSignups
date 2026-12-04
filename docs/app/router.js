@@ -6,6 +6,7 @@ import { renderGroupsView } from "../modules/groups/view.js";
 import { renderPlayersView } from "../modules/players/view.js";
 import { renderGamesView } from "../modules/games/view.js";
 import { renderSignupsView } from "../modules/signups/view.js";
+import { renderSignupGameView } from "../modules/signup-game/view.js";
 import { renderMatchesView } from "../modules/matches/view.js";
 import { renderScoreboardView } from "../modules/scoreboard/view.js";
 import { renderPaymentsView } from "../modules/payments/view.js";
@@ -17,6 +18,7 @@ const ROUTES = {
   players: renderPlayersView,
   games: renderGamesView,
   signups: renderSignupsView,
+  "signup-game": renderSignupGameView,
   matches: renderMatchesView,
   scoreboard: renderScoreboardView,
   payments: renderPaymentsView,
@@ -25,6 +27,7 @@ const ROUTES = {
 
 let activeRenderToken = 0;
 let lastRenderedSignature = null;
+let routeNavigateBound = false;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -41,6 +44,11 @@ function normalizeChatId(rawId) {
   return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
 }
 
+function normalizeGameId(rawId) {
+  if (rawId === undefined || rawId === null || rawId === "") return null;
+  return String(rawId);
+}
+
 function syncAlpineRouteContext(routeName, state) {
   const alpine = window.Alpine;
   if (!alpine) return;
@@ -50,8 +58,8 @@ function syncAlpineRouteContext(routeName, state) {
     if (appStore.route !== routeName) appStore.route = routeName;
     const nextChatId = normalizeChatId(state?.chatId);
     if (normalizeChatId(appStore.chatId) !== nextChatId) appStore.chatId = nextChatId;
-    const nextGameId = state?.gameId ?? null;
-    if (appStore.gameId !== nextGameId) appStore.gameId = nextGameId;
+    const nextGameId = normalizeGameId(state?.gameId);
+    if (normalizeGameId(appStore.gameId) !== nextGameId) appStore.gameId = nextGameId;
     const nextMatchId = state?.matchId ?? null;
     if (appStore.matchId !== nextMatchId) appStore.matchId = nextMatchId;
     if (state?.user) appStore.user = state.user;
@@ -90,7 +98,29 @@ function renderBootstrapFallbackError(message) {
   `;
 }
 
+function bindRouteEvents() {
+  if (routeNavigateBound || typeof window === "undefined") return;
+  routeNavigateBound = true;
+
+  window.addEventListener("route:navigate", (event) => {
+    const detail = event?.detail || {};
+    if (!detail.route || !ROUTES[detail.route]) return;
+
+    const patch = { route: detail.route };
+    if ("gameId" in detail) patch.gameId = normalizeGameId(detail.gameId);
+    if ("chatId" in detail && detail.chatId != null) {
+      patch.chatId = normalizeChatId(detail.chatId);
+    }
+    if ("card" in detail) patch.selectedSignupGame = detail.card ?? null;
+
+    store.setState(patch);
+    void renderRoute({ force: true });
+  });
+}
+
 export async function renderRoute({ force = false } = {}) {
+  bindRouteEvents();
+
   const root = document.getElementById("app");
   if (!root) return;
 
@@ -98,25 +128,41 @@ export async function renderRoute({ force = false } = {}) {
   const routeKey = ROUTES[state.route] ? state.route : "games";
   const viewFn = ROUTES[routeKey];
   const normalizedChatId = normalizeChatId(state.chatId);
+  const normalizedGameId = normalizeGameId(state.gameId);
 
   const signature = JSON.stringify({
     route: routeKey,
     chatId: normalizedChatId,
+    gameId: normalizedGameId,
     userId: state.user?.id ?? 0,
   });
 
-  if (!force && signature === lastRenderedSignature && root.dataset.activeRoute === routeKey) {
+  if (
+    !force &&
+    signature === lastRenderedSignature &&
+    root.dataset.activeRoute === routeKey &&
+    (root.dataset.activeGameId || "") === (normalizedGameId || "")
+  ) {
     return;
   }
 
   lastRenderedSignature = signature;
   const token = ++activeRenderToken;
 
-  syncAlpineRouteContext(routeKey, { ...state, chatId: normalizedChatId });
+  syncAlpineRouteContext(routeKey, {
+    ...state,
+    chatId: normalizedChatId,
+    gameId: normalizedGameId,
+  });
 
   destroyAlpineTree(root);
   root.dataset.activeRoute = routeKey;
-  root.innerHTML = renderLayout({ ...state, chatId: normalizedChatId });
+  root.dataset.activeGameId = normalizedGameId || "";
+  root.innerHTML = renderLayout({
+    ...state,
+    chatId: normalizedChatId,
+    gameId: normalizedGameId,
+  });
   bindLayoutEvents(root);
 
   const contentEl = document.getElementById("route-content");
@@ -137,6 +183,7 @@ export async function renderRoute({ force = false } = {}) {
     const errState = {
       ...latestState,
       chatId: normalizeChatId(latestState.chatId ?? normalizedChatId),
+      gameId: normalizeGameId(latestState.gameId ?? normalizedGameId),
       bannerError: message,
       bannerInfo: null,
     };

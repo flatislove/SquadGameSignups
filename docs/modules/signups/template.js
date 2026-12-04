@@ -3,15 +3,6 @@ export function renderSignupsTemplate() {
     <div class="container px-0 d-flex flex-column gap-3" x-data="signupsApp()" x-init="init()">
       <div class="d-flex align-items-center justify-content-between gap-2">
         <h3 class="h4 fw-bold mb-0">Запись на игры</h3>
-        <button
-          type="button"
-          class="btn btn-outline-secondary btn-sm"
-          @click="reload()"
-          :disabled="loading"
-        >
-          <span x-show="loading" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-          <span>Обновить</span>
-        </button>
       </div>
 
       <template x-if="error">
@@ -36,7 +27,10 @@ export function renderSignupsTemplate() {
         </div>
         <div class="card-body">
           <template x-if="loading && signedUpGames.length === 0">
-            <div class="text-body-secondary small py-2">Загрузка...</div>
+            <div class="d-flex align-items-center gap-2 text-body-secondary small py-2">
+              <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+              <span>Загрузка...</span>
+            </div>
           </template>
 
           <template x-if="!loading && signedUpGames.length === 0">
@@ -45,7 +39,15 @@ export function renderSignupsTemplate() {
 
           <div class="d-flex flex-column gap-2" x-show="signedUpGames.length > 0">
             <template x-for="game in signedUpGames" :key="game.id">
-              <div class="p-3 rounded-3 bg-body border d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
+              <div
+                role="button"
+                tabindex="0"
+                class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
+                style="cursor: pointer;"
+                @click="openGameSignup(game)"
+                @keydown.enter.prevent="openGameSignup(game)"
+                @keydown.space.prevent="openGameSignup(game)"
+              >
                 <div>
                   <div class="fw-semibold" x-text="game.title"></div>
                   <div class="small text-body-secondary">
@@ -58,15 +60,7 @@ export function renderSignupsTemplate() {
                     <span class="text-body-secondary" x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-outline-danger btn-sm text-nowrap"
-                  :disabled="actionGameId === game.id"
-                  @click="cancelSignup(game)"
-                >
-                  <span x-show="actionGameId === game.id" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                  <span>Отменить запись</span>
-                </button>
+                <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
               </div>
             </template>
           </div>
@@ -80,7 +74,10 @@ export function renderSignupsTemplate() {
         </div>
         <div class="card-body">
           <template x-if="loading && availableGames.length === 0">
-            <div class="text-body-secondary small py-2">Загрузка...</div>
+            <div class="d-flex align-items-center gap-2 text-body-secondary small py-2">
+              <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+              <span>Загрузка...</span>
+            </div>
           </template>
 
           <template x-if="!loading && availableGames.length === 0">
@@ -89,7 +86,15 @@ export function renderSignupsTemplate() {
 
           <div class="d-flex flex-column gap-2" x-show="availableGames.length > 0">
             <template x-for="game in availableGames" :key="game.id">
-              <div class="p-3 rounded-3 bg-body border d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
+              <div
+                role="button"
+                tabindex="0"
+                class="p-3 rounded-3 bg-body border d-flex align-items-center justify-content-between gap-2"
+                style="cursor: pointer;"
+                @click="openGameSignup(game)"
+                @keydown.enter.prevent="openGameSignup(game)"
+                @keydown.space.prevent="openGameSignup(game)"
+              >
                 <div>
                   <div class="fw-semibold" x-text="game.title"></div>
                   <div class="small text-body-secondary">
@@ -101,15 +106,7 @@ export function renderSignupsTemplate() {
                     <span x-text="'Мест: ' + game.spotsText + ' · ' + game.feeText"></span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm text-nowrap"
-                  :disabled="actionGameId === game.id || game.isFull"
-                  @click="signupGame(game)"
-                >
-                  <span x-show="actionGameId === game.id" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                  <span x-text="game.isFull ? 'Мест нет' : 'Записаться'"></span>
-                </button>
+                <span class="text-body-secondary flex-shrink-0" aria-hidden="true">›</span>
               </div>
             </template>
           </div>

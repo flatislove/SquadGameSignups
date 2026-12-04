@@ -284,7 +284,7 @@ export function createSettingsGateway(deps = {}) {
       ]);
     },
 
-    // Games, SubGames, Match Activities & Announcements
+    // Games, Signups, SubGames, Match Activities & Announcements
     listGames(chatId = undefined) {
       const resolvedChatId = resolveStoreValue(chatId, "chatId");
       return callOrThrow(
@@ -302,6 +302,44 @@ export function createSettingsGateway(deps = {}) {
         [resolvedGameId],
         "Получение игры не поддерживается текущим API"
       );
+    },
+    getGameDetails(gameId = undefined, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.getGameDetails === "function") {
+        return games.getGameDetails(resolvedGameId, resolvedChatId);
+      }
+      if (typeof games?.getGame === "function" && resolvedChatId === null) {
+        return games.getGame(resolvedGameId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}`, {
+        method: "GET",
+        query: buildChatQuery(resolvedChatId),
+      });
+    },
+    signupForGame(gameId = undefined, payload = {}, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      const body = withResolvedChatId(payload, resolvedChatId);
+      if (typeof games?.signupForGame === "function") {
+        return games.signupForGame(resolvedGameId, body, resolvedChatId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}/signup`, {
+        method: "POST",
+        query: buildChatQuery(resolvedChatId),
+        body,
+      });
+    },
+    cancelGameSignup(gameId = undefined, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.cancelGameSignup === "function") {
+        return games.cancelGameSignup(resolvedGameId, resolvedChatId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}/signup`, {
+        method: "DELETE",
+        query: buildChatQuery(resolvedChatId),
+      });
     },
     createGame(payload = {}) {
       return callOrThrow(

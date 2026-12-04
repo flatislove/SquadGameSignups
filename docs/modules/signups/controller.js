@@ -44,10 +44,12 @@ export function createSignupsController() {
     balanceText: "0.00 KZT",
     signedUpGames: [],
     availableGames: [],
+    _reloadSeq: 0,
     _unsubscribeStore: null,
+    _onRefreshEvent: null,
 
     async init() {
-      await this.reload();
+      this.actionGameId = null;
 
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
@@ -56,10 +58,22 @@ export function createSignupsController() {
         this._unsubscribeStore = store.subscribe(() => {
           const nextChatId = getActiveChatId();
           if (String(nextChatId || "") !== String(this.chatId || "")) {
-            this.reload();
+            void this.reload();
           }
         });
       }
+
+      if (typeof window !== "undefined") {
+        if (this._onRefreshEvent) {
+          window.removeEventListener("signups:refresh", this._onRefreshEvent);
+        }
+        this._onRefreshEvent = () => {
+          void this.reload();
+        };
+        window.addEventListener("signups:refresh", this._onRefreshEvent);
+      }
+
+      await this.reload();
     },
 
     destroy() {
@@ -67,14 +81,20 @@ export function createSignupsController() {
         this._unsubscribeStore();
         this._unsubscribeStore = null;
       }
+      if (typeof window !== "undefined" && this._onRefreshEvent) {
+        window.removeEventListener("signups:refresh", this._onRefreshEvent);
+        this._onRefreshEvent = null;
+      }
     },
 
     async reload() {
+      const seq = ++this._reloadSeq;
       const chatId = getActiveChatId();
       this.chatId = chatId;
       this.error = "";
 
       if (!chatId) {
+        this.loading = false;
         this.balanceText = "0.00 KZT";
         this.signedUpGames = [];
         this.availableGames = [];
@@ -88,6 +108,8 @@ export function createSignupsController() {
           apiRequest("/api/players/me", { query: { chat_id: chatId } }),
           apiRequest("/api/games", { query: { chat_id: chatId } }),
         ]);
+
+        if (seq !== this._reloadSeq) return;
 
         if (meRes.status === "fulfilled" && meRes.value) {
           const meData = meRes.value;
@@ -109,9 +131,10 @@ export function createSignupsController() {
             ? gamesRes.value
             : [];
 
-        const currentUserId = meRes.status === "fulfilled"
-          ? (meRes.value?.id ?? meRes.value?.player_id ?? getCurrentUserId())
-          : getCurrentUserId();
+        const currentUserId =
+          meRes.status === "fulfilled"
+            ? (meRes.value?.id ?? meRes.value?.player_id ?? getCurrentUserId())
+            : getCurrentUserId();
 
         const signed = [];
         const available = [];
@@ -128,47 +151,42 @@ export function createSignupsController() {
         this.signedUpGames = signed;
         this.availableGames = available;
       } catch (err) {
+        if (seq !== this._reloadSeq) return;
         this.error = err?.message || "Ошибка загрузки данных записи";
       } finally {
-        this.loading = false;
+        if (seq === this._reloadSeq) {
+          this.loading = false;
+        }
       }
     },
 
-    async signupGame(card) {
-      const gameId = card?.id;
-      if (!gameId || this.actionGameId) return;
+    openGameSignup(card) {
+      const gameId = card?.id ?? card?.game_id ?? null;
+      if (!gameId) return;
 
-      this.actionGameId = gameId;
-      try {
-        await apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/signup`, {
-          method: "POST",
-          body: { chat_id: this.chatId },
-        });
-        store.setInfo(`Вы записаны на игру: ${card.title}`);
-        await this.reload();
-      } catch (err) {
-        store.setError(err?.message || "Не удалось записаться на игру");
-      } finally {
-        this.actionGameId = null;
+      const normalizedId = String(gameId);
+      store.setState({
+        gameId: normalizedId,
+        matchId: null,
+        selectedSignupGame: card,
+      });
+
+      const alpineApp = ensureAlpineStore("app");
+      if (alpineApp) {
+        alpineApp.gameId = normalizedId;
+        alpineApp.matchId = null;
       }
-    },
 
-    async cancelSignup(card) {
-      const gameId = card?.id;
-      if (!gameId || this.actionGameId) return;
-
-      this.actionGameId = gameId;
-      try {
-        await apiRequest(`/api/games/${encodeURIComponent(String(gameId))}/signup`, {
-          method: "DELETE",
-          query: this.chatId ? { chat_id: this.chatId } : undefined,
-        });
-        store.setInfo(`Запись на игру отменена: ${card.title}`);
-        await this.reload();
-      } catch (err) {
-        store.setError(err?.message || "Не удалось отменить запись");
-      } finally {
-        this.actionGameId = null;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("signups:open-game", {
+            detail: {
+              gameId: normalizedId,
+              chatId: this.chatId,
+              card,
+            },
+          })
+        );
       }
     },
 
@@ -177,14 +195,16 @@ export function createSignupsController() {
         cancelable: true,
         detail: { source: "signups-back" },
       });
-      if (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented) {
+      if (typeof window !== "undefined" && (!window.dispatchEvent(stepEvent) || stepEvent.defaultPrevented)) {
         return;
       }
       const alpineApp = ensureAlpineStore("app");
       if (alpineApp) {
         alpineApp.route = "menu";
       }
-      window.location.assign("./menu.html");
+      if (typeof window !== "undefined") {
+        window.location.assign("./menu.html");
+      }
     },
   };
 }

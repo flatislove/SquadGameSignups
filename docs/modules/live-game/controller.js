@@ -54,6 +54,8 @@ export function createLiveGameController(container) {
 
     leftScore: 0,
     rightScore: 0,
+    scoreAnimSide: null,
+    scoreAnimTick: 0,
 
     logs: [],
     historyStack: [],
@@ -64,9 +66,42 @@ export function createLiveGameController(container) {
   let swipeSide = null;
   let unsubscribeStore = null;
   let destroyed = false;
+  let prevLeftScore = state.leftScore;
+  let prevRightScore = state.rightScore;
+  let scoreAnimTimer = null;
+
+  function triggerScoreAnimation(side) {
+    if (!side) return;
+    state.scoreAnimSide = side;
+    state.scoreAnimTick += 1;
+    if (scoreAnimTimer) {
+      clearTimeout(scoreAnimTimer);
+    }
+    scoreAnimTimer = setTimeout(() => {
+      if (destroyed) return;
+      state.scoreAnimSide = null;
+      render();
+    }, 260);
+  }
+
+  function syncScoreAnimationState() {
+    const leftChanged = Number(state.leftScore) !== Number(prevLeftScore);
+    const rightChanged = Number(state.rightScore) !== Number(prevRightScore);
+    prevLeftScore = Number(state.leftScore);
+    prevRightScore = Number(state.rightScore);
+
+    if (leftChanged && rightChanged) {
+      triggerScoreAnimation("both");
+    } else if (leftChanged) {
+      triggerScoreAnimation("left");
+    } else if (rightChanged) {
+      triggerScoreAnimation("right");
+    }
+  }
 
   function render() {
     if (destroyed || !container) return;
+    syncScoreAnimationState();
     container.innerHTML = renderLiveGameTemplate(state);
   }
 
@@ -288,6 +323,10 @@ export function createLiveGameController(container) {
 
   return () => {
     destroyed = true;
+    if (scoreAnimTimer) {
+      clearTimeout(scoreAnimTimer);
+      scoreAnimTimer = null;
+    }
     container.removeEventListener("click", handleClick);
     container.removeEventListener("change", handleChange);
     container.removeEventListener("pointerdown", handlePointerDown);

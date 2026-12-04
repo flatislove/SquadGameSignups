@@ -5,6 +5,46 @@ import {
   formatGameStatusLabel,
 } from "./helpers.js";
 
+function renderScoreStyles() {
+  return `
+    <style>
+      @keyframes liveScoreDigitIn {
+        0% {
+          opacity: 0.2;
+          transform: translateY(-7px) scale(0.92);
+        }
+        100% {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      .live-score-box {
+        min-height: clamp(5.25rem, 14vw, 6.75rem);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        touch-action: none;
+        cursor: ew-resize;
+      }
+
+      .live-score-number {
+        display: inline-block;
+        font-size: clamp(3.25rem, 11vw, 5rem);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+        transition: transform 180ms ease, opacity 180ms ease;
+      }
+
+      .live-score-number.is-score-changed {
+        animation: liveScoreDigitIn 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+    </style>
+  `;
+}
+
 function renderPickerModal(state) {
   if (!state.pickerOpen) return "";
 
@@ -348,6 +388,10 @@ function renderTeamColumn(state, side) {
   const colBorder = isLeft ? "border-end border-secondary-subtle" : "";
   const scoreAccent = isLeft ? "text-primary" : "text-danger";
   const scoreBg = isLeft ? "bg-primary bg-opacity-10" : "bg-danger bg-opacity-10";
+  const animSide = state.scoreAnimSide;
+  const shouldAnimateScore = animSide === side || animSide === "both";
+  const animClass = shouldAnimateScore ? "is-score-changed" : "";
+  const animTick = Number(state.scoreAnimTick || 0);
 
   return `
     <div class="col-6 h-100 d-flex flex-column ${colBorder}" style="min-height: 0; overflow: hidden;">
@@ -373,13 +417,12 @@ function renderTeamColumn(state, side) {
         <div
           data-swipe-side="${side}"
           title="Свайп влево (-1) или вправо (+1) для изменения счёта"
-          class="rounded-3 border border-secondary-subtle ${scoreBg} py-2 px-2 text-center user-select-none"
-          style="touch-action: none; cursor: ew-resize;"
+          class="live-score-box rounded-3 border border-secondary-subtle ${scoreBg} px-2 text-center user-select-none"
         >
-          <div class="text-secondary fw-semibold" style="font-size: 0.65rem; letter-spacing: 0.04em;">
-            ← СЧЁТ →
-          </div>
-          <div class="fs-2 fw-bold lh-1 ${scoreAccent} mt-1">${score}</div>
+          <span
+            key="${side}-${score}-${animTick}"
+            class="live-score-number ${scoreAccent} ${animClass}"
+          >${escapeHtml(score)}</span>
         </div>
       </div>
 
@@ -419,6 +462,7 @@ export function renderLiveGameTemplate(state) {
 
   return `
     <div data-bs-theme="dark" class="w-100">
+      ${renderScoreStyles()}
       ${renderPickerModal(state)}
 
       <section

@@ -1,5 +1,5 @@
 import { store } from "../../app/store.js";
-import { gamesApi } from "../api.js";
+import { gamesApi } from "./api.js";
 import { formatDate, formatMoney, formatTimeRange } from "../../shared/lib/format.js";
 import { canEditGame, canManageGroup, isAuthenticated } from "../../shared/lib/permissions.js";
 import {

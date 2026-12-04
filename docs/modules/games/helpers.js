@@ -1,4 +1,4 @@
-import { gamesApi } from "../api.js";
+import { gamesApi } from "./api.js";
 import { apiRequest } from "../../shared/api/client.js";
 
 export function normalizeSubGame(item, idx = 0) {

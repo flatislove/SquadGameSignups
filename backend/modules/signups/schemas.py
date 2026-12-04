@@ -17,6 +17,7 @@ class SignupRequest(BaseModel):
 
 class ParticipantDTO(BaseModel):
     player_id: int | str
+    telegram_id: Optional[int] = None
     full_name: str = ""
     first_name: Optional[str] = None
     username: Optional[str] = None

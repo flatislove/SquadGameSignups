@@ -8,6 +8,10 @@ export async function renderSignupGameView(container) {
   const target = container || document.getElementById("route-content");
   if (!target) return;
 
+  if (typeof window !== "undefined" && typeof window.Alpine?.destroyTree === "function") {
+    window.Alpine.destroyTree(target);
+  }
+
   registerAlpineComponent("signupGameApp", createSignupGameController);
   target.innerHTML = renderSignupGameTemplate();
 }

@@ -36,12 +36,50 @@ function getActiveGameId() {
   return null;
 }
 
-function getCurrentUserId() {
+function getCurrentUser() {
   const state = store?.getState?.() || {};
   const alpineUser =
     typeof window !== "undefined" ? window.Alpine?.store?.("app")?.user : undefined;
-  const user = alpineUser || state.user || null;
+  return alpineUser || state.user || null;
+}
+
+function getCurrentUserId() {
+  const user = getCurrentUser();
   return user?.player_id ?? user?.id ?? user?.telegram_id ?? null;
+}
+
+function getCurrentTelegramId(meData = null) {
+  const user = getCurrentUser();
+  const raw =
+    meData?.telegram_id ??
+    meData?.tg_id ??
+    meData?.player?.telegram_id ??
+    meData?.player?.tg_id ??
+    user?.telegram_id ??
+    user?.tg_id ??
+    null;
+  if (raw === undefined || raw === null || typeof raw === "boolean") {
+    return null;
+  }
+  const str = String(raw).trim();
+  return str.length > 0 ? str : null;
+}
+
+function reportError(controller, message) {
+  const text = message || "Произошла ошибка";
+  if (typeof store?.setError === "function") {
+    controller.error = "";
+    store.setError(text);
+    return;
+  }
+  controller.error = text;
+}
+
+function reportInfo(controller, message) {
+  controller.infoMessage = message || "";
+  if (typeof store?.setInfo === "function" && message) {
+    store.setInfo(message);
+  }
 }
 
 export function createSignupGameController() {
@@ -70,7 +108,8 @@ export function createSignupGameController() {
         this.game = formatSignupGameDetail(
           fallbackCard.raw || fallbackCard,
           fallbackCard,
-          getCurrentUserId()
+          getCurrentUserId(),
+          getCurrentTelegramId()
         );
       }
 
@@ -93,7 +132,7 @@ export function createSignupGameController() {
 
       if (!this.gameId) {
         this.loading = false;
-        this.error = "Не выбрана игра для записи";
+        reportError(this, "Не выбрана игра для записи");
         return;
       }
 
@@ -115,14 +154,15 @@ export function createSignupGameController() {
 
         if (seq !== this._loadSeq) return;
 
+        const meData = meRes.status === "fulfilled" && meRes.value ? meRes.value : null;
         let currentUserId = getCurrentUserId();
-        if (meRes.status === "fulfilled" && meRes.value) {
-          const meData = meRes.value;
-          currentUserId = meData.id ?? meData.player_id ?? currentUserId;
+        if (meData) {
+          currentUserId = meData.id ?? meData.player_id ?? meData.player?.id ?? currentUserId;
           const rawBalance =
             meData.balance ?? meData.player?.balance ?? meData.wallet?.balance ?? 0;
           this.balanceText = formatBalanceValue(rawBalance);
         }
+        const currentTelegramId = getCurrentTelegramId(meData);
 
         let gamePayload = gameRes.status === "fulfilled" ? gameRes.value : null;
         if (gamePayload && typeof gamePayload === "object" && gamePayload.game) {
@@ -142,17 +182,23 @@ export function createSignupGameController() {
         }
 
         if (!gamePayload && !fallbackCard) {
-          this.error =
+          const msg =
             gameRes.status === "rejected"
               ? gameRes.reason?.message || "Не удалось загрузить данные игры"
               : "Игра не найдена";
+          reportError(this, msg);
           return;
         }
 
-        this.game = formatSignupGameDetail(gamePayload, fallbackCard, currentUserId);
+        this.game = formatSignupGameDetail(
+          gamePayload,
+          fallbackCard,
+          currentUserId,
+          currentTelegramId
+        );
       } catch (err) {
         if (seq !== this._loadSeq) return;
-        this.error = err?.message || "Ошибка загрузки страницы записи";
+        reportError(this, err?.message || "Ошибка загрузки страницы записи");
       } finally {
         if (seq === this._loadSeq) {
           this.loading = false;
@@ -167,24 +213,40 @@ export function createSignupGameController() {
       this.error = "";
       this.infoMessage = "";
 
+      const telegramId = getCurrentTelegramId();
+      const requestBody = {
+        ...(this.chatId ? { chat_id: this.chatId } : {}),
+        ...(telegramId ? { telegram_id: Number(telegramId) || telegramId } : {}),
+      };
+
       try {
+        let actionRes = null;
         if (typeof settingsGateway?.signupForGame === "function") {
-          await settingsGateway.signupForGame(this.gameId, {}, this.chatId);
+          actionRes = await settingsGateway.signupForGame(this.gameId, requestBody, this.chatId);
         } else {
-          await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
+          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "POST",
             query: this.chatId ? { chat_id: this.chatId } : undefined,
-            body: this.chatId ? { chat_id: this.chatId } : {},
+            body: requestBody,
           });
         }
 
-        this.infoMessage = "Вы записаны на игру";
-        store?.setInfo?.("Вы записаны на игру");
+        if (actionRes?.game) {
+          this.game = formatSignupGameDetail(
+            actionRes.game,
+            this.game,
+            getCurrentUserId(),
+            telegramId
+          );
+        }
+
+        reportInfo(this, "Вы записаны на игру");
         await this.reload();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("signups:refresh"));
+        }
       } catch (err) {
-        const msg = err?.message || "Не удалось записаться на игру";
-        this.error = msg;
-        store?.setError?.(msg);
+        reportError(this, err?.message || "Не удалось записаться на игру");
       } finally {
         this.submitting = false;
       }
@@ -197,23 +259,35 @@ export function createSignupGameController() {
       this.error = "";
       this.infoMessage = "";
 
+      const telegramId = getCurrentTelegramId();
+
       try {
+        let actionRes = null;
         if (typeof settingsGateway?.cancelGameSignup === "function") {
-          await settingsGateway.cancelGameSignup(this.gameId, this.chatId);
+          actionRes = await settingsGateway.cancelGameSignup(this.gameId, this.chatId);
         } else {
-          await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
+          actionRes = await apiRequest(`/api/games/${encodeURIComponent(this.gameId)}/signup`, {
             method: "DELETE",
             query: this.chatId ? { chat_id: this.chatId } : undefined,
           });
         }
 
-        this.infoMessage = "Запись на игру отменена";
-        store?.setInfo?.("Запись на игру отменена");
+        if (actionRes?.game) {
+          this.game = formatSignupGameDetail(
+            actionRes.game,
+            this.game,
+            getCurrentUserId(),
+            telegramId
+          );
+        }
+
+        reportInfo(this, "Запись на игру отменена");
         await this.reload();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("signups:refresh"));
+        }
       } catch (err) {
-        const msg = err?.message || "Не удалось отменить запись";
-        this.error = msg;
-        store?.setError?.(msg);
+        reportError(this, err?.message || "Не удалось отменить запись");
       } finally {
         this.submitting = false;
       }

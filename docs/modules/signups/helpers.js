@@ -110,7 +110,7 @@ export function formatBalanceValue(rawBalance, currency = "KZT") {
   return formatMoney(rawBalance ?? 0, currency);
 }
 
-export function formatSignupGameCard(game) {
+export function formatSignupGameCard(game, currentUserId = null, telegramId = null) {
   const id = String(game?.id ?? game?.game_id ?? "");
   const title =
     String(game?.title || game?.name || "").trim() ||
@@ -131,9 +131,9 @@ export function formatSignupGameCard(game) {
   );
   const limit = Number(game?.player_limit ?? game?.spots_count ?? 0);
   const spotsText = limit > 0 ? `${signedCount} / ${limit}` : `${signedCount}`;
-  const isSignedUpFlag = Boolean(
-    game?.is_signed_up ?? game?.isSignedUp ?? game?.signed_up ?? false
-  );
+  const isSignedUpFlag =
+    Boolean(game?.is_signed_up ?? game?.isSignedUp ?? game?.signed_up ?? false) ||
+    isGameSignedUp(game, currentUserId, telegramId);
 
   return {
     id,

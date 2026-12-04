@@ -79,6 +79,33 @@ class SignupsService:
         return None
 
     @classmethod
+    def _extract_participant_name(cls, row: dict[str, Any], pid: Any) -> str:
+        player = row.get("players") if isinstance(row.get("players"), dict) else {}
+        combined = " ".join(
+            str(part).strip()
+            for part in (player.get("first_name"), player.get("last_name"))
+            if part and str(part).strip()
+        ).strip()
+        raw_username = player.get("telegram_username") or player.get("username") or row.get("telegram_username")
+        username = str(raw_username).lstrip("@").strip() if raw_username else ""
+        tg_id = cls._extract_row_telegram_id(row)
+
+        for candidate in (
+            player.get("name"),
+            player.get("full_name"),
+            combined,
+            row.get("name"),
+            row.get("full_name"),
+            f"@{username}" if username else "",
+            f"Игрок #{tg_id}" if tg_id is not None else "",
+            f"Игрок #{pid}",
+        ):
+            text = str(candidate or "").strip()
+            if text:
+                return text
+        return f"Игрок #{pid}"
+
+    @classmethod
     def _build_participants(cls, signup_rows: list[dict[str, Any]]) -> list[ParticipantDTO]:
         participants: list[ParticipantDTO] = []
         supports_tg_id = "telegram_id" in getattr(ParticipantDTO, "model_fields", {})
@@ -89,8 +116,8 @@ class SignupsService:
             if not pid:
                 continue
             player = row.get("players") if isinstance(row.get("players"), dict) else {}
-            name = str(player.get("name") or f"Игрок #{pid}").strip()
-            raw_username = player.get("telegram_username")
+            name = cls._extract_participant_name(row, pid)
+            raw_username = player.get("telegram_username") or player.get("username")
             username = str(raw_username).lstrip("@").strip() if raw_username else None
             tg_id = cls._extract_row_telegram_id(row)
 

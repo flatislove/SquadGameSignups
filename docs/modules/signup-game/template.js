@@ -12,10 +12,6 @@ export function renderSignupGameTemplate() {
         </button>
       </div>
 
-      <template x-if="error">
-        <div class="alert alert-danger border rounded-4 mb-0" role="alert" x-text="error"></div>
-      </template>
-
       <template x-if="infoMessage">
         <div class="alert alert-success border rounded-4 mb-0" role="status" x-text="infoMessage"></div>
       </template>
@@ -86,7 +82,7 @@ export function renderSignupGameTemplate() {
                   @click="cancelSignup()"
                 >
                   <span x-show="submitting" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                  <span>Отменить запись</span>
+                  <span>Отменить</span>
                 </button>
               </template>
             </div>

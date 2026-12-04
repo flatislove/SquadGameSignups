@@ -49,10 +49,12 @@ class SignupsRepo:
         name: str,
         telegram_username: str | None = None,
         chat_id: int | None = None,
+        gender: str = "unknown",
     ) -> dict[str, Any]:
         db = get_db()
         base_payload: dict[str, Any] = {
             "name": name,
+            "gender": gender or "unknown",
         }
         if telegram_id is not None:
             base_payload["telegram_id"] = telegram_id
@@ -89,7 +91,10 @@ class SignupsRepo:
         db = get_db()
         res = await db_exec(
             lambda: db.table("signups")
-            .select("id, game_id, player_id, signup_status, created_at, players(id, name, telegram_username)")
+            .select(
+                "id, game_id, player_id, signup_status, created_at, "
+                "players(id, name, telegram_id, telegram_username)"
+            )
             .eq("game_id", game_id)
             .order("created_at")
             .execute()

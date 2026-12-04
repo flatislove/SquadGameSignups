@@ -37,6 +37,10 @@ import {
   registerVenuesAlpineData,
 } from "./sections/venues.js";
 
+function toSafeArray(val) {
+  return Array.isArray(val) ? val : [];
+}
+
 function getSectionMeta(sectionId) {
   return SETTINGS_SECTIONS.find((s) => s.id === sectionId) || null;
 }
@@ -86,9 +90,22 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       return normalized;
     },
 
-    returnToMenu2() {
+    _resetGameDayDraft() {
+      if (!this.draft?.gameDay) {
+        this.draft.gameDay = {
+          selectedGameDayId: null,
+          selectedGameId: null,
+          confirmCloseId: null,
+        };
+        return;
+      }
       this.draft.gameDay.selectedGameDayId = null;
+      this.draft.gameDay.selectedGameId = null;
       this.draft.gameDay.confirmCloseId = null;
+    },
+
+    returnToMenu2() {
+      this._resetGameDayDraft();
       this._syncActiveSection(null);
     },
 
@@ -130,8 +147,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
     },
 
     selectSection(sectionId) {
-      this.draft.gameDay.selectedGameDayId = null;
-      this.draft.gameDay.confirmCloseId = null;
+      this._resetGameDayDraft();
       this._syncActiveSection(sectionId);
     },
 
@@ -174,13 +190,16 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       }
 
       if (action === "add-reminder") {
+        if (!Array.isArray(this.draft.announcements.reminders)) {
+          this.draft.announcements.reminders = [];
+        }
         this.draft.announcements.reminders.push(createReminderItem());
         return;
       }
 
       if (action === "remove-reminder" && detail.reminderId !== undefined) {
-        this.draft.announcements.reminders = this.draft.announcements.reminders.filter(
-          (r) => String(r.id) !== String(detail.reminderId)
+        this.draft.announcements.reminders = toSafeArray(this.draft.announcements.reminders).filter(
+          (r) => String(r?.id) !== String(detail.reminderId)
         );
         return;
       }
@@ -199,7 +218,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
           const savedGame = detail.game && typeof detail.game === "object" ? detail.game : null;
           const nextGameId = savedGame?.id ?? savedGame?.game_id ?? this.draft.announcements.editingId;
           if (savedGame || nextGameId) {
-            const prevGames = Array.isArray(latest.games) ? latest.games : [];
+            const prevGames = toSafeArray(latest.games);
             const nextGames =
               savedGame && nextGameId
                 ? (() => {
@@ -303,11 +322,13 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
 
       if (action === "open-gameday") {
         this.draft.gameDay.selectedGameDayId = detail.gameId || null;
+        this.draft.gameDay.selectedGameId = null;
         return;
       }
 
       if (action === "back-to-gamedays") {
         this.draft.gameDay.selectedGameDayId = null;
+        this.draft.gameDay.selectedGameId = null;
         return;
       }
 
@@ -323,10 +344,10 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
 
       if (action === "confirm-close-game") {
         const targetId = detail.gameId;
-        const gamesList = Array.isArray(latest.games) ? latest.games : [];
+        const gamesList = toSafeArray(latest.games);
         const targetGame =
           gamesList.find(
-            (g, idx) => String(g.id ?? g.game_id ?? `active_${idx}`) === String(targetId)
+            (g, idx) => String(g?.id ?? g?.game_id ?? `active_${idx}`) === String(targetId)
           ) || null;
 
         await runServiceAction(
@@ -340,7 +361,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
             successMessage: "Игровой день закрыт",
             onSuccess: () => {
               const nextGames = gamesList.map((g, idx) => {
-                const gid = String(g.id ?? g.game_id ?? `active_${idx}`);
+                const gid = String(g?.id ?? g?.game_id ?? `active_${idx}`);
                 if (gid !== String(targetId)) return g;
                 return { ...g, status: "closed", is_closed: true, closed: true };
               });
@@ -359,7 +380,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
 
       if (action === "edit-player") {
         const idx = Number(detail.playerIndex);
-        const players = Array.isArray(latest.players) ? latest.players : [];
+        const players = toSafeArray(latest.players);
         const p = players[idx];
         if (p) {
           this.draft.players = {
@@ -367,6 +388,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
             name: p.name || p.first_name || "",
             username: p.username || p.telegram_username || "",
             telegramId: String(p.telegram_id ?? p.telegramId ?? ""),
+            gender: p.gender || "unknown",
           };
         }
         return;
@@ -375,17 +397,17 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       if (action === "save-player") {
         const savedPlayer = detail.payload;
         if (savedPlayer && typeof savedPlayer === "object") {
-          const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
+          const prevPlayers = toSafeArray(latest.players);
           const targetId = savedPlayer.id ?? savedPlayer.player_id ?? null;
           const nextPlayers =
             targetId != null
               ? (() => {
                   const exists = prevPlayers.some(
-                    (item) => String(item.id ?? item.player_id) === String(targetId)
+                    (item) => String(item?.id ?? item?.player_id) === String(targetId)
                   );
                   return exists
                     ? prevPlayers.map((item) =>
-                        String(item.id ?? item.player_id) === String(targetId)
+                        String(item?.id ?? item?.player_id) === String(targetId)
                           ? { ...item, ...savedPlayer }
                           : item
                       )
@@ -402,7 +424,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       if (action === "delete-player") {
         const targetId = detail.playerId;
         if (targetId != null && detail.handled) {
-          const prevPlayers = Array.isArray(latest.players) ? latest.players : [];
+          const prevPlayers = toSafeArray(latest.players);
           const nextPlayers = prevPlayers.filter(
             (item) => String(item?.id ?? item?.player_id) !== String(targetId)
           );
@@ -419,17 +441,17 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       if (action === "save-activity") {
         const savedActivity = detail.payload;
         if (savedActivity && typeof savedActivity === "object") {
-          const prevActivities = Array.isArray(latest.activities) ? latest.activities : [];
+          const prevActivities = toSafeArray(latest.activities);
           const targetId = savedActivity.id ?? savedActivity.activity_id ?? null;
           const nextActivities =
             targetId != null
               ? (() => {
                   const exists = prevActivities.some(
-                    (item) => String(item.id ?? item.activity_id) === String(targetId)
+                    (item) => String(item?.id ?? item?.activity_id) === String(targetId)
                   );
                   return exists
                     ? prevActivities.map((item) =>
-                        String(item.id ?? item.activity_id) === String(targetId)
+                        String(item?.id ?? item?.activity_id) === String(targetId)
                           ? { ...item, ...savedActivity }
                           : item
                       )
@@ -446,7 +468,7 @@ function registerSettingsShellComponent(initialState, initialDraft, initialSecti
       if (action === "delete-activity") {
         const targetId = detail.activityId;
         if (targetId != null && detail.handled) {
-          const prevActivities = Array.isArray(latest.activities) ? latest.activities : [];
+          const prevActivities = toSafeArray(latest.activities);
           const nextActivities = prevActivities.filter(
             (item) => String(item?.id ?? item?.activity_id) !== String(targetId)
           );

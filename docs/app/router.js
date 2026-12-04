@@ -71,6 +71,7 @@ function destroyAlpineTree(el) {
 function mountAlpineTree(el) {
   const alpine = window.Alpine;
   if (!el || !alpine || typeof alpine.initTree !== "function") return;
+  if (el._x_dataStack) return;
   try {
     alpine.initTree(el);
   } catch (err) {
@@ -132,9 +133,10 @@ export async function renderRoute({ force = false } = {}) {
     if (token !== activeRenderToken) return;
     lastRenderedSignature = null;
     const message = err?.message || "Ошибка загрузки раздела";
+    const latestState = store.getState() || {};
     const errState = {
-      ...store.getState(),
-      chatId: normalizedChatId,
+      ...latestState,
+      chatId: normalizeChatId(latestState.chatId ?? normalizedChatId),
       bannerError: message,
       bannerInfo: null,
     };

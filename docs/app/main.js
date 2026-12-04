@@ -18,6 +18,7 @@ const VALID_ROUTES = new Set([
 ]);
 
 let renderScheduled = false;
+let pendingForceRender = false;
 let booted = false;
 let lastObservedRoute = null;
 let lastObservedChatId = null;
@@ -36,6 +37,16 @@ function normalizeChatId(rawId) {
   if (rawId === undefined || rawId === null || rawId === "") return null;
   const num = Number(rawId);
   return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : null;
+}
+
+function destroyAlpineTree(el) {
+  const alpine = window.Alpine;
+  if (!el || !alpine || typeof alpine.destroyTree !== "function") return;
+  try {
+    alpine.destroyTree(el);
+  } catch {
+    // игнорируем ошибки при размонтировании узла
+  }
 }
 
 function syncAlpineStore() {
@@ -116,6 +127,7 @@ function renderReportsViewIfNeeded() {
 
   if (appEl.dataset.reportsRendered === "1") return;
   appEl.dataset.reportsRendered = "1";
+  destroyAlpineTree(appEl);
   appEl.innerHTML = renderReportsTemplate();
 
   const alpine = window.Alpine;
@@ -126,21 +138,26 @@ function renderReportsViewIfNeeded() {
 
 function runRenderRoute({ force = false } = {}) {
   syncAlpineStore();
+  pendingForceRender = pendingForceRender || Boolean(force);
 
   if (renderScheduled) return;
   renderScheduled = true;
 
   Promise.resolve()
     .then(async () => {
+      const shouldForce = pendingForceRender;
+      pendingForceRender = false;
       renderScheduled = false;
+
       const appEl = document.getElementById("app");
       if (appEl && (store.getState() || {}).route !== "reports") {
         delete appEl.dataset.reportsRendered;
       }
-      await renderRoute({ force });
+      await renderRoute({ force: shouldForce });
       renderReportsViewIfNeeded();
     })
     .catch((err) => {
+      pendingForceRender = false;
       renderScheduled = false;
       console.error("[MiniApp renderRoute failed]", err);
     });

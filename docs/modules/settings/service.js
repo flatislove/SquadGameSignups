@@ -29,12 +29,14 @@ function fail(error, fieldErrors = {}) {
 
 function toOptionalNumber(value) {
   if (value === "" || value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : NaN;
 }
 
 function toOptionalInt(value) {
   if (value === "" || value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const num = Number(value);
   return Number.isInteger(num) ? num : NaN;
 }
@@ -405,7 +407,7 @@ export function createSettingsService(gateway = settingsGateway) {
       try {
         const res =
           editingId && typeof gateway.updatePlayer === "function"
-            ? await gateway.updatePlayer(editingId, payload)
+            ? await gateway.updatePlayer(editingId, payload, resolvedChatId)
             : await gateway.createPlayer(payload);
         return ok(res?.player || res);
       } catch (err) {

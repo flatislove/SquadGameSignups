@@ -1,17 +1,9 @@
 import { store } from "../../app/store.js";
+import { DEFAULT_GROUP_SETTINGS } from "./service.js";
+
+export { DEFAULT_GROUP_SETTINGS };
 
 const ACTIVE_SECTION_STORAGE_KEY = "settingsActiveSection";
-
-export const DEFAULT_GROUP_SETTINGS = Object.freeze({
-  use_scoreboard: false,
-  spots_count: 18,
-  base_price: 0,
-  start_time: null,
-  end_time: null,
-  venue_id: null,
-  organizer: "",
-  requisites: "",
-});
 
 export const SETTINGS_SECTIONS = [
   { id: "announcements", title: "Анонсы" },
@@ -241,6 +233,7 @@ export function createInitialSettingsDraft(state = {}) {
     gameDay: {
       confirmCloseId: null,
       selectedGameDayId: null,
+      selectedGameId: null,
     },
     scoreboard: {
       useScoreboard: resolveInitialScoreboardFlag(safeState),
@@ -276,7 +269,10 @@ export function ensureSettingsAlpineStore(initialState = {}) {
         existing.draft.gameDay = {
           confirmCloseId: null,
           selectedGameDayId: null,
+          selectedGameId: null,
         };
+      } else if (!("selectedGameId" in existing.draft.gameDay)) {
+        existing.draft.gameDay.selectedGameId = null;
       }
       if (!existing.draft.groupConfig) {
         existing.draft.groupConfig = createInitialGroupConfigDraft(initialState);

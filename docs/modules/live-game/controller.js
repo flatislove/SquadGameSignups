@@ -13,19 +13,26 @@ function extractItems(data) {
   return [];
 }
 
+function isActiveAnnouncementGame(game) {
+  if (!game || typeof game !== "object") return false;
+  if (game.is_closed || game.is_finished) return false;
+  const st = String(game.status || "").trim().toLowerCase();
+  return !["closed", "finished", "cancelled", "canceled", "archived"].includes(st);
+}
+
 function normalizePlayer(player, idx = 0) {
   const nested = player?.players && typeof player.players === "object" ? player.players : player;
   const id = nested?.id ?? player?.player_id ?? player?.id ?? `p-${idx}`;
-  const fullName =
+  const name =
+    nested?.name ||
     nested?.full_name ||
     [nested?.first_name, nested?.last_name].filter(Boolean).join(" ") ||
-    nested?.name ||
     nested?.username ||
     `Игрок #${id}`;
   return {
     ...player,
     id: String(id),
-    name: String(fullName),
+    name: String(name),
     actionsCount: Number(player?.actionsCount ?? player?.actions_count ?? 0),
   };
 }
@@ -92,7 +99,6 @@ export function liveGameController() {
     isAdminOrOwner: false,
 
     lineupsOpen: false,
-    newTeamName: "",
     signedUpPlayers: [],
 
     teams: [],
@@ -123,6 +129,8 @@ export function liveGameController() {
     },
 
     async init() {
+      this.step = "select";
+      this.lineupsOpen = false;
       this._syncRoleFromContext();
 
       if (typeof this._unsubscribeStore === "function") {
@@ -139,7 +147,7 @@ export function liveGameController() {
       try {
         const chatId = this._getChatId();
         const data = await settingsGateway.listGames(chatId ?? undefined);
-        const list = extractItems(data);
+        const list = extractItems(data).filter(isActiveAnnouncementGame);
         this.activeGames = list;
         if (list.length > 0 && !this.selectedGameId) {
           this.selectedGameId = String(list[0].id);
@@ -222,11 +230,13 @@ export function liveGameController() {
           game = await settingsGateway.getGame(this.selectedGameId);
         }
         this._applyGameData(game || { id: this.selectedGameId, title: `Игра #${this.selectedGameId}` });
+        this.lineupsOpen = false;
         this.step = "board";
       } catch (err) {
         const fallback = this.activeGames.find((g) => String(g.id) === String(this.selectedGameId));
         if (fallback) {
           this._applyGameData(fallback);
+          this.lineupsOpen = false;
           this.step = "board";
         } else {
           this.errorMsg = err?.message || "Не удалось загрузить игру";
@@ -241,7 +251,6 @@ export function liveGameController() {
       this.currentGameTitle = formatGameOption(game);
       this.gameFinished = Boolean(game?.is_finished || game?.status === "finished");
       this.lineupsOpen = false;
-      this.newTeamName = "";
       this.signedUpPlayers = extractSignedUpPlayers(game);
       this.teams = extractTeams(game);
       this.leftScore = Number(game.left_score ?? 0);
@@ -285,30 +294,35 @@ export function liveGameController() {
       }
     },
 
-    openLineupsView() {
+    async openLineupsView() {
+      if (this.step !== "board") return;
       this.lineupsOpen = true;
       this._pushLog("Открыты составы");
+
+      const gameId = this.currentGame?.id || this.selectedGameId;
+      if (!gameId) return;
+      try {
+        const chatId = this._getChatId();
+        const details = await settingsGateway.getGameDetails(gameId, chatId ?? undefined);
+        if (details && typeof details === "object") {
+          const freshSignups = extractSignedUpPlayers(details);
+          if (freshSignups.length > 0) {
+            this.signedUpPlayers = freshSignups;
+          }
+          const freshTeams = extractTeams(details);
+          if (freshTeams.length > 0 && this.teams.length === 0) {
+            this.teams = freshTeams;
+            this._syncSidePlayersFromTeams();
+          }
+        }
+      } catch (_) {
+        // Оставляем уже загруженные данные игры
+      }
     },
 
     closeLineupsView() {
       this.lineupsOpen = false;
       this._syncSidePlayersFromTeams();
-    },
-
-    addTeam() {
-      const name = String(this.newTeamName || "").trim();
-      if (!name) return;
-      const newId = `team-${Date.now()}`;
-      this._recordHistory(`Добавлена команда: ${name}`);
-      this.teams = [...this.teams, { id: newId, name, players: [] }];
-      if (!this.leftTeamId) {
-        this.leftTeamId = newId;
-        this._syncSidePlayersFromTeams();
-      } else if (!this.rightTeamId) {
-        this.rightTeamId = newId;
-        this._syncSidePlayersFromTeams();
-      }
-      this.newTeamName = "";
     },
 
     getPlayerTeamId(playerId) {

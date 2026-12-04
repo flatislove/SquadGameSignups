@@ -24,10 +24,14 @@ function getStoredChatId() {
   }
 }
 
+function buildChatQuery(chatId = undefined) {
+  const resolvedChatId = resolveChatId(chatId);
+  return resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined;
+}
+
 export const gamesApi = {
   listGames(chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
-    return apiRequest("/api/games", { query: { chat_id: resolvedChatId } });
+    return apiRequest("/api/games", { query: { chat_id: resolveChatId(chatId) } });
   },
   getGame(gameId) {
     return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}`);
@@ -42,87 +46,84 @@ export const gamesApi = {
     });
   },
   deleteGame(gameId, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(`/api/games/${encodeURIComponent(String(gameId))}`, {
       method: "DELETE",
-      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      query: buildChatQuery(chatId),
+    });
+  },
+  getMatchState(gameDayId, chatId = undefined) {
+    return apiRequest(`/api/matches/${encodeURIComponent(String(gameDayId))}/state`, {
+      method: "GET",
+      query: buildChatQuery(chatId),
     });
   },
   listSubGames(gameDayId, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(`/api/games/${encodeURIComponent(String(gameDayId))}/matches`, {
       method: "GET",
-      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      query: buildChatQuery(chatId),
     });
   },
   createSubGame(gameDayId, payload = {}, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(`/api/games/${encodeURIComponent(String(gameDayId))}/matches`, {
       method: "POST",
-      query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+      query: buildChatQuery(chatId),
       body: payload,
     });
   },
   updateSubGame(gameDayId, subGameId, payload = {}, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}`,
       {
         method: "PATCH",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
         body: payload,
       }
     );
   },
   deleteSubGame(gameDayId, subGameId, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}`,
       {
         method: "DELETE",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
       }
     );
   },
   listMatchActivities(gameDayId, subGameId, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities`,
       {
         method: "GET",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
       }
     );
   },
   createMatchActivity(gameDayId, subGameId, payload = {}, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities`,
       {
         method: "POST",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
         body: payload,
       }
     );
   },
   updateMatchActivity(gameDayId, subGameId, activityId, payload = {}, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities/${encodeURIComponent(String(activityId))}`,
       {
         method: "PATCH",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
         body: payload,
       }
     );
   },
   deleteMatchActivity(gameDayId, subGameId, activityId, chatId = undefined) {
-    const resolvedChatId = resolveChatId(chatId);
     return apiRequest(
       `/api/games/${encodeURIComponent(String(gameDayId))}/matches/${encodeURIComponent(String(subGameId))}/activities/${encodeURIComponent(String(activityId))}`,
       {
         method: "DELETE",
-        query: resolvedChatId !== null ? { chat_id: resolvedChatId } : undefined,
+        query: buildChatQuery(chatId),
       }
     );
   },

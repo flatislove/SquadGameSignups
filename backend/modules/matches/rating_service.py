@@ -22,11 +22,14 @@ class RatingService:
 
     async def get_action_points_by_player(self, game_id: str) -> dict[str, float]:
         db = get_db()
-        logs_res, actions_res = await db_exec(
-            lambda: (
-                db.table("game_action_logs").select("player_id, action_id").eq("game_id", game_id).execute(),
-                db.table("community_actions").select("id, points").execute(),
-            )
+        logs_res = await db_exec(
+            lambda: db.table("game_action_logs")
+            .select("player_id, action_id")
+            .eq("game_id", game_id)
+            .execute()
+        )
+        actions_res = await db_exec(
+            lambda: db.table("community_actions").select("id, points").execute()
         )
         points_map = {
             str(a["id"]): float(a.get("points") or 0.0)
@@ -34,7 +37,7 @@ class RatingService:
             if a.get("id") is not None
         }
         totals: dict[str, float] = {}
-        for row in (logs_res.data or []):
+        for row in logs_res.data or []:
             pid = str(row.get("player_id") or "").strip()
             aid = str(row.get("action_id") or "").strip()
             if not pid or aid not in points_map:
@@ -78,11 +81,11 @@ class RatingService:
         score_b = int(match.get("team_b_score") or 0)
 
         db = get_db()
-        lineups_res, subs = await db_exec(
-            lambda: (
-                db.table("game_lineups").select("team_id, player_id").eq("game_id", game_id).execute(),
-                None,
-            )
+        lineups_res = await db_exec(
+            lambda: db.table("game_lineups")
+            .select("team_id, player_id")
+            .eq("game_id", game_id)
+            .execute()
         )
         subs = await self.get_match_substitutions(match_id)
 
@@ -101,14 +104,16 @@ class RatingService:
         b_won = score_b > score_a
         is_draw = score_a == score_b
 
-        existing_res = await db_exec(
-            lambda: db.table("player_ratings")
-            .select("*")
-            .eq("chat_id", chat_id)
-            .in_("player_id", all_pids)
-            .execute()
-        ) if all_pids else type("Empty", (), {"data": []})()
-        existing_by_pid = {str(r["player_id"]): r for r in (existing_res.data or [])}
+        existing_by_pid: dict[str, dict[str, Any]] = {}
+        if all_pids:
+            existing_res = await db_exec(
+                lambda: db.table("player_ratings")
+                .select("*")
+                .eq("chat_id", chat_id)
+                .in_("player_id", all_pids)
+                .execute()
+            )
+            existing_by_pid = {str(r["player_id"]): r for r in (existing_res.data or [])}
 
         now_iso = datetime.now(timezone.utc).isoformat()
         snapshot_entries: list[dict[str, Any]] = []
@@ -162,7 +167,11 @@ class RatingService:
             .eq("id", match_id)
             .execute()
         )
-        return upd_res.data[0] if upd_res.data else {**match, "rating_recalculated": True, "rating_snapshot": snapshot}
+        return (
+            upd_res.data[0]
+            if upd_res.data
+            else {**match, "rating_recalculated": True, "rating_snapshot": snapshot}
+        )
 
     async def save_game_day_snapshot(self, game_id: str, chat_id: int) -> None:
         """Сохраняет итоговые рейтинги игроков за игровой день в game_day_rating_snapshots и games."""

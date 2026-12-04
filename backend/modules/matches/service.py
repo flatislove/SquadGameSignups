@@ -10,9 +10,11 @@ from backend.modules.games.service import GamesService
 from backend.modules.matches.repo import MatchesRepo
 from backend.modules.matches.schemas import (
     ActionLogCreateSchema,
+    ActionLogUpdateSchema,
     LineupAssignSchema,
     MatchCreateSchema,
     MatchScoreUpdateSchema,
+    MatchUpdateSchema,
     SubstitutionCreateSchema,
     TeamCreateSchema,
 )
@@ -34,7 +36,9 @@ class MatchesService:
         matches = await self.repo.list_matches(game_id)
         return {"game": game, "teams": teams, "lineups": lineups, "matches": matches}
 
-    async def create_team(self, data: TeamCreateSchema, user: CurrentUser, allow_closed_edit: bool = False) -> dict[str, Any]:
+    async def create_team(
+        self, data: TeamCreateSchema, user: CurrentUser, allow_closed_edit: bool = False
+    ) -> dict[str, Any]:
         await self.games_service.ensure_game_writable(data.game_id, user, allow_closed_edit=allow_closed_edit)
         return await self.repo.create_team({"game_id": data.game_id, "name": data.name.strip()})
 
@@ -63,6 +67,69 @@ class MatchesService:
                 "match_status": "scheduled",
             }
         )
+
+    async def update_match(
+        self,
+        match_id: str,
+        data: MatchUpdateSchema | dict[str, Any],
+        user: CurrentUser,
+        allow_closed_edit: bool = False,
+    ) -> dict[str, Any]:
+        match = await self.repo.get_match(match_id)
+        if not match:
+            raise NotFoundError("Матч не найден")
+        await self.games_service.ensure_game_writable(
+            str(match["game_id"]), user, allow_closed_edit=allow_closed_edit
+        )
+
+        payload = data.model_dump(exclude_unset=True) if isinstance(data, MatchUpdateSchema) else dict(data or {})
+        team_a_id = payload.get("team_a_id", match.get("team_a_id"))
+        team_b_id = payload.get("team_b_id", match.get("team_b_id"))
+        if team_a_id and team_b_id and team_a_id == team_b_id:
+            raise ValidationError("Команды матча должны различаться")
+
+        patch: dict[str, Any] = {}
+        for field in (
+            "team_a_id",
+            "team_b_id",
+            "match_order",
+            "set_number",
+            "team_a_score",
+            "team_b_score",
+            "show_score_on_screen",
+        ):
+            if field in payload and payload[field] is not None:
+                patch[field] = max(0, int(payload[field])) if field.endswith("_score") else payload[field]
+
+        if "match_status" in payload and payload["match_status"] is not None:
+            status_val = payload["match_status"]
+            patch["match_status"] = status_val
+            if status_val == "finished" and not match.get("finished_at"):
+                patch["finished_at"] = datetime.now(timezone.utc).isoformat()
+            elif status_val != "finished":
+                patch["finished_at"] = None
+
+        if not patch:
+            return match
+
+        updated = await self.repo.update_match(match_id, patch)
+        return updated or {**match, **patch}
+
+    async def delete_match(
+        self,
+        match_id: str,
+        user: CurrentUser,
+        allow_closed_edit: bool = False,
+    ) -> None:
+        match = await self.repo.get_match(match_id)
+        if not match:
+            raise NotFoundError("Матч не найден")
+        await self.games_service.ensure_game_writable(
+            str(match["game_id"]), user, allow_closed_edit=allow_closed_edit
+        )
+        deleted = await self.repo.delete_match(match_id)
+        if not deleted:
+            raise NotFoundError("Матч не найден")
 
     async def update_score(
         self, match_id: str, data: MatchScoreUpdateSchema, user: CurrentUser, allow_closed_edit: bool = False
@@ -124,6 +191,48 @@ class MatchesService:
                 "details": data.details or {},
             }
         )
+
+    async def update_action_log(
+        self,
+        log_id: str,
+        data: ActionLogUpdateSchema | dict[str, Any],
+        user: CurrentUser,
+        allow_closed_edit: bool = False,
+    ) -> dict[str, Any]:
+        existing = await self.repo.get_action_log(log_id)
+        if not existing:
+            raise NotFoundError("Запись активности не найдена")
+        await self.games_service.ensure_game_writable(
+            str(existing["game_id"]), user, allow_closed_edit=allow_closed_edit
+        )
+
+        payload = (
+            data.model_dump(exclude_unset=True) if isinstance(data, ActionLogUpdateSchema) else dict(data or {})
+        )
+        patch: dict[str, Any] = {}
+        for field in ("match_id", "action_id", "player_id", "details"):
+            if field in payload and payload[field] is not None:
+                patch[field] = payload[field]
+
+        if not patch:
+            return existing
+
+        updated = await self.repo.update_action_log(log_id, patch)
+        return updated or {**existing, **patch}
+
+    async def delete_action_log(
+        self,
+        log_id: str,
+        user: CurrentUser,
+        allow_closed_edit: bool = False,
+    ) -> None:
+        existing = await self.repo.get_action_log(log_id)
+        if not existing:
+            raise NotFoundError("Запись активности не найдена")
+        await self.games_service.ensure_game_writable(
+            str(existing["game_id"]), user, allow_closed_edit=allow_closed_edit
+        )
+        await self.repo.delete_action_log(log_id)
 
     async def undo_last_action(
         self, game_id: str, match_id: str | None, user: CurrentUser, allow_closed_edit: bool = False

@@ -17,6 +17,13 @@ function normalizeId(rawValue) {
   return Number.isFinite(num) && num !== 0 ? num : rawValue;
 }
 
+function requireId(value, label) {
+  if (value === null || value === undefined || value === "") {
+    throw new Error(`Не указан ${label}`);
+  }
+  return encodeURIComponent(String(value));
+}
+
 function getStoredChatId() {
   if (typeof window === "undefined") return null;
   try {
@@ -159,7 +166,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.getGroupSettings === "function") {
         return groups.getGroupSettings(resolvedChatId);
       }
-      return apiRequest(`/api/groups/${encodeURIComponent(String(resolvedChatId))}/settings`, {
+      return apiRequest(`/api/groups/${requireId(resolvedChatId, "chat_id")}/settings`, {
         method: "GET",
       });
     },
@@ -169,7 +176,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.updateGroupSettings === "function") {
         return groups.updateGroupSettings(resolvedChatId, body);
       }
-      return apiRequest(`/api/groups/${encodeURIComponent(String(resolvedChatId))}/settings`, {
+      return apiRequest(`/api/groups/${requireId(resolvedChatId, "chat_id")}/settings`, {
         method: "PATCH",
         body,
       });
@@ -199,7 +206,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.updateVenue === "function") {
         return groups.updateVenue(normalizedId, body);
       }
-      return apiRequest(`/api/groups/venues/${encodeURIComponent(String(normalizedId))}`, {
+      return apiRequest(`/api/groups/venues/${requireId(normalizedId, "venue_id")}`, {
         method: "PATCH",
         body,
       });
@@ -240,13 +247,14 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.updateActivity === "function") {
         return groups.updateActivity(normalizedId, body);
       }
+      const encodedId = requireId(normalizedId, "activity_id");
       return requestWith405Fallback([
         {
-          path: `/api/groups/activities/${encodeURIComponent(String(normalizedId))}`,
+          path: `/api/groups/activities/${encodedId}`,
           options: { method: "PATCH", body },
         },
         {
-          path: `/api/groups/activities/${encodeURIComponent(String(normalizedId))}`,
+          path: `/api/groups/activities/${encodedId}`,
           options: { method: "PUT", body },
         },
       ]);
@@ -257,7 +265,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof groups?.deleteActivity === "function") {
         return groups.deleteActivity(normalizedId, resolvedChatId);
       }
-      const encodedId = encodeURIComponent(String(normalizedId));
+      const encodedId = requireId(normalizedId, "activity_id");
       const query = buildChatQuery(resolvedChatId);
       const groupPart =
         resolvedChatId !== null && resolvedChatId !== undefined
@@ -269,9 +277,7 @@ export function createSettingsGateway(deps = {}) {
           path: `/api/groups/activities/${encodedId}`,
           options: { method: "DELETE", query },
         },
-        ...(groupPart
-          ? [{ path: groupPart, options: { method: "DELETE" } }]
-          : []),
+        ...(groupPart ? [{ path: groupPart, options: { method: "DELETE" } }] : []),
         {
           path: `/api/activities/${encodedId}`,
           options: { method: "DELETE", query },
@@ -287,7 +293,7 @@ export function createSettingsGateway(deps = {}) {
       ]);
     },
 
-    // Games & Announcements
+    // Games, SubGames, Match Activities & Announcements
     listGames(chatId = undefined) {
       const resolvedChatId = resolveStoreValue(chatId, "chatId");
       return callOrThrow(
@@ -323,12 +329,139 @@ export function createSettingsGateway(deps = {}) {
         "Обновление игры не поддерживается текущим API"
       );
     },
+    deleteGame(gameId = undefined, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.deleteGame === "function") {
+        return games.deleteGame(resolvedGameId, resolvedChatId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}`, {
+        method: "DELETE",
+        query: buildChatQuery(resolvedChatId),
+      });
+    },
+    listSubGames(gameDayId = undefined, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.listSubGames === "function") {
+        return games.listSubGames(resolvedGameId, resolvedChatId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}/matches`, {
+        method: "GET",
+        query: buildChatQuery(resolvedChatId),
+      });
+    },
+    createSubGame(gameDayId = undefined, payload = {}, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.createSubGame === "function") {
+        return games.createSubGame(resolvedGameId, payload, resolvedChatId);
+      }
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}/matches`, {
+        method: "POST",
+        query: buildChatQuery(resolvedChatId),
+        body: payload,
+      });
+    },
+    updateSubGame(gameDayId, subGameId, payload = {}, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.updateSubGame === "function") {
+        return games.updateSubGame(resolvedGameId, subGameId, payload, resolvedChatId);
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}`,
+        {
+          method: "PATCH",
+          query: buildChatQuery(resolvedChatId),
+          body: payload,
+        }
+      );
+    },
+    deleteSubGame(gameDayId, subGameId, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.deleteSubGame === "function") {
+        return games.deleteSubGame(resolvedGameId, subGameId, resolvedChatId);
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}`,
+        {
+          method: "DELETE",
+          query: buildChatQuery(resolvedChatId),
+        }
+      );
+    },
+    listMatchActivities(gameDayId, subGameId, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.listMatchActivities === "function") {
+        return games.listMatchActivities(resolvedGameId, subGameId, resolvedChatId);
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}/activities`,
+        {
+          method: "GET",
+          query: buildChatQuery(resolvedChatId),
+        }
+      );
+    },
+    createMatchActivity(gameDayId, subGameId, payload = {}, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.createMatchActivity === "function") {
+        return games.createMatchActivity(resolvedGameId, subGameId, payload, resolvedChatId);
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}/activities`,
+        {
+          method: "POST",
+          query: buildChatQuery(resolvedChatId),
+          body: payload,
+        }
+      );
+    },
+    updateMatchActivity(gameDayId, subGameId, activityId, payload = {}, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.updateMatchActivity === "function") {
+        return games.updateMatchActivity(
+          resolvedGameId,
+          subGameId,
+          activityId,
+          payload,
+          resolvedChatId
+        );
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}/activities/${requireId(activityId, "activity_id")}`,
+        {
+          method: "PATCH",
+          query: buildChatQuery(resolvedChatId),
+          body: payload,
+        }
+      );
+    },
+    deleteMatchActivity(gameDayId, subGameId, activityId, chatId = undefined) {
+      const resolvedGameId = resolveStoreValue(gameDayId, "gameId");
+      const resolvedChatId = resolveStoreValue(chatId, "chatId");
+      if (typeof games?.deleteMatchActivity === "function") {
+        return games.deleteMatchActivity(resolvedGameId, subGameId, activityId, resolvedChatId);
+      }
+      return apiRequest(
+        `/api/games/${requireId(resolvedGameId, "game_id")}/matches/${requireId(subGameId, "match_id")}/activities/${requireId(activityId, "activity_id")}`,
+        {
+          method: "DELETE",
+          query: buildChatQuery(resolvedChatId),
+        }
+      );
+    },
     getAnnouncement(gameId = undefined) {
       const resolvedGameId = resolveStoreValue(gameId, "gameId");
       if (typeof games?.getAnnouncement === "function") {
         return games.getAnnouncement(resolvedGameId);
       }
-      return apiRequest(`/api/games/${encodeURIComponent(String(resolvedGameId))}/announcement`, {
+      return apiRequest(`/api/games/${requireId(resolvedGameId, "game_id")}/announcement`, {
         method: "GET",
       });
     },
@@ -338,7 +471,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof games?.saveAnnouncement === "function") {
         return games.saveAnnouncement(resolvedGameId, body);
       }
-      const encodedId = encodeURIComponent(String(resolvedGameId));
+      const encodedId = requireId(resolvedGameId, "game_id");
       return requestWith405Fallback([
         {
           path: `/api/games/${encodedId}/announcement`,
@@ -394,7 +527,7 @@ export function createSettingsGateway(deps = {}) {
       if (typeof players?.deletePlayer === "function") {
         return players.deletePlayer(normalizedId, resolvedChatId);
       }
-      const encodedId = encodeURIComponent(String(normalizedId));
+      const encodedId = requireId(normalizedId, "player_id");
       const query = buildChatQuery(resolvedChatId);
       const groupPart =
         resolvedChatId !== null && resolvedChatId !== undefined
@@ -406,9 +539,7 @@ export function createSettingsGateway(deps = {}) {
           path: `/api/groups/players/${encodedId}`,
           options: { method: "DELETE", query },
         },
-        ...(groupPart
-          ? [{ path: groupPart, options: { method: "DELETE" } }]
-          : []),
+        ...(groupPart ? [{ path: groupPart, options: { method: "DELETE" } }] : []),
         {
           path: `/api/players/${encodedId}`,
           options: { method: "DELETE", query },

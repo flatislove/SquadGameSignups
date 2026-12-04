@@ -16,6 +16,7 @@ export function isClosedGame(g) {
     g?.closed ||
       g?.is_closed ||
       isClosedStatusValue(g?.status) ||
+      isClosedStatusValue(g?.match_status) ||
       isClosedStatusValue(g?.state)
   );
 }
@@ -53,8 +54,10 @@ export function normalizeActivitiesList(rawActs) {
 }
 
 export function formatMatchScore(match) {
-  const scoreA = match?.score_a ?? match?.scoreA ?? match?.home_score ?? null;
-  const scoreB = match?.score_b ?? match?.scoreB ?? match?.away_score ?? null;
+  const scoreA =
+    match?.score_a ?? match?.scoreA ?? match?.home_score ?? match?.team_a_score ?? null;
+  const scoreB =
+    match?.score_b ?? match?.scoreB ?? match?.away_score ?? match?.team_b_score ?? null;
   if (scoreA !== null && scoreA !== undefined && scoreB !== null && scoreB !== undefined) {
     return `${scoreA} : ${scoreB}`;
   }
@@ -82,10 +85,13 @@ export function normalizeMatchesForGame(g, gameId) {
     const timeRange = [startTime, endTime].filter(Boolean).join(" – ");
     const scoreText = formatMatchScore(item);
     const itemClosed = isClosedGame(item);
-    const status = item?.status || (itemClosed ? "closed" : "active");
+    const status = item?.status || item?.match_status || (itemClosed ? "closed" : "active");
     const statusText =
       item?.statusText ||
-      (item?.status === "closed" || item?.status === "finished" || itemClosed
+      (item?.status === "closed" ||
+      item?.status === "finished" ||
+      item?.match_status === "finished" ||
+      itemClosed
         ? "Завершена"
         : "Активна");
 

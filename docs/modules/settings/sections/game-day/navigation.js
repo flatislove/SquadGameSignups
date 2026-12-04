@@ -59,6 +59,10 @@ export function createNavigationMethods() {
 
     _refreshCatalogsFromStore() {
       const latest = store?.getState?.() || {};
+      const nextChatId = latest.chatId ?? latest.chat_id;
+      if (nextChatId !== undefined && nextChatId !== null && nextChatId !== "") {
+        this.chatId = nextChatId;
+      }
       if (Array.isArray(latest.activities)) {
         this.availableActivities = latest.activities;
       }
@@ -170,18 +174,29 @@ export function createNavigationMethods() {
 
     confirmCloseGame(gid) {
       const targetId = String(gid);
-      this.games = normalizeGames(
-        this.games.map((g) => {
-          if (g._gid !== targetId) return g;
-          return {
-            ...g,
-            _closed: true,
-            closed: true,
-            is_closed: true,
-            status: "closed",
-          };
-        })
-      );
+      const current = this.games.find((g) => g._gid === targetId);
+      if (current) {
+        this._syncGameInStoreAndList({
+          ...current,
+          _closed: true,
+          closed: true,
+          is_closed: true,
+          status: "closed",
+        });
+      } else {
+        this.games = normalizeGames(
+          this.games.map((g) => {
+            if (g._gid !== targetId) return g;
+            return {
+              ...g,
+              _closed: true,
+              closed: true,
+              is_closed: true,
+              status: "closed",
+            };
+          })
+        );
+      }
       this.confirmCloseId = null;
       window.dispatchEvent(
         new CustomEvent("settings:action", {

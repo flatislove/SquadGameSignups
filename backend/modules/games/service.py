@@ -129,6 +129,8 @@ class GamesService:
             patch["payment_details"] = str(raw["payment_details"]).strip()
         if "status" in raw and raw["status"] is not None:
             patch["status"] = raw["status"]
+        if "is_editing_closed" in raw and raw["is_editing_closed"] is not None:
+            patch["is_editing_closed"] = bool(raw["is_editing_closed"])
         if "publish_at" in raw:
             pub_at = raw["publish_at"]
             patch["publish_at"] = pub_at.isoformat() if hasattr(pub_at, "isoformat") else pub_at
@@ -142,6 +144,16 @@ class GamesService:
         if not updated:
             raise NotFoundError("Игра не найдена")
         return updated
+
+    async def delete_game(self, game_id: str, user: CurrentUser) -> None:
+        existing = await self.get_game(game_id)
+        chat_id = parse_int_or_none(existing.get("chat_id"))
+        ctx = await resolve_access_context(user, chat_id)
+        if not ctx.is_admin:
+            raise ForbiddenError("Недостаточно прав для удаления игры")
+        deleted = await self.repo.delete_game(game_id)
+        if not deleted:
+            raise NotFoundError("Игра не найдена")
 
     async def list_signups(self, game_id: str) -> list[dict[str, Any]]:
         await self.get_game(game_id)

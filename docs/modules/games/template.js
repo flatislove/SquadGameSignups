@@ -103,6 +103,7 @@ export function renderGamesContentTemplate() {
                     Отмена
                   </button>
                   <button type="submit" class="btn btn-primary btn-sm px-3" :disabled="savingActivity">
+                    <span x-show="savingActivity" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
                     <span x-text="activityForm.editingId ? 'Сохранить' : 'Добавить'"></span>
                   </button>
                 </div>
@@ -115,7 +116,14 @@ export function renderGamesContentTemplate() {
               <h4 class="h6 fw-bold mb-0">Активности игроков</h4>
             </div>
             <div class="card-body d-flex flex-column gap-2">
-              <template x-if="subGameActivities.length === 0">
+              <template x-if="loadingActivities">
+                <div class="d-flex align-items-center justify-content-center gap-2 text-body-secondary py-3 small">
+                  <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                  <span>Загрузка активностей...</span>
+                </div>
+              </template>
+
+              <template x-if="!loadingActivities && subGameActivities.length === 0">
                 <div class="text-center text-body-secondary py-3 small">
                   Активности пока не добавлены
                 </div>
@@ -146,7 +154,8 @@ export function renderGamesContentTemplate() {
                       :disabled="savingActivity || deletingActivityId !== null"
                       @click="deleteActivity(act)"
                     >
-                      Удалить
+                      <span x-show="deletingActivityId === String(act.id)" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                      <span>Удалить</span>
                     </button>
                   </div>
                 </div>
@@ -206,6 +215,7 @@ export function renderGamesContentTemplate() {
                     Отмена
                   </button>
                   <button type="submit" class="btn btn-primary btn-sm px-3" :disabled="savingSubGame">
+                    <span x-show="savingSubGame" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
                     <span x-text="subGameForm.editingId ? 'Сохранить' : 'Добавить игру'"></span>
                   </button>
                 </div>
@@ -250,7 +260,8 @@ export function renderGamesContentTemplate() {
                       :disabled="savingSubGame || deletingSubGameId !== null"
                       @click.stop="deleteSubGame(subGame)"
                     >
-                      Удалить
+                      <span x-show="deletingSubGameId === String(subGame.id)" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                      <span>Удалить</span>
                     </button>
                   </div>
                 </div>
@@ -331,16 +342,11 @@ export function renderGamesContentTemplate() {
                     class="btn btn-link text-start text-decoration-none p-0 d-flex flex-column flex-grow-1"
                     @click="openGameDay(g)"
                   >
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
                       <strong class="text-body" x-text="formatDate(g.date)"></strong>
                       <span class="text-body-secondary small" x-text="formatTimeRange(g.start_time, g.end_time)"></span>
                       <span class="badge" :class="dayStatusBadgeClass(g)" x-text="formatDayStatusLabel(g)"></span>
                       <span class="badge text-bg-success" x-show="g._canEdit">Редактор</span>
-                    </div>
-                    <div class="small text-body-secondary">
-                      <span x-text="formatMoney(g.entry_fee)"></span>
-                      <span> · </span>
-                      <span x-text="'Лимит игроков: ' + (g.player_limit ?? '-')"></span>
                     </div>
                   </button>
 

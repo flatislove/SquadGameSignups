@@ -1,7 +1,23 @@
 import { gamesApi } from "./api.js";
 import { apiRequest } from "../../shared/api/client.js";
 
-export function normalizeSubGame(item, idx = 0) {
+function unwrapEntity(item, keys = []) {
+  if (!item || typeof item !== "object") return item;
+  for (const key of keys) {
+    if (item[key] && typeof item[key] === "object") {
+      return item[key];
+    }
+  }
+  return item;
+}
+
+export function normalizeSubGame(rawItem, idx = 0) {
+  const item = unwrapEntity(rawItem, ["match", "sub_game", "game"]);
+  const scoreFromParts =
+    item?.team_a_score !== undefined && item?.team_b_score !== undefined
+      ? `${item.team_a_score}:${item.team_b_score}`
+      : "";
+
   return {
     id: String(item?.id ?? item?.match_id ?? item?.sub_game_id ?? `sub_${idx}`),
     title: String(
@@ -9,13 +25,14 @@ export function normalizeSubGame(item, idx = 0) {
         item?.name ||
         (item?.team_a && item?.team_b ? `${item.team_a} — ${item.team_b}` : `Игра #${idx + 1}`)
     ),
-    score: String(item?.score ?? "").trim(),
-    status: String(item?.status ?? "active"),
+    score: String(item?.score ?? scoreFromParts ?? "").trim(),
+    status: String(item?.status ?? item?.match_status ?? "active"),
     raw: item,
   };
 }
 
-export function normalizeGameActivity(act, idx = 0) {
+export function normalizeGameActivity(rawAct, idx = 0) {
+  const act = unwrapEntity(rawAct, ["activity", "log", "item"]);
   const rawPts = act?.points ?? act?.weight ?? act?.value ?? 1;
   const numPts = Number(rawPts);
   return {
@@ -78,10 +95,10 @@ export async function requestSubGames(gameDayId, chatId) {
 export async function requestSaveSubGame(gameDayId, subGameId, payload, chatId) {
   const isEdit = Boolean(subGameId);
   if (isEdit && typeof gamesApi?.updateSubGame === "function") {
-    return gamesApi.updateSubGame(gameDayId, subGameId, payload);
+    return gamesApi.updateSubGame(gameDayId, subGameId, payload, chatId);
   }
   if (!isEdit && typeof gamesApi?.createSubGame === "function") {
-    return gamesApi.createSubGame(gameDayId, payload);
+    return gamesApi.createSubGame(gameDayId, payload, chatId);
   }
   if (typeof apiRequest === "function") {
     const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
@@ -100,7 +117,7 @@ export async function requestSaveSubGame(gameDayId, subGameId, payload, chatId) 
 
 export async function requestDeleteSubGame(gameDayId, subGameId, chatId) {
   if (typeof gamesApi?.deleteSubGame === "function") {
-    return gamesApi.deleteSubGame(gameDayId, subGameId);
+    return gamesApi.deleteSubGame(gameDayId, subGameId, chatId);
   }
   if (typeof apiRequest === "function") {
     const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
@@ -114,10 +131,10 @@ export async function requestDeleteSubGame(gameDayId, subGameId, chatId) {
 export async function requestSaveSubGameActivity(gameDayId, subGameId, activityId, payload, chatId) {
   const isEdit = Boolean(activityId);
   if (isEdit && typeof gamesApi?.updateMatchActivity === "function") {
-    return gamesApi.updateMatchActivity(gameDayId, subGameId, activityId, payload);
+    return gamesApi.updateMatchActivity(gameDayId, subGameId, activityId, payload, chatId);
   }
   if (!isEdit && typeof gamesApi?.createMatchActivity === "function") {
-    return gamesApi.createMatchActivity(gameDayId, subGameId, payload);
+    return gamesApi.createMatchActivity(gameDayId, subGameId, payload, chatId);
   }
   if (typeof apiRequest === "function") {
     const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";
@@ -137,7 +154,7 @@ export async function requestSaveSubGameActivity(gameDayId, subGameId, activityI
 
 export async function requestDeleteSubGameActivity(gameDayId, subGameId, activityId, chatId) {
   if (typeof gamesApi?.deleteMatchActivity === "function") {
-    return gamesApi.deleteMatchActivity(gameDayId, subGameId, activityId);
+    return gamesApi.deleteMatchActivity(gameDayId, subGameId, activityId, chatId);
   }
   if (typeof apiRequest === "function") {
     const query = chatId ? `?chat_id=${encodeURIComponent(String(chatId))}` : "";

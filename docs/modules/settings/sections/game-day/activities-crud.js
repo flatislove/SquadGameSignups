@@ -1,6 +1,45 @@
 import { apiRequest } from "../../../../shared/api/client.js";
 import { normalizeActivitiesList } from "./helpers.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function resolveChatId(ctx) {
+  const candidate =
+    ctx?.chatId ??
+    ctx?.selectedDay?.chat_id ??
+    ctx?.selectedDay?.chatId ??
+    (typeof window !== "undefined"
+      ? window.Alpine?.store?.("app")?.chatId ??
+        (() => {
+          try {
+            return window.localStorage?.getItem(ACTIVE_GROUP_STORAGE_KEY) ?? null;
+          } catch {
+            return null;
+          }
+        })()
+      : null);
+
+  if (candidate === undefined || candidate === null || candidate === "") {
+    return null;
+  }
+  const num = Number(candidate);
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : candidate;
+}
+
+function unwrapActivityResponse(res, fallbackItem) {
+  const raw = res?.activity && typeof res.activity === "object" ? res.activity : res;
+  if (!raw || typeof raw !== "object") return fallbackItem;
+  const pts = Number(raw.points ?? fallbackItem.points ?? 1);
+  return {
+    ...fallbackItem,
+    ...raw,
+    id: String(raw.id ?? raw.activity_id ?? fallbackItem.id),
+    title: String(raw.title ?? raw.name ?? fallbackItem.title),
+    playerName: String(raw.player_name ?? raw.playerName ?? fallbackItem.playerName ?? ""),
+    points: Number.isFinite(pts) ? pts : fallbackItem.points,
+  };
+}
+
 export function createEmptyActivityForm(defaultTitle = "", defaultPlayer = "") {
   return {
     id: null,
@@ -43,31 +82,10 @@ export function createActivitiesCrudMethods() {
       this.activityForm = createEmptyActivityForm();
     },
 
-    async _persistSelectedGameActivities(nextRawActivities) {
+    _syncSelectedGameActivitiesInState(nextRawActivities) {
       if (!this.selectedDay || !this.selectedGame) return;
       const gameId = String(this.selectedGame.id);
       const normalizedActs = normalizeActivitiesList(nextRawActivities);
-
-      if (typeof apiRequest === "function") {
-        try {
-          await apiRequest(
-            `/api/games/${encodeURIComponent(this.selectedDay._gid)}/matches/${encodeURIComponent(gameId)}/activities`,
-            {
-              method: "PUT",
-              body: {
-                activities: normalizedActs.map((a) => ({
-                  id: a.id,
-                  title: a.title,
-                  player_name: a.playerName,
-                  points: a.points,
-                })),
-              },
-            }
-          );
-        } catch {
-          // сохраняем в состоянии игры при отсутствии отдельного эндпоинта
-        }
-      }
 
       const nextMatches = (this.selectedDay._matches || []).map((m) => {
         if (String(m.id) !== gameId) return m;
@@ -85,7 +103,7 @@ export function createActivitiesCrudMethods() {
     },
 
     async saveActivityForm() {
-      if (!this.selectedGame || this.savingActivityForm) return;
+      if (!this.selectedDay || !this.selectedGame || this.savingActivityForm) return;
       const cleanTitle = String(this.activityForm.title || "").trim();
       if (!cleanTitle) {
         this.activityFormError = "Укажите название активности";
@@ -94,28 +112,62 @@ export function createActivitiesCrudMethods() {
 
       this.savingActivityForm = true;
       this.activityFormError = "";
+
       const isEdit = Boolean(this.activityForm.id);
-      const actId = isEdit
+      const tempId = isEdit
         ? String(this.activityForm.id)
         : `act_${Date.now()}_${this.gameActivities.length + 1}`;
       const pts = Number(this.activityForm.points);
+      const points = Number.isFinite(pts) ? pts : 1;
+      const playerName = String(this.activityForm.playerName || "").trim();
 
-      const nextItem = {
-        id: actId,
+      const draftItem = {
+        id: tempId,
         title: cleanTitle,
-        playerName: String(this.activityForm.playerName || "").trim(),
-        points: Number.isFinite(pts) ? pts : 1,
+        playerName,
+        points,
       };
+
+      const apiPayload = {
+        title: cleanTitle,
+        player_name: playerName,
+        points,
+      };
+
+      const gameDayId = encodeURIComponent(String(this.selectedDay._gid));
+      const matchId = encodeURIComponent(String(this.selectedGame.id));
+      const chatId = resolveChatId(this);
+      const query = chatId !== null ? { chat_id: chatId } : undefined;
+
+      let savedItem = draftItem;
+
+      if (typeof apiRequest === "function") {
+        try {
+          const res = isEdit
+            ? await apiRequest(
+                `/api/games/${gameDayId}/matches/${matchId}/activities/${encodeURIComponent(tempId)}`,
+                { method: "PATCH", query, body: apiPayload }
+              )
+            : await apiRequest(`/api/games/${gameDayId}/matches/${matchId}/activities`, {
+                method: "POST",
+                query,
+                body: apiPayload,
+              });
+          savedItem = unwrapActivityResponse(res, draftItem);
+        } catch {
+          // сохраняем в локальном состоянии при недоступности эндпоинта
+        }
+      }
 
       const currentActs = Array.isArray(this.selectedGame.activities)
         ? this.selectedGame.activities
         : [];
       const nextList = isEdit
-        ? currentActs.map((a) => (String(a.id) === actId ? nextItem : a))
-        : [...currentActs, nextItem];
+        ? currentActs.map((a) => (String(a.id) === tempId ? savedItem : a))
+        : [...currentActs, savedItem];
 
       try {
-        await this._persistSelectedGameActivities(nextList);
+        this._syncSelectedGameActivitiesInState(nextList);
         this.activityFormOpen = false;
         this.activityForm = createEmptyActivityForm();
       } catch (err) {
@@ -126,17 +178,33 @@ export function createActivitiesCrudMethods() {
     },
 
     async deleteActivity(activity) {
-      if (!this.selectedGame || !activity || this.deletingActivityId) return;
+      if (!this.selectedDay || !this.selectedGame || !activity || this.deletingActivityId) return;
       const actId = String(activity.id);
       this.deletingActivityId = actId;
       this.activityFormError = "";
+
+      const gameDayId = encodeURIComponent(String(this.selectedDay._gid));
+      const matchId = encodeURIComponent(String(this.selectedGame.id));
+      const chatId = resolveChatId(this);
+      const query = chatId !== null ? { chat_id: chatId } : undefined;
+
+      if (typeof apiRequest === "function") {
+        try {
+          await apiRequest(
+            `/api/games/${gameDayId}/matches/${matchId}/activities/${encodeURIComponent(actId)}`,
+            { method: "DELETE", query }
+          );
+        } catch {
+          // удаляем из локального состояния при недоступности эндпоинта
+        }
+      }
 
       const nextList = (this.selectedGame.activities || []).filter(
         (a) => String(a.id) !== actId
       );
 
       try {
-        await this._persistSelectedGameActivities(nextList);
+        this._syncSelectedGameActivitiesInState(nextList);
       } catch (err) {
         this.activityFormError = err?.message || "Не удалось удалить активность";
       } finally {

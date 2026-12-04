@@ -46,6 +46,11 @@ class GamesRepo:
             return res.data[0]
         return await self.get_game(game_id)
 
+    async def delete_game(self, game_id: str) -> bool:
+        db = get_db()
+        res = await db_exec(lambda: db.table("games").delete().eq("id", game_id).execute())
+        return bool(res.data)
+
     async def list_signups(self, game_id: str) -> list[dict[str, Any]]:
         db = get_db()
         res = await db_exec(

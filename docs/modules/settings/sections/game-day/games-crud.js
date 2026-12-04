@@ -1,5 +1,46 @@
 import { apiRequest } from "../../../../shared/api/client.js";
 
+const ACTIVE_GROUP_STORAGE_KEY = "activeGroupId";
+
+function resolveChatId(ctx) {
+  const candidate =
+    ctx?.chatId ??
+    ctx?.selectedDay?.chat_id ??
+    ctx?.selectedDay?.chatId ??
+    (typeof window !== "undefined"
+      ? window.Alpine?.store?.("app")?.chatId ??
+        (() => {
+          try {
+            return window.localStorage?.getItem(ACTIVE_GROUP_STORAGE_KEY) ?? null;
+          } catch {
+            return null;
+          }
+        })()
+      : null);
+
+  if (candidate === undefined || candidate === null || candidate === "") {
+    return null;
+  }
+  const num = Number(candidate);
+  return Number.isFinite(num) && num !== 0 ? Math.trunc(num) : candidate;
+}
+
+function toBackendMatchStatus(status) {
+  const s = String(status || "active").trim().toLowerCase();
+  if (s === "closed" || s === "finished" || s === "completed") return "finished";
+  if (s === "cancelled") return "cancelled";
+  return "active";
+}
+
+function unwrapMatchResponse(res, fallbackId) {
+  const raw = res?.match && typeof res.match === "object" ? res.match : res;
+  if (!raw || typeof raw !== "object") return { id: fallbackId };
+  return {
+    ...raw,
+    id: String(raw.id ?? raw.match_id ?? fallbackId),
+  };
+}
+
 export function createEmptyGameForm(defaultDate = "") {
   return {
     id: null,
@@ -31,7 +72,7 @@ export function createGamesCrudMethods() {
         date: match.date || this.selectedDay?.date || "",
         startTime: match.startTime || "",
         endTime: match.endTime || "",
-        score: match.scoreText || "",
+        score: match.scoreText || match.score || "",
         status:
           match.status === "closed" || match.status === "finished" ? "closed" : "active",
       };
@@ -64,31 +105,41 @@ export function createGamesCrudMethods() {
       this.savingGameForm = true;
       this.gameFormError = "";
       const isEdit = Boolean(this.gameForm.id);
-      const targetId = isEdit ? String(this.gameForm.id) : `match_${Date.now()}`;
+      const fallbackId = isEdit ? String(this.gameForm.id) : `match_${Date.now()}`;
+      let targetId = fallbackId;
+      let serverMatch = {};
+
+      const cleanScore = String(this.gameForm.score || "").trim();
+      const backendStatus = toBackendMatchStatus(this.gameForm.status);
+      const chatId = resolveChatId(this);
+      const query = chatId !== null ? { chat_id: chatId } : undefined;
 
       const payload = {
         title: cleanTitle,
         date: this.gameForm.date || this.selectedDay.date || null,
         start_time: this.gameForm.startTime || null,
         end_time: this.gameForm.endTime || null,
-        score: String(this.gameForm.score || "").trim(),
+        score: cleanScore,
         status: this.gameForm.status || "active",
+        match_status: backendStatus,
       };
 
       try {
         if (typeof apiRequest === "function") {
           try {
-            if (isEdit) {
-              await apiRequest(
-                `/api/games/${encodeURIComponent(this.selectedDay._gid)}/matches/${encodeURIComponent(targetId)}`,
-                { method: "PATCH", body: payload }
-              );
-            } else {
-              await apiRequest(
-                `/api/games/${encodeURIComponent(this.selectedDay._gid)}/matches`,
-                { method: "POST", body: payload }
-              );
-            }
+            const dayIdEnc = encodeURIComponent(String(this.selectedDay._gid));
+            const res = isEdit
+              ? await apiRequest(
+                  `/api/games/${dayIdEnc}/matches/${encodeURIComponent(fallbackId)}`,
+                  { method: "PATCH", query, body: payload }
+                )
+              : await apiRequest(`/api/games/${dayIdEnc}/matches`, {
+                  method: "POST",
+                  query,
+                  body: payload,
+                });
+            serverMatch = unwrapMatchResponse(res, fallbackId);
+            targetId = String(serverMatch.id || fallbackId);
           } catch {
             // сохраняем локально в состоянии игрового дня при отсутствии отдельного роута
           }
@@ -98,22 +149,23 @@ export function createGamesCrudMethods() {
           ? this.selectedDay._matches
           : [];
         const existingMatch = isEdit
-          ? currentMatches.find((m) => String(m.id) === targetId)
+          ? currentMatches.find((m) => String(m.id) === fallbackId)
           : null;
 
         const updatedItem = this._refreshMatchMeta({
           ...(existingMatch || { id: targetId, activities: [] }),
+          ...serverMatch,
           id: targetId,
-          title: cleanTitle,
+          title: serverMatch.title || cleanTitle,
           date: this.gameForm.date || this.selectedDay.date || "",
           startTime: this.gameForm.startTime || "",
           endTime: this.gameForm.endTime || "",
-          scoreText: String(this.gameForm.score || "").trim(),
+          scoreText: cleanScore || serverMatch.score || "",
           status: this.gameForm.status || "active",
         });
 
         const nextMatches = isEdit
-          ? currentMatches.map((m) => (String(m.id) === targetId ? updatedItem : m))
+          ? currentMatches.map((m) => (String(m.id) === fallbackId ? updatedItem : m))
           : [...currentMatches, updatedItem];
 
         this._syncGameInStoreAndList({
@@ -136,13 +188,15 @@ export function createGamesCrudMethods() {
       const targetId = String(match.id);
       this.deletingGameId = targetId;
       this.gameFormError = "";
+      const chatId = resolveChatId(this);
+      const query = chatId !== null ? { chat_id: chatId } : undefined;
 
       try {
         if (typeof apiRequest === "function") {
           try {
             await apiRequest(
               `/api/games/${encodeURIComponent(this.selectedDay._gid)}/matches/${encodeURIComponent(targetId)}`,
-              { method: "DELETE" }
+              { method: "DELETE", query }
             );
           } catch {
             // продолжаем обновление локального списка при отсутствии отдельного роута

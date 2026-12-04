@@ -56,6 +56,7 @@ export function registerGamesComponent(payload) {
     subGames: [],
     selectedSubGameId: null,
     subGameActivities: [],
+    loadingActivities: false,
     subGameForm: {
       editingId: null,
       title: "",
@@ -203,6 +204,7 @@ export function registerGamesComponent(payload) {
       this.statusMessage = "";
       this.selectedDayId = String(gameDay.id);
       this.selectedSubGameId = null;
+      this.subGameActivities = [];
       this.resetSubGameForm();
       this.resetActivityForm();
 
@@ -326,13 +328,39 @@ export function registerGamesComponent(payload) {
       }
     },
 
-    openSubGame(subGame) {
-      if (!subGame) return;
+    async openSubGame(subGame) {
+      if (!subGame || this.selectedDayId === null) return;
       this.errorMessage = "";
       this.statusMessage = "";
       this.selectedSubGameId = String(subGame.id);
       this.subGameActivities = extractActivitiesFromSubGame(subGame);
       this.resetActivityForm();
+
+      if (typeof gamesApi.listMatchActivities === "function") {
+        this.loadingActivities = true;
+        try {
+          const res = await gamesApi.listMatchActivities(
+            this.selectedDayId,
+            subGame.id,
+            this.chatId
+          );
+          const rawList = Array.isArray(res)
+            ? res
+            : Array.isArray(res?.activities)
+              ? res.activities
+              : Array.isArray(res?.items)
+                ? res.items
+                : null;
+          if (Array.isArray(rawList) && rawList.length > 0) {
+            this.subGameActivities = rawList.map((item, idx) => normalizeGameActivity(item, idx));
+            this._syncSubGameActivitiesInState();
+          }
+        } catch {
+          // Оставляем локально извлечённые активности, если отдельный эндпоинт списка не используется
+        } finally {
+          this.loadingActivities = false;
+        }
+      }
     },
 
     backToSubGames() {

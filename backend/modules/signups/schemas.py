@@ -7,6 +7,11 @@ from pydantic import BaseModel, Field
 class SignupRequest(BaseModel):
     chat_id: Optional[int] = None
     player_id: Optional[int | str] = None
+    telegram_id: Optional[int] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    full_name: Optional[str] = None
+    username: Optional[str] = None
     comment: Optional[str] = Field(default=None, max_length=500)
 
 

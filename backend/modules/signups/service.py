@@ -4,15 +4,18 @@ from typing import Any
 
 from backend.core.auth import CurrentUser
 from backend.core.permissions import resolve_access_context
+from backend.modules.players.service import PlayersService
 from backend.modules.signups.repo import SignupsRepo
 from backend.modules.signups.schemas import (
     GameSignupDetailsDTO,
     ParticipantDTO,
     SignupActionResponse,
+    SignupRequest,
 )
 
 ACTIVE_SIGNUP_STATUSES = {"confirmed", "active", "signed_up"}
 CLOSED_GAME_STATUSES = {"closed", "finished", "cancelled", "canceled", "archived"}
+NON_MEMBER_STATUSES = {"left", "kicked", "banned", "nonmember"}
 
 
 class SignupError(Exception):
@@ -23,8 +26,13 @@ class SignupError(Exception):
 
 
 class SignupsService:
-    def __init__(self, repo: SignupsRepo | None = None) -> None:
+    def __init__(
+        self,
+        repo: SignupsRepo | None = None,
+        players_service: PlayersService | None = None,
+    ) -> None:
         self.repo = repo or SignupsRepo()
+        self.players_service = players_service or PlayersService()
 
     @staticmethod
     def _is_active_signup(row: dict[str, Any]) -> bool:
@@ -61,18 +69,86 @@ class SignupsService:
         if bool(game.get("is_closed")) or status_norm in CLOSED_GAME_STATUSES:
             raise SignupError("Запись на эту игру закрыта", status_code=409)
 
+    @staticmethod
+    def _extract_telegram_id(
+        user: CurrentUser,
+        request: SignupRequest | None = None,
+    ) -> int | None:
+        raw_tg_id = (
+            getattr(request, "telegram_id", None)
+            or getattr(user, "telegram_id", None)
+            or getattr(user, "id", None)
+        )
+        if raw_tg_id is None:
+            return None
+        try:
+            return int(raw_tg_id)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _extract_player_name(
+        user: CurrentUser,
+        tg_id: int | None,
+        request: SignupRequest | None = None,
+    ) -> str:
+        full_name = getattr(request, "full_name", None) or getattr(user, "full_name", None)
+        first_name = getattr(request, "first_name", None) or getattr(user, "first_name", None)
+        last_name = getattr(request, "last_name", None) or getattr(user, "last_name", None)
+        username = getattr(request, "username", None) or getattr(user, "username", None)
+
+        combined = " ".join(part for part in [first_name, last_name] if part).strip()
+        name = str(
+            full_name or combined or username or (f"Игрок #{tg_id}" if tg_id else "Игрок")
+        ).strip()
+        return name or "Игрок"
+
+    @staticmethod
+    def _is_member_of_group(access_ctx: Any, chat_id: int | None) -> bool:
+        if chat_id is None:
+            return True
+        if access_ctx is None:
+            return False
+
+        if isinstance(access_ctx, dict):
+            if "is_member" in access_ctx:
+                return bool(access_ctx["is_member"])
+            if "in_group" in access_ctx:
+                return bool(access_ctx["in_group"])
+            status = str(
+                access_ctx.get("status") or access_ctx.get("member_status") or ""
+            ).strip().lower()
+            if status in NON_MEMBER_STATUSES:
+                return False
+            role = str(access_ctx.get("role") or "").strip().lower()
+            return bool(role or status or access_ctx.get("allowed") or access_ctx.get("can_view"))
+
+        for attr in ("is_member", "in_group", "is_group_member"):
+            if hasattr(access_ctx, attr):
+                return bool(getattr(access_ctx, attr))
+
+        status = str(
+            getattr(access_ctx, "status", None)
+            or getattr(access_ctx, "member_status", None)
+            or ""
+        ).strip().lower()
+        if status in NON_MEMBER_STATUSES:
+            return False
+
+        role = str(getattr(access_ctx, "role", None) or "").strip().lower()
+        return bool(role or status)
+
     async def _resolve_player(
         self,
         user: CurrentUser,
         chat_id: int | None = None,
+        request: SignupRequest | None = None,
     ) -> dict[str, Any] | None:
-        tg_id = getattr(user, "telegram_id", None)
-        if tg_id is None:
-            tg_id = getattr(user, "id", None)
+        tg_id = self._extract_telegram_id(user=user, request=request)
         if tg_id is not None:
             try:
                 player = await self.repo.get_player_by_telegram_id(
-                    telegram_id=int(tg_id),
+                    telegram_id=tg_id,
                     chat_id=chat_id,
                 )
                 if player:
@@ -80,10 +156,60 @@ class SignupsService:
             except (TypeError, ValueError):
                 pass
 
-        pid = getattr(user, "player_id", None)
+        pid = getattr(request, "player_id", None) or getattr(user, "player_id", None)
         if pid:
             return {"id": str(pid)}
         return None
+
+    async def _ensure_player_in_db(
+        self,
+        user: CurrentUser,
+        chat_id: int | None = None,
+        request: SignupRequest | None = None,
+    ) -> dict[str, Any]:
+        existing = await self._resolve_player(user=user, chat_id=chat_id, request=request)
+        if existing and existing.get("id"):
+            return existing
+
+        tg_id = self._extract_telegram_id(user=user, request=request)
+        name = self._extract_player_name(user=user, tg_id=tg_id, request=request)
+        raw_username = getattr(request, "username", None) or getattr(user, "username", None)
+        username = str(raw_username).lstrip("@").strip() if raw_username else None
+
+        if self.players_service and hasattr(self.players_service, "ensure_player"):
+            created = await self.players_service.ensure_player(
+                telegram_id=tg_id,
+                chat_id=chat_id,
+                name=name,
+                username=username,
+                user=user,
+            )
+            if created and created.get("id"):
+                return created
+
+        if self.players_service and hasattr(self.players_service, "create_player"):
+            created = await self.players_service.create_player(
+                {
+                    "telegram_id": tg_id,
+                    "chat_id": chat_id,
+                    "name": name,
+                    "telegram_username": username,
+                }
+            )
+            if created and created.get("id"):
+                return created
+
+        if hasattr(self.repo, "create_player"):
+            created = await self.repo.create_player(
+                telegram_id=tg_id,
+                chat_id=chat_id,
+                name=name,
+                telegram_username=username,
+            )
+            if created and created.get("id"):
+                return created
+
+        raise SignupError("Не удалось создать запись игрока в базе", status_code=500)
 
     async def _build_details(
         self,
@@ -134,7 +260,11 @@ class SignupsService:
             raise SignupError("Игра не найдена", status_code=404)
 
         effective_chat_id = chat_id if chat_id is not None else game.get("chat_id")
-        if chat_id is not None and game.get("chat_id") is not None and int(game["chat_id"]) != int(chat_id):
+        if (
+            chat_id is not None
+            and game.get("chat_id") is not None
+            and int(game["chat_id"]) != int(chat_id)
+        ):
             raise SignupError("Игра принадлежит другой группе", status_code=404)
 
         await resolve_access_context(user=user, chat_id=effective_chat_id)
@@ -151,23 +281,38 @@ class SignupsService:
         game_id: str,
         user: CurrentUser,
         chat_id: int | None = None,
+        request: SignupRequest | None = None,
     ) -> SignupActionResponse:
         game = await self.repo.get_game_with_venue(str(game_id))
         if not game:
             raise SignupError("Игра не найдена", status_code=404)
-        if chat_id is not None and game.get("chat_id") is not None and int(game["chat_id"]) != int(chat_id):
+        if (
+            chat_id is not None
+            and game.get("chat_id") is not None
+            and int(game["chat_id"]) != int(chat_id)
+        ):
             raise SignupError("Игра принадлежит другой группе", status_code=404)
 
-        effective_chat_id = chat_id if chat_id is not None else game.get("chat_id")
-        await resolve_access_context(user=user, chat_id=effective_chat_id)
+        effective_chat_id = (
+            chat_id
+            if chat_id is not None
+            else (getattr(request, "chat_id", None) if request is not None else None)
+            or game.get("chat_id")
+        )
+        access_ctx = await resolve_access_context(user=user, chat_id=effective_chat_id)
+
+        if not self._is_member_of_group(access_ctx, effective_chat_id):
+            raise SignupError("Игрок не состоит в группе", status_code=403)
 
         self._ensure_game_open(game)
 
-        player = await self._resolve_player(user=user, chat_id=effective_chat_id)
-        if not player or not player.get("id"):
-            raise SignupError("Игрок не найден", status_code=404)
-
+        player = await self._ensure_player_in_db(
+            user=user,
+            chat_id=effective_chat_id,
+            request=request,
+        )
         pid = str(player["id"])
+
         existing = await self.repo.get_signup_record(str(game_id), pid)
         if existing and self._is_active_signup(existing):
             raise SignupError("Вы уже записаны на эту игру", status_code=409)
@@ -205,7 +350,11 @@ class SignupsService:
         game = await self.repo.get_game_with_venue(str(game_id))
         if not game:
             raise SignupError("Игра не найдена", status_code=404)
-        if chat_id is not None and game.get("chat_id") is not None and int(game["chat_id"]) != int(chat_id):
+        if (
+            chat_id is not None
+            and game.get("chat_id") is not None
+            and int(game["chat_id"]) != int(chat_id)
+        ):
             raise SignupError("Игра принадлежит другой группе", status_code=404)
 
         effective_chat_id = chat_id if chat_id is not None else game.get("chat_id")

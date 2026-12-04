@@ -19,10 +19,14 @@ class SignupsRepo:
                 q = q.eq("chat_id", chat_id)
             return q.limit(1).execute()
 
-        res = await db_exec(_exec)
-        rows = res.data or []
-        if rows:
-            return rows[0]
+        try:
+            res = await db_exec(_exec)
+            rows = res.data or []
+            if rows:
+                return rows[0]
+        except Exception:
+            if chat_id is None:
+                raise
 
         if chat_id is not None:
             def _fallback():
@@ -38,6 +42,37 @@ class SignupsRepo:
             return fb_res.data[0] if fb_res.data else None
 
         return None
+
+    async def create_player(
+        self,
+        telegram_id: int | None,
+        name: str,
+        telegram_username: str | None = None,
+        chat_id: int | None = None,
+    ) -> dict[str, Any]:
+        db = get_db()
+        base_payload: dict[str, Any] = {
+            "name": name,
+        }
+        if telegram_id is not None:
+            base_payload["telegram_id"] = telegram_id
+        if telegram_username:
+            base_payload["telegram_username"] = telegram_username
+
+        payload_with_chat = dict(base_payload)
+        if chat_id is not None:
+            payload_with_chat["chat_id"] = chat_id
+
+        try:
+            res = await db_exec(lambda: db.table("players").insert(payload_with_chat).execute())
+            if res.data:
+                return res.data[0]
+        except Exception:
+            if chat_id is None:
+                raise
+
+        res = await db_exec(lambda: db.table("players").insert(base_payload).execute())
+        return res.data[0] if res.data else {}
 
     async def get_game_with_venue(self, game_id: str) -> dict[str, Any] | None:
         db = get_db()

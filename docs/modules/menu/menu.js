@@ -374,6 +374,8 @@ export function menuApp() {
   return {
     loadingProfile: true,
     loadingGroups: true,
+    roleResolved: false,
+    canManageUi: false,
     userLabel: "Загрузка...",
     userNameClass: "",
     userNameStyle: "",
@@ -392,6 +394,16 @@ export function menuApp() {
       { route: "reports", title: "Отчеты", href: "./index.html#/reports" },
       { route: "settings", title: "Настройки", href: "./index.html#/settings" },
     ],
+
+    get visibleNavItems() {
+      if (this.loadingGroups || !this.roleResolved || !Array.isArray(this.groups) || this.groups.length === 0) {
+        return [];
+      }
+      if (this.canManageUi) {
+        return this.navItems;
+      }
+      return this.navItems.filter((item) => item.route !== "settings");
+    },
 
     setIdleFlags() {
       this.loadingProfile = false;
@@ -416,6 +428,7 @@ export function menuApp() {
         roleState = { ...roleState, ...cachedRole };
       }
 
+      this.canManageUi = Boolean(roleState.canManageUi);
       this.userNameClass = roleState.nameClass;
       this.userNameStyle = roleState.nameStyle;
       this.roleTitle = roleState.title;
@@ -426,11 +439,14 @@ export function menuApp() {
 
     async refreshGroupRole(chatId) {
       const chatKey = String(chatId || "").trim();
-      if (!chatKey) {
+      if (!chatKey || !this.groups.length) {
+        this.canManageUi = false;
+        this.roleResolved = this.groups.length > 0;
         this.updateRoleDisplay();
         return;
       }
 
+      this.roleResolved = false;
       const seq = ++this._roleSeq;
       try {
         const meWithRole = await apiRequest("/api/players/me", {
@@ -449,6 +465,7 @@ export function menuApp() {
       } finally {
         if (seq === this._roleSeq) {
           this.updateRoleDisplay();
+          this.roleResolved = true;
         }
       }
     },
@@ -456,6 +473,8 @@ export function menuApp() {
     async init() {
       if (this._initialized) return;
       this._initialized = true;
+      this.roleResolved = false;
+      this.canManageUi = false;
 
       if (typeof this._unsubscribeStore === "function") {
         this._unsubscribeStore();
@@ -507,6 +526,8 @@ export function menuApp() {
         if (!this.groups.length) {
           this.selectedGroupId = "";
           this.loadingGroups = false;
+          this.canManageUi = false;
+          this.roleResolved = false;
           applySelectedGroup("", { resetContext: false });
           this.updateRoleDisplay();
         } else {
@@ -520,6 +541,8 @@ export function menuApp() {
         }
       } catch (err) {
         this.userLabel = "Ошибка загрузки";
+        this.canManageUi = false;
+        this.roleResolved = false;
         console.error("Menu init failed:", err);
       } finally {
         this.setIdleFlags();
@@ -527,6 +550,7 @@ export function menuApp() {
     },
 
     async onGroupChange() {
+      this.roleResolved = false;
       applySelectedGroup(this.selectedGroupId, { resetContext: true });
       await this.refreshGroupRole(this.selectedGroupId);
     },

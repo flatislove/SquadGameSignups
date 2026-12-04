@@ -6,23 +6,111 @@ from backend.core.db import db_exec, get_db
 
 __all__ = ["GamesRepo", "AnnouncementsRepo"]
 
+ACTIVE_SIGNUP_STATUSES = {"confirmed", "reserve"}
+
 
 class GamesRepo:
     async def get_game(self, game_id: str) -> dict[str, Any] | None:
         db = get_db()
         res = await db_exec(lambda: db.table("games").select("*").eq("id", game_id).limit(1).execute())
-        return res.data[0] if res.data else None
+        game = res.data[0] if res.data else None
+        if not game:
+            return None
+        enriched = await self._attach_signups([game])
+        return enriched[0]
+
+    async def _attach_signups(self, games: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not games:
+            return []
+
+        game_ids = [str(g["id"]) for g in games if g.get("id") is not None]
+        if not game_ids:
+            return games
+
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
+            .in_("game_id", game_ids)
+            .order("created_at")
+            .execute()
+        )
+        all_signups = res.data or []
+
+        by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
+        for row in all_signups:
+            gid = str(row.get("game_id") or "")
+            if gid not in by_game:
+                continue
+            status_val = str(row.get("signup_status") or "confirmed").strip().lower()
+            if status_val == "cancelled" or (
+                ACTIVE_SIGNUP_STATUSES and status_val not in ACTIVE_SIGNUP_STATUSES
+            ):
+                continue
+            by_game[gid].append(row)
+
+        enriched: list[dict[str, Any]] = []
+        for game in games:
+            gid = str(game.get("id") or "")
+            active_rows = by_game.get(gid, [])
+            count = len(active_rows)
+            item = dict(game)
+            item["signups"] = active_rows
+            item["signed_up_count"] = count
+            item["signups_count"] = count
+            enriched.append(item)
+
+        return enriched
 
     async def list_games(self, chat_id: int | None = None) -> list[dict[str, Any]]:
         db = get_db()
+
         if chat_id is not None:
-            res = await db_exec(
+            direct_res = await db_exec(
                 lambda: db.table("games")
                 .select("*")
                 .eq("chat_id", chat_id)
                 .order("date", desc=True)
                 .order("created_at", desc=True)
                 .execute()
+            )
+            games_map: dict[str, dict[str, Any]] = {}
+            for row in direct_res.data or []:
+                if row.get("id") is not None:
+                    games_map[str(row["id"])] = row
+
+            ann_res = await db_exec(
+                lambda: db.table("announcements")
+                .select("game_id, status, target_chat_ids")
+                .contains("target_chat_ids", [chat_id])
+                .neq("status", "cancelled")
+                .execute()
+            )
+            extra_game_ids = [
+                str(a["game_id"])
+                for a in (ann_res.data or [])
+                if a.get("game_id") is not None and str(a["game_id"]) not in games_map
+            ]
+            if extra_game_ids:
+                extra_res = await db_exec(
+                    lambda: db.table("games")
+                    .select("*")
+                    .in_("id", extra_game_ids)
+                    .order("date", desc=True)
+                    .order("created_at", desc=True)
+                    .execute()
+                )
+                for row in extra_res.data or []:
+                    if row.get("id") is not None:
+                        games_map[str(row["id"])] = row
+
+            games = list(games_map.values())
+            games.sort(
+                key=lambda g: (
+                    str(g.get("date") or ""),
+                    str(g.get("created_at") or ""),
+                ),
+                reverse=True,
             )
         else:
             res = await db_exec(
@@ -32,19 +120,27 @@ class GamesRepo:
                 .order("created_at", desc=True)
                 .execute()
             )
-        return res.data or []
+            games = res.data or []
+
+        return await self._attach_signups(games)
 
     async def create_game(self, payload: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
         res = await db_exec(lambda: db.table("games").insert(payload).execute())
-        return res.data[0] if res.data else payload
+        created = res.data[0] if res.data else payload
+        if created.get("id") is not None:
+            enriched = await self._attach_signups([created])
+            return enriched[0]
+        return created
 
     async def update_game(self, game_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         db = get_db()
         res = await db_exec(lambda: db.table("games").update(payload).eq("id", game_id).execute())
-        if res.data:
-            return res.data[0]
-        return await self.get_game(game_id)
+        game = res.data[0] if res.data else await self.get_game(game_id)
+        if not game:
+            return None
+        enriched = await self._attach_signups([game])
+        return enriched[0]
 
     async def delete_game(self, game_id: str) -> bool:
         db = get_db()
@@ -54,7 +150,11 @@ class GamesRepo:
     async def list_signups(self, game_id: str) -> list[dict[str, Any]]:
         db = get_db()
         res = await db_exec(
-            lambda: db.table("signups").select("*").eq("game_id", game_id).order("created_at").execute()
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
+            .eq("game_id", game_id)
+            .order("created_at")
+            .execute()
         )
         return res.data or []
 

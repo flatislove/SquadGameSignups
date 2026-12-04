@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -54,3 +54,18 @@ class SignupCreateSchema(BaseModel):
     game_id: str
     player_id: str
     signup_status: Literal["confirmed", "reserve", "cancelled"] = "confirmed"
+
+
+class GameListItemSchema(BaseModel):
+    id: str
+    chat_id: Optional[int] = None
+    venue_id: Optional[str] = None
+    date: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    entry_fee: float = 0.0
+    player_limit: int = 18
+    signed_up_count: int = 0
+    signups_count: int = 0
+    signups: list[dict[str, Any]] = Field(default_factory=list)
+    status: str = "open"

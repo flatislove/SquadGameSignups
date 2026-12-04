@@ -4,13 +4,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.core.auth import CurrentUser
-from backend.core.db import parse_int_or_none
+from backend.core.db import db_exec, get_db, parse_int_or_none
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.core.permissions import resolve_access_context
 from backend.modules.games.repo import AnnouncementsRepo, GamesRepo
 from backend.modules.games.schemas import GameCreateSchema, SignupCreateSchema
 
 __all__ = ["GamesService", "AnnouncementsService"]
+
+ACTIVE_SIGNUP_STATUSES = {"confirmed", "reserve"}
 
 
 def _normalize_reminders(reminders: list[dict[str, Any]] | None) -> list[dict[str, str]]:
@@ -31,11 +33,52 @@ class GamesService:
     def __init__(self, repo: GamesRepo | None = None) -> None:
         self.repo = repo or GamesRepo()
 
+    async def _enrich_games_with_signups(self, games: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not games:
+            return []
+
+        game_ids = [str(g["id"]) for g in games if g.get("id") is not None]
+        if not game_ids:
+            return games
+
+        db = get_db()
+        res = await db_exec(
+            lambda: db.table("signups")
+            .select("id, game_id, player_id, signup_status, payment_status, created_at, players(id, name, telegram_username)")
+            .in_("game_id", game_ids)
+            .order("created_at")
+            .execute()
+        )
+        rows = res.data or []
+
+        by_game: dict[str, list[dict[str, Any]]] = {gid: [] for gid in game_ids}
+        for row in rows:
+            gid = str(row.get("game_id") or "")
+            if gid not in by_game:
+                continue
+            status_val = str(row.get("signup_status") or "confirmed").strip().lower()
+            if status_val == "cancelled" or status_val not in ACTIVE_SIGNUP_STATUSES:
+                continue
+            by_game[gid].append(row)
+
+        enriched: list[dict[str, Any]] = []
+        for game in games:
+            gid = str(game.get("id") or "")
+            active_rows = by_game.get(gid, [])
+            count = len(active_rows)
+            item = dict(game)
+            item["signups"] = active_rows
+            item["signed_up_count"] = count
+            item["signups_count"] = count
+            enriched.append(item)
+        return enriched
+
     async def get_game(self, game_id: str) -> dict[str, Any]:
         game = await self.repo.get_game(game_id)
         if not game:
             raise NotFoundError("Игра не найдена")
-        return game
+        enriched = await self._enrich_games_with_signups([game])
+        return enriched[0]
 
     async def ensure_game_writable(
         self,
@@ -58,7 +101,8 @@ class GamesService:
         return game
 
     async def list_games(self, chat_id: int | None = None) -> list[dict[str, Any]]:
-        return await self.repo.list_games(chat_id=chat_id)
+        games = await self.repo.list_games(chat_id=chat_id)
+        return await self._enrich_games_with_signups(games)
 
     async def create_game(self, data: GameCreateSchema, user: CurrentUser) -> dict[str, Any]:
         ctx = await resolve_access_context(user, data.chat_id)
@@ -80,7 +124,9 @@ class GamesService:
             "publish_at": data.publish_at.isoformat() if data.publish_at else None,
             "payment_reminders": reminders,
         }
-        return await self.repo.create_game(payload)
+        created = await self.repo.create_game(payload)
+        enriched = await self._enrich_games_with_signups([created])
+        return enriched[0]
 
     async def update_game(
         self,
@@ -143,7 +189,8 @@ class GamesService:
         updated = await self.repo.update_game(game_id, patch)
         if not updated:
             raise NotFoundError("Игра не найдена")
-        return updated
+        enriched = await self._enrich_games_with_signups([updated])
+        return enriched[0]
 
     async def delete_game(self, game_id: str, user: CurrentUser) -> None:
         existing = await self.get_game(game_id)

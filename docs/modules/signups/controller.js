@@ -35,6 +35,64 @@ function getCurrentUserId() {
   return user?.player_id ?? user?.id ?? user?.telegram_id ?? null;
 }
 
+function normalizeGameWithSignups(game) {
+  const rawSignups = Array.isArray(game?.signups)
+    ? game.signups
+    : Array.isArray(game?.participants)
+      ? game.participants
+      : [];
+
+  const activeSignups = rawSignups.filter(
+    (item) => String(item?.signup_status || "confirmed").trim().toLowerCase() !== "cancelled"
+  );
+
+  const rawCount =
+    game?.signed_up_count ?? game?.signups_count ?? game?.registered_count ?? null;
+  const count =
+    typeof rawCount === "number" && Number.isFinite(rawCount)
+      ? rawCount
+      : activeSignups.length;
+
+  return {
+    ...game,
+    signups: activeSignups,
+    signed_up_count: count,
+    signups_count: count,
+  };
+}
+
+function checkIsSignedUp(game, mePayload, fallbackUserId) {
+  const candidateIds = [
+    mePayload?.player_id,
+    mePayload?.player?.id,
+    mePayload?.id,
+    mePayload?.telegram_id,
+    mePayload?.player?.telegram_id,
+    fallbackUserId,
+  ]
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    .map((v) => String(v));
+
+  for (const id of candidateIds) {
+    if (isGameSignedUp(game, id)) {
+      return true;
+    }
+  }
+
+  const activeSignups = Array.isArray(game?.signups) ? game.signups : [];
+  return activeSignups.some((row) => {
+    const rowIds = [
+      row?.player_id,
+      row?.players?.id,
+      row?.telegram_id,
+      row?.players?.telegram_id,
+    ]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+      .map((v) => String(v));
+    return rowIds.some((rid) => candidateIds.includes(rid));
+  });
+}
+
 export function createSignupsController() {
   return {
     chatId: null,
@@ -111,8 +169,8 @@ export function createSignupsController() {
 
         if (seq !== this._reloadSeq) return;
 
-        if (meRes.status === "fulfilled" && meRes.value) {
-          const meData = meRes.value;
+        const meData = meRes.status === "fulfilled" && meRes.value ? meRes.value : null;
+        if (meData) {
           const rawBalance =
             meData.balance ?? meData.player?.balance ?? meData.wallet?.balance ?? 0;
           this.balanceText = formatBalanceValue(rawBalance);
@@ -131,19 +189,16 @@ export function createSignupsController() {
             ? gamesRes.value
             : [];
 
-        const currentUserId =
-          meRes.status === "fulfilled"
-            ? (meRes.value?.id ?? meRes.value?.player_id ?? getCurrentUserId())
-            : getCurrentUserId();
-
+        const fallbackUserId = getCurrentUserId();
         const signed = [];
         const available = [];
 
-        for (const game of rawGames) {
-          const card = formatSignupGameCard(game);
-          if (isGameSignedUp(game, currentUserId)) {
+        for (const rawGame of rawGames) {
+          const normalizedGame = normalizeGameWithSignups(rawGame);
+          const card = formatSignupGameCard(normalizedGame);
+          if (checkIsSignedUp(normalizedGame, meData, fallbackUserId)) {
             signed.push(card);
-          } else if (isGameOpenForSignup(game)) {
+          } else if (isGameOpenForSignup(normalizedGame)) {
             available.push(card);
           }
         }

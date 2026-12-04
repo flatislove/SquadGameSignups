@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from backend.core.auth import CurrentUser
@@ -160,7 +161,7 @@ class SignupsService:
         if tg_id is not None:
             try:
                 player = await self.repo.get_player_by_telegram_id(
-                    telegram_id=tg_id,
+                    telegram_id=int(tg_id),
                     chat_id=chat_id,
                 )
                 if player:
@@ -176,7 +177,7 @@ class SignupsService:
     async def _call_players_service_create(
         self,
         players_svc: Any,
-        payload: dict[str, Any],
+        payload_obj: SimpleNamespace,
         user: CurrentUser,
         chat_id: int | None,
     ) -> dict[str, Any] | None:
@@ -185,11 +186,11 @@ class SignupsService:
             return None
 
         call_variants = [
-            lambda: create_fn(payload, user),
-            lambda: create_fn(payload, user=user),
-            lambda: create_fn(user=user, payload=payload),
-            lambda: create_fn(payload=payload, user=user, chat_id=chat_id),
-            lambda: create_fn(**payload, user=user),
+            lambda: create_fn(payload_obj, user),
+            lambda: create_fn(payload_obj, user=user),
+            lambda: create_fn(user=user, payload=payload_obj),
+            lambda: create_fn(payload=payload_obj, user=user, chat_id=chat_id),
+            lambda: create_fn(payload_obj),
         ]
 
         last_exc: Exception | None = None
@@ -224,19 +225,20 @@ class SignupsService:
         raw_username = getattr(request, "username", None) or getattr(user, "username", None)
         username = str(raw_username).lstrip("@").strip() if raw_username else None
 
-        payload: dict[str, Any] = {
-            "name": name,
-            "telegram_id": tg_id,
-            "telegram_username": username,
-        }
-        if chat_id is not None:
-            payload["chat_id"] = chat_id
+        payload_obj = SimpleNamespace(
+            chat_id=chat_id,
+            name=name,
+            full_name=name,
+            telegram_id=tg_id,
+            telegram_username=username,
+            username=username,
+        )
 
         players_svc = self._get_players_service()
         if players_svc is not None:
             created = await self._call_players_service_create(
                 players_svc=players_svc,
-                payload=payload,
+                payload_obj=payload_obj,
                 user=user,
                 chat_id=chat_id,
             )

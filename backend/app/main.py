@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.types import Update
+from aiogram.enums import MessageEntityType, ParseMode
+from aiogram.types import Message, MessageEntity, Update
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -38,12 +38,56 @@ _ = (
 )
 
 
+def _build_rich_table_test_router() -> Router:
+    router = Router(name="test_777_rich_table")
+
+    @router.message(F.text == "777")
+    async def on_777(message: Message) -> None:
+        table_entity_type = next(
+            (
+                member
+                for member in MessageEntityType
+                if "table" in member.value.lower() or "rich" in member.value.lower()
+            ),
+            None,
+        )
+
+        # Формируем текст и смещения в UTF-16 code units (как требует Telegram Bot API)
+        header_line = "Команда | Очки"
+        row_1 = "Команда 1 | 18"
+        row_2 = "Команда 2 | 15"
+        body_text = f"{header_line}\n{row_1}\n{row_2}"
+
+        entities: list[MessageEntity] = []
+        if table_entity_type is not None:
+            offset = len(body_text.encode("utf-16-le")) // 2
+            length = len(body_text.encode("utf-16-le")) // 2
+            entities.append(
+                MessageEntity(
+                    type=table_entity_type,
+                    offset=0,
+                    length=length,
+                )
+            )
+            await message.answer(body_text, entities=entities, parse_mode=None)
+            return
+
+        available_types = ", ".join(m.value for m in MessageEntityType)
+        await message.answer(
+            f"{body_text}\n\n[debug] Table/Rich entity not found in MessageEntityType: {available_types}",
+            parse_mode=None,
+        )
+
+    return router
+
+
 def create_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
     bot = Bot(
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
+    dp.include_router(_build_rich_table_test_router())
     return bot, dp
 
 

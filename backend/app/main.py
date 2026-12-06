@@ -9,9 +9,11 @@ from typing import Any
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.methods import TelegramMethod
 from aiogram.types import Message, Update
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import Field
 from sqlalchemy import text
 
 from backend.app.core.config import settings
@@ -42,6 +44,17 @@ _ = (
     games_models,
     notifications_models,
 )
+
+
+class _SendRichMessage(TelegramMethod[dict[str, Any]]):
+    __returning__ = dict[str, Any]
+    __api_method__ = "sendRichMessage"
+
+    chat_id: int | str
+    rich_message: str
+    message_thread_id: int | None = Field(default=None)
+    disable_notification: bool | None = Field(default=None)
+    protect_content: bool | None = Field(default=None)
 
 
 def _build_demo_rich_html_table() -> str:
@@ -112,28 +125,26 @@ def _build_rich_table_test_router() -> Router:
         )
 
         try:
-            raw_res = await message.bot.session.make_request(
-                message.bot,
-                method_name="sendRichMessage",  # type: ignore[arg-type]
-                method_params={
-                    "chat_id": chat_id,
-                    "rich_message": json.dumps(rich_message_payload, ensure_ascii=False),
-                },
+            method_call = _SendRichMessage(
+                chat_id=chat_id,
+                rich_message=json.dumps(rich_message_payload, ensure_ascii=False),
             )
+            raw_res = await message.bot.session.make_request(message.bot, method_call)
             sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
             logger.info(
-                "RENDER_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s strategy=sendRichMessage_html",
+                "RENDER_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s strategy=sendRichMessage_html raw_res=%s",
                 message.message_id,
                 sent_id,
                 chat_id,
+                raw_res,
             )
             return
         except Exception as exc:
             logger.warning(
-                "RENDER_FALLBACK | trigger_msg_id=%s chat_id=%s strategy=html_pre reason=%s",
+                "RENDER_FALLBACK | trigger_msg_id=%s chat_id=%s strategy=html_pre reason=%r",
                 message.message_id,
                 chat_id,
-                repr(exc),
+                exc,
             )
 
         fallback_html = _build_demo_pre_fallback()

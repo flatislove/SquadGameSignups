@@ -69,7 +69,36 @@ class _MediaBatch:
     flush_task: asyncio.Task[None] | None = None
 
 
+async def _send_rich_or_html(
+    bot: Bot,
+    chat_id: int,
+    rich_html: str,
+    fallback_html: str | None = None,
+    tag: str = "item",
+) -> None:
+    payload = {"html": rich_html}
+    try:
+        method_call = _SendRichMessage(
+            chat_id=chat_id,
+            rich_message=json.dumps(payload, ensure_ascii=False),
+        )
+        raw_res = await bot.session.make_request(bot, method_call)
+        sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
+        logger.info("RICH_SEND_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent_id)
+        return
+    except Exception as exc:
+        logger.warning("RICH_SEND_ERR | tag=%s chat_id=%s reason=%r", tag, chat_id, exc)
+
+    sent = await bot.send_message(
+        chat_id=chat_id,
+        text=fallback_html if fallback_html is not None else rich_html,
+        parse_mode=ParseMode.HTML,
+    )
+    logger.info("HTML_FALLBACK_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent.message_id)
+
+
 def _render_html_table(
+    title: str,
     headers: list[str],
     rows: list[list[str]],
     alignments: list[str] | None = None,
@@ -92,22 +121,27 @@ def _render_html_table(
         )
         body_rows.append(f"<tr>{cells}</tr>")
 
-    return f"<table{b_attr}{s_attr}><tr>{header_cells}</tr>{''.join(body_rows)}</table>"
+    return (
+        f"<b>{html.escape(title)}</b>"
+        f"<table{b_attr}{s_attr}><tr>{header_cells}</tr>{''.join(body_rows)}</table>"
+    )
 
 
-def _build_rich_post_html() -> str:
+def _build_777_separate_messages() -> list[tuple[str, str]]:
     table_1 = _render_html_table(
-        headers=["Смена", "Локация", "Формат", "Статус"],
+        title="Таблица 1. Расписание смен",
+        headers=["Смена", "Зал", "Статус"],
         rows=[
-            ["Утро (08:00)", "Зал «Восход»", "Разминка и подача", "Подтверждено"],
-            ["День (13:30)", "Площадка «Север»", "Тактика и приём", "В очереди"],
-            ["Вечер (19:00)", "Арена «Юг»", "Контрольный сет", "Отменено"],
+            ["Утро (08:00)", "Зал «Восход»", "Ок"],
+            ["День (13:30)", "Площадка «Север»", "Очередь"],
+            ["Вечер (19:00)", "Арена «Юг»", "Отмена"],
         ],
-        alignments=["left", "left", "left", "center"],
+        alignments=["left", "left", "center"],
     )
 
     table_2 = _render_html_table(
-        headers=["Показатель", "План", "Факт", "Отклонение"],
+        title="Таблица 2. Метрики сессии",
+        headers=["Показатель", "План", "Факт", "Δ"],
         rows=[
             ["Подачи в цель", "120", "134", "+14"],
             ["Приём в зону", "95", "88", "-7"],
@@ -117,165 +151,61 @@ def _build_rich_post_html() -> str:
     )
 
     table_3 = _render_html_table(
+        title="Таблица 3. Инвентарь",
         headers=["Позиция", "Кол-во", "Состояние"],
         rows=[
             ["Мячи игровые", "6", "Готово"],
             ["Манишки командные", "18", "Готово"],
-            ["Аптечка и лед", "1", "Проверено"],
+            ["Аптечка и лёд", "1", "Проверено"],
         ],
         alignments=["left", "center", "center"],
     )
 
-    lists_block = (
+    lists_msg = (
         "<b>Списки</b>\n"
         "• Разминка суставов и стоп\n"
         "• Отработка приёма по линиям\n"
         "• Игровые розыгрыши на счёт"
     )
 
-    checklist_block = (
+    checklist_msg = (
         "<b>Чек-лист подготовки</b>\n"
         "☑ Проверить разметку и сетку\n"
         "☑ Сверить список участников\n"
         "☐ Подготовить финальный отчёт"
     )
 
-    expandable_block = (
+    expandable_msg = (
         "<blockquote expandable>"
-        "<b>Раскрывающийся блок (детали)</b>\n"
-        "Внутри можно спрятать длинные регламенты, примечания по залу или технические заметки, "
-        "чтобы не перегружать основной пост."
+        "<b>Раскрывающийся блок</b>\n"
+        "Детальный регламент, примечания по залу и технические заметки."
         "</blockquote>"
     )
 
-    latex_block = (
+    latex_msg = (
         "<b>LaTeX-формулы</b>\n"
-        "Эффективность атаки: <code>\\eta = \\frac{K - E}{A}</code>, "
-        "баланс рейтинга: <code>\\Delta R = \\mu_1 - \\mu_2</code>"
+        "Эффективность атаки: <code>\\eta = \\frac{K - E}{A}</code>\n"
+        "Баланс рейтинга: <code>\\Delta R = \\mu_1 - \\mu_2</code>"
     )
 
-    media_and_buttons_block = (
-        "<b>Медиа, кнопки и новые возможности Bot API</b>\n"
-        "• <b>Медиа и HTML-виджеты:</b> в Rich Messages поддерживаются встроенные медиаблоки и виджеты на HTML.\n"
-        "• <b>Кнопки в Rich Messages:</b> интерактивные кнопки прямо внутри Rich-сообщения.\n"
-        "• <b>Черновики:</b> сохранение и доработка черновиков публикаций перед отправкой.\n"
-        "• <b>Гостевой режим и теги участников:</b> удобная разметка гостей, ролей и упоминаний участников."
-    )
+    media_msg = "<b>Медиа и HTML-виджеты</b>\nВстроенные медиаблоки и виджеты на HTML."
+    buttons_msg = "<b>Кнопки в Rich Messages</b>\nИнтерактивные кнопки внутри Rich-сообщения."
+    drafts_msg = "<b>Черновики</b>\nСохранение и доработка черновиков публикаций перед отправкой."
+    guest_tags_msg = "<b>Гостевой режим и теги участников</b>\nРазметка гостей, ролей и тегов участников."
 
-    return (
-        "<h3>Пост с 3 таблицами и фичами Rich Messages</h3>"
-        "<b>Таблица 1. Расписание смен</b>\n"
-        f"{table_1}\n"
-        "<b>Таблица 2. Метрики сессии</b>\n"
-        f"{table_2}\n"
-        "<b>Таблица 3. Инвентарь</b>\n"
-        f"{table_3}\n"
-        f"{lists_block}\n\n"
-        f"{checklist_block}\n\n"
-        f"{expandable_block}\n\n"
-        f"{latex_block}\n\n"
-        f"{media_and_buttons_block}"
-    )
-
-
-def _build_rich_post_blocks_payload() -> dict[str, Any]:
-    return {
-        "blocks": [
-            {"type": "heading", "level": 3, "text": "Пост с 3 таблицами и фичами Rich Messages"},
-            {"type": "paragraph", "text": "Таблица 1. Расписание смен"},
-            {
-                "type": "table",
-                "bordered": True,
-                "striped": True,
-                "rows": [
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Смена", "align": "left"},
-                            {"type": "table_cell", "text": "Локация", "align": "left"},
-                            {"type": "table_cell", "text": "Формат", "align": "left"},
-                            {"type": "table_cell", "text": "Статус", "align": "center"},
-                        ]
-                    },
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Утро (08:00)", "align": "left"},
-                            {"type": "table_cell", "text": "Зал «Восход»", "align": "left"},
-                            {"type": "table_cell", "text": "Разминка и подача", "align": "left"},
-                            {"type": "table_cell", "text": "Подтверждено", "align": "center"},
-                        ]
-                    },
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "День (13:30)", "align": "left"},
-                            {"type": "table_cell", "text": "Площадка «Север»", "align": "left"},
-                            {"type": "table_cell", "text": "Тактика и приём", "align": "left"},
-                            {"type": "table_cell", "text": "В очереди", "align": "center"},
-                        ]
-                    },
-                ],
-            },
-            {"type": "paragraph", "text": "Таблица 2. Метрики сессии"},
-            {
-                "type": "table",
-                "bordered": True,
-                "striped": True,
-                "rows": [
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Показатель", "align": "left"},
-                            {"type": "table_cell", "text": "План", "align": "right"},
-                            {"type": "table_cell", "text": "Факт", "align": "right"},
-                        ]
-                    },
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Подачи в цель", "align": "left"},
-                            {"type": "table_cell", "text": "120", "align": "right"},
-                            {"type": "table_cell", "text": "134", "align": "right"},
-                        ]
-                    },
-                ],
-            },
-            {"type": "paragraph", "text": "Таблица 3. Инвентарь"},
-            {
-                "type": "table",
-                "bordered": True,
-                "striped": True,
-                "rows": [
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Позиция", "align": "left"},
-                            {"type": "table_cell", "text": "Кол-во", "align": "center"},
-                            {"type": "table_cell", "text": "Состояние", "align": "center"},
-                        ]
-                    },
-                    {
-                        "cells": [
-                            {"type": "table_cell", "text": "Мячи игровые", "align": "left"},
-                            {"type": "table_cell", "text": "6", "align": "center"},
-                            {"type": "table_cell", "text": "Готово", "align": "center"},
-                        ]
-                    },
-                ],
-            },
-            {
-                "type": "list",
-                "items": [
-                    "Списки — структурированные пункты без лишнего шума",
-                    "Чек-листы — отметка готовности задач и пунктов проверки",
-                    "Раскрывающиеся блоки — сворачиваемые детали в посте",
-                    "LaTeX — математические и статистические формулы",
-                    "Медиа и HTML-виджеты — встроенные медиа и HTML-компоненты",
-                    "Кнопки в Rich Messages — быстрые действия внутри сообщения",
-                    "Черновики, гостевой режим и теги участников",
-                ],
-            },
-            {
-                "type": "latex",
-                "expression": r"\eta = \frac{K - E}{A}",
-            },
-        ]
-    }
+    return [
+        ("table_1", table_1),
+        ("table_2", table_2),
+        ("table_3", table_3),
+        ("lists", lists_msg),
+        ("checklist", checklist_msg),
+        ("expandable", expandable_msg),
+        ("latex", latex_msg),
+        ("media", media_msg),
+        ("buttons", buttons_msg),
+        ("drafts", drafts_msg),
+        ("guest_tags", guest_tags_msg),
+    ]
 
 
 def _build_rich_table_test_router() -> Router:
@@ -283,113 +213,25 @@ def _build_rich_table_test_router() -> Router:
 
     @router.message(F.text == "777")
     async def on_777(message: Message) -> None:
-        user_id = message.from_user.id if message.from_user else None
-        username = message.from_user.username if message.from_user else None
         chat_id = message.chat.id
-
         logger.info(
-            "INCOMING_MSG | msg_id=%s chat_id=%s user_id=%s username=%s text=%r",
+            "INCOMING_777 | msg_id=%s chat_id=%s user_id=%s",
             message.message_id,
             chat_id,
-            user_id,
-            username,
-            message.text,
+            message.from_user.id if message.from_user else None,
         )
 
-        rich_html = _build_rich_post_html()
-        html_payload: dict[str, Any] = {"html": rich_html}
-        blocks_payload: dict[str, Any] = _build_rich_post_blocks_payload()
-
-        logger.info(
-            "RENDER_START | msg_id=%s chat_id=%s tables=3 strategy=sendRichMessage_html",
-            message.message_id,
-            chat_id,
-        )
-
-        try:
-            method_call = _SendRichMessage(
+        for tag, content_html in _build_777_separate_messages():
+            await _send_rich_or_html(
+                bot=message.bot,
                 chat_id=chat_id,
-                rich_message=json.dumps(html_payload, ensure_ascii=False),
+                rich_html=content_html,
+                fallback_html=content_html,
+                tag=tag,
             )
-            raw_res = await message.bot.session.make_request(message.bot, method_call)
-            sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
-            logger.info(
-                "RENDER_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s strategy=sendRichMessage_html raw_res=%s",
-                message.message_id,
-                sent_id,
-                chat_id,
-                raw_res,
-            )
-            return
-        except Exception as exc_html:
-            logger.warning(
-                "RENDER_HTML_ERR | trigger_msg_id=%s chat_id=%s reason=%r",
-                message.message_id,
-                chat_id,
-                exc_html,
-            )
-
-        try:
-            method_blocks = _SendRichMessage(
-                chat_id=chat_id,
-                rich_message=json.dumps(blocks_payload, ensure_ascii=False),
-            )
-            raw_res = await message.bot.session.make_request(message.bot, method_blocks)
-            sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
-            logger.info(
-                "RENDER_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s strategy=sendRichMessage_blocks raw_res=%s",
-                message.message_id,
-                sent_id,
-                chat_id,
-                raw_res,
-            )
-            return
-        except Exception as exc_blocks:
-            logger.warning(
-                "RENDER_FALLBACK | trigger_msg_id=%s chat_id=%s strategy=html reason=%r",
-                message.message_id,
-                chat_id,
-                exc_blocks,
-            )
-
-        sent = await message.answer(rich_html, parse_mode=ParseMode.HTML)
-        logger.info(
-            "RENDER_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s strategy=html_fallback",
-            message.message_id,
-            sent.message_id,
-            chat_id,
-        )
+            await asyncio.sleep(0.15)
 
     return router
-
-
-def _build_slideshow_rich_html(file_ids: list[str]) -> str:
-    items = "".join(
-        f'<tg-photo file-id="{html.escape(fid)}"></tg-photo>'
-        for fid in file_ids
-    )
-    return f"<b>Слайд-шоу ({len(file_ids)} фото)</b><tg-slideshow>{items}</tg-slideshow>"
-
-
-def _build_slideshow_blocks_payload(file_ids: list[str]) -> dict[str, Any]:
-    return {
-        "blocks": [
-            {
-                "type": "paragraph",
-                "text": f"Слайд-шоу ({len(file_ids)} фото)",
-            },
-            {
-                "type": "slideshow",
-                "blocks": [
-                    {
-                        "type": "photo",
-                        "photo": fid,
-                    }
-                    for fid in file_ids
-                ],
-            },
-        ]
-    }
 
 
 def _build_slideshow_router() -> Router:
@@ -397,71 +239,39 @@ def _build_slideshow_router() -> Router:
     batches: dict[tuple[int, str], _MediaBatch] = defaultdict(_MediaBatch)
     locks: dict[tuple[int, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def _publish_batch(bot: Any, chat_id: int, trigger_msg_id: int, file_ids: list[str]) -> None:
+    async def _publish_batch(bot: Bot, chat_id: int, trigger_msg_id: int, file_ids: list[str]) -> None:
         if not file_ids:
             return
 
-        html_payload = {"html": _build_slideshow_rich_html(file_ids)}
-        blocks_payload = _build_slideshow_blocks_payload(file_ids)
-
         logger.info(
-            "SLIDESHOW_RENDER_START | trigger_msg_id=%s chat_id=%s count=%d files=%s",
+            "SLIDESHOW_START | trigger_msg_id=%s chat_id=%s count=%d files=%s",
             trigger_msg_id,
             chat_id,
             len(file_ids),
             file_ids,
         )
 
-        try:
-            method_html = _SendRichMessage(
-                chat_id=chat_id,
-                rich_message=json.dumps(html_payload, ensure_ascii=False),
-            )
-            raw_res = await bot.session.make_request(bot, method_html)
-            sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
-            logger.info(
-                "SLIDESHOW_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s count=%d strategy=rich_html raw_res=%s",
-                trigger_msg_id,
-                sent_id,
-                chat_id,
-                len(file_ids),
-                raw_res,
-            )
-            return
-        except Exception as exc_html:
-            logger.warning(
-                "SLIDESHOW_HTML_ERR | trigger_msg_id=%s chat_id=%s count=%d reason=%r",
-                trigger_msg_id,
-                chat_id,
-                len(file_ids),
-                exc_html,
-            )
-
+        # Пробуем Rich Message с блоком slideshow и медиа
+        blocks_payload = {
+            "blocks": [
+                {
+                    "type": "slideshow",
+                    "items": [{"type": "photo", "file_id": fid} for fid in file_ids],
+                }
+            ]
+        }
         try:
             method_blocks = _SendRichMessage(
                 chat_id=chat_id,
                 rich_message=json.dumps(blocks_payload, ensure_ascii=False),
             )
             raw_res = await bot.session.make_request(bot, method_blocks)
-            sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
-            logger.info(
-                "SLIDESHOW_OK | trigger_msg_id=%s sent_msg_id=%s chat_id=%s count=%d strategy=rich_blocks raw_res=%s",
-                trigger_msg_id,
-                sent_id,
-                chat_id,
-                len(file_ids),
-                raw_res,
-            )
+            logger.info("SLIDESHOW_RICH_OK | chat_id=%s raw_res=%s", chat_id, raw_res)
             return
-        except Exception as exc_blocks:
-            logger.warning(
-                "SLIDESHOW_BLOCKS_ERR | trigger_msg_id=%s chat_id=%s count=%d reason=%r",
-                trigger_msg_id,
-                chat_id,
-                len(file_ids),
-                exc_blocks,
-            )
+        except Exception as exc:
+            logger.warning("SLIDESHOW_RICH_ERR | chat_id=%s reason=%r", chat_id, exc)
 
+        # Отправляем все выбранные фото пачкой через sendMediaGroup
         media_group = [
             InputMediaPhoto(
                 media=fid,
@@ -470,16 +280,14 @@ def _build_slideshow_router() -> Router:
             for idx, fid in enumerate(file_ids)
         ]
         sent_msgs = await bot.send_media_group(chat_id=chat_id, media=media_group)
-        sent_ids = [m.message_id for m in sent_msgs]
         logger.info(
-            "SLIDESHOW_OK | trigger_msg_id=%s sent_msg_ids=%s chat_id=%s count=%d strategy=media_group_fallback",
-            trigger_msg_id,
-            sent_ids,
+            "SLIDESHOW_GROUP_OK | chat_id=%s count=%d msg_ids=%s",
             chat_id,
-            len(file_ids),
+            len(sent_msgs),
+            [m.message_id for m in sent_msgs],
         )
 
-    async def _flush_after_debounce(bot: Any, key: tuple[int, str]) -> None:
+    async def _flush_after_debounce(bot: Bot, key: tuple[int, str]) -> None:
         try:
             await asyncio.sleep(GROUP_DEBOUNCE_SECONDS)
             async with locks[key]:
@@ -501,18 +309,14 @@ def _build_slideshow_router() -> Router:
 
         chat_id = message.chat.id
         best_photo = message.photo[-1]
-        user_id = message.from_user.id if message.from_user else None
         group_key = (chat_id, message.media_group_id or f"single:{message.message_id}")
 
         logger.info(
-            "INCOMING_PHOTO | msg_id=%s chat_id=%s user_id=%s media_group_id=%s file_id=%s w=%s h=%s",
+            "INCOMING_PHOTO | msg_id=%s chat_id=%s media_group_id=%s file_id=%s",
             message.message_id,
             chat_id,
-            user_id,
             message.media_group_id,
             best_photo.file_id,
-            best_photo.width,
-            best_photo.height,
         )
 
         async with locks[group_key]:

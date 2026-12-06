@@ -13,7 +13,7 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.methods import TelegramMethod
-from aiogram.types import InputMediaPhoto, Message, Update
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Message, Update
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import Field
@@ -74,6 +74,7 @@ async def _send_rich_or_html(
     chat_id: int,
     rich_html: str,
     fallback_html: str | None = None,
+    reply_markup: InlineKeyboardMarkup | None = None,
     tag: str = "item",
 ) -> None:
     payload = {"html": rich_html}
@@ -84,6 +85,12 @@ async def _send_rich_or_html(
         )
         raw_res = await bot.session.make_request(bot, method_call)
         sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
+        if reply_markup is not None and sent_id is not None:
+            await bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=sent_id,
+                reply_markup=reply_markup,
+            )
         logger.info("RICH_SEND_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent_id)
         return
     except Exception as exc:
@@ -93,12 +100,13 @@ async def _send_rich_or_html(
         chat_id=chat_id,
         text=fallback_html if fallback_html is not None else rich_html,
         parse_mode=ParseMode.HTML,
+        reply_markup=reply_markup,
     )
     logger.info("HTML_FALLBACK_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent.message_id)
 
 
 def _render_html_table(
-    title: str,
+    caption: str,
     headers: list[str],
     rows: list[list[str]],
     alignments: list[str] | None = None,
@@ -122,14 +130,18 @@ def _render_html_table(
         body_rows.append(f"<tr>{cells}</tr>")
 
     return (
-        f"<b>{html.escape(title)}</b>"
-        f"<table{b_attr}{s_attr}><tr>{header_cells}</tr>{''.join(body_rows)}</table>"
+        f"<table{b_attr}{s_attr}>"
+        f"<caption>{html.escape(caption)}</caption>"
+        f"<tr>{header_cells}</tr>"
+        f"{''.join(body_rows)}"
+        f"</table>"
     )
 
 
-def _build_777_separate_messages() -> list[tuple[str, str]]:
+def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup | None]]:
+    # 1. Таблица 1 — расписание смен (3 компактных столбца, чтобы помещалось без обрезки)
     table_1 = _render_html_table(
-        title="Таблица 1. Расписание смен",
+        caption="Таблица 1. Расписание смен",
         headers=["Смена", "Зал", "Статус"],
         rows=[
             ["Утро (08:00)", "Зал «Восход»", "Ок"],
@@ -139,8 +151,9 @@ def _build_777_separate_messages() -> list[tuple[str, str]]:
         alignments=["left", "left", "center"],
     )
 
+    # 2. Таблица 2 — метрики с выравниванием чисел
     table_2 = _render_html_table(
-        title="Таблица 2. Метрики сессии",
+        caption="Таблица 2. Метрики сессии",
         headers=["Показатель", "План", "Факт", "Δ"],
         rows=[
             ["Подачи в цель", "120", "134", "+14"],
@@ -150,8 +163,9 @@ def _build_777_separate_messages() -> list[tuple[str, str]]:
         alignments=["left", "right", "right", "right"],
     )
 
+    # 3. Таблица 3 — инвентарь
     table_3 = _render_html_table(
-        title="Таблица 3. Инвентарь",
+        caption="Таблица 3. Инвентарь",
         headers=["Позиция", "Кол-во", "Состояние"],
         rows=[
             ["Мячи игровые", "6", "Готово"],
@@ -161,50 +175,96 @@ def _build_777_separate_messages() -> list[tuple[str, str]]:
         alignments=["left", "center", "center"],
     )
 
+    # 4. Заголовки, параграфы, разделители и вложенное форматирование
+    headings_and_inline = (
+        "<h4>Заголовок, разделитель и форматирование</h4>"
+        "<p>Обычный абзац с <b>жирным</b>, <i>курсивом</i>, <u>подчёркнутым</u>, "
+        "<s>зачёркнутым</s>, <span class=\"tg-spoiler\">спойлером</span>, "
+        "<code>inline_code</code>, H<sub>2</sub>O и x<sup>2</sup>.</p>"
+        "<hr>"
+    )
+
+    # 5. Списки (маркированный и нумерованный)
     lists_msg = (
-        "<b>Списки</b>\n"
-        "• Разминка суставов и стоп\n"
-        "• Отработка приёма по линиям\n"
-        "• Игровые розыгрыши на счёт"
+        "<h4>Списки</h4>"
+        "<ul>"
+        "<li>Разминка суставов и стоп</li>"
+        "<li>Отработка приёма по линиям</li>"
+        "<li>Игровые розыгрыши на счёт</li>"
+        "</ul>"
+        "<ol>"
+        "<li>Сбор и разминка (15 мин)</li>"
+        "<li>Балансировка составов</li>"
+        "<li>Игровые сеты</li>"
+        "</ol>"
     )
 
-    checklist_msg = (
-        "<b>Чек-лист подготовки</b>\n"
-        "☑ Проверить разметку и сетку\n"
-        "☑ Сверить список участников\n"
-        "☐ Подготовить финальный отчёт"
+    # 6. Список задач (task list)
+    task_list_msg = (
+        "<h4>Список задач</h4>"
+        "<ul>"
+        "<li>[x] Проверить сетку и разметку</li>"
+        "<li>[x] Сверить список участников</li>"
+        "<li>[ ] Сформировать итоговый отчёт</li>"
+        "</ul>"
     )
 
-    expandable_msg = (
-        "<blockquote expandable>"
-        "<b>Раскрывающийся блок</b>\n"
-        "Детальный регламент, примечания по залу и технические заметки."
-        "</blockquote>"
+    # 7. Раскрывающийся блок details / summary и цитаты
+    collapsible_msg = (
+        "<details>"
+        "<summary>Раскрывающийся блок (нажмите для раскрытия)</summary>"
+        "<p>Детальный регламент, примечания по площадке и технические заметки.</p>"
+        "<blockquote>Цитата и примечание к сессии.</blockquote>"
+        "</details>"
     )
 
+    # 8. LaTeX (строчные и блочные формулы)
     latex_msg = (
-        "<b>LaTeX-формулы</b>\n"
-        "Эффективность атаки: <code>\\eta = \\frac{K - E}{A}</code>\n"
-        "Баланс рейтинга: <code>\\Delta R = \\mu_1 - \\mu_2</code>"
+        "<h4>LaTeX-формулы</h4>"
+        "<p>Строчная формула: $\\Delta R = \\mu_1 - \\mu_2$.</p>"
+        "$$\\eta = \\frac{K - E}{A}$$"
     )
 
-    media_msg = "<b>Медиа и HTML-виджеты</b>\nВстроенные медиаблоки и виджеты на HTML."
-    buttons_msg = "<b>Кнопки в Rich Messages</b>\nИнтерактивные кнопки внутри Rich-сообщения."
-    drafts_msg = "<b>Черновики</b>\nСохранение и доработка черновиков публикаций перед отправкой."
-    guest_tags_msg = "<b>Гостевой режим и теги участников</b>\nРазметка гостей, ролей и тегов участников."
+    # 9. Медиаблоки, карты, коллажи и ссылки/сноски
+    media_and_geo_msg = (
+        "<h4>Медиаблоки, карты, коллажи и сноски</h4>"
+        "<p>Поддержка блоков для фото, видео, документов и аудио с подписями, "
+        "карт с координатами, коллажей, якорей и сносок[^1].</p>"
+        "<p>[^1]: Примечание в сноске к публикации.</p>"
+    )
+
+    # 10. Встроенные кнопки в сообщении
+    buttons_kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Записаться", callback_data="demo:join"),
+                InlineKeyboardButton(text="Составы", callback_data="demo:rosters"),
+            ]
+        ]
+    )
+    buttons_msg = (
+        "<h4>Кнопки в сообщении</h4>"
+        "<p>Интерактивные действия прямо в сообщении.</p>"
+    )
+
+    # 11. Эфемерные сообщения и интерактивные сценарии
+    ephemeral_msg = (
+        "<h4>Эфемерные сообщения</h4>"
+        "<p>Персонализированные и временные подсказки внутри чата или канала.</p>"
+    )
 
     return [
-        ("table_1", table_1),
-        ("table_2", table_2),
-        ("table_3", table_3),
-        ("lists", lists_msg),
-        ("checklist", checklist_msg),
-        ("expandable", expandable_msg),
-        ("latex", latex_msg),
-        ("media", media_msg),
-        ("buttons", buttons_msg),
-        ("drafts", drafts_msg),
-        ("guest_tags", guest_tags_msg),
+        ("table_1", table_1, None),
+        ("table_2", table_2, None),
+        ("table_3", table_3, None),
+        ("headings_inline", headings_and_inline, None),
+        ("lists", lists_msg, None),
+        ("task_list", task_list_msg, None),
+        ("collapsible", collapsible_msg, None),
+        ("latex", latex_msg, None),
+        ("media_geo", media_and_geo_msg, None),
+        ("buttons", buttons_msg, buttons_kb),
+        ("ephemeral", ephemeral_msg, None),
     ]
 
 
@@ -221,12 +281,13 @@ def _build_rich_table_test_router() -> Router:
             message.from_user.id if message.from_user else None,
         )
 
-        for tag, content_html in _build_777_separate_messages():
+        for tag, content_html, kb in _build_777_separate_messages():
             await _send_rich_or_html(
                 bot=message.bot,
                 chat_id=chat_id,
                 rich_html=content_html,
                 fallback_html=content_html,
+                reply_markup=kb,
                 tag=tag,
             )
             await asyncio.sleep(0.15)
@@ -251,27 +312,24 @@ def _build_slideshow_router() -> Router:
             file_ids,
         )
 
-        # Пробуем Rich Message с блоком slideshow и медиа
-        blocks_payload = {
-            "blocks": [
-                {
-                    "type": "slideshow",
-                    "items": [{"type": "photo", "file_id": fid} for fid in file_ids],
-                }
-            ]
-        }
+        # Пробуем Rich Message с блоком slideshow
+        slideshow_html = (
+            "<div class=\"tg-slideshow\">"
+            + "".join(f'<img src="{html.escape(fid)}" />' for fid in file_ids)
+            + "</div>"
+        )
         try:
-            method_blocks = _SendRichMessage(
+            method_rich = _SendRichMessage(
                 chat_id=chat_id,
-                rich_message=json.dumps(blocks_payload, ensure_ascii=False),
+                rich_message=json.dumps({"html": slideshow_html}, ensure_ascii=False),
             )
-            raw_res = await bot.session.make_request(bot, method_blocks)
+            raw_res = await bot.session.make_request(bot, method_rich)
             logger.info("SLIDESHOW_RICH_OK | chat_id=%s raw_res=%s", chat_id, raw_res)
             return
         except Exception as exc:
             logger.warning("SLIDESHOW_RICH_ERR | chat_id=%s reason=%r", chat_id, exc)
 
-        # Отправляем все выбранные фото пачкой через sendMediaGroup
+        # Fallback: альбом из всех выбранных фото пачки
         media_group = [
             InputMediaPhoto(
                 media=fid,

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import datetime, time
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -10,10 +11,14 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Integer,
+    SmallInteger,
     String,
+    Time,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
@@ -30,26 +35,26 @@ class CommunityRole(str, enum.Enum):
 class Community(Base):
     __tablename__ = "communities"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    chat_id: Mapped[int | None] = mapped_column(
-        BigInteger,
-        unique=True,
-        index=True,
-        nullable=True,
-    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
     chat_type: Mapped[str] = mapped_column(String(32), default="group", nullable=False)
-    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    name: Mapped[str] = mapped_column(String(128), nullable=False)
     title: Mapped[str] = mapped_column(String(128), nullable=False)
-    owner_user_id: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("users.id", ondelete="SET NULL"),
-        index=True,
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    default_player_limit: Mapped[int] = mapped_column(Integer, default=18, nullable=False)
+    default_start_time: Mapped[time | None] = mapped_column(Time(timezone=False), nullable=True)
+    default_venue_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("venues.id", ondelete="SET NULL"),
         nullable=True,
     )
-    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    default_recipient: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    scoreboard_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    game_day_weekday: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    settings: Mapped[dict] = mapped_column(
+        JSONB,
+        default=lambda: {"use_scoreboard": False},
+        nullable=False,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -67,29 +72,35 @@ class Community(Base):
 class CommunityMember(Base):
     __tablename__ = "community_members"
     __table_args__ = (
-        UniqueConstraint("community_id", "user_id", name="uq_community_member_community_user"),
+        UniqueConstraint("community_id", "user_id", name="uq_community_members_community_user"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     community_id: Mapped[int] = mapped_column(
-        Integer,
+        BigInteger,
         ForeignKey("communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     user_id: Mapped[int] = mapped_column(
-        Integer,
+        BigInteger,
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     role: Mapped[CommunityRole] = mapped_column(
-        Enum(CommunityRole, name="community_role"),
+        Enum(CommunityRole, name="community_role", create_type=False),
         default=CommunityRole.MEMBER,
         nullable=False,
     )
-    joined_at: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
         nullable=False,
     )

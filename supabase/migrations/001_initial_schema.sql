@@ -78,7 +78,6 @@ CREATE TABLE IF NOT EXISTS public.users (
     username text,
     first_name text,
     last_name text,
-    full_name text,
     is_superuser boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -96,15 +95,11 @@ CREATE TABLE IF NOT EXISTS public.communities (
     chat_type text NOT NULL DEFAULT 'group',
     title text NOT NULL,
     is_active boolean NOT NULL DEFAULT true,
-    owner_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
     default_player_limit integer NOT NULL DEFAULT 18 CHECK (default_player_limit > 0),
     default_start_time time without time zone,
     default_venue_id uuid,
     scoreboard_enabled boolean NOT NULL DEFAULT false,
     game_day_weekday smallint CHECK (game_day_weekday BETWEEN 0 AND 6),
-    announcement_organizer text NOT NULL DEFAULT '',
-    announcement_requisites text NOT NULL DEFAULT '',
-    announcement_reminder_at timestamptz,
     settings jsonb NOT NULL DEFAULT '{"use_scoreboard": false}'::jsonb,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -115,10 +110,6 @@ CREATE TRIGGER trg_communities_updated_at
     BEFORE UPDATE ON public.communities
     FOR EACH ROW
     EXECUTE FUNCTION public.set_updated_at();
-
-CREATE INDEX IF NOT EXISTS ix_communities_owner_user_id
-    ON public.communities (owner_user_id)
-    WHERE owner_user_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS ix_communities_active_chat
     ON public.communities (is_active, chat_id)
@@ -199,7 +190,6 @@ CREATE INDEX IF NOT EXISTS ix_players_telegram_id
     WHERE telegram_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.player_ratings (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     community_id bigint NOT NULL,
     player_id uuid NOT NULL,
     mu double precision NOT NULL DEFAULT 25.0 CHECK (mu >= 0),
@@ -210,7 +200,7 @@ CREATE TABLE IF NOT EXISTS public.player_ratings (
     losses integer NOT NULL DEFAULT 0 CHECK (losses >= 0),
     last_played_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-    CONSTRAINT uq_player_ratings_community_player UNIQUE (community_id, player_id),
+    PRIMARY KEY (community_id, player_id),
     CONSTRAINT fk_player_ratings_player_community FOREIGN KEY (player_id, community_id)
         REFERENCES public.players(id, community_id) ON DELETE CASCADE
 );
@@ -223,15 +213,13 @@ CREATE TRIGGER trg_player_ratings_updated_at
 CREATE INDEX IF NOT EXISTS ix_player_ratings_community_mu
     ON public.player_ratings (community_id, mu DESC);
 
--- Отдельный депозит игрока внутри каждой конкретной группы
 CREATE TABLE IF NOT EXISTS public.player_group_deposits (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     community_id bigint NOT NULL,
     player_id uuid NOT NULL,
     balance numeric(12, 2) NOT NULL DEFAULT 0.00 CHECK (balance >= 0),
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-    CONSTRAINT uq_player_group_deposits_community_player UNIQUE (community_id, player_id),
+    PRIMARY KEY (community_id, player_id),
     CONSTRAINT fk_player_group_deposits_player_community FOREIGN KEY (player_id, community_id)
         REFERENCES public.players(id, community_id) ON DELETE CASCADE
 );
@@ -244,7 +232,6 @@ CREATE TRIGGER trg_player_group_deposits_updated_at
 CREATE INDEX IF NOT EXISTS ix_player_group_deposits_community_balance
     ON public.player_group_deposits (community_id, balance DESC);
 
--- Блокировка игрока от записи на игры: по количеству игр, по периоду или по обоим критериям
 CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     community_id bigint NOT NULL,
@@ -331,7 +318,6 @@ CREATE TABLE IF NOT EXISTS public.announcements (
     publish_mode public.announcement_publish_mode NOT NULL DEFAULT 'immediate',
     publish_at timestamptz,
     published_messages jsonb NOT NULL DEFAULT '[]'::jsonb,
-    payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
     created_by_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -423,7 +409,6 @@ CREATE TABLE IF NOT EXISTS public.game_matches (
     set_number integer NOT NULL DEFAULT 1 CHECK (set_number > 0),
     team_a_score integer NOT NULL DEFAULT 0 CHECK (team_a_score >= 0),
     team_b_score integer NOT NULL DEFAULT 0 CHECK (team_b_score >= 0),
-    show_score_on_screen boolean NOT NULL DEFAULT true,
     match_status public.match_status NOT NULL DEFAULT 'scheduled',
     rating_recalculated boolean NOT NULL DEFAULT false,
     rating_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -517,8 +502,6 @@ CREATE TABLE IF NOT EXISTS public.scoreboards (
     device_key_hash text,
     is_enabled boolean NOT NULL DEFAULT true,
     active_game_id uuid REFERENCES public.games(id) ON DELETE SET NULL,
-    connect_password_hash text,
-    password_enabled boolean NOT NULL DEFAULT false,
     last_seen_at timestamptz,
     version bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -542,7 +525,6 @@ CREATE INDEX IF NOT EXISTS ix_scoreboards_active_game_id
     WHERE active_game_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     game_id uuid NOT NULL,
     community_id bigint NOT NULL,
     player_id uuid NOT NULL,
@@ -552,15 +534,12 @@ CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
     wins integer NOT NULL DEFAULT 0 CHECK (wins >= 0),
     player_rating_row jsonb NOT NULL DEFAULT '{}'::jsonb,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-    CONSTRAINT uq_game_day_rating_snapshots_game_player UNIQUE (game_id, player_id),
+    PRIMARY KEY (game_id, player_id),
     CONSTRAINT fk_rating_snapshots_game_community FOREIGN KEY (game_id, community_id)
         REFERENCES public.games(id, community_id) ON DELETE CASCADE,
     CONSTRAINT fk_rating_snapshots_player_community FOREIGN KEY (player_id, community_id)
         REFERENCES public.players(id, community_id) ON DELETE CASCADE
 );
-
-CREATE INDEX IF NOT EXISTS ix_game_day_rating_snapshots_game
-    ON public.game_day_rating_snapshots (game_id);
 
 -- ============================================================================
 -- 8. RECEIPTS, GROUP DEPOSITS & TRANSACTIONS
@@ -703,7 +682,6 @@ BEGIN
     LOOP
         IF to_regclass('public.' || tbl) IS NOT NULL THEN
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
-            EXECUTE format('DROP POLICY IF EXISTS allow_all_backend ON public.%I', tbl);
             EXECUTE format('DROP POLICY IF EXISTS allow_service_role_all ON public.%I', tbl);
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
                 EXECUTE format(

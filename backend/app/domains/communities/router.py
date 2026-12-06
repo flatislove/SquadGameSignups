@@ -58,7 +58,7 @@ async def update_community(
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityResponse:
     service = CommunitiesService(session)
-    community = await service.update_community(community_id, current_user.id, payload)
+    community = await service.update_community(current_user.id, community_id, payload)
     return CommunityResponse.model_validate(community)
 
 

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import time
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,11 +23,6 @@ class CommunitiesRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_slug(self, slug: str) -> Community | None:
-        stmt = select(Community).where(Community.slug == slug)
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
     async def list_for_user(self, user_id: int) -> list[Community]:
         stmt = (
             select(Community)
@@ -38,24 +36,28 @@ class CommunitiesRepository:
     async def create_community(
         self,
         *,
-        slug: str,
-        name: str,
-        description: str | None = None,
-        default_recipient: str | None = None,
-        chat_id: int | None = None,
+        chat_id: int,
+        title: str,
         chat_type: str = "group",
-        owner_user_id: int | None = None,
+        is_active: bool = True,
+        default_player_limit: int = 18,
+        default_start_time: time | None = None,
+        default_venue_id: UUID | None = None,
+        scoreboard_enabled: bool = False,
+        game_day_weekday: int | None = None,
+        settings: dict | None = None,
     ) -> Community:
         community = Community(
-            slug=slug,
-            name=name,
-            title=name,
             chat_id=chat_id,
             chat_type=chat_type,
-            owner_user_id=owner_user_id,
-            description=description,
-            default_recipient=default_recipient,
-            is_active=True,
+            title=title,
+            is_active=is_active,
+            default_player_limit=default_player_limit,
+            default_start_time=default_start_time,
+            default_venue_id=default_venue_id,
+            scoreboard_enabled=scoreboard_enabled,
+            game_day_weekday=game_day_weekday,
+            settings=settings if settings is not None else {"use_scoreboard": False},
         )
         self.session.add(community)
         await self.session.flush()
@@ -68,14 +70,10 @@ class CommunitiesRepository:
         title: str,
         chat_type: str,
         is_active: bool = True,
-        owner_user_id: int | None = None,
     ) -> Community:
         community.title = title
-        community.name = title
         community.chat_type = chat_type
         community.is_active = is_active
-        if owner_user_id is not None and community.owner_user_id is None:
-            community.owner_user_id = owner_user_id
         await self.session.flush()
         return community
 

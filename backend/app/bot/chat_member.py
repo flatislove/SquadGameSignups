@@ -25,20 +25,18 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
     new_status = event.new_chat_member.status
 
     if old_status not in ACTIVE_STATUSES and new_status in ACTIVE_STATUSES:
+        actor_tg_id = event.from_user.id if event.from_user else None
         payload = TelegramGroupUpsertIn(
             telegram_chat_id=event.chat.id,
             title=(event.chat.title or f"Chat {event.chat.id}")[:128],
             chat_type=event.chat.type,
-            added_by_telegram_id=event.from_user.id if event.from_user else None,
-            added_by_username=event.from_user.username if event.from_user else None,
-            added_by_full_name=event.from_user.full_name if event.from_user else None,
         )
         logger.info(
             "BOT_JOINED_GROUP | chat_id=%s title=%r type=%s actor_tg_id=%s %s->%s",
             event.chat.id,
             payload.title,
             payload.chat_type,
-            payload.added_by_telegram_id,
+            actor_tg_id,
             old_status,
             new_status,
         )

@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+from backend.app.domains.finance.models import ReceiptStatus
+
+
+class PaymentReceiptResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    game_id: int
+    user_id: int
+    file_name: str
+    content_type: str
+    file_size_bytes: int
+    file_sha256: str
+    expected_recipient: str | None = None
+    detected_recipient: str | None = None
+    amount: float | None = None
+    status: ReceiptStatus
+    rejection_reason: str | None = None
+    receipt_local_time: datetime | None = None
+    created_at: datetime

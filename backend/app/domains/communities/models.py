@@ -43,11 +43,7 @@ class Community(Base):
 
     default_player_limit: Mapped[int] = mapped_column(Integer, default=18, nullable=False)
     default_start_time: Mapped[time | None] = mapped_column(Time(timezone=False), nullable=True)
-    default_venue_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("venues.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    default_venue_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     scoreboard_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     game_day_weekday: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     settings: Mapped[dict] = mapped_column(

@@ -2,21 +2,25 @@ from __future__ import annotations
 
 import asyncio
 import html
-import json
 import logging
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.methods import TelegramMethod
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Message, Update
+from aiogram.methods import SendRichMessage
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    InputRichMessage,
+    Message,
+    Update,
+)
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import Field
 from sqlalchemy import text
 
 from backend.app.core.config import settings
@@ -51,17 +55,6 @@ _ = (
 )
 
 
-class _SendRichMessage(TelegramMethod[dict[str, Any]]):
-    __returning__ = dict[str, Any]
-    __api_method__ = "sendRichMessage"
-
-    chat_id: int | str
-    rich_message: str
-    message_thread_id: int | None = Field(default=None)
-    disable_notification: bool | None = Field(default=None)
-    protect_content: bool | None = Field(default=None)
-
-
 @dataclass
 class _MediaBatch:
     file_ids: list[str] = field(default_factory=list)
@@ -77,20 +70,14 @@ async def _send_rich_or_html(
     reply_markup: InlineKeyboardMarkup | None = None,
     tag: str = "item",
 ) -> None:
-    payload = {"html": rich_html}
     try:
-        method_call = _SendRichMessage(
+        method_call = SendRichMessage(
             chat_id=chat_id,
-            rich_message=json.dumps(payload, ensure_ascii=False),
+            rich_message=InputRichMessage(html=rich_html),
+            reply_markup=reply_markup,
         )
-        raw_res = await bot.session.make_request(bot, method_call)
-        sent_id = raw_res.get("message_id") if isinstance(raw_res, dict) else None
-        if reply_markup is not None and sent_id is not None:
-            await bot.edit_message_reply_markup(
-                chat_id=chat_id,
-                message_id=sent_id,
-                reply_markup=reply_markup,
-            )
+        sent_msg = await bot(method_call)
+        sent_id = getattr(sent_msg, "message_id", None)
         logger.info("RICH_SEND_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent_id)
         return
     except Exception as exc:
@@ -139,7 +126,6 @@ def _render_html_table(
 
 
 def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup | None]]:
-    # 1. Таблица 1 — расписание смен (3 компактных столбца, чтобы помещалось без обрезки)
     table_1 = _render_html_table(
         caption="Таблица 1. Расписание смен",
         headers=["Смена", "Зал", "Статус"],
@@ -151,7 +137,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         alignments=["left", "left", "center"],
     )
 
-    # 2. Таблица 2 — метрики с выравниванием чисел
     table_2 = _render_html_table(
         caption="Таблица 2. Метрики сессии",
         headers=["Показатель", "План", "Факт", "Δ"],
@@ -163,7 +148,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         alignments=["left", "right", "right", "right"],
     )
 
-    # 3. Таблица 3 — инвентарь
     table_3 = _render_html_table(
         caption="Таблица 3. Инвентарь",
         headers=["Позиция", "Кол-во", "Состояние"],
@@ -175,7 +159,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         alignments=["left", "center", "center"],
     )
 
-    # 4. Заголовки, параграфы, разделители и вложенное форматирование
     headings_and_inline = (
         "<h4>Заголовок, разделитель и форматирование</h4>"
         "<p>Обычный абзац с <b>жирным</b>, <i>курсивом</i>, <u>подчёркнутым</u>, "
@@ -184,7 +167,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         "<hr>"
     )
 
-    # 5. Списки (маркированный и нумерованный)
     lists_msg = (
         "<h4>Списки</h4>"
         "<ul>"
@@ -199,7 +181,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         "</ol>"
     )
 
-    # 6. Список задач (task list)
     task_list_msg = (
         "<h4>Список задач</h4>"
         "<ul>"
@@ -209,7 +190,6 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         "</ul>"
     )
 
-    # 7. Раскрывающийся блок details / summary и цитаты
     collapsible_msg = (
         "<details>"
         "<summary>Раскрывающийся блок (нажмите для раскрытия)</summary>"
@@ -218,22 +198,24 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         "</details>"
     )
 
-    # 8. LaTeX (строчные и блочные формулы)
     latex_msg = (
         "<h4>LaTeX-формулы</h4>"
         "<p>Строчная формула: $\\Delta R = \\mu_1 - \\mu_2$.</p>"
         "$$\\eta = \\frac{K - E}{A}$$"
     )
 
-    # 9. Медиаблоки, карты, коллажи и ссылки/сноски
-    media_and_geo_msg = (
-        "<h4>Медиаблоки, карты, коллажи и сноски</h4>"
+    map_msg = (
+        "<h4>Карта площадки</h4>"
+        '<tg-map lat="43.2389" long="76.8897" zoom="13"/>'
+    )
+
+    media_and_footnotes_msg = (
+        "<h4>Медиаблоки, коллажи и сноски</h4>"
         "<p>Поддержка блоков для фото, видео, документов и аудио с подписями, "
-        "карт с координатами, коллажей, якорей и сносок[^1].</p>"
+        "коллажей, якорей и сносок[^1].</p>"
         "<p>[^1]: Примечание в сноске к публикации.</p>"
     )
 
-    # 10. Встроенные кнопки в сообщении
     buttons_kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -244,10 +226,9 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
     )
     buttons_msg = (
         "<h4>Кнопки в сообщении</h4>"
-        "<p>Интерактивные действия прямо в сообщении.</p>"
+        "<p>Интерактивные кнопки прямо в сообщении.</p>"
     )
 
-    # 11. Эфемерные сообщения и интерактивные сценарии
     ephemeral_msg = (
         "<h4>Эфемерные сообщения</h4>"
         "<p>Персонализированные и временные подсказки внутри чата или канала.</p>"
@@ -262,7 +243,8 @@ def _build_777_separate_messages() -> list[tuple[str, str, InlineKeyboardMarkup 
         ("task_list", task_list_msg, None),
         ("collapsible", collapsible_msg, None),
         ("latex", latex_msg, None),
-        ("media_geo", media_and_geo_msg, None),
+        ("map", map_msg, None),
+        ("media_footnotes", media_and_footnotes_msg, None),
         ("buttons", buttons_msg, buttons_kb),
         ("ephemeral", ephemeral_msg, None),
     ]
@@ -312,24 +294,62 @@ def _build_slideshow_router() -> Router:
             file_ids,
         )
 
-        # Пробуем Rich Message с блоком slideshow
-        slideshow_html = (
-            "<div class=\"tg-slideshow\">"
-            + "".join(f'<img src="{html.escape(fid)}" />' for fid in file_ids)
-            + "</div>"
-        )
+        # 1. Пробуем нативный Rich Message со слайд-шоу через InputRichMessage
         try:
-            method_rich = _SendRichMessage(
-                chat_id=chat_id,
-                rich_message=json.dumps({"html": slideshow_html}, ensure_ascii=False),
-            )
-            raw_res = await bot.session.make_request(bot, method_rich)
-            logger.info("SLIDESHOW_RICH_OK | chat_id=%s raw_res=%s", chat_id, raw_res)
-            return
-        except Exception as exc:
-            logger.warning("SLIDESHOW_RICH_ERR | chat_id=%s reason=%r", chat_id, exc)
+            from aiogram.types import InputRichBlockPhoto, InputRichBlockSlideshow
 
-        # Fallback: альбом из всех выбранных фото пачки
+            slideshow_block = InputRichBlockSlideshow(
+                blocks=[InputRichBlockPhoto(photo=fid) for fid in file_ids]
+            )
+            sent_rich = await bot(
+                SendRichMessage(
+                    chat_id=chat_id,
+                    rich_message=InputRichMessage(blocks=[slideshow_block]),
+                )
+            )
+            logger.info(
+                "SLIDESHOW_RICH_BLOCKS_OK | chat_id=%s sent_msg_id=%s count=%d",
+                chat_id,
+                getattr(sent_rich, "message_id", None),
+                len(file_ids),
+            )
+            return
+        except Exception as exc_blocks:
+            logger.warning("SLIDESHOW_RICH_BLOCKS_ERR | chat_id=%s reason=%r", chat_id, exc_blocks)
+
+        # 2. Пробуем Rich HTML со слайд-шоу и media-элементами tg://photo?id=...
+        try:
+            from aiogram.types import InputMediaPhoto as RichInputMediaPhoto, InputRichMessageMedia
+
+            media_items = [
+                InputRichMessageMedia(
+                    id=f"slide_{idx}",
+                    media=RichInputMediaPhoto(media=fid),
+                )
+                for idx, fid in enumerate(file_ids)
+            ]
+            tags_html = "".join(
+                f'<img src="tg://photo?id=slide_{idx}" />'
+                for idx in range(len(file_ids))
+            )
+            rich_html = f"<tg-slideshow>{tags_html}</tg-slideshow>"
+            sent_rich_html = await bot(
+                SendRichMessage(
+                    chat_id=chat_id,
+                    rich_message=InputRichMessage(html=rich_html, media=media_items),
+                )
+            )
+            logger.info(
+                "SLIDESHOW_RICH_HTML_OK | chat_id=%s sent_msg_id=%s count=%d",
+                chat_id,
+                getattr(sent_rich_html, "message_id", None),
+                len(file_ids),
+            )
+            return
+        except Exception as exc_html:
+            logger.warning("SLIDESHOW_RICH_HTML_ERR | chat_id=%s reason=%r", chat_id, exc_html)
+
+        # 3. Fallback: отправляем все выбранные фото пачкой через sendMediaGroup
         media_group = [
             InputMediaPhoto(
                 media=fid,

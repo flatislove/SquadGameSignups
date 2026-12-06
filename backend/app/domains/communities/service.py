@@ -15,6 +15,8 @@ from backend.app.domains.communities.schemas import (
     TelegramGroupUpsertIn,
 )
 
+_TELEGRAM_ID_ATTR_CANDIDATES = ("telegram_id", "tg_id", "telegram_user_id", "tg_user_id")
+
 
 def _slugify_title(title: str, fallback_seed: int) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", title.strip().lower()).strip("-")
@@ -116,9 +118,13 @@ class CommunitiesService:
     async def _find_user_by_telegram_id(self, telegram_id: int | None) -> User | None:
         if telegram_id is None:
             return None
-        stmt = select(User).where(User.telegram_id == telegram_id)
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        for attr in _TELEGRAM_ID_ATTR_CANDIDATES:
+            column = getattr(User, attr, None)
+            if column is not None:
+                stmt = select(User).where(column == telegram_id)
+                result = await self.session.execute(stmt)
+                return result.scalar_one_or_none()
+        return None
 
     async def _generate_unique_slug(self, title: str, chat_id: int) -> str:
         candidate = _slugify_title(title, chat_id)

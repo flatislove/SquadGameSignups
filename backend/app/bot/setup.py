@@ -6,6 +6,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
+from backend.app.bot.chat_member import router as chat_member_router
 from backend.app.bot.router import router as bot_router
 from backend.app.core.config import settings
 
@@ -28,4 +29,5 @@ def create_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
     )
     dp = Dispatcher()
     dp.include_router(bot_router)
+    dp.include_router(chat_member_router)
     return bot, dp

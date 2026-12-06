@@ -16,17 +16,31 @@ class CommunityCreateRequest(BaseModel):
 
 class CommunityUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
+    title: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=512)
     default_recipient: str | None = Field(default=None, max_length=256)
     is_active: bool | None = None
+
+
+class TelegramGroupUpsertIn(BaseModel):
+    telegram_chat_id: int
+    title: str = Field(..., min_length=1, max_length=128)
+    chat_type: str = Field(default="group", max_length=32)
+    added_by_telegram_id: int | None = None
+    added_by_username: str | None = None
+    added_by_full_name: str | None = None
 
 
 class CommunityResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    chat_id: int | None = None
+    chat_type: str = "group"
     slug: str
     name: str
+    title: str
+    owner_user_id: int | None = None
     description: str | None = None
     default_recipient: str | None = None
     is_active: bool

@@ -1,14 +1,25 @@
 from __future__ import annotations
 
+import re
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from backend.app.domains.auth.models import User
 from backend.app.domains.communities.models import Community, CommunityMember, CommunityRole
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.schemas import (
     CommunityCreateRequest,
     CommunityUpdateRequest,
+    TelegramGroupUpsertIn,
 )
+
+
+def _slugify_title(title: str, fallback_seed: int) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", title.strip().lower()).strip("-")
+    base = cleaned[:48] if cleaned else f"chat-{abs(fallback_seed)}"
+    return f"{base}-{abs(fallback_seed) % 10000}"
 
 
 class CommunitiesService:
@@ -101,3 +112,60 @@ class CommunitiesService:
     async def list_members(self, community_id: int, user_id: int) -> list[CommunityMember]:
         await self.ensure_member(community_id, user_id)
         return await self.repo.list_members(community_id)
+
+    async def _find_user_by_telegram_id(self, telegram_id: int | None) -> User | None:
+        if telegram_id is None:
+            return None
+        stmt = select(User).where(User.telegram_id == telegram_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def _generate_unique_slug(self, title: str, chat_id: int) -> str:
+        candidate = _slugify_title(title, chat_id)
+        if await self.repo.get_by_slug(candidate) is None:
+            return candidate
+        return f"tg-{abs(chat_id)}"[:64]
+
+    async def upsert_from_telegram_chat(self, data: TelegramGroupUpsertIn) -> Community:
+        title = data.title.strip() or f"Chat {data.telegram_chat_id}"
+        actor_user = await self._find_user_by_telegram_id(data.added_by_telegram_id)
+        actor_user_id = actor_user.id if actor_user is not None else None
+
+        community = await self.repo.get_by_chat_id(data.telegram_chat_id)
+        if community is None:
+            slug = await self._generate_unique_slug(title, data.telegram_chat_id)
+            community = await self.repo.create_community(
+                slug=slug,
+                name=title,
+                description=None,
+                default_recipient=None,
+                chat_id=data.telegram_chat_id,
+                chat_type=data.chat_type,
+                owner_user_id=actor_user_id,
+            )
+        else:
+            community = await self.repo.update_telegram_chat(
+                community,
+                title=title,
+                chat_type=data.chat_type,
+                is_active=True,
+                owner_user_id=actor_user_id,
+            )
+
+        if actor_user_id is not None:
+            existing_member = await self.repo.get_member(community.id, actor_user_id)
+            desired_role = (
+                CommunityRole.OWNER
+                if community.owner_user_id == actor_user_id
+                else CommunityRole.ADMIN
+            )
+            if existing_member is None:
+                await self.repo.add_member(
+                    community_id=community.id,
+                    user_id=actor_user_id,
+                    role=desired_role,
+                )
+
+        await self.session.flush()
+        await self.session.refresh(community)
+        return community

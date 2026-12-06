@@ -15,6 +15,11 @@ class CommunitiesRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_chat_id(self, chat_id: int) -> Community | None:
+        stmt = select(Community).where(Community.chat_id == chat_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_slug(self, slug: str) -> Community | None:
         stmt = select(Community).where(Community.slug == slug)
         result = await self.session.execute(stmt)
@@ -35,17 +40,42 @@ class CommunitiesRepository:
         *,
         slug: str,
         name: str,
-        description: str | None,
-        default_recipient: str | None,
+        description: str | None = None,
+        default_recipient: str | None = None,
+        chat_id: int | None = None,
+        chat_type: str = "group",
+        owner_user_id: int | None = None,
     ) -> Community:
         community = Community(
             slug=slug,
             name=name,
+            title=name,
+            chat_id=chat_id,
+            chat_type=chat_type,
+            owner_user_id=owner_user_id,
             description=description,
             default_recipient=default_recipient,
             is_active=True,
         )
         self.session.add(community)
+        await self.session.flush()
+        return community
+
+    async def update_telegram_chat(
+        self,
+        community: Community,
+        *,
+        title: str,
+        chat_type: str,
+        is_active: bool = True,
+        owner_user_id: int | None = None,
+    ) -> Community:
+        community.title = title
+        community.name = title
+        community.chat_type = chat_type
+        community.is_active = is_active
+        if owner_user_id is not None and community.owner_user_id is None:
+            community.owner_user_id = owner_user_id
         await self.session.flush()
         return community
 
@@ -64,6 +94,18 @@ class CommunitiesRepository:
         self.session.add(member)
         await self.session.flush()
         return member
+
+    async def ensure_member(
+        self,
+        *,
+        community_id: int,
+        user_id: int,
+        role: CommunityRole = CommunityRole.MEMBER,
+    ) -> CommunityMember:
+        existing = await self.get_member(community_id, user_id)
+        if existing is not None:
+            return existing
+        return await self.add_member(community_id=community_id, user_id=user_id, role=role)
 
     async def get_member(self, community_id: int, user_id: int) -> CommunityMember | None:
         stmt = select(CommunityMember).where(

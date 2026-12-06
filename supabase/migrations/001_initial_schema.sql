@@ -93,7 +93,9 @@ CREATE TRIGGER trg_users_updated_at
 CREATE TABLE IF NOT EXISTS public.communities (
     id bigserial PRIMARY KEY,
     chat_id bigint NOT NULL,
+    chat_type text NOT NULL DEFAULT 'group',
     title text NOT NULL,
+    is_active boolean NOT NULL DEFAULT true,
     owner_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
     default_player_limit integer NOT NULL DEFAULT 18 CHECK (default_player_limit > 0),
     default_start_time time without time zone,
@@ -117,6 +119,10 @@ CREATE TRIGGER trg_communities_updated_at
 CREATE INDEX IF NOT EXISTS ix_communities_owner_user_id
     ON public.communities (owner_user_id)
     WHERE owner_user_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_communities_active_chat
+    ON public.communities (is_active, chat_id)
+    WHERE is_active = true;
 
 CREATE TABLE IF NOT EXISTS public.community_members (
     id bigserial PRIMARY KEY,

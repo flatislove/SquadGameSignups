@@ -4,7 +4,7 @@ from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,25 +14,32 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=True,
+        populate_by_name=True,
     )
 
-    database_url: str
-    session_secret: str
-    telegram_webhook_secret: str
-    bot_token: str
-    bot_username: str
+    database_url: str = Field(..., alias="DATABASE_URL")
+    session_secret: str = Field(..., alias="SESSION_SECRET")
+    telegram_webhook_secret: str = Field(..., alias="TELEGRAM_WEBHOOK_SECRET")
+    bot_token: str = Field(..., alias="BOT_TOKEN")
+    bot_username: str = Field(..., alias="BOT_USERNAME")
 
-    ocr_space_api_key: str = ""
-    webapp_url: str = "https://flatislove.github.io/SquadGameSignups/"
-    allowed_origins: str = "https://flatislove.github.io"
+    ocr_space_api_key: str = Field(default="", alias="OCR_SPACE_API_KEY")
+    webapp_url: str = Field(
+        default="https://flatislove.github.io/SquadGameSignups/",
+        alias="WEBAPP_URL",
+    )
+    allowed_origins: str = Field(
+        default="https://flatislove.github.io",
+        alias="ALLOWED_ORIGINS",
+    )
 
-    timezone: str = "Asia/Almaty"
-    receipt_timezone: str = "Asia/Almaty"
+    timezone: str = Field(default="Asia/Almaty", alias="TIMEZONE")
+    receipt_timezone: str = Field(default="Asia/Almaty", alias="RECEIPT_TIMEZONE")
 
-    db_pool_size: int = 5
-    db_max_overflow: int = 5
-    db_pool_timeout: int = 30
-    db_pool_recycle: int = 1800
+    db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")
+    db_max_overflow: int = Field(default=5, alias="DB_MAX_OVERFLOW")
+    db_pool_timeout: int = Field(default=30, alias="DB_POOL_TIMEOUT")
+    db_pool_recycle: int = Field(default=1800, alias="DB_POOL_RECYCLE")
 
     @field_validator("database_url")
     @classmethod

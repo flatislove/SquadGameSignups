@@ -6,11 +6,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.venues.repository import VenuesRepository
 from backend.app.domains.venues.schemas import VenueCreateRequest, VenueUpdateRequest
 
-_MANAGEMENT_ROLES = {"owner", "admin", "moderator"}
+_MANAGEMENT_ROLES = {
+    CommunityRole.CREATOR,
+    CommunityRole.ADMINISTRATOR,
+}
 
 
 class VenuesService:

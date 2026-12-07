@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel
@@ -19,6 +19,7 @@ from backend.app.domains.auth.schemas import (
     UserProfileResponse,
 )
 from backend.app.domains.auth.service import AuthService
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.models import CommunityReadModel
 
@@ -103,8 +104,11 @@ async def _ensure_community_player(
     result = await session.execute(stmt)
     player = result.scalars().first()
 
+    resolved_role = CommunityRole(role or "member")
+
     if player is None:
         player = Player(
+            id=uuid4(),
             community_id=community_id,
             user_id=user.id,
             telegram_id=tg_user_id,
@@ -114,7 +118,7 @@ async def _ensure_community_player(
                 username=username,
                 tg_user_id=tg_user_id,
             ),
-            role=role or "member",
+            role=resolved_role,
             is_active=True,
         )
         session.add(player)
@@ -123,8 +127,8 @@ async def _ensure_community_player(
         player.telegram_id = tg_user_id
         player.telegram_username = username
         player.is_active = True
-        if role is not None and player.role != role:
-            player.role = role
+        if role is not None and player.role != resolved_role:
+            player.role = resolved_role
         if not player.name or not player.name.strip():
             player.name = _format_player_display_name(
                 first_name=first_name,

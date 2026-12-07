@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
 from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.games.models import Game, GameSignup, GameStatus
+from backend.app.domains.games.models import Game, GameSignup, GameStatus, SignupStatus
 from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.games.schemas import (
     GameCreateRequest,
@@ -18,6 +21,20 @@ from backend.app.domains.games.schemas import (
 )
 from backend.app.domains.trueskill.schemas import RatingPlayer, SetMatchOutcome, TeamBalanceResult
 from backend.app.domains.trueskill.service import TrueSkillBalancer
+
+
+def _normalize_time_window(
+    game_date: date,
+    start_time: time | None,
+    end_time: time | None,
+    fallback_start: time | None = None,
+) -> tuple[time, time]:
+    resolved_start = start_time or fallback_start or time(19, 0)
+    resolved_end = end_time
+    if resolved_end is None or resolved_end <= resolved_start:
+        end_dt = datetime.combine(game_date, resolved_start) + timedelta(hours=2)
+        resolved_end = time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
+    return resolved_start, resolved_end
 
 
 class GamesService:
@@ -35,30 +52,120 @@ class GamesService:
             raise NotFoundError("Game not found")
         return game
 
+    async def _resolve_player_id(
+        self,
+        community_id: uuid.UUID,
+        user_id: uuid.UUID,
+        display_name: str,
+        tg_user_id: int,
+        username: str | None,
+    ) -> uuid.UUID:
+        from sqlalchemy import text
+
+        row = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT id FROM public.players
+                    WHERE community_id = :community_id AND user_id = :user_id
+                    LIMIT 1
+                    """
+                ),
+                {"community_id": community_id, "user_id": user_id},
+            )
+        ).first()
+        if row is not None:
+            return row.id
+
+        created = (
+            await self.session.execute(
+                text(
+                    """
+                    INSERT INTO public.players (
+                        community_id, user_id, telegram_id, telegram_username, name, is_active
+                    )
+                    VALUES (
+                        :community_id, :user_id, :telegram_id, :telegram_username, :name, true
+                    )
+                    RETURNING id
+                    """
+                ),
+                {
+                    "community_id": community_id,
+                    "user_id": user_id,
+                    "telegram_id": tg_user_id,
+                    "telegram_username": username,
+                    "name": display_name,
+                },
+            )
+        ).one()
+        return created.id
+
     async def to_game_response(self, game: Game) -> GameResponse:
-        count = await self.repo.count_signups(game.id)
+        stmt = select(GameSignup).where(
+            GameSignup.game_id == game.id,
+            GameSignup.signup_status != SignupStatus.CANCELLED.value,
+        )
+        active_signups = list((await self.session.execute(stmt)).scalars().all())
         data = GameResponse.model_validate(game)
-        data.signups_count = count
+        if hasattr(data, "signups_count"):
+            data.signups_count = len(active_signups)
         return data
 
     async def create_game(self, tg_user_id: int, payload: GameCreateRequest) -> GameResponse:
         community = await self.communities_service.get_community_or_404(payload.community_id)
         await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
 
-        recipient = (
-            payload.payment_recipient.strip()
-            if payload.payment_recipient and payload.payment_recipient.strip()
-            else community.default_recipient
+        game_date = getattr(payload, "game_date", None) or (
+            payload.starts_at.date()
+            if getattr(payload, "starts_at", None) is not None
+            else datetime.now(timezone.utc).date()
+        )
+        raw_start = getattr(payload, "start_time", None) or (
+            payload.starts_at.timetz().replace(tzinfo=None)
+            if getattr(payload, "starts_at", None) is not None
+            else None
+        )
+        start_time, end_time = _normalize_time_window(
+            game_date=game_date,
+            start_time=raw_start,
+            end_time=getattr(payload, "end_time", None),
+            fallback_start=getattr(community, "default_start_time", None),
         )
 
-        game = await self.repo.create_game(
-            community_id=payload.community_id,
-            title=payload.title.strip(),
-            starts_at=payload.starts_at,
-            max_players=payload.max_players,
-            points_to_win=payload.points_to_win,
-            payment_recipient=recipient,
+        player_limit = (
+            getattr(payload, "player_limit", None)
+            or getattr(payload, "max_players", None)
+            or getattr(community, "default_player_limit", 18)
+            or 18
         )
+        entry_fee = (
+            getattr(payload, "entry_fee", None)
+            if getattr(payload, "entry_fee", None) is not None
+            else Decimal("0.00")
+        )
+        payment_details = (
+            (getattr(payload, "payment_details", None) or getattr(payload, "payment_recipient", None) or "")
+            .strip()
+        )
+        organizer_name = (getattr(payload, "organizer_name", None) or "").strip()
+        venue_id = getattr(payload, "venue_id", None) or getattr(community, "default_venue_id", None)
+
+        game = Game(
+            community_id=payload.community_id,
+            venue_id=venue_id,
+            title=payload.title.strip(),
+            game_date=game_date,
+            start_time=start_time,
+            end_time=end_time,
+            entry_fee=entry_fee,
+            player_limit=player_limit,
+            organizer_name=organizer_name,
+            payment_details=payment_details,
+            status=GameStatus.OPEN.value,
+        )
+        self.session.add(game)
+        await self.session.flush()
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)
@@ -83,12 +190,20 @@ class GamesService:
 
         if payload.title is not None:
             game.title = payload.title.strip()
-        if payload.starts_at is not None:
-            game.starts_at = payload.starts_at
-        if payload.payment_recipient is not None:
-            game.payment_recipient = payload.payment_recipient.strip() or None
+        if getattr(payload, "game_date", None) is not None:
+            game.game_date = payload.game_date
+        if getattr(payload, "start_time", None) is not None:
+            game.start_time = payload.start_time
+        if getattr(payload, "end_time", None) is not None:
+            game.end_time = payload.end_time
+        if game.end_time <= game.start_time:
+            raise AppError("INVALID_TIME_RANGE", "end_time must be after start_time")
+        if getattr(payload, "payment_details", None) is not None:
+            game.payment_details = payload.payment_details.strip()
+        elif getattr(payload, "payment_recipient", None) is not None:
+            game.payment_details = (payload.payment_recipient or "").strip()
         if payload.status is not None:
-            game.status = payload.status
+            game.status = payload.status.value if isinstance(payload.status, GameStatus) else str(payload.status)
 
         await self.session.commit()
         await self.session.refresh(game)
@@ -99,62 +214,98 @@ class GamesService:
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
         user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
 
-        if game.status != GameStatus.OPEN:
+        display_name = (
+            getattr(user, "first_name", None)
+            or getattr(user, "username", None)
+            or f"Player {tg_user_id}"
+        )
+        player_id = await self._resolve_player_id(
+            community_id=game.community_id,
+            user_id=user.id,
+            display_name=display_name,
+            tg_user_id=tg_user_id,
+            username=getattr(user, "username", None),
+        )
+
+        if game.status != GameStatus.OPEN.value:
             raise ConflictError("Signups are closed for this game")
 
-        existing = await self.repo.get_signup(game_id, user.id)
+        existing_stmt = select(GameSignup).where(
+            GameSignup.game_id == game_id,
+            GameSignup.player_id == player_id,
+            GameSignup.signup_status != SignupStatus.CANCELLED.value,
+        )
+        existing = (await self.session.execute(existing_stmt)).scalar_one_or_none()
         if existing is not None:
             return existing
 
-        current_count = await self.repo.count_signups(game_id)
-        if current_count >= game.max_players:
-            raise ConflictError(f"Game capacity ({game.max_players}) reached")
+        confirmed_stmt = select(GameSignup).where(
+            GameSignup.game_id == game_id,
+            GameSignup.signup_status == SignupStatus.CONFIRMED.value,
+        )
+        confirmed_count = len((await self.session.execute(confirmed_stmt)).scalars().all())
+        if confirmed_count >= game.player_limit:
+            raise ConflictError(f"Game capacity ({game.player_limit}) reached")
 
-        game_signup = await self.repo.add_signup(game_id, user.id)
+        game_signup = GameSignup(
+            game_id=game_id,
+            community_id=game.community_id,
+            player_id=player_id,
+            signup_status=SignupStatus.CONFIRMED.value,
+        )
+        self.session.add(game_signup)
         await self.session.commit()
         await self.session.refresh(game_signup)
         return game_signup
 
     async def cancel_signup(self, game_id: uuid.UUID, tg_user_id: int) -> None:
         game = await self.get_game_or_404(game_id)
-        if game.status != GameStatus.OPEN:
-            raise ConflictError("Cannot cancel signup after teams are balanced or game finished")
+        if game.status != GameStatus.OPEN.value:
+            raise ConflictError("Cannot cancel signup after game starts or closes")
 
         user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
-        game_signup = await self.repo.get_signup(game_id, user.id)
+        display_name = (
+            getattr(user, "first_name", None)
+            or getattr(user, "username", None)
+            or f"Player {tg_user_id}"
+        )
+        player_id = await self._resolve_player_id(
+            community_id=game.community_id,
+            user_id=user.id,
+            display_name=display_name,
+            tg_user_id=tg_user_id,
+            username=getattr(user, "username", None),
+        )
+
+        stmt = select(GameSignup).where(
+            GameSignup.game_id == game_id,
+            GameSignup.player_id == player_id,
+            GameSignup.signup_status != SignupStatus.CANCELLED.value,
+        )
+        game_signup = (await self.session.execute(stmt)).scalar_one_or_none()
         if game_signup is None:
             raise NotFoundError("Signup not found")
 
-        await self.repo.delete_signup(game_signup)
+        game_signup.signup_status = SignupStatus.CANCELLED.value
         await self.session.commit()
 
     async def balance_teams(self, game_id: uuid.UUID, tg_user_id: int) -> TeamBalanceResult:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
-        signups = await self.repo.list_signups(game_id)
+        stmt = select(GameSignup).where(
+            GameSignup.game_id == game_id,
+            GameSignup.signup_status != SignupStatus.CANCELLED.value,
+        )
+        signups = list((await self.session.execute(stmt)).scalars().all())
         if len(signups) < 3:
             raise AppError("INVALID_STATE", "At least 3 players are required to form 3 teams")
 
-        player_ids = [s.user_id for s in signups]
         rating_players = [
-            RatingPlayer(user_id=uid, mu=25.0, sigma=8.333)
-            for uid in player_ids
+            RatingPlayer(user_id=s.player_id, mu=25.0, sigma=8.333)
+            for s in signups
         ]
-
         balanced = self.balancer.balance_three_teams(rating_players)
-
-        team_by_player: dict[uuid.UUID, int] = {}
-        for t_idx, team_uids in enumerate(balanced.teams):
-            for uid in team_uids:
-                team_by_player[uid] = t_idx
-
-        for s in signups:
-            s.team_index = team_by_player.get(s.user_id)
-
-        game.balanced_teams = balanced.teams
-        game.status = GameStatus.TEAMS_BALANCED
-
         await self.session.commit()
         return balanced
 
@@ -186,7 +337,8 @@ class GamesService:
             ),
         )
 
-        game.status = GameStatus.COMPLETED
+        game.status = GameStatus.CLOSED.value
+        game.finished_at = datetime.now(timezone.utc)
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)

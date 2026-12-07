@@ -96,6 +96,7 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
   onBack,
 }) => {
   const communityId = String(community.id);
+  const defaultChatIds = extractDefaultChatIds(community);
 
   const [venueOptions, setVenueOptions] = useState<Venue[]>(() => venues ?? []);
   const [loadingVenues, setLoadingVenues] = useState<boolean>(false);
@@ -111,9 +112,6 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
   const [paymentDetails, setPaymentDetails] = useState<string>("");
   const [publishMode, setPublishMode] = useState<AnnouncementPublishMode>("immediate");
   const [publishAtLocal, setPublishAtLocal] = useState<string>("");
-  const [chatIdsInput, setChatIdsInput] = useState<string>(() =>
-    extractDefaultChatIds(community).join(", "),
-  );
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -168,31 +166,6 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
   }, [communityId, token, venues]);
 
   const selectedVenue = venueOptions.find((v) => v.id === venueId) ?? null;
-
-  const parseTargetChatIds = (
-    rawInput: string,
-  ): { ids: number[]; invalidToken: string | null } => {
-    const parts = rawInput
-      .split(/[\s,;]+/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-
-    const ids: number[] = [];
-    for (const tokenItem of parts) {
-      if (!/^-?\d+$/.test(tokenItem)) {
-        return { ids: [], invalidToken: tokenItem };
-      }
-      const parsed = Number(tokenItem);
-      if (!Number.isSafeInteger(parsed) || parsed === 0) {
-        return { ids: [], invalidToken: tokenItem };
-      }
-      if (!ids.includes(parsed)) {
-        ids.push(parsed);
-      }
-    }
-
-    return { ids, invalidToken: null };
-  };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -262,14 +235,6 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
       publishAtIso = parsedDate.toISOString();
     }
 
-    const { ids: targetChatIds, invalidToken } = parseTargetChatIds(chatIdsInput);
-    if (invalidToken) {
-      setErrorMessage(
-        `Некорректный ID чата: «${invalidToken}». Используйте целые числа.`,
-      );
-      return;
-    }
-
     const derivedTitle = `${gameDate} (${startTime}–${endTime})`;
     const derivedBody = [
       selectedVenue ? `Площадка: ${selectedVenue.name}` : null,
@@ -298,7 +263,7 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
       payment_details: trimmedPayment,
       publish_mode: publishMode,
       publish_at: publishAtIso,
-      target_chat_ids: targetChatIds,
+      target_chat_ids: defaultChatIds,
     };
 
     try {
@@ -536,21 +501,6 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
                 />
               </div>
             )}
-          </div>
-
-          <div className="mb-3">
-            <label htmlFor="announcement-target-chats" className="form-label">
-              Чаты для публикации
-            </label>
-            <input
-              id="announcement-target-chats"
-              type="text"
-              className="form-control bg-dark text-light border-secondary-subtle"
-              placeholder="-1001234567890"
-              value={chatIdsInput}
-              onChange={(e) => setChatIdsInput(e.target.value)}
-              disabled={submitting}
-            />
           </div>
 
           <div className="d-flex justify-content-end">

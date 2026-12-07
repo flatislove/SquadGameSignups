@@ -91,7 +91,11 @@ class AnnouncementsService:
         if not target_chats and fallback_chat_id is not None:
             target_chats = [int(fallback_chat_id)]
 
-        should_enqueue_now = payload.publish_mode != "scheduled" or (
+        normalized_mode = (
+            "immediate" if payload.publish_mode == "now" else payload.publish_mode
+        )
+
+        should_enqueue_now = normalized_mode != "scheduled" or (
             payload.publish_at is not None
             and payload.publish_at
             <= datetime.now(
@@ -111,7 +115,7 @@ class AnnouncementsService:
         if hasattr(Announcement, "body"):
             create_kwargs["body"] = clean_body
         if hasattr(Announcement, "status"):
-            create_kwargs["status"] = "publishing" if should_enqueue_now else "scheduled"
+            create_kwargs["status"] = "published" if should_enqueue_now else "scheduled"
 
         optional_fields = {
             "game_id": getattr(payload, "game_id", None),
@@ -125,7 +129,7 @@ class AnnouncementsService:
             "payment_details": (
                 payload.payment_details.strip() if payload.payment_details else None
             ),
-            "publish_mode": payload.publish_mode,
+            "publish_mode": normalized_mode,
             "publish_at": payload.publish_at,
             "target_chat_ids": target_chats,
         }

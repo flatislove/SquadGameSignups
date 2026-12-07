@@ -48,10 +48,13 @@ class AnnouncementsRepository:
         publish_at: datetime | None = None,
         target_chat_ids: list[int] | None = None,
     ) -> Announcement:
-        resolved_author_id = created_by_user_id or author_user_id
+        resolved_author_id = created_by_user_id if created_by_user_id is not None else author_user_id
+        normalized_publish_mode = (
+            "immediate" if publish_mode == "now" else publish_mode
+        )
+
         fields: dict[str, object] = {
             "community_id": community_id,
-            "author_user_id": resolved_author_id,
             "created_by_user_id": resolved_author_id,
             "game_id": game_id,
             "title": title,
@@ -65,7 +68,7 @@ class AnnouncementsRepository:
             "organizer": organizer,
             "payment_details": payment_details,
             "status": status,
-            "publish_mode": publish_mode,
+            "publish_mode": normalized_publish_mode,
             "publish_at": publish_at,
             "target_chat_ids": target_chat_ids,
         }

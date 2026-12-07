@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, ForeignKeyConstraint, func
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB
@@ -16,9 +16,7 @@ from backend.app.db.session import Base
 announcement_status_enum = PG_ENUM(
     "draft",
     "scheduled",
-    "publishing",
     "published",
-    "failed",
     "cancelled",
     name="announcement_status",
     schema="public",
@@ -26,7 +24,7 @@ announcement_status_enum = PG_ENUM(
 )
 
 announcement_publish_mode_enum = PG_ENUM(
-    "now",
+    "immediate",
     "scheduled",
     name="announcement_publish_mode",
     schema="public",
@@ -36,6 +34,14 @@ announcement_publish_mode_enum = PG_ENUM(
 
 class Announcement(Base):
     __tablename__ = "announcements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["game_id", "community_id"],
+            ["games.id", "games.community_id"],
+            name="fk_announcements_game_community",
+            ondelete="CASCADE",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -43,11 +49,10 @@ class Announcement(Base):
         default=uuid4,
         server_default=func.gen_random_uuid(),
     )
-    game_id: Mapped[UUID | None] = mapped_column(
+    game_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("games.id", ondelete="CASCADE"),
         index=True,
-        nullable=True,
+        nullable=False,
     )
     community_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -70,8 +75,8 @@ class Announcement(Base):
     publish_mode: Mapped[str] = mapped_column(
         announcement_publish_mode_enum,
         nullable=False,
-        server_default="now",
-        default="now",
+        server_default="immediate",
+        default="immediate",
     )
     publish_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

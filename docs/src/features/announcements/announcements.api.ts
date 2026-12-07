@@ -1,11 +1,13 @@
 import { apiRequest } from '../../shared/api/http-client';
 
-export type AnnouncementPublishMode = 'immediate' | 'scheduled';
+export type AnnouncementPublishMode = 'immediate' | 'now' | 'scheduled';
+export type AnnouncementStatus = 'draft' | 'scheduled' | 'published' | 'cancelled';
 
 export interface AnnouncementCreateRequest {
   community_id: string;
   title: string;
   body: string;
+  game_id?: string | null;
   venue_id?: string | null;
   game_date?: string | null;
   start_time?: string | null;
@@ -22,9 +24,10 @@ export interface AnnouncementCreateRequest {
 export interface AnnouncementResponse {
   id: string;
   community_id: string;
-  author_user_id: string;
-  title: string;
-  body: string;
+  game_id?: string | null;
+  author_user_id?: string | null;
+  title?: string | null;
+  body?: string | null;
   venue_id?: string | null;
   game_date?: string | null;
   start_time?: string | null;
@@ -33,10 +36,13 @@ export interface AnnouncementResponse {
   price?: number | string | null;
   organizer?: string | null;
   payment_details?: string | null;
-  publish_mode?: AnnouncementPublishMode;
+  status?: AnnouncementStatus | string | null;
+  publish_mode?: AnnouncementPublishMode | string;
   publish_at?: string | null;
+  published_messages?: Record<string, unknown> | unknown[] | null;
   target_chat_ids?: number[];
   created_at: string;
+  updated_at?: string | null;
 }
 
 export function fetchCommunityAnnouncements(

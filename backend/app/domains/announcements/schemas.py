@@ -8,6 +8,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PublishMode = Literal["immediate", "now", "scheduled"]
+NormalizedPublishMode = Literal["immediate", "scheduled"]
+AnnouncementStatus = Literal["draft", "scheduled", "published", "cancelled"]
 
 
 class AnnouncementCreateRequest(BaseModel):
@@ -36,6 +38,11 @@ class AnnouncementCreateRequest(BaseModel):
             raise ValueError("publish_at is required when publish_mode is 'scheduled'")
         return self
 
+    def normalized_publish_mode(self) -> NormalizedPublishMode:
+        if self.publish_mode == "now":
+            return "immediate"
+        return self.publish_mode
+
 
 class AnnouncementResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -54,7 +61,7 @@ class AnnouncementResponse(BaseModel):
     price: Decimal | None = None
     organizer: str | None = None
     payment_details: str | None = None
-    status: str | None = None
+    status: AnnouncementStatus | None = None
     publish_mode: str = "immediate"
     publish_at: datetime | None = None
     published_messages: dict[str, Any] | list[Any] | None = None

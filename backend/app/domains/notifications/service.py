@@ -26,6 +26,7 @@ class NotificationsService:
             user_id=None,
             tg_user_id=chat_id,
             message_text=message_text,
+            status=OutboxStatus.PENDING.value,
         )
 
     async def enqueue_users_notification(
@@ -45,6 +46,7 @@ class NotificationsService:
                 user_id=None,
                 tg_user_id=tg_uid,
                 message_text=message_text,
+                status=OutboxStatus.PENDING.value,
             )
             created.append(item)
 
@@ -57,13 +59,17 @@ class NotificationsService:
         for item in pending_items:
             item.attempts += 1
             try:
-                await bot.send_message(chat_id=item.tg_user_id, text=item.message_text)
-                item.status = OutboxStatus.SENT
+                await bot.send_message(
+                    chat_id=item.tg_user_id,
+                    text=item.message_text,
+                    parse_mode="HTML",
+                )
+                item.status = OutboxStatus.SENT.value
                 item.sent_at = utc_now()
                 item.last_error = None
                 sent_count += 1
             except Exception as exc:
-                item.status = OutboxStatus.FAILED
+                item.status = OutboxStatus.FAILED.value
                 item.last_error = str(exc)[:500]
 
         await self.session.commit()

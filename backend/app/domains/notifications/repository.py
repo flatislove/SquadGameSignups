@@ -8,6 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.domains.notifications.models import NotificationOutbox, OutboxStatus
 
 
+def _status_value(value: str | OutboxStatus | None, default: OutboxStatus) -> str:
+    if value is None:
+        return default.value
+    if isinstance(value, OutboxStatus):
+        return value.value
+    return str(value).lower()
+
+
 class NotificationsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -24,6 +32,7 @@ class NotificationsRepository:
         user_id: uuid.UUID | None = None,
         tg_user_id: int,
         message_text: str,
+        status: str | OutboxStatus | None = None,
     ) -> NotificationOutbox:
         existing = await self.get_by_idempotency_key(idempotency_key)
         if existing is not None:
@@ -34,7 +43,7 @@ class NotificationsRepository:
             user_id=user_id,
             tg_user_id=tg_user_id,
             message_text=message_text,
-            status=OutboxStatus.PENDING,
+            status=_status_value(status, OutboxStatus.PENDING),
         )
         self.session.add(item)
         await self.session.flush()
@@ -44,7 +53,9 @@ class NotificationsRepository:
         stmt = (
             select(NotificationOutbox)
             .where(
-                NotificationOutbox.status.in_([OutboxStatus.PENDING, OutboxStatus.FAILED]),
+                NotificationOutbox.status.in_(
+                    [OutboxStatus.PENDING.value, OutboxStatus.FAILED.value]
+                ),
                 NotificationOutbox.attempts < 5,
             )
             .order_by(NotificationOutbox.created_at.asc())

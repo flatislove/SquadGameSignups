@@ -4,7 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class TelegramAuthRequest(BaseModel):
-    init_data: str = Field(..., min_length=1)
+    model_config = ConfigDict(populate_by_name=True)
+
+    init_data: str = Field(..., min_length=1, alias="initData")
 
 
 class UserProfileResponse(BaseModel):

@@ -7,6 +7,8 @@ export type AnnouncementPublishMode = "immediate" | "scheduled";
 
 export interface CreateAnnouncementPayload {
   community_id: string;
+  title: string;
+  body: string;
   venue_id: string | null;
   venue_name: string | null;
   venue_map_link: string | null;
@@ -34,6 +36,17 @@ function resolveAuthToken(explicitToken?: string): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
   }
+
+  const tgInitData = (
+    window as unknown as {
+      Telegram?: { WebApp?: { initData?: string } };
+    }
+  ).Telegram?.WebApp?.initData;
+
+  if (tgInitData && tgInitData.trim()) {
+    return tgInitData.trim();
+  }
+
   for (const storage of [window.sessionStorage, window.localStorage]) {
     for (const key of ["auth_token", "access_token", "token", "initData"]) {
       const val = storage.getItem(key);
@@ -123,6 +136,11 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
       }
 
       const authToken = resolveAuthToken(token);
+      if (!authToken) {
+        setVenuesError("Не найден токен авторизации для загрузки площадок.");
+        return;
+      }
+
       setLoadingVenues(true);
       try {
         const fetched = await fetchVenues(communityId, authToken);
@@ -252,8 +270,22 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
       return;
     }
 
+    const derivedTitle = `${gameDate} (${startTime}–${endTime})`;
+    const derivedBody = [
+      selectedVenue ? `Площадка: ${selectedVenue.name}` : null,
+      selectedVenue?.map_link ? `Карта: ${selectedVenue.map_link}` : null,
+      `Слотов: ${parsedSlots}`,
+      parsedPrice !== null ? `Стоимость: ${parsedPrice}` : null,
+      `Организатор: ${trimmedOrganizer}`,
+      `Реквизиты: ${trimmedPayment}`,
+    ]
+      .filter((line): line is string => Boolean(line))
+      .join("\n");
+
     const payload: CreateAnnouncementPayload = {
       community_id: communityId,
+      title: derivedTitle,
+      body: derivedBody,
       venue_id: selectedVenue ? selectedVenue.id : null,
       venue_name: selectedVenue ? selectedVenue.name : null,
       venue_map_link: selectedVenue ? selectedVenue.map_link : null,

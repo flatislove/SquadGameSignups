@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
-import { MenuPage, MenuSection } from "./MenuPage";
+import { MenuPage, type MenuSection } from "./MenuPage";
 import { GamePage } from "./GamePage";
 import { SignupPage } from "./SignupPage";
 import { ReportsPage } from "./ReportsPage";
@@ -11,11 +11,13 @@ type ActiveView = "menu" | MenuSection;
 
 interface WorkspaceFlowProps {
   community: UserCommunity;
+  token?: string | null;
   onExitToLogin: () => void;
 }
 
 export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   community,
+  token,
   onExitToLogin,
 }) => {
   const [view, setView] = useState<ActiveView>("menu");
@@ -46,7 +48,11 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   }
   if (view === "management") {
     return (
-      <ManagementPage community={community} onBack={() => setView("menu")} />
+      <ManagementPage
+        community={community}
+        token={token ?? undefined}
+        onBack={() => setView("menu")}
+      />
     );
   }
   return (

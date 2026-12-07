@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { authenticateWithTelegram } from '../features/auth/auth.api';
+import { authenticateTelegram } from '../features/auth/auth.api';
 import {
   getSessionToken,
   setSelectedCommunityId,
@@ -26,7 +26,7 @@ export function MenuLoginPage() {
           detail: 'Откройте страницу через кнопку Menu в Telegram-боте.',
         } satisfies ProblemDetails;
       }
-      return authenticateWithTelegram(initData);
+      return authenticateTelegram(initData);
     },
     onSuccess: (data) => {
       setSessionToken(data.access_token);
@@ -34,18 +34,28 @@ export function MenuLoginPage() {
     },
   });
 
+  const { mutate: runAuth, status: authStatus } = authMutation;
+
   useEffect(() => {
-    if (!token && !authMutation.isPending && !authMutation.isError) {
-      authMutation.mutate();
+    if (!token && authStatus === 'idle') {
+      runAuth();
     }
-  }, [token, authMutation]);
+  }, [token, authStatus, runAuth]);
 
   const communitiesQuery = useQuery<UserCommunity[], ProblemDetails>({
     queryKey: ['my-communities', token],
     queryFn: () => fetchMyCommunities(token!),
     enabled: Boolean(token),
-    retry: 2,
+    retry: (failureCount, err) => err.status !== 401 && failureCount < 2,
   });
+
+  useEffect(() => {
+    if (communitiesQuery.error?.status === 401 && token && authStatus !== 'pending') {
+      setSessionToken(null);
+      setToken(null);
+      runAuth();
+    }
+  }, [communitiesQuery.error?.status, token, authStatus, runAuth]);
 
   const communities = communitiesQuery.data ?? [];
   const selectedCommunity =
@@ -76,6 +86,7 @@ export function MenuLoginPage() {
     return (
       <WorkspaceFlow
         community={selectedCommunity}
+        token={token ?? undefined}
         onExitToLogin={() => setIsWorkspaceOpen(false)}
       />
     );
@@ -110,7 +121,7 @@ export function MenuLoginPage() {
                 onClick={() => {
                   setSessionToken(null);
                   setToken(null);
-                  authMutation.mutate();
+                  runAuth();
                 }}
               >
                 Повторить

@@ -25,6 +25,17 @@ function resolveAuthToken(explicitToken?: string): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
   }
+
+  const tgInitData = (
+    window as unknown as {
+      Telegram?: { WebApp?: { initData?: string } };
+    }
+  ).Telegram?.WebApp?.initData;
+
+  if (tgInitData && tgInitData.trim()) {
+    return tgInitData.trim();
+  }
+
   for (const storage of [window.sessionStorage, window.localStorage]) {
     for (const key of ["auth_token", "access_token", "token", "initData"]) {
       const val = storage.getItem(key);
@@ -33,6 +44,7 @@ function resolveAuthToken(explicitToken?: string): string {
       }
     }
   }
+
   return "";
 }
 
@@ -42,6 +54,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   onBack,
 }) => {
   const [section, setSection] = useState<ManagementSection | null>(null);
+  const resolvedToken = resolveAuthToken(token);
 
   const handleCreateAnnouncement = async (
     payload: CreateAnnouncementPayload,
@@ -88,7 +101,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementAnnouncementsPage
         community={community}
-        token={token}
+        token={resolvedToken}
         onCreateAnnouncement={handleCreateAnnouncement}
         onBack={() => setSection(null)}
       />

@@ -118,7 +118,7 @@ def verify_session_token(token: str) -> int:
 
     exp = payload.get("exp")
     sub = payload.get("sub")
-    if not isinstance(exp, int) or not isinstance(sub, int):
+    if type(exp) is not int or type(sub) is not int:
         raise UnauthorizedError("Invalid session token claims")
 
     if int(time.time()) >= exp:

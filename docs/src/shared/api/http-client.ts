@@ -8,6 +8,7 @@ export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string | null;
+  initData?: string | null;
   idempotencyKey?: string;
   signal?: AbortSignal;
 }
@@ -25,7 +26,7 @@ export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<T> {
-  const { method = 'GET', body, token, idempotencyKey, signal } = options;
+  const { method = 'GET', body, token, initData, idempotencyKey, signal } = options;
   const headers = new Headers();
 
   if (body !== undefined && !(body instanceof FormData)) {
@@ -33,6 +34,9 @@ export async function apiRequest<T>(
   }
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (initData) {
+    headers.set('X-Telegram-Init-Data', initData);
   }
   if (method !== 'GET' && idempotencyKey) {
     headers.set('Idempotency-Key', idempotencyKey);
@@ -65,11 +69,13 @@ export async function apiRequest<T>(
       status: response.status,
     };
     try {
-      const parsed = (await response.json()) as Partial<ProblemDetails>;
+      const parsed = (await response.json()) as Partial<ProblemDetails> & {
+        message?: string;
+      };
       problem = {
         title: parsed.title ?? problem.title,
         status: parsed.status ?? response.status,
-        detail: parsed.detail,
+        detail: parsed.detail ?? parsed.message,
       };
     } catch {
     }

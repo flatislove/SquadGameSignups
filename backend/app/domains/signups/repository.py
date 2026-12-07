@@ -5,7 +5,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.signups.models import (
-    CommunityMemberReadModel,
     CommunityReadModel,
     GameReadModel,
     GameSignupModel,
@@ -20,32 +19,10 @@ class SignupsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def get_user_community_ids(self, user_id: UUID) -> list[UUID]:
-        stmt = (
-            select(CommunityMemberReadModel.community_id)
-            .join(CommunityReadModel, CommunityReadModel.id == CommunityMemberReadModel.community_id)
-            .where(
-                CommunityMemberReadModel.user_id == user_id,
-                CommunityReadModel.is_active.is_(True),
-            )
-        )
+    async def get_active_community_ids(self) -> list[UUID]:
+        stmt = select(CommunityReadModel.id).where(CommunityReadModel.is_active.is_(True))
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-
-    async def is_community_member(self, community_id: UUID, user_id: UUID) -> bool:
-        stmt = select(CommunityMemberReadModel.id).where(
-            CommunityMemberReadModel.community_id == community_id,
-            CommunityMemberReadModel.user_id == user_id,
-        )
-        return (await self.session.execute(stmt)).scalar_one_or_none() is not None
-
-    async def has_staff_role(self, community_id: UUID, user_id: UUID) -> bool:
-        stmt = select(CommunityMemberReadModel.role).where(
-            CommunityMemberReadModel.community_id == community_id,
-            CommunityMemberReadModel.user_id == user_id,
-        )
-        role = (await self.session.execute(stmt)).scalar_one_or_none()
-        return role in {"owner", "admin", "moderator"}
 
     async def get_or_create_player(
         self,
@@ -160,7 +137,7 @@ class SignupsRepository:
                 GameSignupModel.game_id == game_id,
                 GameSignupModel.signup_status != "cancelled",
             )
-            .order_by(GameSignupModel.created_at.asc())
+            .order_by(GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
         )
 
         rows = (await self.session.execute(stmt)).mappings().all()

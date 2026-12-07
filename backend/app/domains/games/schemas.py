@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
+
+
+def _default_end_time(game_date: date, start_time: time) -> time:
+    end_dt = datetime.combine(game_date, start_time) + timedelta(hours=2)
+    return time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
 
 
 class GameCreateRequest(BaseModel):
@@ -28,9 +33,27 @@ class GameCreateRequest(BaseModel):
     payment_recipient: str | None = Field(default=None, max_length=256)
 
     @model_validator(mode="after")
-    def validate_times(self) -> GameCreateRequest:
+    def normalize_and_validate(self) -> GameCreateRequest:
+        if self.starts_at is not None:
+            local_dt = (
+                self.starts_at.astimezone()
+                if self.starts_at.tzinfo is not None
+                else self.starts_at
+            )
+            if self.game_date is None:
+                self.game_date = local_dt.date()
+            if self.start_time is None:
+                self.start_time = local_dt.time().replace(tzinfo=None)
+
+        if self.player_limit is None and self.max_players is not None:
+            self.player_limit = self.max_players
+
+        if not self.payment_details and self.payment_recipient:
+            self.payment_details = self.payment_recipient
+
         if self.start_time and self.end_time and self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
+
         return self
 
 
@@ -51,9 +74,24 @@ class GameUpdateRequest(BaseModel):
     payment_recipient: str | None = Field(default=None, max_length=256)
 
     @model_validator(mode="after")
-    def validate_times(self) -> GameUpdateRequest:
+    def normalize_and_validate(self) -> GameUpdateRequest:
+        if self.starts_at is not None:
+            local_dt = (
+                self.starts_at.astimezone()
+                if self.starts_at.tzinfo is not None
+                else self.starts_at
+            )
+            if self.game_date is None:
+                self.game_date = local_dt.date()
+            if self.start_time is None:
+                self.start_time = local_dt.time().replace(tzinfo=None)
+
+        if self.payment_details is None and self.payment_recipient is not None:
+            self.payment_details = self.payment_recipient
+
         if self.start_time and self.end_time and self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
+
         return self
 
 
@@ -86,6 +124,8 @@ class GameResponse(BaseModel):
     organizer_name: str = ""
     payment_details: str = ""
     status: GameStatus | str = GameStatus.OPEN.value
+    publish_at: datetime | None = None
+    announcement_message_id: int | None = None
     is_editing_closed: bool = False
     rating_recalculated: bool = False
     signups_count: int = 0

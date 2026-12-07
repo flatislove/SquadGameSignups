@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -30,9 +30,9 @@ class AnnouncementsRepository:
         self,
         *,
         community_id: UUID,
+        game_id: UUID,
         author_user_id: UUID | None = None,
         created_by_user_id: UUID | None = None,
-        game_id: UUID | None = None,
         title: str | None = None,
         body: str | None = None,
         venue_id: UUID | None = None,
@@ -47,8 +47,14 @@ class AnnouncementsRepository:
         publish_mode: PublishMode | str | None = None,
         publish_at: datetime | None = None,
         target_chat_ids: list[int] | None = None,
+        published_messages: dict[str, Any] | None = None,
     ) -> Announcement:
-        resolved_author_id = created_by_user_id if created_by_user_id is not None else author_user_id
+        if game_id is None:
+            raise ValueError("game_id is required to create an announcement")
+
+        resolved_author_id = (
+            created_by_user_id if created_by_user_id is not None else author_user_id
+        )
         normalized_publish_mode = (
             "immediate" if publish_mode == "now" else publish_mode
         )
@@ -71,6 +77,7 @@ class AnnouncementsRepository:
             "publish_mode": normalized_publish_mode,
             "publish_at": publish_at,
             "target_chat_ids": target_chat_ids,
+            "published_messages": published_messages if published_messages is not None else {},
         }
 
         model_kwargs = {

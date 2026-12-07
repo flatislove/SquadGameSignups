@@ -51,6 +51,7 @@ class AnnouncementResponse(BaseModel):
     community_id: UUID
     game_id: UUID | None = None
     author_user_id: UUID | None = None
+    created_by_user_id: UUID | None = None
     title: str | None = None
     body: str | None = None
     venue_id: UUID | None = None
@@ -68,3 +69,21 @@ class AnnouncementResponse(BaseModel):
     target_chat_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_author_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if data.get("author_user_id") is None and data.get("created_by_user_id") is not None:
+                data["author_user_id"] = data["created_by_user_id"]
+            elif data.get("created_by_user_id") is None and data.get("author_user_id") is not None:
+                data["created_by_user_id"] = data["author_user_id"]
+            return data
+
+        author_id = getattr(data, "author_user_id", None)
+        created_by_id = getattr(data, "created_by_user_id", None)
+        if author_id is None and created_by_id is not None:
+            setattr(data, "author_user_id", created_by_id)
+        elif created_by_id is None and author_id is not None:
+            setattr(data, "created_by_user_id", author_id)
+        return data

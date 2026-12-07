@@ -115,15 +115,21 @@ export function MenuLoginPage() {
     communitiesQuery.error ??
     null;
 
+  const subtitleText = isLoading
+    ? 'Проверяем ваше участие в подключённых группах Telegram.'
+    : communities.length > 0
+      ? 'Группы найдены. Выберите нужную и нажмите «Применить».'
+      : error
+        ? 'Не удалось загрузить список групп.'
+        : 'Список доступных групп обновлён.';
+
   return (
     <div data-bs-theme="dark" className="bg-dark text-light min-vh-100">
       <main className="container py-4" style={{ maxWidth: 480 }}>
         <div className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm">
           <div className="card-body p-4">
             <h1 className="h5 mb-2 text-info">Вход</h1>
-            <p className="text-body-secondary small mb-4">
-              Проверяем ваше участие в подключённых группах Telegram.
-            </p>
+            <p className="text-body-secondary small mb-4">{subtitleText}</p>
 
             {isLoading && (
               <div className="d-flex align-items-center gap-2 text-body-secondary py-2">

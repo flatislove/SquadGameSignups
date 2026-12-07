@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { authenticateWithTelegram } from '../features/auth/auth.api';
 import {
@@ -10,11 +9,12 @@ import {
 import { fetchMyCommunities, type UserCommunity } from '../features/communities/communities.api';
 import type { ProblemDetails } from '../shared/api/http-client';
 import { getTelegramInitData } from '../shared/telegram/telegram-env';
+import { WorkspaceFlow } from '../pages/WorkspaceFlow';
 
 export function MenuLoginPage() {
-  const navigate = useNavigate();
   const [token, setToken] = useState<string | null>(() => getSessionToken());
   const [selectedId, setSelectedId] = useState<number | ''>('');
+  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
 
   const authMutation = useMutation({
     mutationFn: async () => {
@@ -47,31 +47,42 @@ export function MenuLoginPage() {
     retry: 2,
   });
 
+  const communities = communitiesQuery.data ?? [];
+  const selectedCommunity =
+    selectedId === '' ? null : communities.find((group) => group.id === selectedId) ?? null;
+
   useEffect(() => {
-    const list = communitiesQuery.data ?? [];
-    if (list.length === 0) {
+    if (communities.length === 0) {
       if (selectedId !== '') {
         setSelectedId('');
       }
       return;
     }
-    const exists = selectedId !== '' && list.some((group) => group.id === selectedId);
+    const exists = selectedId !== '' && communities.some((group) => group.id === selectedId);
     if (!exists) {
-      setSelectedId(list[0].id);
+      setSelectedId(communities[0].id);
     }
-  }, [communitiesQuery.data, selectedId]);
+  }, [communities, selectedId]);
 
   const handleApply = () => {
-    if (selectedId === '') {
+    if (selectedId === '' || !selectedCommunity) {
       return;
     }
     setSelectedCommunityId(Number(selectedId));
-    navigate('/home', { replace: true });
+    setIsWorkspaceOpen(true);
   };
+
+  if (isWorkspaceOpen && selectedCommunity) {
+    return (
+      <WorkspaceFlow
+        community={selectedCommunity}
+        onExitToLogin={() => setIsWorkspaceOpen(false)}
+      />
+    );
+  }
 
   const isLoading = authMutation.isPending || (Boolean(token) && communitiesQuery.isLoading);
   const error = (authMutation.error as ProblemDetails | null) ?? communitiesQuery.error ?? null;
-  const communities = communitiesQuery.data ?? [];
 
   return (
     <main className="container py-4" style={{ maxWidth: 480 }}>

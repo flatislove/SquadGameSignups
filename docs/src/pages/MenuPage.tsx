@@ -1,0 +1,59 @@
+import React from "react";
+import type { UserCommunity } from "../features/communities/communities.api";
+import { SubScreen } from "../components/SubScreen";
+
+export type MenuSection = "game" | "signup" | "reports" | "management" | "settings";
+
+interface MenuPageProps {
+  community: UserCommunity;
+  onBack: () => void;
+  onSelectSection: (section: MenuSection) => void;
+}
+
+export const MenuPage: React.FC<MenuPageProps> = ({
+  community,
+  onBack,
+  onSelectSection,
+}) => {
+  return (
+    <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
+      <div className="d-grid gap-2">
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => onSelectSection("game")}
+        >
+          Игра
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => onSelectSection("signup")}
+        >
+          Запись
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => onSelectSection("reports")}
+        >
+          Отчёты
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => onSelectSection("management")}
+        >
+          Управление
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => onSelectSection("settings")}
+        >
+          Настройки
+        </button>
+      </div>
+    </SubScreen>
+  );
+};

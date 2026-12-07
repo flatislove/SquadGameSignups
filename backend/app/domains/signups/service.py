@@ -19,20 +19,7 @@ class SignupsService:
         user_id: UUID,
         community_id: UUID | None = None,
     ) -> list[SignupGroupGame]:
-        allowed_ids = await self.repo.get_user_community_ids(user_id)
-        if not allowed_ids:
-            return []
-
-        if community_id is not None:
-            if community_id not in allowed_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Нет доступа к выбранной группе",
-                )
-            target_ids = [community_id]
-        else:
-            target_ids = allowed_ids
-
+        target_ids = [community_id] if community_id is not None else await self.repo.get_active_community_ids()
         return await self.repo.list_available_games(target_ids)
 
     async def get_game_details(
@@ -50,12 +37,6 @@ class SignupsService:
             )
 
         game, community, venue = loaded
-        if not await self.repo.is_community_member(community.id, user_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Игра недоступна для вашего аккаунта",
-            )
-
         signups = await self.repo.list_game_signups(game.id)
         game_dto = SignupGroupGame(
             id=game.id,
@@ -95,12 +76,6 @@ class SignupsService:
             )
 
         game, community, _ = loaded
-        if not await self.repo.is_community_member(community.id, user_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Вы не состоите в группе этой игры",
-            )
-
         if game.status != "open":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -150,12 +125,6 @@ class SignupsService:
             )
 
         game, community, _ = loaded
-        if not await self.repo.is_community_member(community.id, user_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Нет доступа к этой игре",
-            )
-
         player = await self.repo.get_or_create_player(
             community_id=community.id,
             user_id=user_id,
@@ -181,19 +150,12 @@ class SignupsService:
                 detail="Игра не найдена",
             )
 
-        game, community, _ = loaded
+        game, _, _ = loaded
         signup = await self.repo.get_signup_by_id(game.id, signup_id)
         if not signup:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Запись участника не найдена",
-            )
-
-        is_staff = await self.repo.has_staff_role(community.id, user_id)
-        if not is_staff:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Недостаточно прав для подтверждения оплаты",
             )
 
         signup.payment_status = "approved"

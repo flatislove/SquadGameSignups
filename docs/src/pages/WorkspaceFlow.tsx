@@ -1,11 +1,13 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
+import { setSessionToken } from "../features/auth/session-store";
 import { MenuPage, type MenuSection } from "./MenuPage";
 import { GamePage } from "./GamePage";
-import { SignupPage } from "./SignupPage";
 import { ReportsPage } from "./ReportsPage";
 import { ManagementPage } from "./ManagementPage";
 import { SettingsPage } from "./SettingsPage";
+import { SignupGameDetails } from "./signup/SignupGameDetails";
+import { SignupGamesList } from "./signup/SignupGamesList";
 
 type ActiveView = "menu" | MenuSection;
 
@@ -21,6 +23,22 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   onExitToLogin,
 }) => {
   const [view, setView] = useState<ActiveView>("menu");
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const communityId = String(community.id);
+  const resolvedToken = token ?? undefined;
+
+  useEffect(() => {
+    if (token && token.trim()) {
+      setSessionToken(token.trim());
+    }
+  }, [token]);
+
+  const handleSelectSection = (nextSection: MenuSection) => {
+    if (nextSection === "signup") {
+      setSelectedGameId(null);
+    }
+    setView(nextSection);
+  };
 
   const renderActiveView = () => {
     if (view === "menu") {
@@ -28,7 +46,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
         <MenuPage
           community={community}
           onBack={onExitToLogin}
-          onSelectSection={setView}
+          onSelectSection={handleSelectSection}
         />
       );
     }
@@ -38,8 +56,34 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       );
     }
     if (view === "signup") {
+      if (selectedGameId) {
+        return (
+          <SignupGameDetails
+            communityId={communityId}
+            gameId={selectedGameId}
+            token={resolvedToken}
+            onBack={() => setSelectedGameId(null)}
+          />
+        );
+      }
+
       return (
-        <SignupPage community={community} onBack={() => setView("menu")} />
+        <div className="py-2">
+          <div className="container pt-3 pb-1">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => setView("menu")}
+            >
+              ← В меню
+            </button>
+          </div>
+          <SignupGamesList
+            communityId={communityId}
+            token={resolvedToken}
+            onSelectGame={(gameId) => setSelectedGameId(gameId)}
+          />
+        </div>
       );
     }
     if (view === "reports") {
@@ -51,7 +95,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       return (
         <ManagementPage
           community={community}
-          token={token ?? undefined}
+          token={resolvedToken}
           onBack={() => setView("menu")}
         />
       );

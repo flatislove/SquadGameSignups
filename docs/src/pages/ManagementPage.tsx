@@ -10,8 +10,9 @@ import {
   ManagementAnnouncementsPage,
   type CreateAnnouncementPayload,
 } from "./management/ManagementAnnouncementsPage";
-import { ManagementSignupPage } from "./management/ManagementSignupPage";
 import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
+import { SignupGameDetails } from "./signup/SignupGameDetails";
+import { SignupGamesList } from "./signup/SignupGamesList";
 
 type ManagementSection = "games" | "announcements" | "signup" | "settings";
 
@@ -54,7 +55,16 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   onBack,
 }) => {
   const [section, setSection] = useState<ManagementSection | null>(null);
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const resolvedToken = resolveAuthToken(token);
+  const communityId = String(community.id);
+
+  const openSection = (nextSection: ManagementSection) => {
+    if (nextSection === "signup") {
+      setSelectedGameId(null);
+    }
+    setSection(nextSection);
+  };
 
   const handleCreateAnnouncement = async (
     payload: CreateAnnouncementPayload,
@@ -73,7 +83,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
       .join("\n");
 
     const requestBody: AnnouncementCreateRequest = {
-      community_id: String(community.id),
+      community_id: communityId,
       title: derivedTitle,
       body: derivedBody,
       venue_id: payload.venue_id,
@@ -108,12 +118,37 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     );
   }
   if (section === "signup") {
+    if (selectedGameId) {
+      return (
+        <SubScreen
+          title={`Запись · ${community.title}`}
+          onBack={() => setSelectedGameId(null)}
+        >
+          <div data-bs-theme="dark">
+            <SignupGameDetails
+              communityId={communityId}
+              gameId={selectedGameId}
+              token={resolvedToken}
+              onBack={() => setSelectedGameId(null)}
+            />
+          </div>
+        </SubScreen>
+      );
+    }
+
     return (
-      <ManagementSignupPage
-        community={community}
-        token={resolvedToken}
+      <SubScreen
+        title={`Запись · ${community.title}`}
         onBack={() => setSection(null)}
-      />
+      >
+        <div data-bs-theme="dark">
+          <SignupGamesList
+            communityId={communityId}
+            token={resolvedToken}
+            onSelectGame={(gameId) => setSelectedGameId(gameId)}
+          />
+        </div>
+      </SubScreen>
     );
   }
   if (section === "settings") {
@@ -131,28 +166,28 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
         <button
           type="button"
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("games")}
+          onClick={() => openSection("games")}
         >
           Игры
         </button>
         <button
           type="button"
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("announcements")}
+          onClick={() => openSection("announcements")}
         >
           Анонсы
         </button>
         <button
           type="button"
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("signup")}
+          onClick={() => openSection("signup")}
         >
           Запись
         </button>
         <button
           type="button"
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("settings")}
+          onClick={() => openSection("settings")}
         >
           Настройки
         </button>

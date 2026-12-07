@@ -17,6 +17,11 @@ interface SettingsVenuesPageProps {
   onBack: () => void;
 }
 
+const normalizeMapLink = (value: string): string | null => {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+};
+
 export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   community,
   onBack,
@@ -26,10 +31,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const queryKey = ['venues', community.id] as const;
 
   const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [mapLink, setMapLink] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [editAddress, setEditAddress] = useState('');
+  const [editMapLink, setEditMapLink] = useState('');
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   const venuesQuery = useQuery<Venue[], ProblemDetails>({
@@ -44,13 +49,13 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const createMutation = useMutation<
     Venue,
     ProblemDetails,
-    { name: string; address: string | null }
+    { name: string; map_link: string | null }
   >({
     mutationFn: (payload) => createVenue(community.id, payload, token!),
     onSuccess: async () => {
       setActionError(null);
       setName('');
-      setAddress('');
+      setMapLink('');
       await invalidateVenues();
     },
     onError: (err) => setActionError(err),
@@ -59,33 +64,33 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const updateMutation = useMutation<
     Venue,
     ProblemDetails,
-    { venueId: number; name: string; address: string | null }
+    { venueId: string; name: string; map_link: string | null }
   >({
-    mutationFn: ({ venueId, name: nextName, address: nextAddress }) =>
+    mutationFn: ({ venueId, name: nextName, map_link: nextMapLink }) =>
       updateVenue(
         community.id,
         venueId,
-        { name: nextName, address: nextAddress },
+        { name: nextName, map_link: nextMapLink },
         token!,
       ),
     onSuccess: async () => {
       setActionError(null);
       setEditingId(null);
       setEditName('');
-      setEditAddress('');
+      setEditMapLink('');
       await invalidateVenues();
     },
     onError: (err) => setActionError(err),
   });
 
-  const deleteMutation = useMutation<void, ProblemDetails, number>({
+  const deleteMutation = useMutation<void, ProblemDetails, string>({
     mutationFn: (venueId) => deleteVenue(community.id, venueId, token!),
     onSuccess: async (_, deletedId) => {
       setActionError(null);
       if (editingId === deletedId) {
         setEditingId(null);
         setEditName('');
-        setEditAddress('');
+        setEditMapLink('');
       }
       await invalidateVenues();
     },
@@ -103,14 +108,13 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       return;
     }
     const trimmedName = name.trim();
-    const trimmedAddress = address.trim();
     if (!trimmedName) {
       return;
     }
     setActionError(null);
     createMutation.mutate({
       name: trimmedName,
-      address: trimmedAddress || null,
+      map_link: normalizeMapLink(mapLink),
     });
   };
 
@@ -118,21 +122,20 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     setActionError(null);
     setEditingId(venue.id);
     setEditName(venue.name);
-    setEditAddress(venue.address ?? '');
+    setEditMapLink(venue.map_link?.trim() ?? '');
   };
 
   const cancelEdit = () => {
     setEditingId(null);
     setEditName('');
-    setEditAddress('');
+    setEditMapLink('');
   };
 
-  const saveEdit = (venueId: number) => {
+  const saveEdit = (venueId: string) => {
     if (!token) {
       return;
     }
     const trimmedName = editName.trim();
-    const trimmedAddress = editAddress.trim();
     if (!trimmedName) {
       return;
     }
@@ -140,11 +143,11 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     updateMutation.mutate({
       venueId,
       name: trimmedName,
-      address: trimmedAddress || null,
+      map_link: normalizeMapLink(editMapLink),
     });
   };
 
-  const handleDelete = (venueId: number) => {
+  const handleDelete = (venueId: string) => {
     if (!token) {
       return;
     }
@@ -176,17 +179,17 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
               />
             </div>
             <div className="col-12 col-sm-6">
-              <label htmlFor="venueAddress" className="form-label small mb-1">
-                Адрес или примечание
+              <label htmlFor="venueMapLink" className="form-label small mb-1">
+                Ссылка на карту или примечание
               </label>
               <input
-                id="venueAddress"
+                id="venueMapLink"
                 type="text"
                 className="form-control"
-                placeholder="Адрес зала"
-                value={address}
+                placeholder="https://2gis.kz/... или ориентир"
+                value={mapLink}
                 disabled={isMutating}
-                onChange={(e) => setAddress(e.target.value)}
+                onChange={(e) => setMapLink(e.target.value)}
               />
             </div>
           </div>
@@ -246,6 +249,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         <div className="d-grid gap-2">
           {venues.map((venue) => {
             const isEditing = editingId === venue.id;
+            const displayMapLink = venue.map_link?.trim() || '';
             return (
               <div key={venue.id} className="card border-0 shadow-sm">
                 <div className="card-body py-2 px-3">
@@ -261,9 +265,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                       <input
                         type="text"
                         className="form-control form-control-sm"
-                        value={editAddress}
+                        placeholder="Ссылка на карту или примечание"
+                        value={editMapLink}
                         disabled={isMutating}
-                        onChange={(e) => setEditAddress(e.target.value)}
+                        onChange={(e) => setEditMapLink(e.target.value)}
                       />
                       <div className="d-flex gap-2">
                         <button
@@ -288,9 +293,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                     <div className="d-flex align-items-center justify-content-between gap-2">
                       <div>
                         <div className="fw-medium">{venue.name}</div>
-                        {venue.address && (
-                          <div className="text-body-secondary small">
-                            {venue.address}
+                        {displayMapLink && (
+                          <div className="text-body-secondary small text-break">
+                            {displayMapLink}
                           </div>
                         )}
                       </div>

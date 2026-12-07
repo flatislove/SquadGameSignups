@@ -1,20 +1,22 @@
 import { apiRequest } from '../../shared/api/http-client';
 
 export interface Venue {
-  id: number;
+  id: string;
   community_id: number;
   name: string;
-  address: string | null;
+  map_link: string | null;
+  is_active?: boolean;
+  created_at?: string;
 }
 
 export interface VenueCreateInput {
   name: string;
-  address?: string | null;
+  map_link?: string | null;
 }
 
 export interface VenueUpdateInput {
   name: string;
-  address?: string | null;
+  map_link?: string | null;
 }
 
 export function fetchVenues(communityId: number, token: string): Promise<Venue[]> {
@@ -38,7 +40,7 @@ export function createVenue(
 
 export function updateVenue(
   communityId: number,
-  venueId: number,
+  venueId: string,
   payload: VenueUpdateInput,
   token: string,
 ): Promise<Venue> {
@@ -51,7 +53,7 @@ export function updateVenue(
 
 export function deleteVenue(
   communityId: number,
-  venueId: number,
+  venueId: string,
   token: string,
 ): Promise<void> {
   return apiRequest<void>(`/communities/${communityId}/venues/${venueId}`, {

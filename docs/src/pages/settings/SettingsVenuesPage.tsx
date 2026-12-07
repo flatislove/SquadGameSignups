@@ -1,12 +1,16 @@
-import React, { useState } from "react";
-import type { UserCommunity } from "../../features/communities/communities.api";
-import { SubScreen } from "../../components/SubScreen";
-
-export interface VenueItem {
-  id: string;
-  name: string;
-  address: string;
-}
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UserCommunity } from '../../features/communities/communities.api';
+import { getSessionToken } from '../../features/auth/session-store';
+import {
+  createVenue,
+  deleteVenue,
+  fetchVenues,
+  updateVenue,
+  type Venue,
+} from '../../features/venues/venues.api';
+import type { ProblemDetails } from '../../shared/api/http-client';
+import { SubScreen } from '../../components/SubScreen';
 
 interface SettingsVenuesPageProps {
   community: UserCommunity;
@@ -17,64 +21,139 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   community,
   onBack,
 }) => {
-  const [venues, setVenues] = useState<VenueItem[]>([]);
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editAddress, setEditAddress] = useState("");
+  const queryClient = useQueryClient();
+  const token = getSessionToken();
+  const queryKey = ['venues', community.id] as const;
+
+  const [name, setName] = useState('');
+  const [address, setAddress] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  const venuesQuery = useQuery<Venue[], ProblemDetails>({
+    queryKey,
+    queryFn: () => fetchVenues(community.id, token!),
+    enabled: Boolean(token),
+  });
+
+  const invalidateVenues = () =>
+    queryClient.invalidateQueries({ queryKey });
+
+  const createMutation = useMutation<
+    Venue,
+    ProblemDetails,
+    { name: string; address: string | null }
+  >({
+    mutationFn: (payload) => createVenue(community.id, payload, token!),
+    onSuccess: async () => {
+      setActionError(null);
+      setName('');
+      setAddress('');
+      await invalidateVenues();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const updateMutation = useMutation<
+    Venue,
+    ProblemDetails,
+    { venueId: number; name: string; address: string | null }
+  >({
+    mutationFn: ({ venueId, name: nextName, address: nextAddress }) =>
+      updateVenue(
+        community.id,
+        venueId,
+        { name: nextName, address: nextAddress },
+        token!,
+      ),
+    onSuccess: async () => {
+      setActionError(null);
+      setEditingId(null);
+      setEditName('');
+      setEditAddress('');
+      await invalidateVenues();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const deleteMutation = useMutation<void, ProblemDetails, number>({
+    mutationFn: (venueId) => deleteVenue(community.id, venueId, token!),
+    onSuccess: async (_, deletedId) => {
+      setActionError(null);
+      if (editingId === deletedId) {
+        setEditingId(null);
+        setEditName('');
+        setEditAddress('');
+      }
+      await invalidateVenues();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const isMutating =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    deleteMutation.isPending;
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!token) {
+      return;
+    }
     const trimmedName = name.trim();
     const trimmedAddress = address.trim();
     if (!trimmedName) {
       return;
     }
-    const newVenue: VenueItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    setActionError(null);
+    createMutation.mutate({
       name: trimmedName,
-      address: trimmedAddress,
-    };
-    setVenues((prev) => [...prev, newVenue]);
-    setName("");
-    setAddress("");
+      address: trimmedAddress || null,
+    });
   };
 
-  const startEdit = (venue: VenueItem) => {
+  const startEdit = (venue: Venue) => {
+    setActionError(null);
     setEditingId(venue.id);
     setEditName(venue.name);
-    setEditAddress(venue.address);
+    setEditAddress(venue.address ?? '');
   };
 
   const cancelEdit = () => {
     setEditingId(null);
-    setEditName("");
-    setEditAddress("");
+    setEditName('');
+    setEditAddress('');
   };
 
-  const saveEdit = (id: string) => {
+  const saveEdit = (venueId: number) => {
+    if (!token) {
+      return;
+    }
     const trimmedName = editName.trim();
     const trimmedAddress = editAddress.trim();
     if (!trimmedName) {
       return;
     }
-    setVenues((prev) =>
-      prev.map((venue) =>
-        venue.id === id
-          ? { ...venue, name: trimmedName, address: trimmedAddress }
-          : venue
-      )
-    );
-    cancelEdit();
+    setActionError(null);
+    updateMutation.mutate({
+      venueId,
+      name: trimmedName,
+      address: trimmedAddress || null,
+    });
   };
 
-  const handleDelete = (id: string) => {
-    setVenues((prev) => prev.filter((venue) => venue.id !== id));
-    if (editingId === id) {
-      cancelEdit();
+  const handleDelete = (venueId: number) => {
+    if (!token) {
+      return;
     }
+    setActionError(null);
+    deleteMutation.mutate(venueId);
   };
+
+  const venues = venuesQuery.data ?? [];
+  const loadError = venuesQuery.error ?? null;
 
   return (
     <SubScreen title="Площадки" onBack={onBack}>
@@ -92,6 +171,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                 className="form-control"
                 placeholder="Например, Зал №1"
                 value={name}
+                disabled={isMutating}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
@@ -105,22 +185,64 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                 className="form-control"
                 placeholder="Адрес зала"
                 value={address}
+                disabled={isMutating}
                 onChange={(e) => setAddress(e.target.value)}
               />
             </div>
           </div>
-          <button type="submit" className="btn btn-primary mt-3">
-            Добавить площадку
+          <button
+            type="submit"
+            className="btn btn-primary mt-3"
+            disabled={isMutating || !name.trim() || !token}
+          >
+            {createMutation.isPending ? 'Сохранение...' : 'Добавить площадку'}
           </button>
         </div>
       </form>
 
+      {actionError && (
+        <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+          <div className="fw-semibold">{actionError.title}</div>
+          {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+        </div>
+      )}
+
       <h2 className="h6 mb-2">Площадки в базе</h2>
-      {venues.length === 0 ? (
+
+      {!token && (
+        <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
+          Сессия не найдена. Вернитесь на экран входа.
+        </div>
+      )}
+
+      {token && venuesQuery.isLoading && (
+        <div className="d-flex align-items-center gap-2 text-secondary py-2">
+          <span className="spinner-border spinner-border-sm" aria-hidden="true" />
+          <span className="small">Загрузка площадок...</span>
+        </div>
+      )}
+
+      {token && !venuesQuery.isLoading && loadError && (
+        <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
+          <div className="fw-semibold">{loadError.title}</div>
+          {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-danger mt-2"
+            onClick={() => venuesQuery.refetch()}
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+
+      {token && !venuesQuery.isLoading && !loadError && venues.length === 0 && (
         <p className="text-body-secondary small m-0">
           Список площадок пока пуст.
         </p>
-      ) : (
+      )}
+
+      {token && !venuesQuery.isLoading && !loadError && venues.length > 0 && (
         <div className="d-grid gap-2">
           {venues.map((venue) => {
             const isEditing = editingId === venue.id;
@@ -133,25 +255,29 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         type="text"
                         className="form-control form-control-sm"
                         value={editName}
+                        disabled={isMutating}
                         onChange={(e) => setEditName(e.target.value)}
                       />
                       <input
                         type="text"
                         className="form-control form-control-sm"
                         value={editAddress}
+                        disabled={isMutating}
                         onChange={(e) => setEditAddress(e.target.value)}
                       />
                       <div className="d-flex gap-2">
                         <button
                           type="button"
                           className="btn btn-success btn-sm"
+                          disabled={isMutating || !editName.trim()}
                           onClick={() => saveEdit(venue.id)}
                         >
-                          Сохранить
+                          {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
                         </button>
                         <button
                           type="button"
                           className="btn btn-outline-secondary btn-sm"
+                          disabled={isMutating}
                           onClick={cancelEdit}
                         >
                           Отмена
@@ -172,6 +298,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-outline-primary btn-sm"
+                          disabled={isMutating}
                           onClick={() => startEdit(venue)}
                         >
                           Редактировать
@@ -179,9 +306,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-outline-danger btn-sm"
+                          disabled={isMutating}
                           onClick={() => handleDelete(venue.id)}
                         >
-                          Удалить
+                          {deleteMutation.isPending ? 'Удаление...' : 'Удалить'}
                         </button>
                       </div>
                     </div>

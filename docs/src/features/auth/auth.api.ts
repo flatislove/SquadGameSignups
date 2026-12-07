@@ -1,4 +1,4 @@
-import { httpRequest } from '../../shared/api/http-client';
+import { apiRequest } from '../../shared/api/http-client';
 
 export interface AuthUser {
   id: number;
@@ -15,9 +15,11 @@ export interface TelegramAuthResponse {
   user: AuthUser;
 }
 
-export async function authenticateWithTelegram(initData: string): Promise<TelegramAuthResponse> {
-  return httpRequest<TelegramAuthResponse>('/auth/telegram', {
+export async function authenticateWithTelegram(
+  initData: string,
+): Promise<TelegramAuthResponse> {
+  return apiRequest<TelegramAuthResponse>('/auth/telegram', {
     method: 'POST',
-    body: JSON.stringify({ initData }),
+    body: { initData },
   });
 }

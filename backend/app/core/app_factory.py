@@ -12,6 +12,8 @@ from backend.app.domains.auth.router import router as auth_router
 from backend.app.domains.communities.router import router as communities_router
 from backend.app.domains.finance.router import router as finance_router
 from backend.app.domains.games.router import router as games_router
+from backend.app.domains.participants.router import router as participants_router
+from backend.app.domains.venues.router import router as venues_router
 
 
 def build_app() -> FastAPI:
@@ -31,6 +33,8 @@ def build_app() -> FastAPI:
         games_router,
         finance_router,
         announcements_router,
+        venues_router,
+        participants_router,
     ):
         app.include_router(r)
     return app

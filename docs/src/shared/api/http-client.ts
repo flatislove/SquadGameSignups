@@ -1,56 +1,83 @@
-import { getSessionToken } from '../../features/auth/session-store';
-
 export interface ProblemDetails {
-  type?: string;
   title: string;
   status: number;
   detail?: string;
-  instance?: string;
-  traceId?: string;
 }
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ??
-  'https://volleyballrender.onrender.com';
+export interface ApiRequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  token?: string | null;
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+}
 
-export async function httpRequest<T>(
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { token?: string | null } = {},
+  options: ApiRequestOptions = {},
 ): Promise<T> {
-  const { token, headers, ...rest } = options;
-  const effectiveToken = token ?? getSessionToken();
+  const { method = 'GET', body, token, idempotencyKey, signal } = options;
+  const headers = new Headers();
 
-  const mergedHeaders = new Headers(headers);
-  mergedHeaders.set('Accept', 'application/json');
-  if (rest.body && !mergedHeaders.has('Content-Type')) {
-    mergedHeaders.set('Content-Type', 'application/json');
+  if (body !== undefined && !(body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json');
   }
-  if (effectiveToken) {
-    mergedHeaders.set('Authorization', `Bearer ${effectiveToken}`);
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (method !== 'GET' && idempotencyKey) {
+    headers.set('Idempotency-Key', idempotencyKey);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...rest,
-    headers: mergedHeaders,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body:
+        body === undefined
+          ? undefined
+          : body instanceof FormData
+            ? body
+            : JSON.stringify(body),
+      signal,
+    });
+  } catch {
+    throw {
+      title: 'Ошибка сети',
+      status: 0,
+      detail: 'Не удалось связаться с сервером. Проверьте подключение.',
+    } satisfies ProblemDetails;
+  }
 
   if (!response.ok) {
     let problem: ProblemDetails = {
       title: 'Ошибка запроса',
       status: response.status,
-      detail: response.statusText,
     };
     try {
-      const data = (await response.json()) as Partial<ProblemDetails>;
+      const parsed = (await response.json()) as Partial<ProblemDetails>;
       problem = {
-        ...problem,
-        ...data,
-        status: response.status,
+        title: parsed.title ?? problem.title,
+        status: parsed.status ?? response.status,
+        detail: parsed.detail,
       };
     } catch {
-      // ответ не в формате JSON
     }
     throw problem;
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;

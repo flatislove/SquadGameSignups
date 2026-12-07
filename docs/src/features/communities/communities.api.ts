@@ -1,4 +1,4 @@
-import { httpRequest } from '../../shared/api/http-client';
+import { apiRequest } from '../../shared/api/http-client';
 
 export type CommunityRole = 'owner' | 'admin' | 'moderator' | 'member' | 'guest';
 
@@ -14,7 +14,7 @@ export interface UserCommunity {
 }
 
 export async function fetchMyCommunities(token: string): Promise<UserCommunity[]> {
-  return httpRequest<UserCommunity[]>('/communities', {
+  return apiRequest<UserCommunity[]>('/communities', {
     method: 'GET',
     token,
   });

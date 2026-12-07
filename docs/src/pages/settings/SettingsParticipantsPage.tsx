@@ -1,78 +1,180 @@
-import React, { useState } from "react";
-import type { UserCommunity } from "../../features/communities/communities.api";
-import { SubScreen } from "../../components/SubScreen";
-
-export interface ParticipantItem {
-  id: string;
-  name: string;
-  tgUserId: string;
-}
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UserCommunity } from '../../features/communities/communities.api';
+import { getSessionToken } from '../../features/auth/session-store';
+import {
+  createParticipant,
+  deleteParticipant,
+  fetchParticipants,
+  updateParticipant,
+  type Participant,
+} from '../../features/participants/participants.api';
+import type { ProblemDetails } from '../../shared/api/http-client';
+import { SubScreen } from '../../components/SubScreen';
 
 interface SettingsParticipantsPageProps {
   community: UserCommunity;
   onBack: () => void;
 }
 
+function parseTgUserId(raw: string): number | null {
+  const digitsOnly = raw.trim();
+  if (!/^\d+$/.test(digitsOnly)) {
+    return null;
+  }
+  const parsed = Number(digitsOnly);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> = ({
   community,
   onBack,
 }) => {
-  const [participants, setParticipants] = useState<ParticipantItem[]>([]);
-  const [name, setName] = useState("");
-  const [tgUserId, setTgUserId] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editTgUserId, setEditTgUserId] = useState("");
+  const queryClient = useQueryClient();
+  const token = getSessionToken();
+  const queryKey = ['participants', community.id] as const;
+
+  const [name, setName] = useState('');
+  const [tgUserId, setTgUserId] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editTgUserId, setEditTgUserId] = useState('');
+  const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  const participantsQuery = useQuery<Participant[], ProblemDetails>({
+    queryKey,
+    queryFn: () => fetchParticipants(community.id, token!),
+    enabled: Boolean(token),
+  });
+
+  const invalidateParticipants = () =>
+    queryClient.invalidateQueries({ queryKey });
+
+  const createMutation = useMutation<
+    Participant,
+    ProblemDetails,
+    { name: string; tg_user_id: number }
+  >({
+    mutationFn: (payload) => createParticipant(community.id, payload, token!),
+    onSuccess: async () => {
+      setActionError(null);
+      setName('');
+      setTgUserId('');
+      await invalidateParticipants();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const updateMutation = useMutation<
+    Participant,
+    ProblemDetails,
+    { participantId: number; name: string; tg_user_id: number }
+  >({
+    mutationFn: ({ participantId, name: nextName, tg_user_id: nextTgId }) =>
+      updateParticipant(
+        community.id,
+        participantId,
+        { name: nextName, tg_user_id: nextTgId },
+        token!,
+      ),
+    onSuccess: async () => {
+      setActionError(null);
+      setEditingId(null);
+      setEditName('');
+      setEditTgUserId('');
+      await invalidateParticipants();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const deleteMutation = useMutation<void, ProblemDetails, number>({
+    mutationFn: (participantId) =>
+      deleteParticipant(community.id, participantId, token!),
+    onSuccess: async (_, deletedId) => {
+      setActionError(null);
+      if (editingId === deletedId) {
+        setEditingId(null);
+        setEditName('');
+        setEditTgUserId('');
+      }
+      await invalidateParticipants();
+    },
+    onError: (err) => setActionError(err),
+  });
+
+  const isMutating =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    deleteMutation.isPending;
+
+  const parsedAddTgId = parseTgUserId(tgUserId);
+  const parsedEditTgId = parseTgUserId(editTgUserId);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim();
-    const trimmedTgId = tgUserId.trim();
-    if (!trimmedName || !trimmedTgId) {
+    if (!token) {
       return;
     }
-    const newItem: ParticipantItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    const trimmedName = name.trim();
+    if (!trimmedName || parsedAddTgId === null) {
+      setActionError({
+        title: 'Проверьте поля формы',
+        status: 400,
+        detail: 'Укажите имя и корректный числовой Telegram ID.',
+      });
+      return;
+    }
+    setActionError(null);
+    createMutation.mutate({
       name: trimmedName,
-      tgUserId: trimmedTgId,
-    };
-    setParticipants((prev) => [...prev, newItem]);
-    setName("");
-    setTgUserId("");
+      tg_user_id: parsedAddTgId,
+    });
   };
 
-  const startEdit = (item: ParticipantItem) => {
+  const startEdit = (item: Participant) => {
+    setActionError(null);
     setEditingId(item.id);
     setEditName(item.name);
-    setEditTgUserId(item.tgUserId);
+    setEditTgUserId(String(item.tg_user_id));
   };
 
   const cancelEdit = () => {
     setEditingId(null);
-    setEditName("");
-    setEditTgUserId("");
+    setEditName('');
+    setEditTgUserId('');
   };
 
-  const saveEdit = (id: string) => {
-    const trimmedName = editName.trim();
-    const trimmedTgId = editTgUserId.trim();
-    if (!trimmedName || !trimmedTgId) {
+  const saveEdit = (participantId: number) => {
+    if (!token) {
       return;
     }
-    setParticipants((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, name: trimmedName, tgUserId: trimmedTgId } : item
-      )
-    );
-    cancelEdit();
+    const trimmedName = editName.trim();
+    if (!trimmedName || parsedEditTgId === null) {
+      setActionError({
+        title: 'Проверьте поля редактирования',
+        status: 400,
+        detail: 'Укажите имя и корректный числовой Telegram ID.',
+      });
+      return;
+    }
+    setActionError(null);
+    updateMutation.mutate({
+      participantId,
+      name: trimmedName,
+      tg_user_id: parsedEditTgId,
+    });
   };
 
-  const handleDelete = (id: string) => {
-    setParticipants((prev) => prev.filter((item) => item.id !== id));
-    if (editingId === id) {
-      cancelEdit();
+  const handleDelete = (participantId: number) => {
+    if (!token) {
+      return;
     }
+    setActionError(null);
+    deleteMutation.mutate(participantId);
   };
+
+  const participants = participantsQuery.data ?? [];
+  const loadError = participantsQuery.error ?? null;
 
   return (
     <SubScreen title="Участники" onBack={onBack}>
@@ -90,6 +192,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 className="form-control"
                 placeholder="Имя участника"
                 value={name}
+                disabled={isMutating}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
@@ -104,22 +207,64 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 className="form-control"
                 placeholder="Например, 123456789"
                 value={tgUserId}
+                disabled={isMutating}
                 onChange={(e) => setTgUserId(e.target.value)}
               />
             </div>
           </div>
-          <button type="submit" className="btn btn-primary mt-3">
-            Добавить участника
+          <button
+            type="submit"
+            className="btn btn-primary mt-3"
+            disabled={isMutating || !name.trim() || parsedAddTgId === null || !token}
+          >
+            {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
           </button>
         </div>
       </form>
 
+      {actionError && (
+        <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+          <div className="fw-semibold">{actionError.title}</div>
+          {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+        </div>
+      )}
+
       <h2 className="h6 mb-2">Участники в базе</h2>
-      {participants.length === 0 ? (
+
+      {!token && (
+        <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
+          Сессия не найдена. Вернитесь на экран входа.
+        </div>
+      )}
+
+      {token && participantsQuery.isLoading && (
+        <div className="d-flex align-items-center gap-2 text-secondary py-2">
+          <span className="spinner-border spinner-border-sm" aria-hidden="true" />
+          <span className="small">Загрузка участников...</span>
+        </div>
+      )}
+
+      {token && !participantsQuery.isLoading && loadError && (
+        <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
+          <div className="fw-semibold">{loadError.title}</div>
+          {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-danger mt-2"
+            onClick={() => participantsQuery.refetch()}
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+
+      {token && !participantsQuery.isLoading && !loadError && participants.length === 0 && (
         <p className="text-body-secondary small m-0">
           Список участников пока пуст.
         </p>
-      ) : (
+      )}
+
+      {token && !participantsQuery.isLoading && !loadError && participants.length > 0 && (
         <div className="d-grid gap-2">
           {participants.map((item) => {
             const isEditing = editingId === item.id;
@@ -132,6 +277,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         type="text"
                         className="form-control form-control-sm"
                         value={editName}
+                        disabled={isMutating}
                         onChange={(e) => setEditName(e.target.value)}
                       />
                       <input
@@ -139,19 +285,22 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         inputMode="numeric"
                         className="form-control form-control-sm"
                         value={editTgUserId}
+                        disabled={isMutating}
                         onChange={(e) => setEditTgUserId(e.target.value)}
                       />
                       <div className="d-flex gap-2">
                         <button
                           type="button"
                           className="btn btn-success btn-sm"
+                          disabled={isMutating || !editName.trim() || parsedEditTgId === null}
                           onClick={() => saveEdit(item.id)}
                         >
-                          Сохранить
+                          {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
                         </button>
                         <button
                           type="button"
                           className="btn btn-outline-secondary btn-sm"
+                          disabled={isMutating}
                           onClick={cancelEdit}
                         >
                           Отмена
@@ -163,13 +312,14 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                       <div>
                         <div className="fw-medium">{item.name}</div>
                         <div className="text-body-secondary small">
-                          ID: {item.tgUserId}
+                          ID: {item.tg_user_id}
                         </div>
                       </div>
                       <div className="d-flex gap-2">
                         <button
                           type="button"
                           className="btn btn-outline-primary btn-sm"
+                          disabled={isMutating}
                           onClick={() => startEdit(item)}
                         >
                           Редактировать
@@ -177,9 +327,10 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         <button
                           type="button"
                           className="btn btn-outline-danger btn-sm"
+                          disabled={isMutating}
                           onClick={() => handleDelete(item.id)}
                         >
-                          Удалить
+                          {deleteMutation.isPending ? 'Удаление...' : 'Удалить'}
                         </button>
                       </div>
                     </div>

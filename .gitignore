@@ -1,9 +1,30 @@
-# Environment variables
-venv/
+# Environment variables & secrets
 .env
+.env.*
+!.env.example
+data.json
+
+# Python
+venv/
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Vite (docs)
+node_modules/
+docs/node_modules/
+docs/dist/
+*.log
+
+# IDE & editor configs
 .clinerules
 .idea/
 .vscode/
-data.json
+*.swp
+*.swo

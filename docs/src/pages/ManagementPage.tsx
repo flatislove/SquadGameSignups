@@ -109,7 +109,11 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   }
   if (section === "signup") {
     return (
-      <ManagementSignupPage community={community} onBack={() => setSection(null)} />
+      <ManagementSignupPage
+        community={community}
+        token={resolvedToken}
+        onBack={() => setSection(null)}
+      />
     );
   }
   if (section === "settings") {

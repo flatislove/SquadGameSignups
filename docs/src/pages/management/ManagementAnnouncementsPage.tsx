@@ -1,28 +1,22 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../../features/communities/communities.api";
+import { fetchVenues, type Venue } from "../../features/venues/venues.api";
 import { SubScreen } from "../../components/SubScreen";
 
 export type AnnouncementPublishMode = "immediate" | "scheduled";
 
-export interface CommunityVenueOption {
-  id: string;
-  name: string;
-  address?: string | null;
-}
-
-export interface CommunityGameOption {
-  id: string;
-  title: string;
-  starts_at?: string;
-  venue_id?: string | null;
-}
-
 export interface CreateAnnouncementPayload {
   community_id: string;
-  game_id: string | null;
   venue_id: string | null;
-  title: string;
-  body: string;
+  venue_name: string | null;
+  venue_map_link: string | null;
+  game_date: string;
+  start_time: string;
+  end_time: string;
+  slots_count: number;
+  price: number | null;
+  organizer: string;
+  payment_details: string;
   publish_mode: AnnouncementPublishMode;
   publish_at: string | null;
   target_chat_ids: number[];
@@ -30,51 +24,25 @@ export interface CreateAnnouncementPayload {
 
 interface ManagementAnnouncementsPageProps {
   community: UserCommunity;
-  venues?: CommunityVenueOption[];
-  games?: CommunityGameOption[];
+  token?: string;
+  venues?: Venue[];
   onCreateAnnouncement?: (payload: CreateAnnouncementPayload) => Promise<void> | void;
   onBack: () => void;
 }
 
-function extractVenuesFromCommunity(
-  community: UserCommunity,
-  externalVenues?: CommunityVenueOption[],
-): CommunityVenueOption[] {
-  if (externalVenues && externalVenues.length > 0) {
-    return externalVenues;
+function resolveAuthToken(explicitToken?: string): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
   }
-
-  const raw = community as unknown as Record<string, unknown>;
-  const candidates = [raw.venues, raw.courts, raw.locations, raw.places];
-
-  for (const list of candidates) {
-    if (!Array.isArray(list)) continue;
-    const parsed = list
-      .map((item): CommunityVenueOption | null => {
-        if (!item || typeof item !== "object") return null;
-        const obj = item as Record<string, unknown>;
-        const id = obj.id != null ? String(obj.id) : "";
-        const name =
-          typeof obj.name === "string"
-            ? obj.name
-            : typeof obj.title === "string"
-              ? obj.title
-              : "";
-        if (!id || !name) return null;
-        return {
-          id,
-          name,
-          address: typeof obj.address === "string" ? obj.address : null,
-        };
-      })
-      .filter((v): v is CommunityVenueOption => v !== null);
-
-    if (parsed.length > 0) {
-      return parsed;
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of ["auth_token", "access_token", "token", "initData"]) {
+      const val = storage.getItem(key);
+      if (val && val.trim()) {
+        return val.trim();
+      }
     }
   }
-
-  return [];
+  return "";
 }
 
 function extractDefaultChatIds(community: UserCommunity): number[] {
@@ -101,48 +69,104 @@ function extractDefaultChatIds(community: UserCommunity): number[] {
   return ids;
 }
 
+function getDefaultGameDate(): string {
+  const now = new Date();
+  const offsetMs = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
+}
+
 export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPageProps> = ({
   community,
+  token,
   venues,
-  games = [],
   onCreateAnnouncement,
   onBack,
 }) => {
   const communityId = String(community.id);
-  const venueOptions = useMemo(
-    () => extractVenuesFromCommunity(community, venues),
-    [community, venues],
-  );
-  const defaultChatIds = useMemo(() => extractDefaultChatIds(community), [community]);
 
-  const [venueId, setVenueId] = useState<string>(() => venueOptions[0]?.id ?? "");
-  const [gameId, setGameId] = useState<string>(() => games[0]?.id ?? "");
-  const [title, setTitle] = useState<string>("");
-  const [body, setBody] = useState<string>("");
+  const [venueOptions, setVenueOptions] = useState<Venue[]>(() => venues ?? []);
+  const [loadingVenues, setLoadingVenues] = useState<boolean>(false);
+  const [venuesError, setVenuesError] = useState<string | null>(null);
+
+  const [venueId, setVenueId] = useState<string>(() => venues?.[0]?.id ?? "");
+  const [gameDate, setGameDate] = useState<string>(() => getDefaultGameDate());
+  const [startTime, setStartTime] = useState<string>("19:00");
+  const [endTime, setEndTime] = useState<string>("22:00");
+  const [slotsCount, setSlotsCount] = useState<string>("18");
+  const [priceInput, setPriceInput] = useState<string>("");
+  const [organizer, setOrganizer] = useState<string>("");
+  const [paymentDetails, setPaymentDetails] = useState<string>("");
   const [publishMode, setPublishMode] = useState<AnnouncementPublishMode>("immediate");
   const [publishAtLocal, setPublishAtLocal] = useState<string>("");
   const [chatIdsInput, setChatIdsInput] = useState<string>(() =>
-    defaultChatIds.join(", "),
+    extractDefaultChatIds(community).join(", "),
   );
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [lastPayload, setLastPayload] = useState<CreateAnnouncementPayload | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const parseTargetChatIds = (rawInput: string): { ids: number[]; invalidToken: string | null } => {
+  useEffect(() => {
+    let active = true;
+
+    const loadVenues = async () => {
+      setVenuesError(null);
+
+      if (venues && venues.length > 0) {
+        const activeList = venues.filter((v) => v.is_active !== false);
+        const listToUse = activeList.length > 0 ? activeList : venues;
+        setVenueOptions(listToUse);
+        setVenueId((prev) =>
+          listToUse.some((v) => v.id === prev) ? prev : (listToUse[0]?.id ?? ""),
+        );
+        return;
+      }
+
+      const authToken = resolveAuthToken(token);
+      setLoadingVenues(true);
+      try {
+        const fetched = await fetchVenues(communityId, authToken);
+        if (!active) return;
+        const activeList = fetched.filter((v) => v.is_active !== false);
+        const listToUse = activeList.length > 0 ? activeList : fetched;
+        setVenueOptions(listToUse);
+        setVenueId((prev) =>
+          listToUse.some((v) => v.id === prev) ? prev : (listToUse[0]?.id ?? ""),
+        );
+      } catch (err) {
+        if (!active) return;
+        setVenuesError(
+          err instanceof Error ? err.message : "Не удалось загрузить площадки.",
+        );
+      } finally {
+        if (active) setLoadingVenues(false);
+      }
+    };
+
+    void loadVenues();
+    return () => {
+      active = false;
+    };
+  }, [communityId, token, venues]);
+
+  const selectedVenue = venueOptions.find((v) => v.id === venueId) ?? null;
+
+  const parseTargetChatIds = (
+    rawInput: string,
+  ): { ids: number[]; invalidToken: string | null } => {
     const parts = rawInput
       .split(/[\s,;]+/)
       .map((part) => part.trim())
       .filter(Boolean);
 
     const ids: number[] = [];
-    for (const token of parts) {
-      if (!/^-?\d+$/.test(token)) {
-        return { ids: [], invalidToken: token };
+    for (const tokenItem of parts) {
+      if (!/^-?\d+$/.test(tokenItem)) {
+        return { ids: [], invalidToken: tokenItem };
       }
-      const parsed = Number(token);
+      const parsed = Number(tokenItem);
       if (!Number.isSafeInteger(parsed) || parsed === 0) {
-        return { ids: [], invalidToken: token };
+        return { ids: [], invalidToken: tokenItem };
       }
       if (!ids.includes(parsed)) {
         ids.push(parsed);
@@ -155,29 +179,61 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMessage(null);
+    setSuccessMessage(null);
 
-    const trimmedTitle = title.trim();
-    const trimmedBody = body.trim();
-
-    if (!trimmedTitle) {
-      setErrorMessage("Укажите заголовок анонса.");
+    if (!gameDate) {
+      setErrorMessage("Укажите дату игры.");
       return;
     }
 
-    if (!trimmedBody) {
-      setErrorMessage("Заполните текст анонса.");
+    if (!startTime || !endTime) {
+      setErrorMessage("Укажите время начала и окончания игры.");
+      return;
+    }
+
+    if (endTime <= startTime) {
+      setErrorMessage("Время окончания должно быть позже времени начала.");
+      return;
+    }
+
+    const parsedSlots = Number(slotsCount);
+    if (!Number.isInteger(parsedSlots) || parsedSlots < 1 || parsedSlots > 100) {
+      setErrorMessage("Укажите корректное количество слотов (от 1 до 100).");
       return;
     }
 
     if (venueOptions.length > 0 && !venueId) {
-      setErrorMessage("Выберите площадку группы.");
+      setErrorMessage("Выберите площадку.");
+      return;
+    }
+
+    let parsedPrice: number | null = null;
+    const trimmedPrice = priceInput.trim().replace(",", ".");
+    if (trimmedPrice !== "") {
+      const numPrice = Number(trimmedPrice);
+      if (!Number.isFinite(numPrice) || numPrice < 0) {
+        setErrorMessage("Укажите корректную стоимость (неотрицательное число).");
+        return;
+      }
+      parsedPrice = numPrice;
+    }
+
+    const trimmedOrganizer = organizer.trim();
+    if (!trimmedOrganizer) {
+      setErrorMessage("Укажите организатора.");
+      return;
+    }
+
+    const trimmedPayment = paymentDetails.trim();
+    if (!trimmedPayment) {
+      setErrorMessage("Укажите реквизиты для оплаты.");
       return;
     }
 
     let publishAtIso: string | null = null;
     if (publishMode === "scheduled") {
       if (!publishAtLocal) {
-        setErrorMessage("Укажите дату и время публикации для отложенного анонса.");
+        setErrorMessage("Укажите дату и время для публикации по расписанию.");
         return;
       }
       const parsedDate = new Date(publishAtLocal);
@@ -190,21 +246,24 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
 
     const { ids: targetChatIds, invalidToken } = parseTargetChatIds(chatIdsInput);
     if (invalidToken) {
-      setErrorMessage(`Некорректный ID чата: «${invalidToken}». Используйте целые числа (bigint).`);
+      setErrorMessage(
+        `Некорректный ID чата: «${invalidToken}». Используйте целые числа.`,
+      );
       return;
     }
 
-    const selectedVenue = venueOptions.find((v) => v.id === venueId) ?? null;
-    const composedBody = selectedVenue
-      ? `${trimmedBody}\n\nПлощадка: ${selectedVenue.name}${selectedVenue.address ? ` (${selectedVenue.address})` : ""}`
-      : trimmedBody;
-
     const payload: CreateAnnouncementPayload = {
       community_id: communityId,
-      game_id: gameId || null,
-      venue_id: venueId || null,
-      title: trimmedTitle,
-      body: composedBody,
+      venue_id: selectedVenue ? selectedVenue.id : null,
+      venue_name: selectedVenue ? selectedVenue.name : null,
+      venue_map_link: selectedVenue ? selectedVenue.map_link : null,
+      game_date: gameDate,
+      start_time: startTime,
+      end_time: endTime,
+      slots_count: parsedSlots,
+      price: parsedPrice,
+      organizer: trimmedOrganizer,
+      payment_details: trimmedPayment,
       publish_mode: publishMode,
       publish_at: publishAtIso,
       target_chat_ids: targetChatIds,
@@ -215,15 +274,20 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
       if (onCreateAnnouncement) {
         await onCreateAnnouncement(payload);
       }
-      setLastPayload(payload);
-      setTitle("");
-      setBody("");
+      setSuccessMessage(
+        publishMode === "scheduled"
+          ? "Анонс запланирован к публикации."
+          : "Анонс создан и отправлен на публикацию.",
+      );
+      setPriceInput("");
+      setPaymentDetails("");
       if (publishMode === "scheduled") {
         setPublishAtLocal("");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Не удалось создать анонс.";
-      setErrorMessage(msg);
+      setErrorMessage(
+        err instanceof Error ? err.message : "Не удалось создать анонс.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -231,11 +295,11 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
 
   return (
     <SubScreen title="Анонсы" onBack={onBack}>
-      <p className="text-body-secondary mb-3">
-        Управление анонсами для группы «{community.title}».
-      </p>
-
-      <form onSubmit={handleSubmit} className="card border-0 shadow-sm p-3 mb-3" noValidate>
+      <form
+        onSubmit={handleSubmit}
+        className="card border-0 shadow-sm p-3"
+        noValidate
+      >
         <h6 className="mb-3">Новый анонс</h6>
 
         {errorMessage && (
@@ -244,85 +308,162 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
           </div>
         )}
 
-        {lastPayload && !errorMessage && (
-          <div className="alert alert-success py-2 px-3 mb-3" role="status">
-            Анонс «{lastPayload.title}» подготовлен для сообщества <code>{lastPayload.community_id}</code>.
+        {venuesError && (
+          <div className="alert alert-warning py-2 px-3 mb-3" role="alert">
+            {venuesError}
           </div>
         )}
 
-        <div className="mb-3">
-          <label htmlFor="announcement-venue" className="form-label">
-            Площадка
-          </label>
-          <select
-            id="announcement-venue"
-            className="form-select"
-            value={venueId}
-            onChange={(e) => setVenueId(e.target.value)}
-            disabled={submitting || venueOptions.length === 0}
-          >
-            {venueOptions.length === 0 ? (
-              <option value="">Площадки группы не найдены</option>
-            ) : (
-              venueOptions.map((venue) => (
-                <option key={venue.id} value={venue.id}>
-                  {venue.name}
-                  {venue.address ? ` — ${venue.address}` : ""}
-                </option>
-              ))
-            )}
-          </select>
+        {successMessage && (
+          <div className="alert alert-success py-2 px-3 mb-3" role="status">
+            {successMessage}
+          </div>
+        )}
+
+        <div className="row g-3 mb-3">
+          <div className="col-12 col-sm-4">
+            <label htmlFor="announcement-game-date" className="form-label">
+              Дата игры
+            </label>
+            <input
+              id="announcement-game-date"
+              type="date"
+              className="form-control"
+              value={gameDate}
+              onChange={(e) => setGameDate(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="col-6 col-sm-4">
+            <label htmlFor="announcement-start-time" className="form-label">
+              Время начала
+            </label>
+            <input
+              id="announcement-start-time"
+              type="time"
+              className="form-control"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="col-6 col-sm-4">
+            <label htmlFor="announcement-end-time" className="form-label">
+              Время окончания
+            </label>
+            <input
+              id="announcement-end-time"
+              type="time"
+              className="form-control"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
         </div>
 
-        {games.length > 0 && (
-          <div className="mb-3">
-            <label htmlFor="announcement-game" className="form-label">
-              Игра (опционально)
+        <div className="row g-3 mb-3">
+          <div className="col-12 col-sm-4">
+            <label htmlFor="announcement-slots" className="form-label">
+              Количество слотов
+            </label>
+            <input
+              id="announcement-slots"
+              type="number"
+              min={1}
+              max={100}
+              className="form-control"
+              value={slotsCount}
+              onChange={(e) => setSlotsCount(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="col-12 col-sm-8">
+            <label htmlFor="announcement-venue" className="form-label">
+              Площадка
             </label>
             <select
-              id="announcement-game"
+              id="announcement-venue"
               className="form-select"
-              value={gameId}
-              onChange={(e) => setGameId(e.target.value)}
-              disabled={submitting}
+              value={venueId}
+              onChange={(e) => setVenueId(e.target.value)}
+              disabled={submitting || loadingVenues || venueOptions.length === 0}
             >
-              <option value="">Без привязки к игре</option>
-              {games.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.title}
-                </option>
-              ))}
+              {loadingVenues ? (
+                <option value="">Загрузка площадок...</option>
+              ) : venueOptions.length === 0 ? (
+                <option value="">Нет доступных площадок</option>
+              ) : (
+                venueOptions.map((venue) => (
+                  <option key={venue.id} value={venue.id}>
+                    {venue.name}
+                  </option>
+                ))
+              )}
             </select>
+            {selectedVenue?.map_link && (
+              <div className="form-text">
+                <a
+                  href={selectedVenue.map_link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Открыть на карте
+                </a>
+              </div>
+            )}
           </div>
-        )}
+        </div>
 
-        <div className="mb-3">
-          <label htmlFor="announcement-title" className="form-label">
-            Заголовок
-          </label>
-          <input
-            id="announcement-title"
-            type="text"
-            className="form-control"
-            placeholder="Например: Вечерний сет 4+2"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={160}
-            disabled={submitting}
-          />
+        <div className="row g-3 mb-3">
+          <div className="col-12 col-sm-5">
+            <label htmlFor="announcement-price" className="form-label">
+              Стоимость
+            </label>
+            <input
+              id="announcement-price"
+              type="text"
+              inputMode="decimal"
+              className="form-control"
+              placeholder="Например: 2500"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="col-12 col-sm-7">
+            <label htmlFor="announcement-organizer" className="form-label">
+              Организатор
+            </label>
+            <input
+              id="announcement-organizer"
+              type="text"
+              className="form-control"
+              placeholder="Имя или @username организатора"
+              value={organizer}
+              onChange={(e) => setOrganizer(e.target.value)}
+              maxLength={120}
+              disabled={submitting}
+            />
+          </div>
         </div>
 
         <div className="mb-3">
-          <label htmlFor="announcement-body" className="form-label">
-            Текст анонса
+          <label htmlFor="announcement-payment-details" className="form-label">
+            Реквизиты
           </label>
-          <textarea
-            id="announcement-body"
+          <input
+            id="announcement-payment-details"
+            type="text"
             className="form-control"
-            rows={4}
-            placeholder="Время сбора, формат, взнос, правила..."
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
+            placeholder="Номер карты / Kaspi / телефон получателя"
+            value={paymentDetails}
+            onChange={(e) => setPaymentDetails(e.target.value)}
+            maxLength={256}
             disabled={submitting}
           />
         </div>
@@ -330,7 +471,7 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
         <div className="row g-3 mb-3">
           <div className="col-12 col-sm-6">
             <label htmlFor="announcement-publish-mode" className="form-label">
-              Режим публикации
+              Публикация
             </label>
             <select
               id="announcement-publish-mode"
@@ -341,7 +482,7 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
               }
               disabled={submitting}
             >
-              <option value="immediate">Опубликовать сразу</option>
+              <option value="immediate">Опубликовать сейчас</option>
               <option value="scheduled">По расписанию</option>
             </select>
           </div>
@@ -365,23 +506,20 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
 
         <div className="mb-3">
           <label htmlFor="announcement-target-chats" className="form-label">
-            Целевые чаты (`target_chat_ids`)
+            Чаты для публикации
           </label>
           <input
             id="announcement-target-chats"
             type="text"
             className="form-control"
-            placeholder="-1001234567890, -1009876543210"
+            placeholder="-1001234567890"
             value={chatIdsInput}
             onChange={(e) => setChatIdsInput(e.target.value)}
             disabled={submitting}
           />
-          <div className="form-text">
-            Укажите ID чатов через запятую или пробел (оставьте пустым, если чаты подставляет бэкенд).
-          </div>
         </div>
 
-        <div className="d-flex justify-content-end gap-2">
+        <div className="d-flex justify-content-end">
           <button
             type="submit"
             className="btn btn-primary"

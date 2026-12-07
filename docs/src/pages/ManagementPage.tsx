@@ -1,8 +1,15 @@
 import React, { useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
+import {
+  createAnnouncement,
+  type AnnouncementCreateRequest,
+} from "../features/announcements/announcements.api";
 import { SubScreen } from "../components/SubScreen";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
-import { ManagementAnnouncementsPage } from "./management/ManagementAnnouncementsPage";
+import {
+  ManagementAnnouncementsPage,
+  type CreateAnnouncementPayload,
+} from "./management/ManagementAnnouncementsPage";
 import { ManagementSignupPage } from "./management/ManagementSignupPage";
 import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
 
@@ -10,14 +17,67 @@ type ManagementSection = "games" | "announcements" | "signup" | "settings";
 
 interface ManagementPageProps {
   community: UserCommunity;
+  token?: string;
   onBack: () => void;
+}
+
+function resolveAuthToken(explicitToken?: string): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of ["auth_token", "access_token", "token", "initData"]) {
+      const val = storage.getItem(key);
+      if (val && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  return "";
 }
 
 export const ManagementPage: React.FC<ManagementPageProps> = ({
   community,
+  token,
   onBack,
 }) => {
   const [section, setSection] = useState<ManagementSection | null>(null);
+
+  const handleCreateAnnouncement = async (
+    payload: CreateAnnouncementPayload,
+  ): Promise<void> => {
+    const authToken = resolveAuthToken(token);
+    const derivedTitle = `${payload.game_date} (${payload.start_time}–${payload.end_time})`;
+    const derivedBody = [
+      `Площадка: ${payload.venue_name ?? payload.venue_id ?? "не указана"}`,
+      payload.venue_map_link ? `Карта: ${payload.venue_map_link}` : null,
+      `Слотов: ${payload.slots_count}`,
+      payload.price !== null ? `Стоимость: ${payload.price}` : null,
+      `Организатор: ${payload.organizer}`,
+      `Реквизиты: ${payload.payment_details}`,
+    ]
+      .filter((line): line is string => Boolean(line))
+      .join("\n");
+
+    const requestBody: AnnouncementCreateRequest = {
+      community_id: String(community.id),
+      title: derivedTitle,
+      body: derivedBody,
+      venue_id: payload.venue_id,
+      game_date: payload.game_date,
+      start_time: payload.start_time,
+      end_time: payload.end_time,
+      slots_count: payload.slots_count,
+      price: payload.price,
+      organizer: payload.organizer,
+      payment_details: payload.payment_details,
+      publish_mode: payload.publish_mode,
+      publish_at: payload.publish_at,
+      target_chat_ids: payload.target_chat_ids,
+    };
+
+    await createAnnouncement(requestBody, authToken);
+  };
 
   if (section === "games") {
     return (
@@ -28,6 +88,8 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementAnnouncementsPage
         community={community}
+        token={token}
+        onCreateAnnouncement={handleCreateAnnouncement}
         onBack={() => setSection(null)}
       />
     );

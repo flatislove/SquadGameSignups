@@ -12,6 +12,8 @@ from backend.app.domains.communities import models as communities_models
 from backend.app.domains.finance import models as finance_models
 from backend.app.domains.games import models as games_models
 from backend.app.domains.notifications import models as notifications_models
+from backend.app.domains.participants import models as participants_models
+from backend.app.domains.venues import models as venues_models
 
 _MODELS = (
     announcements_models,
@@ -20,6 +22,8 @@ _MODELS = (
     finance_models,
     games_models,
     notifications_models,
+    participants_models,
+    venues_models,
 )
 
 

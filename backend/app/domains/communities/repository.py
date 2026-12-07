@@ -42,7 +42,6 @@ class CommunitiesRepository:
         default_player_limit: int = 18,
         default_start_time: time | None = None,
         default_venue_id: UUID | None = None,
-        scoreboard_enabled: bool = False,
         game_day_weekday: int | None = None,
         settings: dict | None = None,
     ) -> Community:
@@ -54,7 +53,6 @@ class CommunitiesRepository:
             default_player_limit=default_player_limit,
             default_start_time=default_start_time,
             default_venue_id=default_venue_id,
-            scoreboard_enabled=scoreboard_enabled,
             game_day_weekday=game_day_weekday,
             settings=settings if settings is not None else {"use_scoreboard": False},
         )

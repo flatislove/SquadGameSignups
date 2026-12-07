@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,16 +44,18 @@ def _extract_bearer_token(authorization: str | None) -> str:
 
 def _format_display_name(
     first_name: str | None,
-    last_name: str | None,
     username: str | None,
     telegram_id: int,
 ) -> str:
-    full_name = " ".join(part for part in (first_name, last_name) if part and part.strip()).strip()
-    if full_name:
-        return full_name
+    if first_name and first_name.strip():
+        return first_name.strip()
     if username and username.strip():
         return username.strip()
     return f"tg_{telegram_id}"
+
+
+def _get_bot_from_request(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
 
 
 async def get_current_user(
@@ -77,10 +80,9 @@ async def get_current_user(
             telegram_id=tg_user_id,
             username=None,
             first_name=None,
-            last_name=None,
+            created_at=now,
+            updated_at=now,
         )
-        setattr(user, "created_at", now)
-        setattr(user, "updated_at", now)
         session.add(user)
         await session.commit()
         await session.refresh(user)
@@ -91,7 +93,6 @@ async def get_current_user(
         username=user.username,
         display_name=_format_display_name(
             user.first_name,
-            user.last_name,
             user.username,
             user.telegram_id,
         ),
@@ -114,24 +115,28 @@ async def list_signup_games(
 @router.get("/{game_id}", response_model=SignupGamePagePayload)
 async def get_signup_game_details(
     game_id: UUID,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> SignupGamePagePayload:
-    service = SignupsService(session)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
     return await service.get_game_details(
         game_id=game_id,
         user_id=current_user.id,
         tg_user_id=current_user.telegram_id,
+        telegram_username=current_user.username,
+        display_name=current_user.display_name,
     )
 
 
 @router.post("/{game_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def create_game_signup(
     game_id: UUID,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    service = SignupsService(session)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
     await service.signup_for_game(
         game_id=game_id,
         user_id=current_user.id,
@@ -144,10 +149,11 @@ async def create_game_signup(
 @router.delete("/{game_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_game_signup(
     game_id: UUID,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    service = SignupsService(session)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
     await service.cancel_signup(
         game_id=game_id,
         user_id=current_user.id,

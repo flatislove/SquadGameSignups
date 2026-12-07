@@ -5,8 +5,6 @@ export interface UserProfileResponse {
   tg_user_id: number;
   username: string | null;
   first_name: string;
-  last_name: string | null;
-  is_superuser: boolean;
 }
 
 export interface SessionResponse {

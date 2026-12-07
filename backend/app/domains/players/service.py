@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +10,10 @@ from backend.app.domains.players.schemas import PlayerCreate, PlayerResponse
 
 
 class PlayersService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
         self.repo = PlayersRepository(session)
+        self.bot = bot
 
     async def list_players(
         self,
@@ -33,7 +35,7 @@ class PlayersService:
         player = await self.repo.create(
             community_id=community_id,
             name=payload.name,
-            gender=payload.gender,
+            role=payload.role,
             telegram_id=payload.telegram_id,
             telegram_username=payload.telegram_username,
             user_id=payload.user_id,

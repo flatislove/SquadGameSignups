@@ -15,7 +15,6 @@ class CommunityCreateRequest(BaseModel):
     default_player_limit: int = Field(default=18, ge=1, le=200)
     default_start_time: time | None = None
     default_venue_id: UUID | None = None
-    scoreboard_enabled: bool = False
     game_day_weekday: int | None = Field(default=None, ge=0, le=6)
     settings: dict = Field(default_factory=lambda: {"use_scoreboard": False})
 
@@ -26,7 +25,6 @@ class CommunityUpdateRequest(BaseModel):
     default_player_limit: int | None = Field(default=None, ge=1, le=200)
     default_start_time: time | None = None
     default_venue_id: UUID | None = None
-    scoreboard_enabled: bool | None = None
     game_day_weekday: int | None = Field(default=None, ge=0, le=6)
     settings: dict | None = None
 
@@ -48,7 +46,6 @@ class CommunityResponse(BaseModel):
     default_player_limit: int
     default_start_time: time | None = None
     default_venue_id: UUID | None = None
-    scoreboard_enabled: bool
     game_day_weekday: int | None = None
     settings: dict
     created_at: datetime

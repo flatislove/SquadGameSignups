@@ -37,6 +37,19 @@ function resolveAuthToken(explicitToken?: string): string {
     return explicitToken.trim();
   }
 
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+      try {
+        const val = storage.getItem(key);
+        if (val && val.trim()) {
+          return val.trim();
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+  }
+
   const tgInitData = (
     window as unknown as {
       Telegram?: { WebApp?: { initData?: string } };
@@ -47,14 +60,6 @@ function resolveAuthToken(explicitToken?: string): string {
     return tgInitData.trim();
   }
 
-  for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ["auth_token", "access_token", "token", "initData"]) {
-      const val = storage.getItem(key);
-      if (val && val.trim()) {
-        return val.trim();
-      }
-    }
-  }
   return "";
 }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UserCommunity } from '../../features/communities/communities.api';
 import { getSessionToken } from '../../features/auth/session-store';
@@ -47,6 +47,14 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
   const [editPointsInput, setEditPointsInput] = useState('0');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  useEffect(() => {
+    setEditingId(null);
+    setEditTitle('');
+    setEditPointsInput('0');
+    setDeletingId(null);
+    setActionError(null);
+  }, [community.id]);
 
   const actionsQuery = useQuery<CommunityAction[], ProblemDetails>({
     queryKey,

@@ -1,12 +1,12 @@
 import { apiRequest } from '../../shared/api/http-client';
 
-export type PlayerGender = 'male' | 'female' | 'unknown';
+export type TelegramGroupRole = 'creator' | 'administrator' | 'member';
 
 export interface Participant {
   id: string;
   community_id: string;
   name: string;
-  gender: PlayerGender;
+  role?: TelegramGroupRole;
   telegram_username: string | null;
   telegram_id: number | null;
   is_active?: boolean;
@@ -16,16 +16,17 @@ export interface Participant {
 
 export interface ParticipantCreateInput {
   name: string;
-  gender?: PlayerGender;
+  role?: TelegramGroupRole;
   telegram_username?: string | null;
   telegram_id?: number | null;
 }
 
 export interface ParticipantUpdateInput {
-  name: string;
-  gender?: PlayerGender;
+  name?: string;
+  role?: TelegramGroupRole;
   telegram_username?: string | null;
   telegram_id?: number | null;
+  is_active?: boolean;
 }
 
 export function fetchParticipants(

@@ -1,11 +1,24 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.players.models import Player, PlayerGender
+from backend.app.domains.players.models import Player
+
+TelegramGroupRole = Literal["creator", "administrator", "member"]
+
+
+def _normalize_role(role: str | None) -> TelegramGroupRole | None:
+    if role == "creator":
+        return "creator"
+    if role == "administrator":
+        return "administrator"
+    if role == "member":
+        return "member"
+    return None
 
 
 class PlayersRepository:
@@ -38,16 +51,17 @@ class PlayersRepository:
         *,
         community_id: UUID,
         name: str,
-        gender: PlayerGender = "unknown",
+        role: TelegramGroupRole | str | None = "member",
         telegram_id: int | None = None,
         telegram_username: str | None = None,
         user_id: UUID | None = None,
         is_active: bool = True,
     ) -> Player:
+        normalized_role = _normalize_role(role) or "member"
         player = Player(
             community_id=community_id,
             name=name.strip(),
-            gender=gender,
+            role=normalized_role,
             telegram_id=telegram_id,
             telegram_username=telegram_username,
             user_id=user_id,
@@ -65,7 +79,7 @@ class PlayersRepository:
         telegram_id: int,
         telegram_username: str | None,
         display_name: str,
-        gender: PlayerGender = "unknown",
+        role: TelegramGroupRole | str | None = None,
     ) -> Player:
         stmt = (
             select(Player)
@@ -80,6 +94,7 @@ class PlayersRepository:
         )
         result = await self.session.execute(stmt)
         player = result.scalars().first()
+        normalized_role = _normalize_role(role)
 
         if player is None:
             return await self.create(
@@ -88,7 +103,7 @@ class PlayersRepository:
                 telegram_id=telegram_id,
                 telegram_username=telegram_username,
                 name=display_name,
-                gender=gender,
+                role=normalized_role or "member",
                 is_active=True,
             )
 
@@ -96,6 +111,8 @@ class PlayersRepository:
         player.telegram_id = telegram_id
         player.telegram_username = telegram_username
         player.is_active = True
+        if normalized_role is not None and player.role != normalized_role:
+            player.role = normalized_role
         if not player.name or not player.name.strip():
             player.name = display_name
         await self.session.flush()

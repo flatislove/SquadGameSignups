@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import UnauthorizedError
@@ -28,6 +29,10 @@ def _extract_bearer_token(authorization: str | None) -> str:
     return parts[1].strip()
 
 
+def _get_bot(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
+
+
 async def get_current_tg_user_id(
     authorization: str | None = Header(default=None),
 ) -> int:
@@ -37,20 +42,22 @@ async def get_current_tg_user_id(
 
 @router.get("", response_model=list[AccessibleCommunityResponse])
 async def list_my_communities(
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[AccessibleCommunityResponse]:
-    service = CommunitiesService(session)
+    service = CommunitiesService(session, bot=_get_bot(request))
     return await service.list_my_communities(tg_user_id)
 
 
 @router.post("", response_model=CommunityResponse, status_code=status.HTTP_201_CREATED)
 async def create_community(
     payload: CommunityCreateRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityResponse:
-    service = CommunitiesService(session)
+    service = CommunitiesService(session, bot=_get_bot(request))
     community = await service.create_community(tg_user_id, payload)
     return CommunityResponse.model_validate(community)
 
@@ -58,10 +65,11 @@ async def create_community(
 @router.get("/{community_id}", response_model=AccessibleCommunityResponse)
 async def get_community(
     community_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> AccessibleCommunityResponse:
-    service = CommunitiesService(session)
+    service = CommunitiesService(session, bot=_get_bot(request))
     return await service.get_accessible_community_or_404(community_id, tg_user_id)
 
 
@@ -69,9 +77,10 @@ async def get_community(
 async def update_community(
     community_id: UUID,
     payload: CommunityUpdateRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityResponse:
-    service = CommunitiesService(session)
+    service = CommunitiesService(session, bot=_get_bot(request))
     community = await service.update_community(tg_user_id, community_id, payload)
     return CommunityResponse.model_validate(community)

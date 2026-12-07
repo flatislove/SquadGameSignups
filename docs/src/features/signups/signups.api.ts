@@ -1,5 +1,7 @@
 import { getSelectedCommunityId, getSessionToken } from "../auth/session-store";
 
+export type TelegramGroupRole = "creator" | "administrator" | "member";
+
 export interface SignupGroupGame {
   id: string;
   title: string;
@@ -20,6 +22,7 @@ export interface SignupParticipant {
   player_id: string;
   tg_user_id: number;
   player_name: string;
+  role?: TelegramGroupRole;
   is_paid: boolean;
   created_at: string;
 }
@@ -32,6 +35,19 @@ export interface SignupGamePagePayload {
 
 function resolveApiBaseUrl(apiBaseUrl?: string): string {
   return (apiBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
+}
+
+function buildUrl(baseUrl: string, path: string, params?: Record<string, string | null | undefined>): string {
+  const query = new URLSearchParams();
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (value && value.trim().length > 0) {
+        query.set(key, value.trim());
+      }
+    }
+  }
+  const qs = query.toString();
+  return qs ? `${baseUrl}${path}?${qs}` : `${baseUrl}${path}`;
 }
 
 function getAuthHeaders(explicitToken?: string): HeadersInit {
@@ -51,14 +67,12 @@ export async function getAvailableSignupGames(
   token?: string
 ): Promise<SignupGroupGame[]> {
   const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const activeCommunityId = (communityId ?? getSelectedCommunityId())?.trim() || null;
+  const activeCommunityId = communityId !== undefined ? communityId : getSelectedCommunityId();
+  const url = buildUrl(baseUrl, "/signups/games", {
+    community_id: activeCommunityId,
+  });
 
-  const url = new URL(`${baseUrl}/signups/games`);
-  if (activeCommunityId) {
-    url.searchParams.set("community_id", activeCommunityId);
-  }
-
-  const response = await fetch(url.toString(), {
+  const response = await fetch(url, {
     headers: getAuthHeaders(token),
   });
   if (!response.ok) {

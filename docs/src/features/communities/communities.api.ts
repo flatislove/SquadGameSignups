@@ -1,6 +1,6 @@
 import { apiRequest } from '../../shared/api/http-client';
 
-export type CommunityRole = 'owner' | 'admin' | 'moderator' | 'member' | 'guest';
+export type CommunityRole = 'creator' | 'administrator' | 'member';
 
 export interface UserCommunity {
   id: string;
@@ -9,7 +9,10 @@ export interface UserCommunity {
   title: string;
   is_active: boolean;
   default_player_limit: number;
-  scoreboard_enabled: boolean;
+  default_start_time?: string | null;
+  default_venue_id?: string | null;
+  game_day_weekday?: number | null;
+  settings?: Record<string, unknown>;
   role: CommunityRole;
 }
 

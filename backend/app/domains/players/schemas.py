@@ -6,12 +6,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PlayerGender = Literal["male", "female", "unknown"]
+TelegramGroupRole = Literal["creator", "administrator", "member"]
 
 
 class PlayerCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
-    gender: PlayerGender = "unknown"
+    role: TelegramGroupRole = "member"
     telegram_id: int | None = None
     telegram_username: str | None = Field(default=None, max_length=64)
     user_id: UUID | None = None
@@ -20,7 +20,7 @@ class PlayerCreate(BaseModel):
 
 class PlayerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
-    gender: PlayerGender | None = None
+    role: TelegramGroupRole | None = None
     telegram_id: int | None = None
     telegram_username: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
@@ -35,7 +35,7 @@ class PlayerResponse(BaseModel):
     telegram_id: int | None = None
     telegram_username: str | None = None
     name: str
-    gender: PlayerGender = "unknown"
+    role: TelegramGroupRole = "member"
     is_active: bool = True
     created_at: datetime
     updated_at: datetime

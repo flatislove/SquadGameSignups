@@ -1,8 +1,11 @@
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+
+CommunityRole = Literal["creator", "administrator", "member"]
 
 
 class SignupGroupGame(BaseModel):
@@ -35,3 +38,4 @@ class SignupGamePagePayload(BaseModel):
     game: SignupGroupGame
     signups: list[SignupParticipant]
     current_tg_user_id: int
+    current_player_role: CommunityRole | None = None

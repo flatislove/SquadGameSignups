@@ -1,16 +1,40 @@
-from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.signups.repository import SignupsRepository
+from backend.app.domains.signups.repository import (
+    SignupsRepository,
+    TelegramGroupRole,
+    normalize_telegram_role,
+)
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
 
 
+async def _resolve_telegram_group_role(
+    bot: Any | None,
+    *,
+    chat_id: int,
+    tg_user_id: int,
+) -> TelegramGroupRole | None:
+    if bot is None:
+        return None
+    try:
+        member = await bot.get_chat_member(chat_id=chat_id, user_id=tg_user_id)
+    except Exception:
+        return None
+
+    member_status = getattr(member, "status", None)
+    if member_status in ("creator", "administrator", "member", "restricted"):
+        return normalize_telegram_role(member_status)
+    return None
+
+
 class SignupsService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
+        self.bot = bot
         self.repo = SignupsRepository(session)
 
     async def get_available_games(
@@ -19,7 +43,11 @@ class SignupsService:
         user_id: UUID,
         community_id: UUID | None = None,
     ) -> list[SignupGroupGame]:
-        target_ids = [community_id] if community_id is not None else await self.repo.get_active_community_ids()
+        target_ids = (
+            [community_id]
+            if community_id is not None
+            else await self.repo.get_active_community_ids()
+        )
         return await self.repo.list_available_games(target_ids)
 
     async def get_game_details(
@@ -28,6 +56,8 @@ class SignupsService:
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
+        telegram_username: str | None = None,
+        display_name: str | None = None,
     ) -> SignupGamePagePayload:
         loaded = await self.repo.get_game_context(game_id)
         if not loaded:
@@ -37,6 +67,25 @@ class SignupsService:
             )
 
         game, community, venue = loaded
+        resolved_role = await _resolve_telegram_group_role(
+            self.bot,
+            chat_id=community.chat_id,
+            tg_user_id=tg_user_id,
+        )
+        current_role: TelegramGroupRole | None = resolved_role
+
+        if resolved_role is not None:
+            player = await self.repo.get_or_create_player(
+                community_id=community.id,
+                user_id=user_id,
+                telegram_id=tg_user_id,
+                telegram_username=telegram_username,
+                display_name=display_name or telegram_username or f"tg_{tg_user_id}",
+                role=resolved_role,
+            )
+            current_role = normalize_telegram_role(player.role)
+            await self.session.commit()
+
         signups = await self.repo.list_game_signups(game.id)
         game_dto = SignupGroupGame(
             id=game.id,
@@ -57,6 +106,7 @@ class SignupsService:
             game=game_dto,
             signups=signups,
             current_tg_user_id=tg_user_id,
+            current_player_role=current_role,
         )
 
     async def signup_for_game(
@@ -82,16 +132,24 @@ class SignupsService:
                 detail="Запись на эту игру закрыта",
             )
 
+        role = await _resolve_telegram_group_role(
+            self.bot,
+            chat_id=community.chat_id,
+            tg_user_id=tg_user_id,
+        )
+
         player = await self.repo.get_or_create_player(
             community_id=community.id,
             user_id=user_id,
             telegram_id=tg_user_id,
             telegram_username=telegram_username,
             display_name=display_name,
+            role=role,
         )
 
         existing = await self.repo.get_active_signup_by_player(game.id, player.id)
         if existing:
+            await self.session.commit()
             return
 
         active_count = await self.repo.count_active_signups(game.id)
@@ -125,12 +183,19 @@ class SignupsService:
             )
 
         game, community, _ = loaded
+        role = await _resolve_telegram_group_role(
+            self.bot,
+            chat_id=community.chat_id,
+            tg_user_id=tg_user_id,
+        )
+
         player = await self.repo.get_or_create_player(
             community_id=community.id,
             user_id=user_id,
             telegram_id=tg_user_id,
             telegram_username=telegram_username,
             display_name=display_name,
+            role=role,
         )
 
         await self.repo.cancel_signup(game.id, player.id)
@@ -159,5 +224,4 @@ class SignupsService:
             )
 
         signup.payment_status = "approved"
-        signup.updated_at = datetime.now(timezone.utc)
         await self.session.commit()

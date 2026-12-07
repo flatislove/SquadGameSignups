@@ -18,8 +18,6 @@ class UserProfileResponse(BaseModel):
     tg_user_id: int
     username: str | None = None
     first_name: str
-    last_name: str | None = None
-    is_superuser: bool = False
 
 
 class SessionResponse(BaseModel):

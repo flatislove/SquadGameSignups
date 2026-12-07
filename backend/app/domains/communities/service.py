@@ -5,6 +5,7 @@ from uuid import UUID
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
@@ -18,14 +19,15 @@ from backend.app.domains.communities.schemas import (
     CommunityUpdateRequest,
     TelegramGroupUpsertIn,
 )
+from backend.app.domains.players.models import Player
 
 
 def _map_member_role(member: object) -> CommunityRole | None:
     status = getattr(member, "status", None)
     if status == "creator":
-        return CommunityRole.OWNER
+        return CommunityRole.CREATOR
     if status == "administrator":
-        return CommunityRole.ADMIN
+        return CommunityRole.ADMINISTRATOR
     if status == "member":
         return CommunityRole.MEMBER
     if status == "restricted":
@@ -61,6 +63,21 @@ class CommunitiesService:
             return None
         return _map_member_role(member)
 
+    async def _sync_player_role_if_exists(
+        self,
+        community_id: UUID,
+        tg_user_id: int,
+        role: CommunityRole,
+    ) -> None:
+        stmt = select(Player).where(
+            Player.community_id == community_id,
+            Player.telegram_id == tg_user_id,
+        )
+        player = (await self.session.execute(stmt)).scalars().first()
+        if player is not None and player.role != role.value:
+            player.role = role.value
+            await self.session.flush()
+
     async def ensure_member(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
         community = await self.get_community_or_404(community_id)
         if not community.is_active:
@@ -74,11 +91,13 @@ class CommunitiesService:
 
         if role is None:
             raise ForbiddenError("User is not a member of this community")
+
+        await self._sync_player_role_if_exists(community.id, tg_user_id, role)
         return role
 
     async def ensure_manager(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
         role = await self.ensure_member(community_id, tg_user_id)
-        if role not in {CommunityRole.OWNER, CommunityRole.ADMIN}:
+        if role not in {CommunityRole.CREATOR, CommunityRole.ADMINISTRATOR}:
             raise ForbiddenError("Insufficient community permissions")
         return role
 
@@ -89,6 +108,7 @@ class CommunitiesService:
     ) -> AccessibleCommunityResponse:
         community = await self.get_community_or_404(community_id)
         role = await self.ensure_member(community_id, tg_user_id)
+        await self.session.commit()
         base = CommunityResponse.model_validate(community)
         return AccessibleCommunityResponse(**base.model_dump(), role=role)
 
@@ -107,6 +127,7 @@ class CommunitiesService:
                 role = await self._resolve_member_role(bot_client, comm, tg_user_id)
                 if role is None:
                     return None
+                await self._sync_player_role_if_exists(comm.id, tg_user_id, role)
                 base = CommunityResponse.model_validate(comm)
                 return AccessibleCommunityResponse(**base.model_dump(), role=role)
 
@@ -116,6 +137,7 @@ class CommunitiesService:
             async with Bot(token=settings.bot_token) as bot_client:
                 results = await asyncio.gather(*(_check(bot_client, c) for c in communities))
 
+        await self.session.commit()
         return [item for item in results if item is not None]
 
     async def create_community(
@@ -135,7 +157,6 @@ class CommunitiesService:
             default_player_limit=data.default_player_limit,
             default_start_time=data.default_start_time,
             default_venue_id=data.default_venue_id,
-            scoreboard_enabled=data.scoreboard_enabled,
             game_day_weekday=data.game_day_weekday,
             settings=data.settings,
         )
@@ -162,8 +183,6 @@ class CommunitiesService:
             community.default_start_time = data.default_start_time
         if data.default_venue_id is not None:
             community.default_venue_id = data.default_venue_id
-        if data.scoreboard_enabled is not None:
-            community.scoreboard_enabled = data.scoreboard_enabled
         if data.game_day_weekday is not None:
             community.game_day_weekday = data.game_day_weekday
         if data.settings is not None:

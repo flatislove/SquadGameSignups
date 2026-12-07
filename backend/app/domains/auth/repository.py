@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 from sqlalchemy import or_, select
@@ -8,19 +9,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.domains.auth.models import User
 from backend.app.domains.players.models import Player
 
+TelegramGroupRole = Literal["creator", "administrator", "member"]
+
+
+def _normalize_role(role: str | None) -> TelegramGroupRole | None:
+    if role == "creator":
+        return "creator"
+    if role == "administrator":
+        return "administrator"
+    if role == "member":
+        return "member"
+    return None
+
 
 def _build_player_display_name(
     *,
     first_name: str | None,
-    last_name: str | None,
     username: str | None,
     tg_user_id: int,
 ) -> str:
-    full_name = " ".join(
-        part.strip() for part in (first_name, last_name) if part and part.strip()
-    ).strip()
-    if full_name:
-        return full_name
+    if first_name and first_name.strip():
+        return first_name.strip()
     if username and username.strip():
         return username.strip()
     return f"Player {tg_user_id}"
@@ -45,9 +54,7 @@ class AuthRepository:
         *,
         tg_user_id: int,
         first_name: str,
-        last_name: str | None,
         username: str | None,
-        gender: str | None = None,
     ) -> User:
         user = await self.get_by_tg_user_id(tg_user_id)
         if user is None:
@@ -55,18 +62,12 @@ class AuthRepository:
                 id=uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}"),
                 tg_user_id=tg_user_id,
                 first_name=first_name,
-                last_name=last_name,
                 username=username,
-                gender=gender or "unknown",
-                is_superuser=False,
             )
             self.session.add(user)
         else:
             user.first_name = first_name
-            user.last_name = last_name
             user.username = username
-            if gender:
-                user.gender = gender
 
         await self.session.flush()
         return user
@@ -78,8 +79,8 @@ class AuthRepository:
         user: User,
         tg_user_id: int,
         first_name: str | None,
-        last_name: str | None,
         username: str | None,
+        role: TelegramGroupRole | str | None = None,
     ) -> Player:
         stmt = (
             select(Player)
@@ -97,11 +98,10 @@ class AuthRepository:
 
         display_name = _build_player_display_name(
             first_name=first_name,
-            last_name=last_name,
             username=username,
             tg_user_id=tg_user_id,
         )
-        resolved_gender = getattr(user, "gender", "unknown") or "unknown"
+        normalized_role = _normalize_role(role)
 
         if player is None:
             player = Player(
@@ -110,7 +110,7 @@ class AuthRepository:
                 telegram_id=tg_user_id,
                 telegram_username=username,
                 name=display_name,
-                gender=resolved_gender,
+                role=normalized_role or "member",
                 is_active=True,
             )
             self.session.add(player)
@@ -119,6 +119,8 @@ class AuthRepository:
             player.telegram_id = tg_user_id
             player.telegram_username = username
             player.is_active = True
+            if normalized_role is not None and player.role != normalized_role:
+                player.role = normalized_role
             if not player.name or not player.name.strip():
                 player.name = display_name
 

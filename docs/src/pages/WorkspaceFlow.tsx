@@ -33,6 +33,11 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     }
   }, [token]);
 
+  useEffect(() => {
+    setView("menu");
+    setSelectedGameId(null);
+  }, [communityId]);
+
   const handleSelectSection = (nextSection: MenuSection) => {
     if (nextSection === "signup") {
       setSelectedGameId(null);

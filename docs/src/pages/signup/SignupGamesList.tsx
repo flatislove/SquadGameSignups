@@ -16,7 +16,8 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   token,
   onSelectGame,
 }) => {
-  const effectiveCommunityId = (communityId ?? getSelectedCommunityId())?.trim() || "all";
+  const effectiveCommunityId =
+    (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
   const effectiveToken = (token && token.trim()) || getSessionToken() || "anon";
 
   const gamesQuery = useQuery({

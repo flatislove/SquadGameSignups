@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from typing import Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import UnauthorizedError
+from backend.app.core.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from backend.app.core.security import verify_telegram_init_data
 from backend.app.db.session import get_db_session
 from backend.app.domains.auth.models import User
@@ -19,8 +20,11 @@ from backend.app.domains.auth.schemas import (
 )
 from backend.app.domains.auth.service import AuthService
 from backend.app.domains.players.models import Player
+from backend.app.domains.signups.models import CommunityReadModel
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+TelegramGroupRole = Literal["creator", "administrator", "member"]
 
 
 class ApplyCommunityRequest(BaseModel):
@@ -40,16 +44,39 @@ def _extract_bearer_token(authorization: str | None) -> str:
 def _format_player_display_name(
     *,
     first_name: str,
-    last_name: str | None,
     username: str | None,
     tg_user_id: int,
 ) -> str:
-    full_name = " ".join(part for part in (first_name, last_name) if part and part.strip()).strip()
-    if full_name:
-        return full_name
+    if first_name and first_name.strip():
+        return first_name.strip()
     if username and username.strip():
         return username.strip()
     return f"Player {tg_user_id}"
+
+
+def _normalize_telegram_role(status: str | None) -> TelegramGroupRole | None:
+    if status == "creator":
+        return "creator"
+    if status == "administrator":
+        return "administrator"
+    if status in ("member", "restricted"):
+        return "member"
+    return None
+
+
+async def _fetch_telegram_group_role(
+    bot: Any | None,
+    *,
+    chat_id: int,
+    tg_user_id: int,
+) -> TelegramGroupRole | None:
+    if bot is None:
+        return None
+    try:
+        member = await bot.get_chat_member(chat_id=chat_id, user_id=tg_user_id)
+    except Exception:
+        return None
+    return _normalize_telegram_role(getattr(member, "status", None))
 
 
 async def _ensure_community_player(
@@ -59,8 +86,8 @@ async def _ensure_community_player(
     user: User,
     tg_user_id: int,
     first_name: str,
-    last_name: str | None,
     username: str | None,
+    role: TelegramGroupRole | None,
 ) -> Player:
     stmt = (
         select(Player)
@@ -84,11 +111,10 @@ async def _ensure_community_player(
             telegram_username=username,
             name=_format_player_display_name(
                 first_name=first_name,
-                last_name=last_name,
                 username=username,
                 tg_user_id=tg_user_id,
             ),
-            gender=getattr(user, "gender", "unknown"),
+            role=role or "member",
             is_active=True,
         )
         session.add(player)
@@ -97,10 +123,11 @@ async def _ensure_community_player(
         player.telegram_id = tg_user_id
         player.telegram_username = username
         player.is_active = True
+        if role is not None and player.role != role:
+            player.role = role
         if not player.name or not player.name.strip():
             player.name = _format_player_display_name(
                 first_name=first_name,
-                last_name=last_name,
                 username=username,
                 tg_user_id=tg_user_id,
             )
@@ -138,22 +165,31 @@ async def auth_me(
         tg_user_id=tg_user_id,
         username=None,
         first_name="Player",
-        last_name=None,
-        is_superuser=False,
     )
 
 
 @router.post("/apply", response_model=UserProfileResponse)
 async def auth_apply_community(
     payload: ApplyCommunityRequest,
+    request: Request,
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> UserProfileResponse:
     token = _extract_bearer_token(authorization)
     tg_user_id = await AuthService().get_current_tg_user_id(token)
 
+    community = (
+        await session.execute(
+            select(CommunityReadModel).where(
+                CommunityReadModel.id == payload.community_id,
+                CommunityReadModel.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if community is None:
+        raise NotFoundError("Community not found")
+
     first_name = "Player"
-    last_name: str | None = None
     username: str | None = None
 
     if payload.init_data:
@@ -161,16 +197,22 @@ async def auth_apply_community(
         tg_user = verified.get("user") or {}
         if tg_user.get("id") == tg_user_id:
             first_name = str(tg_user.get("first_name") or "Player").strip() or "Player"
-            last_name_raw = tg_user.get("last_name")
-            last_name = str(last_name_raw).strip() if last_name_raw else None
             username_raw = tg_user.get("username")
             username = str(username_raw).strip() if username_raw else None
+
+    bot = getattr(request.app.state, "bot", None)
+    role = await _fetch_telegram_group_role(
+        bot,
+        chat_id=community.chat_id,
+        tg_user_id=tg_user_id,
+    )
+    if bot is not None and role is None:
+        raise ForbiddenError("User is not a member of the community Telegram chat")
 
     repo = AuthRepository(session)
     user = await repo.upsert_from_telegram(
         tg_user_id=tg_user_id,
         first_name=first_name,
-        last_name=last_name,
         username=username,
     )
     await _ensure_community_player(
@@ -179,8 +221,8 @@ async def auth_apply_community(
         user=user,
         tg_user_id=tg_user_id,
         first_name=first_name,
-        last_name=last_name,
         username=username,
+        role=role,
     )
     await session.commit()
     return UserProfileResponse.model_validate(user)

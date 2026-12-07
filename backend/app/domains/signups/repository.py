@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
@@ -13,6 +14,16 @@ from backend.app.domains.signups.models import (
     VenueReadModel,
 )
 from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipant
+
+TelegramGroupRole = Literal["creator", "administrator", "member"]
+
+
+def normalize_telegram_role(status: str | None) -> TelegramGroupRole:
+    if status == "creator":
+        return "creator"
+    if status == "administrator":
+        return "administrator"
+    return "member"
 
 
 class SignupsRepository:
@@ -32,16 +43,35 @@ class SignupsRepository:
         telegram_id: int,
         telegram_username: str | None,
         display_name: str,
+        role: TelegramGroupRole | str | None = None,
     ) -> PlayerReadModel:
+        normalized_role = normalize_telegram_role(role)
+        now = datetime.now(timezone.utc)
+
         stmt = select(PlayerReadModel).where(
             PlayerReadModel.community_id == community_id,
             PlayerReadModel.user_id == user_id,
         )
         player = (await self.session.execute(stmt)).scalar_one_or_none()
         if player:
+            changed = False
+            if role is not None and player.role != normalized_role:
+                player.role = normalized_role
+                changed = True
+            if telegram_id and player.telegram_id != telegram_id:
+                player.telegram_id = telegram_id
+                changed = True
+            if telegram_username is not None and player.telegram_username != telegram_username:
+                player.telegram_username = telegram_username
+                changed = True
+            if not player.is_active:
+                player.is_active = True
+                changed = True
+            if changed:
+                player.updated_at = now
+                await self.session.flush()
             return player
 
-        now = datetime.now(timezone.utc)
         player = PlayerReadModel(
             id=uuid4(),
             community_id=community_id,
@@ -49,10 +79,11 @@ class SignupsRepository:
             telegram_id=telegram_id,
             telegram_username=telegram_username,
             name=display_name,
+            role=normalized_role,
             is_active=True,
+            created_at=now,
+            updated_at=now,
         )
-        setattr(player, "created_at", now)
-        setattr(player, "updated_at", now)
         self.session.add(player)
         await self.session.flush()
         return player
@@ -198,7 +229,6 @@ class SignupsRepository:
             player_id=player_id,
             signup_status="confirmed",
             payment_status="unpaid",
-            receipt_link=None,
             created_at=now,
             updated_at=now,
         )

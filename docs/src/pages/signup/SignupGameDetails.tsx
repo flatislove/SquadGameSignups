@@ -26,7 +26,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const effectiveCommunityId = (communityId ?? getSelectedCommunityId())?.trim() || "all";
+  const effectiveCommunityId =
+    (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
 
   const detailQuery = useQuery({
     queryKey: ["signup-game-details", gameId],

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UserCommunity } from '../../features/communities/communities.api';
 import { getSessionToken } from '../../features/auth/session-store';
@@ -37,6 +37,14 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const [editMapLink, setEditMapLink] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  useEffect(() => {
+    setEditingId(null);
+    setEditName('');
+    setEditMapLink('');
+    setDeletingId(null);
+    setActionError(null);
+  }, [community.id]);
 
   const venuesQuery = useQuery<Venue[], ProblemDetails>({
     queryKey,

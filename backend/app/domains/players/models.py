@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from backend.app.domains.participants.models import Participant, PlayerGenderEnum
+from backend.app.domains.participants.models import Participant
 
 Player = Participant
-PlayerGender = PlayerGenderEnum
 
-__all__ = ["Participant", "Player", "PlayerGender", "PlayerGenderEnum"]
+__all__ = ["Participant", "Player"]

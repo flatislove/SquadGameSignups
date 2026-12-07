@@ -3,100 +3,109 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UserCommunity } from '../../features/communities/communities.api';
 import { getSessionToken } from '../../features/auth/session-store';
 import {
-  createVenue,
-  deleteVenue,
-  fetchVenues,
-  updateVenue,
-  type Venue,
-} from '../../features/venues/venues.api';
+  createCommunityAction,
+  deleteCommunityAction,
+  fetchCommunityActions,
+  updateCommunityAction,
+  type CommunityAction,
+} from '../../features/community_actions/community-actions.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
 
-interface SettingsVenuesPageProps {
+const parsePointsInput = (rawValue: string): number | null => {
+  const normalized = rawValue.trim().replace(',', '.');
+  if (!normalized) {
+    return 0;
+  }
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) {
+    return null;
+  }
+  return parsed;
+};
+
+const formatPoints = (points: number): string =>
+  Number.isInteger(points) ? String(points) : points.toFixed(2);
+
+interface SettingsActivityPageProps {
   community: UserCommunity;
   onBack: () => void;
 }
 
-const normalizeMapLink = (value: string): string | null => {
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-};
-
-export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
+export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
   community,
   onBack,
 }) => {
   const queryClient = useQueryClient();
   const token = getSessionToken();
-  const queryKey = ['venues', community.id] as const;
+  const queryKey = ['community-actions', community.id] as const;
 
-  const [name, setName] = useState('');
-  const [mapLink, setMapLink] = useState('');
+  const [title, setTitle] = useState('');
+  const [pointsInput, setPointsInput] = useState('0');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editMapLink, setEditMapLink] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editPointsInput, setEditPointsInput] = useState('0');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
-  const venuesQuery = useQuery<Venue[], ProblemDetails>({
+  const actionsQuery = useQuery<CommunityAction[], ProblemDetails>({
     queryKey,
-    queryFn: () => fetchVenues(community.id, token!),
+    queryFn: () => fetchCommunityActions(community.id, token!),
     enabled: Boolean(token),
   });
 
-  const invalidateVenues = () =>
+  const invalidateActions = () =>
     queryClient.invalidateQueries({ queryKey });
 
   const createMutation = useMutation<
-    Venue,
+    CommunityAction,
     ProblemDetails,
-    { name: string; map_link: string | null }
+    { community_id: string; title: string; points: number }
   >({
-    mutationFn: (payload) => createVenue(community.id, payload, token!),
+    mutationFn: (payload) => createCommunityAction(payload, token!),
     onSuccess: async () => {
       setActionError(null);
-      setName('');
-      setMapLink('');
-      await invalidateVenues();
+      setTitle('');
+      setPointsInput('0');
+      await invalidateActions();
     },
     onError: (err) => setActionError(err),
   });
 
   const updateMutation = useMutation<
-    Venue,
+    CommunityAction,
     ProblemDetails,
-    { venueId: string; name: string; map_link: string | null }
+    { actionId: string; title: string; points: number }
   >({
-    mutationFn: ({ venueId, name: nextName, map_link: nextMapLink }) =>
-      updateVenue(
-        community.id,
-        venueId,
-        { name: nextName, map_link: nextMapLink },
+    mutationFn: ({ actionId, title: nextTitle, points: nextPoints }) =>
+      updateCommunityAction(
+        actionId,
+        { title: nextTitle, points: nextPoints },
         token!,
       ),
     onSuccess: async () => {
       setActionError(null);
       setEditingId(null);
-      setEditName('');
-      setEditMapLink('');
-      await invalidateVenues();
+      setEditTitle('');
+      setEditPointsInput('0');
+      await invalidateActions();
     },
     onError: (err) => setActionError(err),
   });
 
   const deleteMutation = useMutation<void, ProblemDetails, string>({
-    mutationFn: async (venueId) => {
-      setDeletingId(venueId);
-      await deleteVenue(community.id, venueId, token!);
+    mutationFn: async (actionId) => {
+      setDeletingId(actionId);
+      await deleteCommunityAction(actionId, token!);
     },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
       if (editingId === deletedId) {
         setEditingId(null);
-        setEditName('');
-        setEditMapLink('');
+        setEditTitle('');
+        setEditPointsInput('0');
       }
-      await invalidateVenues();
+      await invalidateActions();
     },
     onError: (err) => setActionError(err),
     onSettled: () => setDeletingId(null),
@@ -107,65 +116,69 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     updateMutation.isPending ||
     deleteMutation.isPending;
 
+  const parsedCreatePoints = parsePointsInput(pointsInput);
+  const parsedEditPoints = parsePointsInput(editPointsInput);
+
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) {
       return;
     }
-    const trimmedName = name.trim();
-    if (!trimmedName) {
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle || parsedCreatePoints === null) {
       return;
     }
     setActionError(null);
     createMutation.mutate({
-      name: trimmedName,
-      map_link: normalizeMapLink(mapLink),
+      community_id: community.id,
+      title: trimmedTitle,
+      points: parsedCreatePoints,
     });
   };
 
-  const startEdit = (venue: Venue) => {
+  const startEdit = (action: CommunityAction) => {
     setActionError(null);
-    setEditingId(venue.id);
-    setEditName(venue.name);
-    setEditMapLink(venue.map_link?.trim() ?? '');
+    setEditingId(action.id);
+    setEditTitle(action.title);
+    setEditPointsInput(String(action.points));
   };
 
   const cancelEdit = () => {
     setActionError(null);
     setEditingId(null);
-    setEditName('');
-    setEditMapLink('');
+    setEditTitle('');
+    setEditPointsInput('0');
   };
 
-  const saveEdit = (venueId: string) => {
+  const saveEdit = (actionId: string) => {
     if (!token) {
       return;
     }
-    const trimmedName = editName.trim();
-    if (!trimmedName) {
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle || parsedEditPoints === null) {
       return;
     }
     setActionError(null);
     updateMutation.mutate({
-      venueId,
-      name: trimmedName,
-      map_link: normalizeMapLink(editMapLink),
+      actionId,
+      title: trimmedTitle,
+      points: parsedEditPoints,
     });
   };
 
-  const handleDelete = (venueId: string) => {
+  const handleDelete = (actionId: string) => {
     if (!token) {
       return;
     }
     setActionError(null);
-    deleteMutation.mutate(venueId);
+    deleteMutation.mutate(actionId);
   };
 
-  const venues = venuesQuery.data ?? [];
-  const loadError = venuesQuery.error ?? null;
+  const actions = actionsQuery.data ?? [];
+  const loadError = actionsQuery.error ?? null;
 
   return (
-    <SubScreen title="Площадки" onBack={onBack}>
+    <SubScreen title="Активности" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
         <form
           onSubmit={handleAdd}
@@ -173,44 +186,50 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         >
           <div className="card-body">
             <h2 className="h6 mb-3 text-info">
-              Добавить площадку ({community.title})
+              Добавить активность ({community.title})
             </h2>
             <div className="row g-2">
-              <div className="col-12 col-sm-6">
-                <label htmlFor="venueName" className="form-label small mb-1">
-                  Название площадки
+              <div className="col-12 col-sm-8">
+                <label htmlFor="actionTitle" className="form-label small mb-1">
+                  Название активности
                 </label>
                 <input
-                  id="venueName"
+                  id="actionTitle"
                   type="text"
                   className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Например, Зал №1"
-                  value={name}
+                  placeholder="Например, Помощь с сеткой"
+                  value={title}
                   disabled={isMutating}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setTitle(e.target.value)}
                 />
               </div>
-              <div className="col-12 col-sm-6">
-                <label htmlFor="venueMapLink" className="form-label small mb-1">
-                  Ссылка на карту или примечание
+              <div className="col-12 col-sm-4">
+                <label htmlFor="actionPoints" className="form-label small mb-1">
+                  Баллы
                 </label>
                 <input
-                  id="venueMapLink"
-                  type="text"
+                  id="actionPoints"
+                  type="number"
+                  step="any"
                   className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="https://2gis.kz/... или ориентир"
-                  value={mapLink}
+                  placeholder="0"
+                  value={pointsInput}
                   disabled={isMutating}
-                  onChange={(e) => setMapLink(e.target.value)}
+                  onChange={(e) => setPointsInput(e.target.value)}
                 />
               </div>
             </div>
             <button
               type="submit"
               className="btn btn-info text-dark fw-semibold mt-3"
-              disabled={isMutating || !name.trim() || !token}
+              disabled={
+                isMutating ||
+                !title.trim() ||
+                parsedCreatePoints === null ||
+                !token
+              }
             >
-              {createMutation.isPending ? 'Сохранение...' : 'Добавить площадку'}
+              {createMutation.isPending ? 'Сохранение...' : 'Добавить активность'}
             </button>
           </div>
         </form>
@@ -222,7 +241,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
           </div>
         )}
 
-        <h2 className="h6 mb-2 text-light">Площадки в базе</h2>
+        <h2 className="h6 mb-2 text-light">Активности в базе</h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -230,45 +249,44 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
           </div>
         )}
 
-        {token && venuesQuery.isLoading && (
+        {token && actionsQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
             <span
               className="spinner-border spinner-border-sm text-info"
               aria-hidden="true"
             />
-            <span className="small">Загрузка площадок...</span>
+            <span className="small">Загрузка активностей...</span>
           </div>
         )}
 
-        {token && !venuesQuery.isLoading && loadError && (
+        {token && !actionsQuery.isLoading && loadError && (
           <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
             <div className="fw-semibold">{loadError.title}</div>
             {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
             <button
               type="button"
               className="btn btn-sm btn-outline-danger mt-2"
-              onClick={() => venuesQuery.refetch()}
+              onClick={() => actionsQuery.refetch()}
             >
               Повторить
             </button>
           </div>
         )}
 
-        {token && !venuesQuery.isLoading && !loadError && venues.length === 0 && (
+        {token && !actionsQuery.isLoading && !loadError && actions.length === 0 && (
           <p className="text-body-secondary small m-0">
-            Список площадок пока пуст.
+            Список активностей пока пуст.
           </p>
         )}
 
-        {token && !venuesQuery.isLoading && !loadError && venues.length > 0 && (
+        {token && !actionsQuery.isLoading && !loadError && actions.length > 0 && (
           <div className="d-grid gap-2">
-            {venues.map((venue) => {
-              const isEditing = editingId === venue.id;
-              const isDeleting = deletingId === venue.id;
-              const displayMapLink = venue.map_link?.trim() || '';
+            {actions.map((action) => {
+              const isEditing = editingId === action.id;
+              const isDeleting = deletingId === action.id;
               return (
                 <div
-                  key={venue.id}
+                  key={action.id}
                   className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm"
                 >
                   <div className="card-body py-2 px-3">
@@ -277,24 +295,29 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         <input
                           type="text"
                           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                          value={editName}
+                          value={editTitle}
                           disabled={isMutating}
-                          onChange={(e) => setEditName(e.target.value)}
+                          onChange={(e) => setEditTitle(e.target.value)}
                         />
                         <input
-                          type="text"
+                          type="number"
+                          step="any"
                           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                          placeholder="Ссылка на карту или примечание"
-                          value={editMapLink}
+                          placeholder="Баллы"
+                          value={editPointsInput}
                           disabled={isMutating}
-                          onChange={(e) => setEditMapLink(e.target.value)}
+                          onChange={(e) => setEditPointsInput(e.target.value)}
                         />
                         <div className="d-flex gap-2">
                           <button
                             type="button"
                             className="btn btn-info text-dark fw-semibold btn-sm"
-                            disabled={isMutating || !editName.trim()}
-                            onClick={() => saveEdit(venue.id)}
+                            disabled={
+                              isMutating ||
+                              !editTitle.trim() ||
+                              parsedEditPoints === null
+                            }
+                            onClick={() => saveEdit(action.id)}
                           >
                             {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
                           </button>
@@ -311,19 +334,17 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                     ) : (
                       <div className="d-flex align-items-center justify-content-between gap-2">
                         <div>
-                          <div className="fw-medium text-light">{venue.name}</div>
-                          {displayMapLink && (
-                            <div className="text-body-secondary small text-break">
-                              {displayMapLink}
-                            </div>
-                          )}
+                          <div className="fw-medium text-light">{action.title}</div>
+                          <div className="text-body-secondary small">
+                            Баллы: {formatPoints(action.points)}
+                          </div>
                         </div>
                         <div className="d-flex gap-2">
                           <button
                             type="button"
                             className="btn btn-outline-info btn-sm"
                             disabled={isMutating}
-                            onClick={() => startEdit(venue)}
+                            onClick={() => startEdit(action)}
                           >
                             Редактировать
                           </button>
@@ -331,7 +352,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                             type="button"
                             className="btn btn-outline-danger btn-sm"
                             disabled={isMutating}
-                            onClick={() => handleDelete(venue.id)}
+                            onClick={() => handleDelete(action.id)}
                           >
                             {isDeleting ? 'Удаление...' : 'Удалить'}
                           </button>

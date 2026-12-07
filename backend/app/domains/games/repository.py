@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, NotFoundError, UnauthorizedError
@@ -21,7 +21,8 @@ def _resolve_game_window(
     payload: AnnouncementCreateRequest,
     default_start_time: time | None = None,
 ) -> tuple[date, time, time]:
-    game_date = payload.game_date or datetime.now(timezone.utc).date()
+    local_today = datetime.now().astimezone().date()
+    game_date = payload.game_date or local_today
     start_time = payload.start_time or default_start_time or time(19, 0)
     end_time = payload.end_time
 
@@ -86,16 +87,20 @@ def _attach_game_fields(
     title: str,
     body: str,
 ) -> Announcement:
-    announcement.title = title
-    announcement.body = body
-    announcement.venue_id = game.venue_id
-    announcement.game_date = game.game_date
-    announcement.start_time = game.start_time
-    announcement.end_time = game.end_time
-    announcement.slots_count = game.player_limit
-    announcement.price = game.entry_fee
-    announcement.organizer = game.organizer_name or None
-    announcement.payment_details = game.payment_details or None
+    extra_values: dict[str, object] = {
+        "title": title,
+        "body": body,
+        "venue_id": game.venue_id,
+        "game_date": game.game_date,
+        "start_time": game.start_time,
+        "end_time": game.end_time,
+        "slots_count": game.player_limit,
+        "price": game.entry_fee,
+        "organizer": game.organizer_name or None,
+        "payment_details": game.payment_details or None,
+    }
+    for attr, val in extra_values.items():
+        setattr(announcement, attr, val)
     return announcement
 
 
@@ -106,6 +111,46 @@ class AnnouncementsService:
         self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session)
         self.notifications_service = NotificationsService(session)
+
+    async def _get_venue_info(
+        self,
+        venue_id: UUID | None,
+        payload: AnnouncementCreateRequest,
+    ) -> tuple[str | None, str | None]:
+        payload_name = getattr(payload, "venue_name", None)
+        payload_link = getattr(payload, "venue_map_link", None)
+        if venue_id is None:
+            return (
+                payload_name.strip() if isinstance(payload_name, str) and payload_name.strip() else None,
+                payload_link.strip() if isinstance(payload_link, str) and payload_link.strip() else None,
+            )
+
+        row = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT name, map_link
+                    FROM public.venues
+                    WHERE id = :venue_id
+                    LIMIT 1
+                    """
+                ),
+                {"venue_id": venue_id},
+            )
+        ).first()
+        if row is None:
+            return (
+                payload_name.strip() if isinstance(payload_name, str) and payload_name.strip() else None,
+                payload_link.strip() if isinstance(payload_link, str) and payload_link.strip() else None,
+            )
+
+        name = (row.name or "").strip() or (
+            payload_name.strip() if isinstance(payload_name, str) and payload_name.strip() else None
+        )
+        map_link = (row.map_link or "").strip() or (
+            payload_link.strip() if isinstance(payload_link, str) and payload_link.strip() else None
+        )
+        return name, map_link
 
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
         await self.communities_service.ensure_member(community_id, tg_user_id)
@@ -123,10 +168,11 @@ class AnnouncementsService:
         for item in items:
             game = games_by_id.get(item.game_id)
             if game is not None:
+                resolved_title = game.title or getattr(item, "title", None) or ""
                 _attach_game_fields(
                     item,
                     game,
-                    title=getattr(item, "title", None) or game.title,
+                    title=resolved_title,
                     body=getattr(item, "body", None) or "",
                 )
         return items
@@ -230,6 +276,7 @@ class AnnouncementsService:
 
         announcement = await self.repo.create_announcement(**create_kwargs)  # type: ignore[arg-type]
 
+        venue_name, venue_map_link = await self._get_venue_info(game.venue_id, payload)
         community_title = (
             getattr(community, "title", None)
             or getattr(community, "name", None)
@@ -240,6 +287,8 @@ class AnnouncementsService:
             title=clean_title,
             payload=payload,
             game=game,
+            venue_name=venue_name,
+            venue_map_link=venue_map_link,
         )
 
         if should_enqueue_now and hasattr(self.notifications_service, "enqueue_chat_notification"):

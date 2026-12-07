@@ -13,7 +13,10 @@ class ParticipantsRepository:
     async def list_by_community(self, community_id: int) -> list[Participant]:
         stmt = (
             select(Participant)
-            .where(Participant.community_id == community_id)
+            .where(
+                Participant.community_id == community_id,
+                Participant.is_active.is_(True),
+            )
             .order_by(Participant.id.asc())
         )
         result = await self._session.execute(stmt)
@@ -36,11 +39,16 @@ class ParticipantsRepository:
         community_id: int,
         name: str,
         tg_user_id: int,
+        user_id: int | None = None,
+        telegram_username: str | None = None,
     ) -> Participant:
         item = Participant(
             community_id=community_id,
+            user_id=user_id,
+            telegram_id=tg_user_id,
+            telegram_username=telegram_username,
             name=name,
-            tg_user_id=tg_user_id,
+            is_active=True,
         )
         self._session.add(item)
         await self._session.flush()
@@ -54,7 +62,7 @@ class ParticipantsRepository:
         tg_user_id: int,
     ) -> Participant:
         participant.name = name
-        participant.tg_user_id = tg_user_id
+        participant.telegram_id = tg_user_id
         await self._session.flush()
         await self._session.refresh(participant)
         return participant

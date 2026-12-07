@@ -38,7 +38,7 @@ class AuthRepository:
                 first_name=first_name,
                 last_name=last_name,
                 username=username,
-                is_active=True,
+                is_superuser=False,
             )
             self.session.add(user)
         else:

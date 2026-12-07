@@ -10,6 +10,7 @@ from backend.app.core.lifespan import lifespan
 from backend.app.domains.announcements.router import router as announcements_router
 from backend.app.domains.auth.router import router as auth_router
 from backend.app.domains.communities.router import router as communities_router
+from backend.app.domains.community_actions.router import router as community_actions_router
 from backend.app.domains.finance.router import router as finance_router
 from backend.app.domains.games.router import router as games_router
 from backend.app.domains.participants.router import router as participants_router
@@ -32,6 +33,7 @@ def build_app() -> FastAPI:
         system_router,
         auth_router,
         communities_router,
+        community_actions_router,
         games_router,
         finance_router,
         announcements_router,

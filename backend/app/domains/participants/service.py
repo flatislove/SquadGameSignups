@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.participants.repository import ParticipantsRepository
 from backend.app.domains.participants.schemas import (
@@ -13,7 +14,10 @@ from backend.app.domains.participants.schemas import (
     ParticipantUpdateRequest,
 )
 
-_MANAGEMENT_ROLES = {"owner", "admin", "moderator"}
+_MANAGEMENT_ROLES = {
+    CommunityRole.CREATOR,
+    CommunityRole.ADMINISTRATOR,
+}
 
 
 class ParticipantsService:
@@ -50,7 +54,7 @@ class ParticipantsService:
             item = await self._repo.create(
                 community_id=community_id,
                 name=clean_name,
-                gender=payload.gender,
+                role=payload.role,
                 telegram_username=payload.telegram_username,
                 telegram_id=payload.telegram_id,
             )
@@ -76,7 +80,7 @@ class ParticipantsService:
             updated = await self._repo.update(
                 participant=item,
                 name=clean_name,
-                gender=payload.gender,
+                role=payload.role,
                 telegram_username=payload.telegram_username,
                 telegram_id=payload.telegram_id,
             )

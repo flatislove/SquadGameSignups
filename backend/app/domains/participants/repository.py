@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.participants.models import Participant
 
 
@@ -40,7 +41,7 @@ class ParticipantsRepository:
         self,
         community_id: UUID,
         name: str,
-        gender: str = "unknown",
+        role: CommunityRole = CommunityRole.MEMBER,
         telegram_username: str | None = None,
         telegram_id: int | None = None,
         user_id: UUID | None = None,
@@ -49,7 +50,7 @@ class ParticipantsRepository:
             community_id=community_id,
             user_id=user_id,
             name=name,
-            gender=gender,
+            role=role,
             telegram_username=telegram_username,
             telegram_id=telegram_id,
             is_active=True,
@@ -63,12 +64,12 @@ class ParticipantsRepository:
         self,
         participant: Participant,
         name: str,
-        gender: str,
+        role: CommunityRole,
         telegram_username: str | None,
         telegram_id: int | None,
     ) -> Participant:
         participant.name = name
-        participant.gender = gender
+        participant.role = role
         participant.telegram_username = telegram_username
         participant.telegram_id = telegram_id
         await self._session.flush()

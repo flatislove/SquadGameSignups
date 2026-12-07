@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Header
 
 from backend.app.core.errors import UnauthorizedError
-from backend.app.db.session import get_db_session
-from backend.app.domains.auth.models import User
 from backend.app.domains.auth.schemas import (
     SessionResponse,
     TelegramAuthRequest,
@@ -25,24 +22,32 @@ def _extract_bearer_token(authorization: str | None) -> str:
     return parts[1].strip()
 
 
-async def get_current_user(
+async def get_current_tg_user_id(
     authorization: str | None = Header(default=None),
-    session: AsyncSession = Depends(get_db_session),
-) -> User:
+) -> int:
     token = _extract_bearer_token(authorization)
-    service = AuthService(session)
-    return await service.get_current_user(token)
+    return await AuthService().get_current_tg_user_id(token)
 
 
 @router.post("/telegram", response_model=SessionResponse)
-async def auth_telegram(
-    payload: TelegramAuthRequest,
-    session: AsyncSession = Depends(get_db_session),
-) -> SessionResponse:
-    service = AuthService(session)
-    return await service.authenticate_telegram(payload.init_data)
+async def auth_telegram(payload: TelegramAuthRequest) -> SessionResponse:
+    return await AuthService().authenticate_telegram(payload.init_data)
 
 
 @router.get("/me", response_model=UserProfileResponse)
-async def auth_me(current_user: User = Depends(get_current_user)) -> UserProfileResponse:
-    return UserProfileResponse.model_validate(current_user)
+async def auth_me(
+    authorization: str | None = Header(default=None),
+) -> UserProfileResponse:
+    token = _extract_bearer_token(authorization)
+    tg_user_id = await AuthService().get_current_tg_user_id(token)
+    return UserProfileResponse(
+        id=tg_user_id,
+        tg_user_id=tg_user_id,
+        username=None,
+        first_name="Player",
+        last_name=None,
+        is_active=True,
+        trueskill_mu=25.0,
+        trueskill_sigma=8.333,
+        games_played=0,
+    )

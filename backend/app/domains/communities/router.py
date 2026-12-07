@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.errors import UnauthorizedError
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.models import User
-from backend.app.domains.auth.router import get_current_user
+from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.schemas import (
+    AccessibleCommunityResponse,
     CommunityCreateRequest,
-    CommunityMemberResponse,
     CommunityResponse,
     CommunityUpdateRequest,
 )
@@ -17,68 +17,59 @@ from backend.app.domains.communities.service import CommunitiesService
 router = APIRouter(prefix="/communities", tags=["communities"])
 
 
-@router.get("", response_model=list[CommunityResponse])
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        raise UnauthorizedError("Missing Authorization header")
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise UnauthorizedError("Invalid Authorization header format")
+    return parts[1].strip()
+
+
+async def get_current_tg_user_id(
+    authorization: str | None = Header(default=None),
+) -> int:
+    token = _extract_bearer_token(authorization)
+    return await AuthService().get_current_tg_user_id(token)
+
+
+@router.get("", response_model=list[AccessibleCommunityResponse])
 async def list_my_communities(
-    current_user: User = Depends(get_current_user),
+    tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
-) -> list[CommunityResponse]:
+) -> list[AccessibleCommunityResponse]:
     service = CommunitiesService(session)
-    items = await service.list_my_communities(current_user.id)
-    return [CommunityResponse.model_validate(item) for item in items]
+    return await service.list_my_communities(tg_user_id)
 
 
 @router.post("", response_model=CommunityResponse, status_code=status.HTTP_201_CREATED)
 async def create_community(
     payload: CommunityCreateRequest,
-    current_user: User = Depends(get_current_user),
+    tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityResponse:
     service = CommunitiesService(session)
-    community = await service.create_community(current_user.id, payload)
+    community = await service.create_community(tg_user_id, payload)
     return CommunityResponse.model_validate(community)
 
 
-@router.get("/{community_id}", response_model=CommunityResponse)
+@router.get("/{community_id}", response_model=AccessibleCommunityResponse)
 async def get_community(
     community_id: int,
-    current_user: User = Depends(get_current_user),
+    tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
-) -> CommunityResponse:
+) -> AccessibleCommunityResponse:
     service = CommunitiesService(session)
-    await service.ensure_member(community_id, current_user.id)
-    community = await service.get_community_or_404(community_id)
-    return CommunityResponse.model_validate(community)
+    return await service.get_accessible_community_or_404(community_id, tg_user_id)
 
 
 @router.patch("/{community_id}", response_model=CommunityResponse)
 async def update_community(
     community_id: int,
     payload: CommunityUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityResponse:
     service = CommunitiesService(session)
-    community = await service.update_community(current_user.id, community_id, payload)
+    community = await service.update_community(tg_user_id, community_id, payload)
     return CommunityResponse.model_validate(community)
-
-
-@router.post("/{community_id}/join", response_model=CommunityMemberResponse)
-async def join_community(
-    community_id: int,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
-) -> CommunityMemberResponse:
-    service = CommunitiesService(session)
-    member = await service.join_community(community_id, current_user.id)
-    return CommunityMemberResponse.model_validate(member)
-
-
-@router.get("/{community_id}/members", response_model=list[CommunityMemberResponse])
-async def list_community_members(
-    community_id: int,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
-) -> list[CommunityMemberResponse]:
-    service = CommunitiesService(session)
-    members = await service.list_members(community_id, current_user.id)
-    return [CommunityMemberResponse.model_validate(m) for m in members]

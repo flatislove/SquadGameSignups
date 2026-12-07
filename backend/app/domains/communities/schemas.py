@@ -55,12 +55,5 @@ class CommunityResponse(BaseModel):
     updated_at: datetime
 
 
-class CommunityMemberResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    community_id: int
-    user_id: int
+class AccessibleCommunityResponse(CommunityResponse):
     role: CommunityRole
-    created_at: datetime
-    updated_at: datetime

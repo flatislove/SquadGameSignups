@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.communities.models import Community, CommunityMember, CommunityRole
+from backend.app.domains.communities.models import Community
 
 
 class CommunitiesRepository:
@@ -23,11 +23,10 @@ class CommunitiesRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_for_user(self, user_id: int) -> list[Community]:
+    async def list_active(self) -> list[Community]:
         stmt = (
             select(Community)
-            .join(CommunityMember, CommunityMember.community_id == Community.id)
-            .where(CommunityMember.user_id == user_id, Community.is_active.is_(True))
+            .where(Community.is_active.is_(True))
             .order_by(Community.id.asc())
         )
         result = await self.session.execute(stmt)
@@ -76,48 +75,3 @@ class CommunitiesRepository:
         community.is_active = is_active
         await self.session.flush()
         return community
-
-    async def add_member(
-        self,
-        *,
-        community_id: int,
-        user_id: int,
-        role: CommunityRole = CommunityRole.MEMBER,
-    ) -> CommunityMember:
-        member = CommunityMember(
-            community_id=community_id,
-            user_id=user_id,
-            role=role,
-        )
-        self.session.add(member)
-        await self.session.flush()
-        return member
-
-    async def ensure_member(
-        self,
-        *,
-        community_id: int,
-        user_id: int,
-        role: CommunityRole = CommunityRole.MEMBER,
-    ) -> CommunityMember:
-        existing = await self.get_member(community_id, user_id)
-        if existing is not None:
-            return existing
-        return await self.add_member(community_id=community_id, user_id=user_id, role=role)
-
-    async def get_member(self, community_id: int, user_id: int) -> CommunityMember | None:
-        stmt = select(CommunityMember).where(
-            CommunityMember.community_id == community_id,
-            CommunityMember.user_id == user_id,
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
-    async def list_members(self, community_id: int) -> list[CommunityMember]:
-        stmt = (
-            select(CommunityMember)
-            .where(CommunityMember.community_id == community_id)
-            .order_by(CommunityMember.id.asc())
-        )
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())

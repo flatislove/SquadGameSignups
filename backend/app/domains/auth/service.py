@@ -2,23 +2,20 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import ForbiddenError, UnauthorizedError
+from backend.app.core.errors import UnauthorizedError
 from backend.app.core.security import (
     issue_session_token,
     verify_session_token,
     verify_telegram_init_data,
 )
-from backend.app.domains.auth.models import User
-from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.auth.schemas import SessionResponse, UserProfileResponse
 
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
 
 
 class AuthService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession | None = None) -> None:
         self.session = session
-        self.repo = AuthRepository(session)
 
     async def authenticate_telegram(self, init_data: str) -> SessionResponse:
         verified = verify_telegram_init_data(init_data)
@@ -34,31 +31,23 @@ class AuthService:
         username_raw = tg_user.get("username")
         username = str(username_raw).strip() if username_raw else None
 
-        user = await self.repo.upsert_from_telegram(
+        token = issue_session_token(tg_user_id, ttl_seconds=SESSION_TTL_SECONDS)
+        profile = UserProfileResponse(
+            id=tg_user_id,
             tg_user_id=tg_user_id,
+            username=username,
             first_name=first_name,
             last_name=last_name,
-            username=username,
+            is_active=True,
+            trueskill_mu=25.0,
+            trueskill_sigma=8.333,
+            games_played=0,
         )
-
-        if not user.is_active:
-            raise ForbiddenError("User account is disabled")
-
-        await self.session.commit()
-        await self.session.refresh(user)
-
-        token = issue_session_token(user.tg_user_id, ttl_seconds=SESSION_TTL_SECONDS)
         return SessionResponse(
             access_token=token,
             expires_in=SESSION_TTL_SECONDS,
-            user=UserProfileResponse.model_validate(user),
+            user=profile,
         )
 
-    async def get_current_user(self, bearer_token: str) -> User:
-        tg_user_id = verify_session_token(bearer_token)
-        user = await self.repo.get_by_tg_user_id(tg_user_id)
-        if user is None:
-            raise UnauthorizedError("User not found for session")
-        if not user.is_active:
-            raise ForbiddenError("User account is disabled")
-        return user
+    async def get_current_tg_user_id(self, bearer_token: str) -> int:
+        return verify_session_token(bearer_token)

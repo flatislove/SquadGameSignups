@@ -48,8 +48,15 @@ export function MenuLoginPage() {
   });
 
   useEffect(() => {
-    const list = communitiesQuery.data;
-    if (list && list.length > 0 && selectedId === '') {
+    const list = communitiesQuery.data ?? [];
+    if (list.length === 0) {
+      if (selectedId !== '') {
+        setSelectedId('');
+      }
+      return;
+    }
+    const exists = selectedId !== '' && list.some((group) => group.id === selectedId);
+    if (!exists) {
       setSelectedId(list[0].id);
     }
   }, [communitiesQuery.data, selectedId]);
@@ -72,7 +79,7 @@ export function MenuLoginPage() {
         <div className="card-body p-4">
           <h1 className="h5 mb-2">Вход</h1>
           <p className="text-secondary small mb-4">
-            Проверяем группы в базе данных, в которых вы состоите.
+            Проверяем ваше участие в подключённых группах Telegram.
           </p>
 
           {isLoading && (
@@ -102,7 +109,7 @@ export function MenuLoginPage() {
 
           {!isLoading && !error && communities.length === 0 && (
             <div className="alert alert-secondary mb-0" role="alert">
-              У вас нет групп в базе данных, в которых вы состоите.
+              Вы не состоите ни в одной доступной группе.
             </div>
           )}
 

@@ -28,13 +28,13 @@ class Participant(Base):
     )
     community_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("public.communities.id", ondelete="CASCADE"),
+        ForeignKey("communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("public.users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )

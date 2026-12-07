@@ -1,18 +1,73 @@
-import React from "react";
+import React, { useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { SubScreen } from "../components/SubScreen";
+import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
+import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
+import { SettingsDataPage } from "./settings/SettingsDataPage";
+
+type SettingsSection = "participants" | "venues" | "data";
 
 interface SettingsPageProps {
   community: UserCommunity;
   onBack: () => void;
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ community, onBack }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  community,
+  onBack,
+}) => {
+  const [section, setSection] = useState<SettingsSection | null>(null);
+
+  if (section === "participants") {
+    return (
+      <SettingsParticipantsPage
+        community={community}
+        onBack={() => setSection(null)}
+      />
+    );
+  }
+  if (section === "venues") {
+    return (
+      <SettingsVenuesPage
+        community={community}
+        onBack={() => setSection(null)}
+      />
+    );
+  }
+  if (section === "data") {
+    return (
+      <SettingsDataPage
+        community={community}
+        onBack={() => setSection(null)}
+      />
+    );
+  }
+
   return (
     <SubScreen title="Настройки" onBack={onBack}>
-      <p className="text-body-secondary m-0">
-        Окно настроек для группы «{community.title}».
-      </p>
+      <div className="d-grid gap-2">
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => setSection("participants")}
+        >
+          Участники
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => setSection("venues")}
+        >
+          Площадки
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary text-start py-2 px-3"
+          onClick={() => setSection("data")}
+        >
+          Данные
+        </button>
+      </div>
     </SubScreen>
   );
 };

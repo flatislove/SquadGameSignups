@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +15,11 @@ class VenuesRepository:
     async def list_by_community(self, community_id: int) -> list[Venue]:
         stmt = (
             select(Venue)
-            .where(Venue.community_id == community_id)
-            .order_by(Venue.id.asc())
+            .where(
+                Venue.community_id == community_id,
+                Venue.is_active.is_(True),
+            )
+            .order_by(Venue.created_at.asc(), Venue.id.asc())
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
@@ -22,11 +27,12 @@ class VenuesRepository:
     async def get_by_id_in_community(
         self,
         community_id: int,
-        venue_id: int,
+        venue_id: UUID,
     ) -> Venue | None:
         stmt = select(Venue).where(
             Venue.id == venue_id,
             Venue.community_id == community_id,
+            Venue.is_active.is_(True),
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -35,12 +41,13 @@ class VenuesRepository:
         self,
         community_id: int,
         name: str,
-        address: str | None,
+        map_link: str | None,
     ) -> Venue:
         venue = Venue(
             community_id=community_id,
             name=name,
-            address=address,
+            map_link=map_link,
+            is_active=True,
         )
         self._session.add(venue)
         await self._session.flush()
@@ -51,14 +58,14 @@ class VenuesRepository:
         self,
         venue: Venue,
         name: str,
-        address: str | None,
+        map_link: str | None,
     ) -> Venue:
         venue.name = name
-        venue.address = address
+        venue.map_link = map_link
         await self._session.flush()
         await self._session.refresh(venue)
         return venue
 
     async def delete(self, venue: Venue) -> None:
-        await self._session.delete(venue)
+        venue.is_active = False
         await self._session.flush()

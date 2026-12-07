@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,7 +50,7 @@ async def create_venue(
 @router.patch("/{venue_id}", response_model=VenueResponse)
 async def update_venue(
     community_id: int,
-    venue_id: int,
+    venue_id: UUID,
     payload: VenueUpdateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
@@ -66,7 +68,7 @@ async def update_venue(
 @router.delete("/{venue_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_venue(
     community_id: int,
-    venue_id: int,
+    venue_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:

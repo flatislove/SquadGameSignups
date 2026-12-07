@@ -24,16 +24,18 @@ class Participant(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
+        server_default=func.gen_random_uuid(),
     )
     community_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("communities.id", ondelete="CASCADE"),
+        ForeignKey("public.communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("public.users.id", ondelete="SET NULL"),
+        index=True,
         nullable=True,
     )
     telegram_id: Mapped[int | None] = mapped_column(

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { authenticateTelegram } from '../features/auth/auth.api';
+import { applyCommunity, authenticateTelegram } from '../features/auth/auth.api';
 import {
   getSessionToken,
   setSelectedCommunityId,
@@ -74,12 +74,28 @@ export function MenuLoginPage() {
     }
   }, [communities, selectedId]);
 
+  const applyMutation = useMutation<void, ProblemDetails, UserCommunity>({
+    mutationFn: async (community) => {
+      if (!token) {
+        throw {
+          title: 'Нет сессии',
+          status: 401,
+          detail: 'Токен авторизации отсутствует. Повторите вход.',
+        } satisfies ProblemDetails;
+      }
+      await applyCommunity(token, community.id, getTelegramInitData());
+    },
+    onSuccess: (_, community) => {
+      setSelectedCommunityId(community.id);
+      setIsWorkspaceOpen(true);
+    },
+  });
+
   const handleApply = () => {
-    if (selectedId === '' || !selectedCommunity) {
+    if (selectedId === '' || !selectedCommunity || applyMutation.isPending) {
       return;
     }
-    setSelectedCommunityId(selectedCommunity.id);
-    setIsWorkspaceOpen(true);
+    applyMutation.mutate(selectedCommunity);
   };
 
   if (isWorkspaceOpen && selectedCommunity) {
@@ -93,7 +109,11 @@ export function MenuLoginPage() {
   }
 
   const isLoading = authMutation.isPending || (Boolean(token) && communitiesQuery.isLoading);
-  const error = (authMutation.error as ProblemDetails | null) ?? communitiesQuery.error ?? null;
+  const error =
+    (applyMutation.error as ProblemDetails | null) ??
+    (authMutation.error as ProblemDetails | null) ??
+    communitiesQuery.error ??
+    null;
 
   return (
     <main className="container py-4" style={{ maxWidth: 480 }}>
@@ -119,6 +139,7 @@ export function MenuLoginPage() {
                 type="button"
                 className="btn btn-sm btn-outline-danger mt-2"
                 onClick={() => {
+                  applyMutation.reset();
                   setSessionToken(null);
                   setToken(null);
                   runAuth();
@@ -144,7 +165,13 @@ export function MenuLoginPage() {
                 id="communitySelect"
                 className="form-select mb-3"
                 value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
+                disabled={applyMutation.isPending}
+                onChange={(e) => {
+                  if (applyMutation.error) {
+                    applyMutation.reset();
+                  }
+                  setSelectedId(e.target.value);
+                }}
               >
                 {communities.map((group) => (
                   <option key={group.id} value={group.id}>
@@ -156,10 +183,10 @@ export function MenuLoginPage() {
               <button
                 type="button"
                 className="btn btn-primary w-100"
-                disabled={selectedId === ''}
+                disabled={selectedId === '' || applyMutation.isPending}
                 onClick={handleApply}
               >
-                Применить
+                {applyMutation.isPending ? 'Применяем...' : 'Применить'}
               </button>
             </div>
           )}

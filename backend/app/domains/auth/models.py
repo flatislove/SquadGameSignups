@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, String, func
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,15 +18,17 @@ class User(Base):
         primary_key=True,
         server_default=func.gen_random_uuid(),
     )
-    tg_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
+    tg_user_id: Mapped[int] = mapped_column(
+        "telegram_id",
+        BigInteger,
+        unique=True,
+        index=True,
+        nullable=False,
+    )
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     first_name: Mapped[str] = mapped_column(String(128), nullable=False)
     last_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-
-    trueskill_mu: Mapped[float] = mapped_column(Float, default=25.0, nullable=False)
-    trueskill_sigma: Mapped[float] = mapped_column(Float, default=8.333, nullable=False)
-    games_played: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_superuser: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

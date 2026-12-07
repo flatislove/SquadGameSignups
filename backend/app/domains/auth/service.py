@@ -42,10 +42,7 @@ class AuthService:
             username=username,
             first_name=first_name,
             last_name=last_name,
-            is_active=True,
-            trueskill_mu=25.0,
-            trueskill_sigma=8.333,
-            games_played=0,
+            is_superuser=False,
         )
         return SessionResponse(
             access_token=token,

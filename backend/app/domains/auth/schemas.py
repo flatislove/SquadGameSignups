@@ -19,10 +19,7 @@ class UserProfileResponse(BaseModel):
     username: str | None = None
     first_name: str
     last_name: str | None = None
-    is_active: bool
-    trueskill_mu: float
-    trueskill_sigma: float
-    games_played: int
+    is_superuser: bool = False
 
 
 class SessionResponse(BaseModel):

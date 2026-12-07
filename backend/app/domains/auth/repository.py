@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import NAMESPACE_DNS, UUID, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,7 @@ class AuthRepository:
         user = await self.get_by_tg_user_id(tg_user_id)
         if user is None:
             user = User(
+                id=uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}"),
                 tg_user_id=tg_user_id,
                 first_name=first_name,
                 last_name=last_name,

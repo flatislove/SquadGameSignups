@@ -6,10 +6,7 @@ export interface UserProfileResponse {
   username: string | null;
   first_name: string;
   last_name: string | null;
-  is_active: boolean;
-  trueskill_mu: number;
-  trueskill_sigma: number;
-  games_played: number;
+  is_superuser: boolean;
 }
 
 export interface SessionResponse {
@@ -30,5 +27,20 @@ export function fetchCurrentUser(accessToken: string): Promise<UserProfileRespon
   return apiRequest<UserProfileResponse>('/auth/me', {
     method: 'GET',
     token: accessToken,
+  });
+}
+
+export function applyCommunity(
+  accessToken: string,
+  communityId: string,
+  initData?: string | null,
+): Promise<UserProfileResponse> {
+  return apiRequest<UserProfileResponse>('/auth/apply', {
+    method: 'POST',
+    token: accessToken,
+    body: {
+      community_id: communityId,
+      init_data: initData ?? null,
+    },
   });
 }

@@ -180,7 +180,7 @@ def build_slideshow_router() -> Router:
         media_group = [
             InputMediaPhoto(
                 media=fid,
-                caption=f"Слайд-шоу ({len(file_ids)} фото)" if idx == 0 else None,
+                caption="",
             )
             for idx, fid in enumerate(file_ids)
         ]

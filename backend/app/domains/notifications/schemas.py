@@ -12,7 +12,7 @@ class NotificationOutboxResponse(BaseModel):
 
     id: int
     idempotency_key: str
-    user_id: int
+    user_id: int | None = None
     tg_user_id: int
     status: OutboxStatus
     attempts: int

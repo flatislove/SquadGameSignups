@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
@@ -11,7 +12,7 @@ class PaymentReceiptResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    game_id: int
+    game_id: uuid.UUID
     user_id: int
     file_name: str
     content_type: str

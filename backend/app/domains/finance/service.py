@@ -103,14 +103,14 @@ class FinanceService:
         self,
         *,
         game_id: int,
-        user_id: int,
+        tg_user_id: int,
         file_name: str,
         content_type: str,
         raw_bytes: bytes,
     ) -> PaymentReceipt:
         game = await self.games_service.get_game_or_404(game_id)
         community = await self.communities_service.get_community_or_404(game.community_id)
-        await self.communities_service.ensure_member(game.community_id, user_id)
+        await self.communities_service.ensure_member(game.community_id, tg_user_id)
 
         file_size = len(raw_bytes)
         if file_size == 0:
@@ -153,7 +153,7 @@ class FinanceService:
 
         receipt = await self.repo.create_receipt(
             game_id=game_id,
-            user_id=user_id,
+            user_id=tg_user_id,
             file_name=file_name or "receipt",
             content_type=normalized_ct,
             file_size_bytes=file_size,
@@ -170,7 +170,7 @@ class FinanceService:
         await self.session.refresh(receipt)
         return receipt
 
-    async def list_game_receipts(self, game_id: int, user_id: int) -> list[PaymentReceipt]:
+    async def list_game_receipts(self, game_id: int, tg_user_id: int) -> list[PaymentReceipt]:
         game = await self.games_service.get_game_or_404(game_id)
-        await self.communities_service.ensure_member(game.community_id, user_id)
+        await self.communities_service.ensure_member(game.community_id, tg_user_id)
         return await self.repo.list_by_game(game_id)

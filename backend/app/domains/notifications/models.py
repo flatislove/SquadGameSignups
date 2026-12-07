@@ -7,7 +7,6 @@ from sqlalchemy import (
     BigInteger,
     DateTime,
     Enum,
-    ForeignKey,
     Integer,
     String,
     Text,
@@ -29,12 +28,7 @@ class NotificationOutbox(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
-    user_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
+    user_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     tg_user_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
     message_text: Mapped[str] = mapped_column(Text, nullable=False)
 

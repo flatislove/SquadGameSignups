@@ -5,7 +5,6 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.auth.models import User
 from backend.app.domains.games.models import Game, GameSignup, GameStatus
 
 
@@ -83,10 +82,3 @@ class GamesRepository:
     async def delete_signup(self, signup: GameSignup) -> None:
         await self.session.delete(signup)
         await self.session.flush()
-
-    async def get_users_by_ids(self, user_ids: list[int]) -> dict[int, User]:
-        if not user_ids:
-            return {}
-        stmt = select(User).where(User.id.in_(user_ids))
-        result = await self.session.execute(stmt)
-        return {u.id: u for u in result.scalars().all()}

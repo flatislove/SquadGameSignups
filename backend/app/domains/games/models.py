@@ -4,6 +4,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Enum,
@@ -81,12 +82,7 @@ class GameSignup(Base):
         index=True,
         nullable=False,
     )
-    user_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
     team_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     signed_up_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

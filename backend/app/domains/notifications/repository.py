@@ -3,7 +3,6 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.auth.models import User
 from backend.app.domains.notifications.models import NotificationOutbox, OutboxStatus
 
 
@@ -16,18 +15,11 @@ class NotificationsRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_users_map(self, user_ids: list[int]) -> dict[int, User]:
-        if not user_ids:
-            return {}
-        stmt = select(User).where(User.id.in_(user_ids))
-        result = await self.session.execute(stmt)
-        return {u.id: u for u in result.scalars().all()}
-
     async def add_outbox_item(
         self,
         *,
         idempotency_key: str,
-        user_id: int,
+        user_id: int | None = None,
         tg_user_id: int,
         message_text: str,
     ) -> NotificationOutbox:

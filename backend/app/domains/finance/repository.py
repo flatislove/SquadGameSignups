@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +17,11 @@ class FinanceRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_game_and_sha256(self, game_id: int, file_sha256: str) -> PaymentReceipt | None:
+    async def get_by_game_and_sha256(
+        self,
+        game_id: uuid.UUID,
+        file_sha256: str,
+    ) -> PaymentReceipt | None:
         stmt = select(PaymentReceipt).where(
             PaymentReceipt.game_id == game_id,
             PaymentReceipt.file_sha256 == file_sha256,
@@ -23,7 +29,7 @@ class FinanceRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_by_game(self, game_id: int) -> list[PaymentReceipt]:
+    async def list_by_game(self, game_id: uuid.UUID) -> list[PaymentReceipt]:
         stmt = (
             select(PaymentReceipt)
             .where(PaymentReceipt.game_id == game_id)
@@ -35,7 +41,7 @@ class FinanceRepository:
     async def create_receipt(
         self,
         *,
-        game_id: int,
+        game_id: uuid.UUID,
         user_id: int,
         file_name: str,
         content_type: str,

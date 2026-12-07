@@ -13,26 +13,37 @@ class NotificationsService:
         self.session = session
         self.repo = NotificationsRepository(session)
 
+    async def enqueue_chat_notification(
+        self,
+        *,
+        chat_id: int,
+        message_text: str,
+        idempotency_prefix: str,
+    ) -> NotificationOutbox:
+        key = f"{idempotency_prefix}:chat:{chat_id}"
+        return await self.repo.add_outbox_item(
+            idempotency_key=key,
+            user_id=None,
+            tg_user_id=chat_id,
+            message_text=message_text,
+        )
+
     async def enqueue_users_notification(
         self,
         *,
-        user_ids: list[int],
+        tg_user_ids: list[int],
         message_text: str,
         idempotency_prefix: str,
     ) -> list[NotificationOutbox]:
-        unique_ids = list(dict.fromkeys(user_ids))
-        users_map = await self.repo.get_users_map(unique_ids)
+        unique_ids = list(dict.fromkeys(tg_user_ids))
         created: list[NotificationOutbox] = []
 
-        for uid in unique_ids:
-            user = users_map.get(uid)
-            if user is None or not user.is_active:
-                continue
-            key = f"{idempotency_prefix}:u:{uid}"
+        for tg_uid in unique_ids:
+            key = f"{idempotency_prefix}:tg:{tg_uid}"
             item = await self.repo.add_outbox_item(
                 idempotency_key=key,
-                user_id=user.id,
-                tg_user_id=user.tg_user_id,
+                user_id=None,
+                tg_user_id=tg_uid,
                 message_text=message_text,
             )
             created.append(item)

@@ -16,31 +16,31 @@ class AnnouncementsService:
         self.communities_service = CommunitiesService(session)
         self.notifications_service = NotificationsService(session)
 
-    async def list_announcements(self, community_id: int, user_id: int) -> list[Announcement]:
-        await self.communities_service.ensure_member(community_id, user_id)
+    async def list_announcements(self, community_id: int, tg_user_id: int) -> list[Announcement]:
+        await self.communities_service.ensure_member(community_id, tg_user_id)
         return await self.repo.list_by_community(community_id)
 
     async def create_announcement(
         self,
-        user_id: int,
+        tg_user_id: int,
         payload: AnnouncementCreateRequest,
     ) -> Announcement:
         community = await self.communities_service.get_community_or_404(payload.community_id)
-        await self.communities_service.ensure_manager(payload.community_id, user_id)
+        await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
 
         announcement = await self.repo.create_announcement(
             community_id=payload.community_id,
-            author_user_id=user_id,
+            author_user_id=tg_user_id,
             title=payload.title.strip(),
             body=payload.body.strip(),
         )
 
-        members = await self.communities_service.list_members(payload.community_id, user_id)
-        recipient_ids = [m.user_id for m in members]
-        if recipient_ids:
-            text = f"<b>{community.name}: {announcement.title}</b>\n\n{announcement.body}"
-            await self.notifications_service.enqueue_users_notification(
-                user_ids=recipient_ids,
+        community_title = getattr(community, "title", None) or getattr(community, "name", "Group")
+        text = f"<b>{community_title}: {announcement.title}</b>\n\n{announcement.body}"
+
+        if hasattr(self.notifications_service, "enqueue_chat_notification"):
+            await self.notifications_service.enqueue_chat_notification(
+                chat_id=community.chat_id,
                 message_text=text,
                 idempotency_prefix=f"announcement:{announcement.id}",
             )

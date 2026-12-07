@@ -22,7 +22,7 @@ router = APIRouter(
 
 @router.get("", response_model=list[ParticipantResponse])
 async def list_participants(
-    community_id: int,
+    community_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[ParticipantResponse]:
@@ -40,7 +40,7 @@ async def list_participants(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_participant(
-    community_id: int,
+    community_id: UUID,
     payload: ParticipantCreateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
@@ -56,7 +56,7 @@ async def create_participant(
 
 @router.patch("/{participant_id}", response_model=ParticipantResponse)
 async def update_participant(
-    community_id: int,
+    community_id: UUID,
     participant_id: UUID,
     payload: ParticipantUpdateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
@@ -74,7 +74,7 @@ async def update_participant(
 
 @router.delete("/{participant_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_participant(
-    community_id: int,
+    community_id: UUID,
     participant_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),

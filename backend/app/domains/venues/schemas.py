@@ -29,6 +29,6 @@ class VenueResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    community_id: int
+    community_id: UUID
     name: str
     map_link: str | None = None

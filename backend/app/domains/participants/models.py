@@ -25,14 +25,14 @@ class Participant(Base):
         primary_key=True,
         default=uuid4,
     )
-    community_id: Mapped[int] = mapped_column(
-        BigInteger,
+    community_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
-    user_id: Mapped[int | None] = mapped_column(
-        BigInteger,
+    user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )

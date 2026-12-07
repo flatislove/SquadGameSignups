@@ -13,7 +13,7 @@ class CommunitiesRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def get_by_id(self, community_id: int) -> Community | None:
+    async def get_by_id(self, community_id: UUID) -> Community | None:
         stmt = select(Community).where(Community.id == community_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -27,7 +27,7 @@ class CommunitiesRepository:
         stmt = (
             select(Community)
             .where(Community.is_active.is_(True))
-            .order_by(Community.id.asc())
+            .order_by(Community.created_at.asc(), Community.id.asc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

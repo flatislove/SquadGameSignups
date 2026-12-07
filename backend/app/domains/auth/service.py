@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import NAMESPACE_DNS, uuid5
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import UnauthorizedError
@@ -31,9 +33,11 @@ class AuthService:
         username_raw = tg_user.get("username")
         username = str(username_raw).strip() if username_raw else None
 
+        user_id = uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}")
+
         token = issue_session_token(tg_user_id, ttl_seconds=SESSION_TTL_SECONDS)
         profile = UserProfileResponse(
-            id=tg_user_id,
+            id=user_id,
             tg_user_id=tg_user_id,
             username=username,
             first_name=first_name,

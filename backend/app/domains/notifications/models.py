@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import enum
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
     DateTime,
     Enum,
+    ForeignKey,
     Integer,
     String,
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
@@ -26,9 +29,18 @@ class OutboxStatus(str, enum.Enum):
 class NotificationOutbox(Base):
     __tablename__ = "notification_outbox"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
-    user_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
     tg_user_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
     message_text: Mapped[str] = mapped_column(Text, nullable=False)
 

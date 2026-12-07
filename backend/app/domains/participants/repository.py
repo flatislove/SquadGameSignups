@@ -12,7 +12,7 @@ class ParticipantsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_by_community(self, community_id: int) -> list[Participant]:
+    async def list_by_community(self, community_id: UUID) -> list[Participant]:
         stmt = (
             select(Participant)
             .where(
@@ -26,7 +26,7 @@ class ParticipantsRepository:
 
     async def get_by_id_in_community(
         self,
-        community_id: int,
+        community_id: UUID,
         participant_id: UUID,
     ) -> Participant | None:
         stmt = select(Participant).where(
@@ -38,12 +38,12 @@ class ParticipantsRepository:
 
     async def create(
         self,
-        community_id: int,
+        community_id: UUID,
         name: str,
         gender: str = "unknown",
         telegram_username: str | None = None,
         telegram_id: int | None = None,
-        user_id: int | None = None,
+        user_id: UUID | None = None,
     ) -> Participant:
         item = Participant(
             community_id=community_id,

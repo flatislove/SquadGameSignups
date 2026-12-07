@@ -73,7 +73,7 @@ $$;
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.users (
-    id bigserial PRIMARY KEY,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     telegram_id bigint NOT NULL,
     username text,
     first_name text,
@@ -90,7 +90,7 @@ CREATE TRIGGER trg_users_updated_at
     EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE IF NOT EXISTS public.communities (
-    id bigserial PRIMARY KEY,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     chat_id bigint NOT NULL,
     chat_type text NOT NULL DEFAULT 'group',
     title text NOT NULL,
@@ -116,9 +116,9 @@ CREATE INDEX IF NOT EXISTS ix_communities_active_chat
     WHERE is_active = true;
 
 CREATE TABLE IF NOT EXISTS public.community_members (
-    id bigserial PRIMARY KEY,
-    community_id bigint NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
-    user_id bigint NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     role public.community_role NOT NULL DEFAULT 'member',
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -138,7 +138,7 @@ CREATE INDEX IF NOT EXISTS ix_community_members_community_role
 
 CREATE TABLE IF NOT EXISTS public.venues (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
     name text NOT NULL,
     map_link text NOT NULL DEFAULT '',
     is_active boolean NOT NULL DEFAULT true,
@@ -161,8 +161,8 @@ ALTER TABLE public.communities
 
 CREATE TABLE IF NOT EXISTS public.players (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
-    user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     telegram_id bigint,
     telegram_username text,
     name text NOT NULL,
@@ -190,7 +190,7 @@ CREATE INDEX IF NOT EXISTS ix_players_telegram_id
     WHERE telegram_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.player_ratings (
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     mu double precision NOT NULL DEFAULT 25.0 CHECK (mu >= 0),
     sigma double precision NOT NULL DEFAULT 8.333333333333334 CHECK (sigma > 0),
@@ -214,7 +214,7 @@ CREATE INDEX IF NOT EXISTS ix_player_ratings_community_mu
     ON public.player_ratings (community_id, mu DESC);
 
 CREATE TABLE IF NOT EXISTS public.player_group_deposits (
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     balance numeric(12, 2) NOT NULL DEFAULT 0.00 CHECK (balance >= 0),
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -234,14 +234,14 @@ CREATE INDEX IF NOT EXISTS ix_player_group_deposits_community_balance
 
 CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     reason text NOT NULL DEFAULT '',
     games_total integer CHECK (games_total IS NULL OR games_total > 0),
     games_remaining integer CHECK (games_remaining IS NULL OR games_remaining >= 0),
     until_at timestamptz,
     is_active boolean NOT NULL DEFAULT true,
-    created_by_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
+    created_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -273,7 +273,7 @@ CREATE INDEX IF NOT EXISTS ix_player_signup_bans_games_remaining
 
 CREATE TABLE IF NOT EXISTS public.games (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
     venue_id uuid REFERENCES public.venues(id) ON DELETE SET NULL,
     title text NOT NULL DEFAULT '',
     game_date date NOT NULL,
@@ -293,7 +293,7 @@ CREATE TABLE IF NOT EXISTS public.games (
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     finished_at timestamptz,
     closed_at timestamptz,
-    closed_by_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
+    closed_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT uq_games_id_community UNIQUE (id, community_id),
     CONSTRAINT chk_games_time_range CHECK (end_time > start_time)
 );
@@ -312,13 +312,13 @@ CREATE INDEX IF NOT EXISTS ix_games_venue_id
 CREATE TABLE IF NOT EXISTS public.announcements (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     game_id uuid NOT NULL,
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     target_chat_ids bigint[] NOT NULL DEFAULT '{}'::bigint[],
     status public.announcement_status NOT NULL DEFAULT 'draft',
     publish_mode public.announcement_publish_mode NOT NULL DEFAULT 'immediate',
     publish_at timestamptz,
     published_messages jsonb NOT NULL DEFAULT '[]'::jsonb,
-    created_by_user_id bigint REFERENCES public.users(id) ON DELETE SET NULL,
+    created_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT uq_announcements_game_id UNIQUE (game_id),
@@ -338,7 +338,7 @@ CREATE INDEX IF NOT EXISTS ix_announcements_status_publish_at
 CREATE TABLE IF NOT EXISTS public.game_signups (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     game_id uuid NOT NULL,
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     signup_status public.signup_status NOT NULL DEFAULT 'confirmed',
     payment_status public.payment_status NOT NULL DEFAULT 'unpaid',
@@ -454,7 +454,7 @@ CREATE INDEX IF NOT EXISTS ix_match_substitutions_match_created
 
 CREATE TABLE IF NOT EXISTS public.community_actions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
     title text NOT NULL,
     points double precision NOT NULL DEFAULT 1.0,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
@@ -465,7 +465,7 @@ CREATE INDEX IF NOT EXISTS ix_community_actions_community_id
 
 CREATE TABLE IF NOT EXISTS public.game_action_logs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     game_id uuid NOT NULL,
     match_id uuid,
     action_id uuid NOT NULL REFERENCES public.community_actions(id) ON DELETE RESTRICT,
@@ -497,7 +497,7 @@ CREATE INDEX IF NOT EXISTS ix_game_action_logs_player_created
 
 CREATE TABLE IF NOT EXISTS public.scoreboards (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint REFERENCES public.communities(id) ON DELETE CASCADE,
+    community_id uuid REFERENCES public.communities(id) ON DELETE CASCADE,
     name text NOT NULL,
     device_key_hash text,
     is_enabled boolean NOT NULL DEFAULT true,
@@ -526,7 +526,7 @@ CREATE INDEX IF NOT EXISTS ix_scoreboards_active_game_id
 
 CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
     game_id uuid NOT NULL,
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     mu double precision NOT NULL DEFAULT 25.0 CHECK (mu >= 0),
     sigma double precision NOT NULL DEFAULT 8.333333333333334 CHECK (sigma > 0),
@@ -547,7 +547,7 @@ CREATE TABLE IF NOT EXISTS public.game_day_rating_snapshots (
 
 CREATE TABLE IF NOT EXISTS public.receipt_verifications (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid,
     game_id uuid,
     receipt_number text NOT NULL,
@@ -569,7 +569,7 @@ CREATE INDEX IF NOT EXISTS ix_receipt_verifications_community_player
 
 CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    community_id bigint NOT NULL,
+    community_id uuid NOT NULL,
     player_id uuid NOT NULL,
     amount numeric(12, 2) NOT NULL,
     balance_after numeric(12, 2) NOT NULL CHECK (balance_after >= 0),
@@ -599,7 +599,7 @@ CREATE INDEX IF NOT EXISTS ix_deposit_transactions_game_signup_id
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.idempotency_keys (
-    id bigserial PRIMARY KEY,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     idempotency_key text NOT NULL,
     scope text NOT NULL,
     request_hash text NOT NULL,

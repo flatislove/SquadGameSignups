@@ -3,7 +3,7 @@ import { apiRequest } from '../../shared/api/http-client';
 export type CommunityRole = 'owner' | 'admin' | 'moderator' | 'member' | 'guest';
 
 export interface UserCommunity {
-  id: number;
+  id: string;
   chat_id: number;
   chat_type: string;
   title: string;

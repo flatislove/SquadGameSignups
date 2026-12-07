@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +18,7 @@ router = APIRouter(prefix="/announcements", tags=["announcements"])
 
 @router.get("/community/{community_id}", response_model=list[AnnouncementResponse])
 async def list_community_announcements(
-    community_id: int,
+    community_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[AnnouncementResponse]:

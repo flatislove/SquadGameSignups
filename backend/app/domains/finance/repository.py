@@ -12,7 +12,7 @@ class FinanceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def get_by_id(self, receipt_id: int) -> PaymentReceipt | None:
+    async def get_by_id(self, receipt_id: uuid.UUID) -> PaymentReceipt | None:
         stmt = select(PaymentReceipt).where(PaymentReceipt.id == receipt_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -33,7 +33,7 @@ class FinanceRepository:
         stmt = (
             select(PaymentReceipt)
             .where(PaymentReceipt.game_id == game_id)
-            .order_by(PaymentReceipt.created_at.desc(), PaymentReceipt.id.desc())
+            .order_by(PaymentReceipt.created_at.desc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -42,7 +42,7 @@ class FinanceRepository:
         self,
         *,
         game_id: uuid.UUID,
-        user_id: int,
+        user_id: uuid.UUID,
         file_name: str,
         content_type: str,
         file_size_bytes: int,

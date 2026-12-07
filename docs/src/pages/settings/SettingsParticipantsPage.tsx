@@ -71,6 +71,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const [editTelegramUsername, setEditTelegramUsername] = useState('');
   const [editTelegramId, setEditTelegramId] = useState('');
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   const participantsQuery = useQuery<Participant[], ProblemDetails>({
@@ -146,8 +147,10 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   });
 
   const deleteMutation = useMutation<void, ProblemDetails, string>({
-    mutationFn: (participantId) =>
-      deleteParticipant(community.id, participantId, token!),
+    mutationFn: async (participantId) => {
+      setDeletingId(participantId);
+      await deleteParticipant(community.id, participantId, token!);
+    },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
       if (editingId === deletedId) {
@@ -160,6 +163,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       await invalidateParticipants();
     },
     onError: (err) => setActionError(err),
+    onSettled: () => setDeletingId(null),
   });
 
   const isMutating =
@@ -167,10 +171,15 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     updateMutation.isPending ||
     deleteMutation.isPending;
 
+  const parsedAddTgId = telegramId.trim() ? parseTelegramId(telegramId) : null;
   const hasInvalidAddTgId =
-    telegramId.trim().length > 0 && parseTelegramId(telegramId) === null;
+    telegramId.trim().length > 0 && parsedAddTgId === null;
+
+  const parsedEditTgId = editTelegramId.trim()
+    ? parseTelegramId(editTelegramId)
+    : null;
   const hasInvalidEditTgId =
-    editTelegramId.trim().length > 0 && parseTelegramId(editTelegramId) === null;
+    editTelegramId.trim().length > 0 && parsedEditTgId === null;
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,7 +208,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       name: trimmedName,
       gender,
       telegram_username: normalizeUsername(telegramUsername),
-      telegram_id: telegramId.trim() ? parseTelegramId(telegramId) : null,
+      telegram_id: parsedAddTgId,
     });
   };
 
@@ -213,6 +222,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   };
 
   const cancelEdit = () => {
+    setActionError(null);
     setEditingId(null);
     setEditName('');
     setEditGender('unknown');
@@ -247,7 +257,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       name: trimmedName,
       gender: editGender,
       telegram_username: normalizeUsername(editTelegramUsername),
-      telegram_id: editTelegramId.trim() ? parseTelegramId(editTelegramId) : null,
+      telegram_id: parsedEditTgId,
     });
   };
 
@@ -390,6 +400,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         <div className="d-grid gap-2">
           {participants.map((item) => {
             const isEditing = editingId === item.id;
+            const isDeleting = deletingId === item.id;
             const formattedUsername = item.telegram_username
               ? `@${item.telegram_username.replace(/^@+/, '')}`
               : '—';
@@ -484,7 +495,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           disabled={isMutating}
                           onClick={() => handleDelete(item.id)}
                         >
-                          {deleteMutation.isPending ? 'Удаление...' : 'Удалить'}
+                          {isDeleting ? 'Удаление...' : 'Удалить'}
                         </button>
                       </div>
                     </div>

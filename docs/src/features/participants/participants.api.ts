@@ -4,7 +4,7 @@ export type PlayerGender = 'male' | 'female' | 'unknown';
 
 export interface Participant {
   id: string;
-  community_id: number;
+  community_id: string;
   name: string;
   gender: PlayerGender;
   telegram_username: string | null;
@@ -29,7 +29,7 @@ export interface ParticipantUpdateInput {
 }
 
 export function fetchParticipants(
-  communityId: number,
+  communityId: string,
   token: string,
 ): Promise<Participant[]> {
   return apiRequest<Participant[]>(`/communities/${communityId}/participants`, {
@@ -39,7 +39,7 @@ export function fetchParticipants(
 }
 
 export function createParticipant(
-  communityId: number,
+  communityId: string,
   payload: ParticipantCreateInput,
   token: string,
 ): Promise<Participant> {
@@ -51,7 +51,7 @@ export function createParticipant(
 }
 
 export function updateParticipant(
-  communityId: number,
+  communityId: string,
   participantId: string,
   payload: ParticipantUpdateInput,
   token: string,
@@ -67,7 +67,7 @@ export function updateParticipant(
 }
 
 export function deleteParticipant(
-  communityId: number,
+  communityId: string,
   participantId: string,
   token: string,
 ): Promise<void> {

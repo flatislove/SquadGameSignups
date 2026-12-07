@@ -22,10 +22,10 @@ class ParticipantsService:
         self._repo = ParticipantsRepository(session)
         self._communities = CommunitiesService(session)
 
-    async def _require_read_access(self, tg_user_id: int, community_id: int) -> None:
+    async def _require_read_access(self, tg_user_id: int, community_id: UUID) -> None:
         await self._communities.get_accessible_community_or_404(community_id, tg_user_id)
 
-    async def _require_manage_access(self, tg_user_id: int, community_id: int) -> None:
+    async def _require_manage_access(self, tg_user_id: int, community_id: UUID) -> None:
         community = await self._communities.get_accessible_community_or_404(
             community_id,
             tg_user_id,
@@ -34,14 +34,14 @@ class ParticipantsService:
         if role is not None and role not in _MANAGEMENT_ROLES:
             raise ForbiddenError("Insufficient permissions to manage participants")
 
-    async def list_participants(self, tg_user_id: int, community_id: int):
+    async def list_participants(self, tg_user_id: int, community_id: UUID):
         await self._require_read_access(tg_user_id, community_id)
         return await self._repo.list_by_community(community_id)
 
     async def create_participant(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         payload: ParticipantCreateRequest,
     ):
         await self._require_manage_access(tg_user_id, community_id)
@@ -63,7 +63,7 @@ class ParticipantsService:
     async def update_participant(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         participant_id: UUID,
         payload: ParticipantUpdateRequest,
     ):
@@ -89,7 +89,7 @@ class ParticipantsService:
     async def delete_participant(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         participant_id: UUID,
     ) -> None:
         await self._require_manage_access(tg_user_id, community_id)

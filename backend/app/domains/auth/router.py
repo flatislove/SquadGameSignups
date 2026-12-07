@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import NAMESPACE_DNS, uuid5
+
 from fastapi import APIRouter, Header
 
 from backend.app.core.errors import UnauthorizedError
@@ -41,7 +43,7 @@ async def auth_me(
     token = _extract_bearer_token(authorization)
     tg_user_id = await AuthService().get_current_tg_user_id(token)
     return UserProfileResponse(
-        id=tg_user_id,
+        id=uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}"),
         tg_user_id=tg_user_id,
         username=None,
         first_name="Player",

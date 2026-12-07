@@ -21,15 +21,19 @@ export function setSessionToken(token: string | null): void {
   }
 }
 
-export function getSelectedCommunityId(): number | null {
+export function getSelectedCommunityId(): string | null {
   const raw = sessionStorage.getItem(COMMUNITY_ID_KEY);
   if (!raw) {
     return null;
   }
-  const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
-export function setSelectedCommunityId(communityId: number): void {
-  sessionStorage.setItem(COMMUNITY_ID_KEY, String(communityId));
+export function setSelectedCommunityId(communityId: string | null): void {
+  if (communityId && communityId.trim().length > 0) {
+    sessionStorage.setItem(COMMUNITY_ID_KEY, communityId.trim());
+  } else {
+    sessionStorage.removeItem(COMMUNITY_ID_KEY);
+  }
 }

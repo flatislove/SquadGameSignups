@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import uuid
 
 import httpx
 from PIL import Image
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.config import settings
 from backend.app.core.errors import AppError
 from backend.app.core.time import to_receipt_tz, utc_now
+from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.finance.models import PaymentReceipt, ReceiptStatus
 from backend.app.domains.finance.repository import FinanceRepository
@@ -34,6 +36,7 @@ class FinanceService:
         self.repo = FinanceRepository(session)
         self.games_service = GamesService(session)
         self.communities_service = CommunitiesService(session)
+        self.auth_service = AuthService(session)
 
     async def _extract_pdf_text(self, raw_bytes: bytes) -> str:
         reader = PdfReader(io.BytesIO(raw_bytes))
@@ -102,7 +105,7 @@ class FinanceService:
     async def upload_receipt(
         self,
         *,
-        game_id: int,
+        game_id: uuid.UUID,
         tg_user_id: int,
         file_name: str,
         content_type: str,
@@ -111,6 +114,7 @@ class FinanceService:
         game = await self.games_service.get_game_or_404(game_id)
         community = await self.communities_service.get_community_or_404(game.community_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
+        user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
 
         file_size = len(raw_bytes)
         if file_size == 0:
@@ -153,7 +157,7 @@ class FinanceService:
 
         receipt = await self.repo.create_receipt(
             game_id=game_id,
-            user_id=tg_user_id,
+            user_id=user.id,
             file_name=file_name or "receipt",
             content_type=normalized_ct,
             file_size_bytes=file_size,
@@ -170,7 +174,7 @@ class FinanceService:
         await self.session.refresh(receipt)
         return receipt
 
-    async def list_game_receipts(self, game_id: int, tg_user_id: int) -> list[PaymentReceipt]:
+    async def list_game_receipts(self, game_id: uuid.UUID, tg_user_id: int) -> list[PaymentReceipt]:
         game = await self.games_service.get_game_or_404(game_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
         return await self.repo.list_by_game(game_id)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime, time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
@@ -35,7 +35,11 @@ class CommunityRole(str, enum.Enum):
 class Community(Base):
     __tablename__ = "communities"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
     chat_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
     chat_type: Mapped[str] = mapped_column(String(32), default="group", nullable=False)
     title: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -71,15 +75,19 @@ class CommunityMember(Base):
         UniqueConstraint("community_id", "user_id", name="uq_community_members_community_user"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    community_id: Mapped[int] = mapped_column(
-        BigInteger,
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    community_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
-    user_id: Mapped[int] = mapped_column(
-        BigInteger,
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,

@@ -40,7 +40,7 @@ class TelegramGroupUpsertIn(BaseModel):
 class CommunityResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: UUID
     chat_id: int
     chat_type: str
     title: str

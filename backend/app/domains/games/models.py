@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import enum
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     DateTime,
     Enum,
@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
@@ -30,9 +31,13 @@ class GameStatus(str, enum.Enum):
 class Game(Base):
     __tablename__ = "games"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    community_id: Mapped[int] = mapped_column(
-        Integer,
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    community_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("communities.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
@@ -54,7 +59,7 @@ class Game(Base):
         default=GameStatus.OPEN,
         nullable=False,
     )
-    balanced_teams: Mapped[list[list[int]] | None] = mapped_column(JSON, nullable=True)
+    balanced_teams: Mapped[list[list[uuid.UUID]] | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -75,14 +80,23 @@ class GameSignup(Base):
         UniqueConstraint("game_id", "user_id", name="uq_game_signup_game_user"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    game_id: Mapped[int] = mapped_column(
-        Integer,
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    game_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
         ForeignKey("games.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
-    user_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     team_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     signed_up_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

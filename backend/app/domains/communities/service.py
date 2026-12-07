@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from uuid import UUID
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -39,7 +40,7 @@ class CommunitiesService:
         self.repo = CommunitiesRepository(session)
         self.bot = bot
 
-    async def get_community_or_404(self, community_id: int) -> Community:
+    async def get_community_or_404(self, community_id: UUID) -> Community:
         community = await self.repo.get_by_id(community_id)
         if community is None:
             raise NotFoundError("Community not found")
@@ -60,7 +61,7 @@ class CommunitiesService:
             return None
         return _map_member_role(member)
 
-    async def ensure_member(self, community_id: int, tg_user_id: int) -> CommunityRole:
+    async def ensure_member(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
         community = await self.get_community_or_404(community_id)
         if not community.is_active:
             raise ForbiddenError("Community is inactive")
@@ -75,7 +76,7 @@ class CommunitiesService:
             raise ForbiddenError("User is not a member of this community")
         return role
 
-    async def ensure_manager(self, community_id: int, tg_user_id: int) -> CommunityRole:
+    async def ensure_manager(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
         role = await self.ensure_member(community_id, tg_user_id)
         if role not in {CommunityRole.OWNER, CommunityRole.ADMIN}:
             raise ForbiddenError("Insufficient community permissions")
@@ -83,7 +84,7 @@ class CommunitiesService:
 
     async def get_accessible_community_or_404(
         self,
-        community_id: int,
+        community_id: UUID,
         tg_user_id: int,
     ) -> AccessibleCommunityResponse:
         community = await self.get_community_or_404(community_id)
@@ -145,7 +146,7 @@ class CommunitiesService:
     async def update_community(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         data: CommunityUpdateRequest,
     ) -> Community:
         community = await self.get_community_or_404(community_id)

@@ -1,7 +1,7 @@
 import { apiRequest } from '../../shared/api/http-client';
 
 export interface AuthUser {
-  id: number;
+  id: string;
   telegram_id: number;
   username: string | null;
   first_name: string | null;

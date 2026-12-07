@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,7 +57,7 @@ async def create_community(
 
 @router.get("/{community_id}", response_model=AccessibleCommunityResponse)
 async def get_community(
-    community_id: int,
+    community_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> AccessibleCommunityResponse:
@@ -65,7 +67,7 @@ async def get_community(
 
 @router.patch("/{community_id}", response_model=CommunityResponse)
 async def update_community(
-    community_id: int,
+    community_id: UUID,
     payload: CommunityUpdateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),

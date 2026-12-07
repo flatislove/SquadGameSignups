@@ -13,7 +13,7 @@ import { WorkspaceFlow } from '../pages/WorkspaceFlow';
 
 export function MenuLoginPage() {
   const [token, setToken] = useState<string | null>(() => getSessionToken());
-  const [selectedId, setSelectedId] = useState<number | ''>('');
+  const [selectedId, setSelectedId] = useState<string>('');
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
 
   const authMutation = useMutation({
@@ -68,7 +68,7 @@ export function MenuLoginPage() {
     if (selectedId === '' || !selectedCommunity) {
       return;
     }
-    setSelectedCommunityId(Number(selectedId));
+    setSelectedCommunityId(selectedCommunity.id);
     setIsWorkspaceOpen(true);
   };
 
@@ -133,7 +133,7 @@ export function MenuLoginPage() {
                 id="communitySelect"
                 className="form-select mb-3"
                 value={selectedId}
-                onChange={(e) => setSelectedId(Number(e.target.value))}
+                onChange={(e) => setSelectedId(e.target.value)}
               >
                 {communities.map((group) => (
                   <option key={group.id} value={group.id}>

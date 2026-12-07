@@ -22,7 +22,7 @@ router = APIRouter(
 
 @router.get("", response_model=list[VenueResponse])
 async def list_venues(
-    community_id: int,
+    community_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[VenueResponse]:
@@ -33,7 +33,7 @@ async def list_venues(
 
 @router.post("", response_model=VenueResponse, status_code=status.HTTP_201_CREATED)
 async def create_venue(
-    community_id: int,
+    community_id: UUID,
     payload: VenueCreateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
@@ -49,7 +49,7 @@ async def create_venue(
 
 @router.patch("/{venue_id}", response_model=VenueResponse)
 async def update_venue(
-    community_id: int,
+    community_id: UUID,
     venue_id: UUID,
     payload: VenueUpdateRequest,
     tg_user_id: int = Depends(get_current_tg_user_id),
@@ -67,7 +67,7 @@ async def update_venue(
 
 @router.delete("/{venue_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_venue(
-    community_id: int,
+    community_id: UUID,
     venue_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import uuid
 
 from backend.app.domains.trueskill.schemas import (
     RatingPlayer,
@@ -64,7 +65,11 @@ class TrueSkillBalancer:
         if not players:
             return TeamBalanceResult(teams=[], team_ratings=[], rating_spread=0.0)
 
-        ordered = sorted(players, key=lambda p: (p.conservative_rating, p.mu, p.user_id), reverse=True)
+        ordered = sorted(
+            players,
+            key=lambda p: (p.conservative_rating, p.mu, str(p.user_id)),
+            reverse=True,
+        )
         n = len(ordered)
 
         # Для 18 игроков (3x6) и малых групп перебираем точные разбиения на 3 корзины
@@ -130,9 +135,9 @@ class TrueSkillBalancer:
 
     def update_after_set(
         self,
-        players_by_id: dict[int, RatingPlayer],
+        players_by_id: dict[uuid.UUID, RatingPlayer],
         outcome: SetMatchOutcome,
-    ) -> dict[int, UpdatedRating]:
+    ) -> dict[uuid.UUID, UpdatedRating]:
         """Обновляет mu и sigma участников двух играющих команд после сета (до 18 очков)."""
         team_a = [players_by_id[uid] for uid in outcome.team_a_user_ids if uid in players_by_id]
         team_b = [players_by_id[uid] for uid in outcome.team_b_user_ids if uid in players_by_id]
@@ -162,7 +167,7 @@ class TrueSkillBalancer:
         v = _v_win(diff, draw_margin)
         w = _w_win(diff, draw_margin)
 
-        updated: dict[int, UpdatedRating] = {}
+        updated: dict[uuid.UUID, UpdatedRating] = {}
 
         for player, sig_tau in zip(winners, w_sigmas):
             delta_mu = (sig_tau * sig_tau / c) * v

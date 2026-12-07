@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
+from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameSignup, GameStatus
@@ -25,6 +26,7 @@ class GamesService:
         self.repo = GamesRepository(session)
         self.communities_repo = CommunitiesRepository(session)
         self.communities_service = CommunitiesService(session)
+        self.auth_service = AuthService(session)
         self.balancer = TrueSkillBalancer()
 
     async def get_game_or_404(self, game_id: uuid.UUID) -> Game:
@@ -61,7 +63,11 @@ class GamesService:
         await self.session.refresh(game)
         return await self.to_game_response(game)
 
-    async def list_community_games(self, community_id: int, tg_user_id: int) -> list[GameResponse]:
+    async def list_community_games(
+        self,
+        community_id: uuid.UUID,
+        tg_user_id: int,
+    ) -> list[GameResponse]:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         games = await self.repo.list_by_community(community_id)
         return [await self.to_game_response(g) for g in games]
@@ -91,11 +97,12 @@ class GamesService:
     async def signup(self, game_id: uuid.UUID, tg_user_id: int) -> GameSignup:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
+        user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
 
         if game.status != GameStatus.OPEN:
             raise ConflictError("Signups are closed for this game")
 
-        existing = await self.repo.get_signup(game_id, tg_user_id)
+        existing = await self.repo.get_signup(game_id, user.id)
         if existing is not None:
             return existing
 
@@ -103,21 +110,22 @@ class GamesService:
         if current_count >= game.max_players:
             raise ConflictError(f"Game capacity ({game.max_players}) reached")
 
-        signup = await self.repo.add_signup(game_id, tg_user_id)
+        game_signup = await self.repo.add_signup(game_id, user.id)
         await self.session.commit()
-        await self.session.refresh(signup)
-        return signup
+        await self.session.refresh(game_signup)
+        return game_signup
 
     async def cancel_signup(self, game_id: uuid.UUID, tg_user_id: int) -> None:
         game = await self.get_game_or_404(game_id)
         if game.status != GameStatus.OPEN:
             raise ConflictError("Cannot cancel signup after teams are balanced or game finished")
 
-        signup = await self.repo.get_signup(game_id, tg_user_id)
-        if signup is None:
+        user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
+        game_signup = await self.repo.get_signup(game_id, user.id)
+        if game_signup is None:
             raise NotFoundError("Signup not found")
 
-        await self.repo.delete_signup(signup)
+        await self.repo.delete_signup(game_signup)
         await self.session.commit()
 
     async def balance_teams(self, game_id: uuid.UUID, tg_user_id: int) -> TeamBalanceResult:
@@ -136,7 +144,7 @@ class GamesService:
 
         balanced = self.balancer.balance_three_teams(rating_players)
 
-        team_by_player: dict[int, int] = {}
+        team_by_player: dict[uuid.UUID, int] = {}
         for t_idx, team_uids in enumerate(balanced.teams):
             for uid in team_uids:
                 team_by_player[uid] = t_idx

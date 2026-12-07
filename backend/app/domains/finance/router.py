@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, File, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +20,7 @@ router = APIRouter(prefix="/finance", tags=["finance"])
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_game_receipt(
-    game_id: int,
+    game_id: uuid.UUID,
     file: UploadFile = File(...),
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
@@ -43,7 +45,7 @@ async def upload_game_receipt(
 
 @router.get("/games/{game_id}/receipts", response_model=list[PaymentReceiptResponse])
 async def list_game_receipts(
-    game_id: int,
+    game_id: uuid.UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[PaymentReceiptResponse]:

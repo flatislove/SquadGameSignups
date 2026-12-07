@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +21,7 @@ class NotificationsRepository:
         self,
         *,
         idempotency_key: str,
-        user_id: int | None = None,
+        user_id: uuid.UUID | None = None,
         tg_user_id: int,
         message_text: str,
     ) -> NotificationOutbox:
@@ -45,7 +47,7 @@ class NotificationsRepository:
                 NotificationOutbox.status.in_([OutboxStatus.PENDING, OutboxStatus.FAILED]),
                 NotificationOutbox.attempts < 5,
             )
-            .order_by(NotificationOutbox.created_at.asc(), NotificationOutbox.id.asc())
+            .order_by(NotificationOutbox.created_at.asc())
             .limit(limit)
         )
         result = await self.session.execute(stmt)

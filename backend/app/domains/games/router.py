@@ -32,7 +32,7 @@ async def create_game(
 
 @router.get("/community/{community_id}", response_model=list[GameResponse])
 async def list_community_games(
-    community_id: int,
+    community_id: uuid.UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameResponse]:

@@ -19,10 +19,10 @@ class VenuesService:
         self._repo = VenuesRepository(session)
         self._communities = CommunitiesService(session)
 
-    async def _require_read_access(self, tg_user_id: int, community_id: int) -> None:
+    async def _require_read_access(self, tg_user_id: int, community_id: UUID) -> None:
         await self._communities.get_accessible_community_or_404(community_id, tg_user_id)
 
-    async def _require_manage_access(self, tg_user_id: int, community_id: int) -> None:
+    async def _require_manage_access(self, tg_user_id: int, community_id: UUID) -> None:
         community = await self._communities.get_accessible_community_or_404(
             community_id,
             tg_user_id,
@@ -38,14 +38,14 @@ class VenuesService:
         cleaned = map_link.strip()
         return cleaned or None
 
-    async def list_venues(self, tg_user_id: int, community_id: int):
+    async def list_venues(self, tg_user_id: int, community_id: UUID):
         await self._require_read_access(tg_user_id, community_id)
         return await self._repo.list_by_community(community_id)
 
     async def create_venue(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         payload: VenueCreateRequest,
     ):
         await self._require_manage_access(tg_user_id, community_id)
@@ -68,7 +68,7 @@ class VenuesService:
     async def update_venue(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         venue_id: UUID,
         payload: VenueUpdateRequest,
     ):
@@ -95,7 +95,7 @@ class VenuesService:
     async def delete_venue(
         self,
         tg_user_id: int,
-        community_id: int,
+        community_id: UUID,
         venue_id: UUID,
     ) -> None:
         await self._require_manage_access(tg_user_id, community_id)

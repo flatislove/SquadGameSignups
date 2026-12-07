@@ -60,7 +60,7 @@ class ParticipantResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    community_id: int
+    community_id: UUID
     name: str
     gender: PlayerGender
     telegram_username: str | None = None

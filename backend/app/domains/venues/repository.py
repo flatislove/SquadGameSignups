@@ -12,7 +12,7 @@ class VenuesRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_by_community(self, community_id: int) -> list[Venue]:
+    async def list_by_community(self, community_id: UUID) -> list[Venue]:
         stmt = (
             select(Venue)
             .where(
@@ -26,7 +26,7 @@ class VenuesRepository:
 
     async def get_by_id_in_community(
         self,
-        community_id: int,
+        community_id: UUID,
         venue_id: UUID,
     ) -> Venue | None:
         stmt = select(Venue).where(
@@ -39,7 +39,7 @@ class VenuesRepository:
 
     async def create(
         self,
-        community_id: int,
+        community_id: UUID,
         name: str,
         map_link: str | None,
     ) -> Venue:

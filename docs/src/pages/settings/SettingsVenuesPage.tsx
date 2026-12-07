@@ -35,6 +35,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editMapLink, setEditMapLink] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   const venuesQuery = useQuery<Venue[], ProblemDetails>({
@@ -84,7 +85,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   });
 
   const deleteMutation = useMutation<void, ProblemDetails, string>({
-    mutationFn: (venueId) => deleteVenue(community.id, venueId, token!),
+    mutationFn: async (venueId) => {
+      setDeletingId(venueId);
+      await deleteVenue(community.id, venueId, token!);
+    },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
       if (editingId === deletedId) {
@@ -95,6 +99,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       await invalidateVenues();
     },
     onError: (err) => setActionError(err),
+    onSettled: () => setDeletingId(null),
   });
 
   const isMutating =
@@ -126,6 +131,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   };
 
   const cancelEdit = () => {
+    setActionError(null);
     setEditingId(null);
     setEditName('');
     setEditMapLink('');
@@ -249,6 +255,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         <div className="d-grid gap-2">
           {venues.map((venue) => {
             const isEditing = editingId === venue.id;
+            const isDeleting = deletingId === venue.id;
             const displayMapLink = venue.map_link?.trim() || '';
             return (
               <div key={venue.id} className="card border-0 shadow-sm">
@@ -314,7 +321,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                           disabled={isMutating}
                           onClick={() => handleDelete(venue.id)}
                         >
-                          {deleteMutation.isPending ? 'Удаление...' : 'Удалить'}
+                          {isDeleting ? 'Удаление...' : 'Удалить'}
                         </button>
                       </div>
                     </div>

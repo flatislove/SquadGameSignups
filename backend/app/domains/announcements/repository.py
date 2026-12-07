@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +12,7 @@ class AnnouncementsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def list_by_community(self, community_id: int) -> list[Announcement]:
+    async def list_by_community(self, community_id: UUID) -> list[Announcement]:
         stmt = (
             select(Announcement)
             .where(Announcement.community_id == community_id)
@@ -22,8 +24,8 @@ class AnnouncementsRepository:
     async def create_announcement(
         self,
         *,
-        community_id: int,
-        author_user_id: int,
+        community_id: UUID,
+        author_user_id: UUID,
         title: str,
         body: str,
     ) -> Announcement:

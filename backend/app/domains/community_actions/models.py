@@ -20,7 +20,7 @@ class CommunityActionModel(Base):
         nullable=False,
     )
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    points: Mapped[float] = mapped_column(Double(as_decimal=False), nullable=False, default=0.0)
+    points: Mapped[float] = mapped_column(Double(asdecimal=False), nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

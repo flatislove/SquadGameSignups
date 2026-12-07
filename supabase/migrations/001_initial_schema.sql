@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS public.users (
     username text,
     first_name text,
     last_name text,
+    gender public.player_gender NOT NULL DEFAULT 'unknown',
     is_superuser boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -178,12 +179,20 @@ CREATE TRIGGER trg_players_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION public.set_updated_at();
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_players_community_user
+    ON public.players (community_id, user_id)
+    WHERE user_id IS NOT NULL;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_players_community_telegram
     ON public.players (community_id, telegram_id)
     WHERE telegram_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS ix_players_community_active
     ON public.players (community_id, is_active, name);
+
+CREATE INDEX IF NOT EXISTS ix_players_user_id
+    ON public.players (user_id)
+    WHERE user_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS ix_players_telegram_id
     ON public.players (telegram_id)
@@ -241,12 +250,14 @@ CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     games_remaining integer CHECK (games_remaining IS NULL OR games_remaining >= 0),
     until_at timestamptz,
     is_active boolean NOT NULL DEFAULT true,
-    created_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    created_by_player_id uuid,
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT fk_player_signup_bans_player_community FOREIGN KEY (player_id, community_id)
         REFERENCES public.players(id, community_id) ON DELETE CASCADE,
+    CONSTRAINT fk_player_signup_bans_created_by_player FOREIGN KEY (created_by_player_id, community_id)
+        REFERENCES public.players(id, community_id) ON DELETE SET NULL,
     CONSTRAINT chk_player_signup_bans_has_condition CHECK (
         games_remaining IS NOT NULL OR until_at IS NOT NULL
     ),

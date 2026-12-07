@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.announcements.models import Announcement
 
-PublishMode = Literal["immediate", "scheduled"]
+PublishMode = Literal["immediate", "now", "scheduled"]
 
 
 class AnnouncementsRepository:
@@ -30,9 +30,11 @@ class AnnouncementsRepository:
         self,
         *,
         community_id: UUID,
-        author_user_id: UUID,
-        title: str,
-        body: str,
+        author_user_id: UUID | None = None,
+        created_by_user_id: UUID | None = None,
+        game_id: UUID | None = None,
+        title: str | None = None,
+        body: str | None = None,
         venue_id: UUID | None = None,
         game_date: date | None = None,
         start_time: time | None = None,
@@ -41,13 +43,17 @@ class AnnouncementsRepository:
         price: Decimal | None = None,
         organizer: str | None = None,
         payment_details: str | None = None,
-        publish_mode: PublishMode | None = None,
+        status: str | None = None,
+        publish_mode: PublishMode | str | None = None,
         publish_at: datetime | None = None,
         target_chat_ids: list[int] | None = None,
     ) -> Announcement:
+        resolved_author_id = created_by_user_id or author_user_id
         fields: dict[str, object] = {
             "community_id": community_id,
-            "author_user_id": author_user_id,
+            "author_user_id": resolved_author_id,
+            "created_by_user_id": resolved_author_id,
+            "game_id": game_id,
             "title": title,
             "body": body,
             "venue_id": venue_id,
@@ -58,6 +64,7 @@ class AnnouncementsRepository:
             "price": price,
             "organizer": organizer,
             "payment_details": payment_details,
+            "status": status,
             "publish_mode": publish_mode,
             "publish_at": publish_at,
             "target_chat_ids": target_chat_ids,

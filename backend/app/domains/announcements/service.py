@@ -86,14 +86,35 @@ class AnnouncementsService:
         clean_title = payload.title.strip()
         clean_body = (payload.body or "").strip()
 
+        target_chats: list[int] = list(dict.fromkeys(payload.target_chat_ids or []))
+        fallback_chat_id = getattr(community, "chat_id", None)
+        if not target_chats and fallback_chat_id is not None:
+            target_chats = [int(fallback_chat_id)]
+
+        should_enqueue_now = payload.publish_mode != "scheduled" or (
+            payload.publish_at is not None
+            and payload.publish_at
+            <= datetime.now(
+                payload.publish_at.tzinfo if payload.publish_at.tzinfo else timezone.utc
+            )
+        )
+
         create_kwargs: dict[str, object] = {
             "community_id": payload.community_id,
             "author_user_id": author.id,
-            "title": clean_title,
-            "body": clean_body,
         }
 
+        if hasattr(Announcement, "created_by_user_id") and "author_user_id" not in Announcement.__table__.columns:
+            create_kwargs["created_by_user_id"] = author.id
+        if hasattr(Announcement, "title"):
+            create_kwargs["title"] = clean_title
+        if hasattr(Announcement, "body"):
+            create_kwargs["body"] = clean_body
+        if hasattr(Announcement, "status"):
+            create_kwargs["status"] = "publishing" if should_enqueue_now else "scheduled"
+
         optional_fields = {
+            "game_id": getattr(payload, "game_id", None),
             "venue_id": payload.venue_id,
             "game_date": payload.game_date,
             "start_time": payload.start_time,
@@ -106,7 +127,7 @@ class AnnouncementsService:
             ),
             "publish_mode": payload.publish_mode,
             "publish_at": payload.publish_at,
-            "target_chat_ids": payload.target_chat_ids,
+            "target_chat_ids": target_chats,
         }
 
         for field_name, value in optional_fields.items():
@@ -120,23 +141,11 @@ class AnnouncementsService:
             or getattr(community, "name", None)
             or "Group"
         )
+        announcement_title = getattr(announcement, "title", None) or clean_title
         text = _build_announcement_text(
             community_title=community_title,
-            title=announcement.title,
+            title=announcement_title,
             payload=payload,
-        )
-
-        target_chats: list[int] = list(dict.fromkeys(payload.target_chat_ids or []))
-        fallback_chat_id = getattr(community, "chat_id", None)
-        if not target_chats and fallback_chat_id is not None:
-            target_chats = [int(fallback_chat_id)]
-
-        should_enqueue_now = payload.publish_mode != "scheduled" or (
-            payload.publish_at is not None
-            and payload.publish_at
-            <= datetime.now(
-                payload.publish_at.tzinfo if payload.publish_at.tzinfo else timezone.utc
-            )
         )
 
         if should_enqueue_now and hasattr(self.notifications_service, "enqueue_chat_notification"):

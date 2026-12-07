@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PublishMode = Literal["immediate", "scheduled"]
+PublishMode = Literal["immediate", "now", "scheduled"]
 
 
 class AnnouncementCreateRequest(BaseModel):
@@ -15,6 +15,7 @@ class AnnouncementCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     body: str = Field(..., min_length=1, max_length=4000)
 
+    game_id: UUID | None = None
     venue_id: UUID | None = None
     game_date: date | None = None
     start_time: time | None = None
@@ -41,9 +42,10 @@ class AnnouncementResponse(BaseModel):
 
     id: UUID
     community_id: UUID
-    author_user_id: UUID
-    title: str
-    body: str
+    game_id: UUID | None = None
+    author_user_id: UUID | None = None
+    title: str | None = None
+    body: str | None = None
     venue_id: UUID | None = None
     game_date: date | None = None
     start_time: time | None = None
@@ -52,7 +54,10 @@ class AnnouncementResponse(BaseModel):
     price: Decimal | None = None
     organizer: str | None = None
     payment_details: str | None = None
-    publish_mode: PublishMode = "immediate"
+    status: str | None = None
+    publish_mode: str = "immediate"
     publish_at: datetime | None = None
+    published_messages: dict[str, Any] | list[Any] | None = None
     target_chat_ids: list[int] = Field(default_factory=list)
     created_at: datetime
+    updated_at: datetime | None = None

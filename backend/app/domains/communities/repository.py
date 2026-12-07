@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ class CommunitiesRepository:
     async def create_community(
         self,
         *,
+        id: UUID | None = None,
         chat_id: int,
         title: str,
         chat_type: str = "group",
@@ -46,6 +47,7 @@ class CommunitiesRepository:
         settings: dict | None = None,
     ) -> Community:
         community = Community(
+            id=id if id is not None else uuid4(),
             chat_id=chat_id,
             chat_type=chat_type,
             title=title,

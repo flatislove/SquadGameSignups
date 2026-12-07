@@ -47,7 +47,7 @@ END
 $$;
 
 -- ============================================================================
--- 2. SHARED TRIGGER FUNCTION & CLEANUP OF REMOVED OBJECTS
+-- 2. SHARED TRIGGER FUNCTION
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.set_updated_at()
@@ -59,12 +59,6 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-
-DROP TABLE IF EXISTS public.community_members CASCADE;
-DROP TABLE IF EXISTS public.game_day_rating_snapshots CASCADE;
-DROP TABLE IF EXISTS public.player_ratings CASCADE;
-DROP TYPE IF EXISTS public.player_gender CASCADE;
-DROP TYPE IF EXISTS public.receipt_verify_status CASCADE;
 
 -- ============================================================================
 -- 3. USERS, COMMUNITIES & VENUES
@@ -80,12 +74,6 @@ CREATE TABLE IF NOT EXISTS public.users (
     CONSTRAINT uq_users_telegram_id UNIQUE (telegram_id)
 );
 
-ALTER TABLE public.users
-    DROP COLUMN IF EXISTS gender,
-    DROP COLUMN IF EXISTS is_superuser,
-    DROP COLUMN IF EXISTS last_name;
-
-DROP TRIGGER IF EXISTS trg_users_updated_at ON public.users;
 CREATE TRIGGER trg_users_updated_at
     BEFORE UPDATE ON public.users
     FOR EACH ROW
@@ -107,10 +95,6 @@ CREATE TABLE IF NOT EXISTS public.communities (
     CONSTRAINT uq_communities_chat_id UNIQUE (chat_id)
 );
 
-ALTER TABLE public.communities
-    DROP COLUMN IF EXISTS scoreboard_enabled;
-
-DROP TRIGGER IF EXISTS trg_communities_updated_at ON public.communities;
 CREATE TRIGGER trg_communities_updated_at
     BEFORE UPDATE ON public.communities
     FOR EACH ROW
@@ -131,9 +115,6 @@ CREATE TABLE IF NOT EXISTS public.venues (
 
 CREATE INDEX IF NOT EXISTS ix_venues_community_id
     ON public.venues (community_id, is_active);
-
-ALTER TABLE public.communities
-    DROP CONSTRAINT IF EXISTS fk_communities_default_venue;
 
 ALTER TABLE public.communities
     ADD CONSTRAINT fk_communities_default_venue
@@ -157,11 +138,6 @@ CREATE TABLE IF NOT EXISTS public.players (
     CONSTRAINT uq_players_id_community UNIQUE (id, community_id)
 );
 
-ALTER TABLE public.players
-    DROP COLUMN IF EXISTS gender,
-    ADD COLUMN IF NOT EXISTS role public.community_role NOT NULL DEFAULT 'member';
-
-DROP TRIGGER IF EXISTS trg_players_updated_at ON public.players;
 CREATE TRIGGER trg_players_updated_at
     BEFORE UPDATE ON public.players
     FOR EACH ROW
@@ -200,7 +176,6 @@ CREATE TABLE IF NOT EXISTS public.player_group_deposits (
         REFERENCES public.players(id, community_id) ON DELETE CASCADE
 );
 
-DROP TRIGGER IF EXISTS trg_player_group_deposits_updated_at ON public.player_group_deposits;
 CREATE TRIGGER trg_player_group_deposits_updated_at
     BEFORE UPDATE ON public.player_group_deposits
     FOR EACH ROW
@@ -231,7 +206,6 @@ CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     )
 );
 
-DROP TRIGGER IF EXISTS trg_player_signup_bans_updated_at ON public.player_signup_bans;
 CREATE TRIGGER trg_player_signup_bans_updated_at
     BEFORE UPDATE ON public.player_signup_bans
     FOR EACH ROW
@@ -268,11 +242,6 @@ CREATE TABLE IF NOT EXISTS public.games (
     CONSTRAINT chk_games_time_range CHECK (end_time > start_time)
 );
 
-ALTER TABLE public.games
-    DROP COLUMN IF EXISTS announcement_message_id,
-    DROP COLUMN IF EXISTS rating_recalculated,
-    DROP COLUMN IF EXISTS rating_snapshot;
-
 CREATE INDEX IF NOT EXISTS ix_games_community_status_date
     ON public.games (community_id, status, game_date DESC, created_at DESC);
 
@@ -297,12 +266,6 @@ CREATE TABLE IF NOT EXISTS public.announcements (
     CONSTRAINT uq_announcements_game_id UNIQUE (game_id)
 );
 
-ALTER TABLE public.announcements
-    DROP CONSTRAINT IF EXISTS fk_announcements_game_community,
-    DROP COLUMN IF EXISTS community_id,
-    DROP COLUMN IF EXISTS publish_at;
-
-DROP TRIGGER IF EXISTS trg_announcements_updated_at ON public.announcements;
 CREATE TRIGGER trg_announcements_updated_at
     BEFORE UPDATE ON public.announcements
     FOR EACH ROW
@@ -324,10 +287,6 @@ CREATE TABLE IF NOT EXISTS public.game_signups (
         REFERENCES public.players(id, community_id) ON DELETE CASCADE
 );
 
-ALTER TABLE public.game_signups
-    DROP COLUMN IF EXISTS receipt_link;
-
-DROP TRIGGER IF EXISTS trg_game_signups_updated_at ON public.game_signups;
 CREATE TRIGGER trg_game_signups_updated_at
     BEFORE UPDATE ON public.game_signups
     FOR EACH ROW
@@ -396,10 +355,6 @@ CREATE TABLE IF NOT EXISTS public.game_matches (
         REFERENCES public.game_teams(game_id, id) ON DELETE RESTRICT
 );
 
-ALTER TABLE public.game_matches
-    DROP COLUMN IF EXISTS rating_recalculated,
-    DROP COLUMN IF EXISTS rating_snapshot;
-
 CREATE INDEX IF NOT EXISTS ix_game_matches_game_order
     ON public.game_matches (game_id, match_order, created_at);
 
@@ -453,11 +408,6 @@ CREATE TABLE IF NOT EXISTS public.game_action_logs (
         REFERENCES public.game_matches(id, game_id) ON DELETE SET NULL
 );
 
-ALTER TABLE public.game_action_logs
-    DROP CONSTRAINT IF EXISTS fk_game_action_logs_game_community,
-    DROP CONSTRAINT IF EXISTS fk_game_action_logs_player_community,
-    DROP COLUMN IF EXISTS community_id;
-
 CREATE INDEX IF NOT EXISTS ix_game_action_logs_game_created
     ON public.game_action_logs (game_id, created_at DESC);
 
@@ -485,10 +435,6 @@ CREATE TABLE IF NOT EXISTS public.scoreboards (
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-ALTER TABLE public.scoreboards
-    DROP COLUMN IF EXISTS is_enabled;
-
-DROP TRIGGER IF EXISTS trg_scoreboards_updated_at ON public.scoreboards;
 CREATE TRIGGER trg_scoreboards_updated_at
     BEFORE UPDATE ON public.scoreboards
     FOR EACH ROW
@@ -525,15 +471,6 @@ CREATE TABLE IF NOT EXISTS public.receipt_verifications (
         REFERENCES public.games(id, community_id) ON DELETE SET NULL
 );
 
-ALTER TABLE public.receipt_verifications
-    DROP COLUMN IF EXISTS recipient,
-    DROP COLUMN IF EXISTS status,
-    DROP COLUMN IF EXISTS raw_text,
-    ADD COLUMN IF NOT EXISTS amount numeric(12, 2) NOT NULL DEFAULT 0.00 CHECK (amount >= 0);
-
-ALTER TABLE public.receipt_verifications
-    ALTER COLUMN paid_at SET NOT NULL;
-
 CREATE INDEX IF NOT EXISTS ix_receipt_verifications_community_player
     ON public.receipt_verifications (community_id, player_id, paid_at DESC);
 
@@ -555,9 +492,6 @@ CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     CONSTRAINT fk_deposit_transactions_signup_game FOREIGN KEY (game_signup_id, game_id)
         REFERENCES public.game_signups(id, game_id) ON DELETE SET NULL
 );
-
-ALTER TABLE public.deposit_transactions
-    DROP COLUMN IF EXISTS balance_after;
 
 CREATE INDEX IF NOT EXISTS ix_deposit_transactions_community_player
     ON public.deposit_transactions (community_id, player_id, created_at DESC);
@@ -651,7 +585,6 @@ BEGIN
     LOOP
         IF to_regclass('public.' || tbl) IS NOT NULL THEN
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
-            EXECUTE format('DROP POLICY IF EXISTS allow_service_role_all ON public.%I', tbl);
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
                 EXECUTE format(
                     'CREATE POLICY allow_service_role_all ON public.%I FOR ALL TO service_role USING (true) WITH CHECK (true)',

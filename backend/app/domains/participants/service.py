@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import ForbiddenError, NotFoundError
+from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.participants.repository import ParticipantsRepository
 from backend.app.domains.participants.schemas import (
@@ -43,19 +46,25 @@ class ParticipantsService:
     ):
         await self._require_manage_access(tg_user_id, community_id)
         clean_name = payload.name.strip()
-        item = await self._repo.create(
-            community_id=community_id,
-            name=clean_name,
-            tg_user_id=payload.tg_user_id,
-        )
-        await self._session.commit()
-        return item
+        try:
+            item = await self._repo.create(
+                community_id=community_id,
+                name=clean_name,
+                gender=payload.gender,
+                telegram_username=payload.telegram_username,
+                telegram_id=payload.telegram_id,
+            )
+            await self._session.commit()
+            return item
+        except IntegrityError as exc:
+            await self._session.rollback()
+            raise ConflictError("Participant with this Telegram ID already exists in community") from exc
 
     async def update_participant(
         self,
         tg_user_id: int,
         community_id: int,
-        participant_id: int,
+        participant_id: UUID,
         payload: ParticipantUpdateRequest,
     ):
         await self._require_manage_access(tg_user_id, community_id)
@@ -63,23 +72,33 @@ class ParticipantsService:
         if item is None:
             raise NotFoundError("Participant not found")
         clean_name = payload.name.strip()
-        updated = await self._repo.update(
-            participant=item,
-            name=clean_name,
-            tg_user_id=payload.tg_user_id,
-        )
-        await self._session.commit()
-        return updated
+        try:
+            updated = await self._repo.update(
+                participant=item,
+                name=clean_name,
+                gender=payload.gender,
+                telegram_username=payload.telegram_username,
+                telegram_id=payload.telegram_id,
+            )
+            await self._session.commit()
+            return updated
+        except IntegrityError as exc:
+            await self._session.rollback()
+            raise ConflictError("Participant with this Telegram ID already exists in community") from exc
 
     async def delete_participant(
         self,
         tg_user_id: int,
         community_id: int,
-        participant_id: int,
+        participant_id: UUID,
     ) -> None:
         await self._require_manage_access(tg_user_id, community_id)
         item = await self._repo.get_by_id_in_community(community_id, participant_id)
         if item is None:
             raise NotFoundError("Participant not found")
-        await self._repo.delete(item)
-        await self._session.commit()
+        try:
+            await self._repo.delete(item)
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            raise ConflictError("Cannot delete participant due to existing references") from exc

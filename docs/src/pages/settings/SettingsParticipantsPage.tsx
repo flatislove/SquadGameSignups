@@ -8,6 +8,7 @@ import {
   fetchParticipants,
   updateParticipant,
   type Participant,
+  type PlayerGender,
 } from '../../features/participants/participants.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
@@ -17,8 +18,33 @@ interface SettingsParticipantsPageProps {
   onBack: () => void;
 }
 
-function parseTgUserId(raw: string): number | null {
+const GENDER_OPTIONS: { value: PlayerGender; label: string }[] = [
+  { value: 'unknown', label: 'Не указан' },
+  { value: 'male', label: 'Мужской' },
+  { value: 'female', label: 'Женский' },
+];
+
+function formatGender(gender?: PlayerGender | null): string {
+  switch (gender) {
+    case 'male':
+      return 'Мужской';
+    case 'female':
+      return 'Женский';
+    default:
+      return 'Не указан';
+  }
+}
+
+function normalizeUsername(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^@+/, '');
+  return cleaned ? cleaned : null;
+}
+
+function parseTelegramId(raw: string): number | null {
   const digitsOnly = raw.trim();
+  if (!digitsOnly) {
+    return null;
+  }
   if (!/^\d+$/.test(digitsOnly)) {
     return null;
   }
@@ -35,10 +61,16 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const queryKey = ['participants', community.id] as const;
 
   const [name, setName] = useState('');
-  const [tgUserId, setTgUserId] = useState('');
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [gender, setGender] = useState<PlayerGender>('unknown');
+  const [telegramUsername, setTelegramUsername] = useState('');
+  const [telegramId, setTelegramId] = useState('');
+
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [editTgUserId, setEditTgUserId] = useState('');
+  const [editGender, setEditGender] = useState<PlayerGender>('unknown');
+  const [editTelegramUsername, setEditTelegramUsername] = useState('');
+  const [editTelegramId, setEditTelegramId] = useState('');
+
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   const participantsQuery = useQuery<Participant[], ProblemDetails>({
@@ -53,13 +85,20 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const createMutation = useMutation<
     Participant,
     ProblemDetails,
-    { name: string; tg_user_id: number }
+    {
+      name: string;
+      gender: PlayerGender;
+      telegram_username: string | null;
+      telegram_id: number | null;
+    }
   >({
     mutationFn: (payload) => createParticipant(community.id, payload, token!),
     onSuccess: async () => {
       setActionError(null);
       setName('');
-      setTgUserId('');
+      setGender('unknown');
+      setTelegramUsername('');
+      setTelegramId('');
       await invalidateParticipants();
     },
     onError: (err) => setActionError(err),
@@ -68,26 +107,45 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const updateMutation = useMutation<
     Participant,
     ProblemDetails,
-    { participantId: number; name: string; tg_user_id: number }
+    {
+      participantId: string;
+      name: string;
+      gender: PlayerGender;
+      telegram_username: string | null;
+      telegram_id: number | null;
+    }
   >({
-    mutationFn: ({ participantId, name: nextName, tg_user_id: nextTgId }) =>
+    mutationFn: ({
+      participantId,
+      name: nextName,
+      gender: nextGender,
+      telegram_username: nextUsername,
+      telegram_id: nextTgId,
+    }) =>
       updateParticipant(
         community.id,
         participantId,
-        { name: nextName, tg_user_id: nextTgId },
+        {
+          name: nextName,
+          gender: nextGender,
+          telegram_username: nextUsername,
+          telegram_id: nextTgId,
+        },
         token!,
       ),
     onSuccess: async () => {
       setActionError(null);
       setEditingId(null);
       setEditName('');
-      setEditTgUserId('');
+      setEditGender('unknown');
+      setEditTelegramUsername('');
+      setEditTelegramId('');
       await invalidateParticipants();
     },
     onError: (err) => setActionError(err),
   });
 
-  const deleteMutation = useMutation<void, ProblemDetails, number>({
+  const deleteMutation = useMutation<void, ProblemDetails, string>({
     mutationFn: (participantId) =>
       deleteParticipant(community.id, participantId, token!),
     onSuccess: async (_, deletedId) => {
@@ -95,7 +153,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       if (editingId === deletedId) {
         setEditingId(null);
         setEditName('');
-        setEditTgUserId('');
+        setEditGender('unknown');
+        setEditTelegramUsername('');
+        setEditTelegramId('');
       }
       await invalidateParticipants();
     },
@@ -107,8 +167,10 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     updateMutation.isPending ||
     deleteMutation.isPending;
 
-  const parsedAddTgId = parseTgUserId(tgUserId);
-  const parsedEditTgId = parseTgUserId(editTgUserId);
+  const hasInvalidAddTgId =
+    telegramId.trim().length > 0 && parseTelegramId(telegramId) === null;
+  const hasInvalidEditTgId =
+    editTelegramId.trim().length > 0 && parseTelegramId(editTelegramId) === null;
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,18 +178,28 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       return;
     }
     const trimmedName = name.trim();
-    if (!trimmedName || parsedAddTgId === null) {
+    if (!trimmedName) {
       setActionError({
         title: 'Проверьте поля формы',
         status: 400,
-        detail: 'Укажите имя и корректный числовой Telegram ID.',
+        detail: 'Укажите имя участника.',
+      });
+      return;
+    }
+    if (hasInvalidAddTgId) {
+      setActionError({
+        title: 'Проверьте поля формы',
+        status: 400,
+        detail: 'Telegram ID должен быть положительным целым числом.',
       });
       return;
     }
     setActionError(null);
     createMutation.mutate({
       name: trimmedName,
-      tg_user_id: parsedAddTgId,
+      gender,
+      telegram_username: normalizeUsername(telegramUsername),
+      telegram_id: telegramId.trim() ? parseTelegramId(telegramId) : null,
     });
   };
 
@@ -135,25 +207,37 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setActionError(null);
     setEditingId(item.id);
     setEditName(item.name);
-    setEditTgUserId(String(item.tg_user_id));
+    setEditGender(item.gender ?? 'unknown');
+    setEditTelegramUsername(item.telegram_username ?? '');
+    setEditTelegramId(item.telegram_id != null ? String(item.telegram_id) : '');
   };
 
   const cancelEdit = () => {
     setEditingId(null);
     setEditName('');
-    setEditTgUserId('');
+    setEditGender('unknown');
+    setEditTelegramUsername('');
+    setEditTelegramId('');
   };
 
-  const saveEdit = (participantId: number) => {
+  const saveEdit = (participantId: string) => {
     if (!token) {
       return;
     }
     const trimmedName = editName.trim();
-    if (!trimmedName || parsedEditTgId === null) {
+    if (!trimmedName) {
       setActionError({
         title: 'Проверьте поля редактирования',
         status: 400,
-        detail: 'Укажите имя и корректный числовой Telegram ID.',
+        detail: 'Укажите имя участника.',
+      });
+      return;
+    }
+    if (hasInvalidEditTgId) {
+      setActionError({
+        title: 'Проверьте поля редактирования',
+        status: 400,
+        detail: 'Telegram ID должен быть положительным целым числом.',
       });
       return;
     }
@@ -161,11 +245,13 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     updateMutation.mutate({
       participantId,
       name: trimmedName,
-      tg_user_id: parsedEditTgId,
+      gender: editGender,
+      telegram_username: normalizeUsername(editTelegramUsername),
+      telegram_id: editTelegramId.trim() ? parseTelegramId(editTelegramId) : null,
     });
   };
 
-  const handleDelete = (participantId: number) => {
+  const handleDelete = (participantId: string) => {
     if (!token) {
       return;
     }
@@ -196,9 +282,44 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
+
+            <div className="col-12 col-sm-6">
+              <label htmlFor="participantGender" className="form-label small mb-1">
+                Пол
+              </label>
+              <select
+                id="participantGender"
+                className="form-select"
+                value={gender}
+                disabled={isMutating}
+                onChange={(e) => setGender(e.target.value as PlayerGender)}
+              >
+                {GENDER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="col-12 col-sm-6">
+              <label htmlFor="participantUsername" className="form-label small mb-1">
+                Телеграм Username
+              </label>
+              <input
+                id="participantUsername"
+                type="text"
+                className="form-control"
+                placeholder="@username"
+                value={telegramUsername}
+                disabled={isMutating}
+                onChange={(e) => setTelegramUsername(e.target.value)}
+              />
+            </div>
+
             <div className="col-12 col-sm-6">
               <label htmlFor="participantTgId" className="form-label small mb-1">
-                Telegram ID
+                Телеграм ID
               </label>
               <input
                 id="participantTgId"
@@ -206,16 +327,17 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 inputMode="numeric"
                 className="form-control"
                 placeholder="Например, 123456789"
-                value={tgUserId}
+                value={telegramId}
                 disabled={isMutating}
-                onChange={(e) => setTgUserId(e.target.value)}
+                onChange={(e) => setTelegramId(e.target.value)}
               />
             </div>
           </div>
+
           <button
             type="submit"
             className="btn btn-primary mt-3"
-            disabled={isMutating || !name.trim() || parsedAddTgId === null || !token}
+            disabled={isMutating || !name.trim() || hasInvalidAddTgId || !token}
           >
             {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
           </button>
@@ -268,6 +390,12 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         <div className="d-grid gap-2">
           {participants.map((item) => {
             const isEditing = editingId === item.id;
+            const formattedUsername = item.telegram_username
+              ? `@${item.telegram_username.replace(/^@+/, '')}`
+              : '—';
+            const formattedTgId =
+              item.telegram_id != null ? String(item.telegram_id) : '—';
+
             return (
               <div key={item.id} className="card border-0 shadow-sm">
                 <div className="card-body py-2 px-3">
@@ -276,23 +404,49 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                       <input
                         type="text"
                         className="form-control form-control-sm"
+                        placeholder="Имя"
                         value={editName}
                         disabled={isMutating}
                         onChange={(e) => setEditName(e.target.value)}
+                      />
+                      <select
+                        className="form-select form-select-sm"
+                        value={editGender}
+                        disabled={isMutating}
+                        onChange={(e) =>
+                          setEditGender(e.target.value as PlayerGender)
+                        }
+                      >
+                        {GENDER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        placeholder="@username"
+                        value={editTelegramUsername}
+                        disabled={isMutating}
+                        onChange={(e) => setEditTelegramUsername(e.target.value)}
                       />
                       <input
                         type="text"
                         inputMode="numeric"
                         className="form-control form-control-sm"
-                        value={editTgUserId}
+                        placeholder="Телеграм ID"
+                        value={editTelegramId}
                         disabled={isMutating}
-                        onChange={(e) => setEditTgUserId(e.target.value)}
+                        onChange={(e) => setEditTelegramId(e.target.value)}
                       />
                       <div className="d-flex gap-2">
                         <button
                           type="button"
                           className="btn btn-success btn-sm"
-                          disabled={isMutating || !editName.trim() || parsedEditTgId === null}
+                          disabled={
+                            isMutating || !editName.trim() || hasInvalidEditTgId
+                          }
                           onClick={() => saveEdit(item.id)}
                         >
                           {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
@@ -312,7 +466,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                       <div>
                         <div className="fw-medium">{item.name}</div>
                         <div className="text-body-secondary small">
-                          ID: {item.tg_user_id}
+                          Пол: {formatGender(item.gender)} · Username: {formattedUsername} · ID: {formattedTgId}
                         </div>
                       </div>
                       <div className="d-flex gap-2">

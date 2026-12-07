@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +19,7 @@ class ParticipantsRepository:
                 Participant.community_id == community_id,
                 Participant.is_active.is_(True),
             )
-            .order_by(Participant.id.asc())
+            .order_by(Participant.created_at.asc(), Participant.id.asc())
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
@@ -25,7 +27,7 @@ class ParticipantsRepository:
     async def get_by_id_in_community(
         self,
         community_id: int,
-        participant_id: int,
+        participant_id: UUID,
     ) -> Participant | None:
         stmt = select(Participant).where(
             Participant.id == participant_id,
@@ -38,16 +40,18 @@ class ParticipantsRepository:
         self,
         community_id: int,
         name: str,
-        tg_user_id: int,
-        user_id: int | None = None,
+        gender: str = "unknown",
         telegram_username: str | None = None,
+        telegram_id: int | None = None,
+        user_id: int | None = None,
     ) -> Participant:
         item = Participant(
             community_id=community_id,
             user_id=user_id,
-            telegram_id=tg_user_id,
-            telegram_username=telegram_username,
             name=name,
+            gender=gender,
+            telegram_username=telegram_username,
+            telegram_id=telegram_id,
             is_active=True,
         )
         self._session.add(item)
@@ -59,10 +63,14 @@ class ParticipantsRepository:
         self,
         participant: Participant,
         name: str,
-        tg_user_id: int,
+        gender: str,
+        telegram_username: str | None,
+        telegram_id: int | None,
     ) -> Participant:
         participant.name = name
-        participant.telegram_id = tg_user_id
+        participant.gender = gender
+        participant.telegram_username = telegram_username
+        participant.telegram_id = telegram_id
         await self._session.flush()
         await self._session.refresh(participant)
         return participant

@@ -1,18 +1,30 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from enum import StrEnum
+from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
 
 
+class PlayerGenderEnum(StrEnum):
+    male = "male"
+    female = "female"
+    unknown = "unknown"
+
+
 class Participant(Base):
     __tablename__ = "players"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
     community_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("communities.id", ondelete="CASCADE"),
@@ -37,9 +49,16 @@ class Participant(Base):
         String,
         nullable=False,
     )
-    gender: Mapped[Any] = mapped_column(
-        Enum(name="player_gender", create_type=False),
-        nullable=True,
+    gender: Mapped[PlayerGenderEnum] = mapped_column(
+        Enum(
+            PlayerGenderEnum,
+            name="player_gender",
+            create_type=False,
+            values_callable=lambda enum_cls: [item.value for item in enum_cls],
+        ),
+        nullable=False,
+        server_default=PlayerGenderEnum.unknown.value,
+        default=PlayerGenderEnum.unknown,
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean,

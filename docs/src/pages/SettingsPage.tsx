@@ -5,7 +5,7 @@ import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
 import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
 import { SettingsDataPage } from "./settings/SettingsDataPage";
 
-type SettingsSection = "participants" | "venues" | "data";
+type SettingsSection = "participants" | "venues" | "activities" | "data";
 
 interface SettingsPageProps {
   community: UserCommunity;
@@ -27,6 +27,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     );
   }
   if (section === "venues") {
+    return (
+      <SettingsVenuesPage
+        community={community}
+        onBack={() => setSection(null)}
+      />
+    );
+  }
+  if (section === "activities") {
     return (
       <SettingsVenuesPage
         community={community}
@@ -59,6 +67,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           onClick={() => setSection("venues")}
         >
           Площадки
+        </button>
+                <button
+          type="button"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
+          onClick={() => setSection("activities")}
+        >
+          Активности
         </button>
         <button
           type="button"

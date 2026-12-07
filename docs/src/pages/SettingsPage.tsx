@@ -4,6 +4,7 @@ import { SubScreen } from "../components/SubScreen";
 import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
 import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
 import { SettingsDataPage } from "./settings/SettingsDataPage";
+import { SettingsActivityPage } from "./settings/SettingsActivityPage";
 
 type SettingsSection = "participants" | "venues" | "activities" | "data";
 
@@ -36,7 +37,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }
   if (section === "activities") {
     return (
-      <SettingsVenuesPage
+      <SettingsActivityPage
         community={community}
         onBack={() => setSection(null)}
       />

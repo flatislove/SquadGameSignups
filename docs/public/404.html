@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-bs-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,5 +13,12 @@
       })();
     </script>
   </head>
-  <body></body>
+  <body class="bg-dark text-light d-flex align-items-center justify-content-center min-vh-100 m-0">
+    <div class="text-center p-4" role="status" aria-live="polite">
+      <div class="spinner-border text-info mb-3" role="status">
+        <span class="visually-hidden">Перенаправление...</span>
+      </div>
+      <div class="text-body-secondary">Перенаправление...</div>
+    </div>
+  </body>
 </html>

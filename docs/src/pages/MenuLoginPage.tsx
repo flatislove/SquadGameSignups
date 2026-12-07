@@ -116,82 +116,87 @@ export function MenuLoginPage() {
     null;
 
   return (
-    <main className="container py-4" style={{ maxWidth: 480 }}>
-      <div className="card border-0 shadow-sm">
-        <div className="card-body p-4">
-          <h1 className="h5 mb-2">Вход</h1>
-          <p className="text-secondary small mb-4">
-            Проверяем ваше участие в подключённых группах Telegram.
-          </p>
+    <div data-bs-theme="dark" className="bg-dark text-light min-vh-100">
+      <main className="container py-4" style={{ maxWidth: 480 }}>
+        <div className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm">
+          <div className="card-body p-4">
+            <h1 className="h5 mb-2 text-info">Вход</h1>
+            <p className="text-body-secondary small mb-4">
+              Проверяем ваше участие в подключённых группах Telegram.
+            </p>
 
-          {isLoading && (
-            <div className="d-flex align-items-center gap-2 text-secondary py-2">
-              <span className="spinner-border spinner-border-sm" aria-hidden="true" />
-              <span>Загрузка групп...</span>
-            </div>
-          )}
+            {isLoading && (
+              <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
+                <span
+                  className="spinner-border spinner-border-sm text-info"
+                  aria-hidden="true"
+                />
+                <span>Загрузка групп...</span>
+              </div>
+            )}
 
-          {!isLoading && error && (
-            <div className="alert alert-danger mb-3" role="alert">
-              <div className="fw-semibold">{error.title}</div>
-              {error.detail && <div className="small mt-1">{error.detail}</div>}
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-danger mt-2"
-                onClick={() => {
-                  applyMutation.reset();
-                  setSessionToken(null);
-                  setToken(null);
-                  runAuth();
-                }}
-              >
-                Повторить
-              </button>
-            </div>
-          )}
-
-          {!isLoading && !error && communities.length === 0 && (
-            <div className="alert alert-secondary mb-0" role="alert">
-              Вы не состоите ни в одной доступной группе.
-            </div>
-          )}
-
-          {!isLoading && !error && communities.length > 0 && (
-            <div>
-              <label htmlFor="communitySelect" className="form-label fw-medium">
-                Доступные группы
-              </label>
-              <select
-                id="communitySelect"
-                className="form-select mb-3"
-                value={selectedId}
-                disabled={applyMutation.isPending}
-                onChange={(e) => {
-                  if (applyMutation.error) {
+            {!isLoading && error && (
+              <div className="alert alert-danger mb-3" role="alert">
+                <div className="fw-semibold">{error.title}</div>
+                {error.detail && <div className="small mt-1">{error.detail}</div>}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-danger mt-2"
+                  onClick={() => {
                     applyMutation.reset();
-                  }
-                  setSelectedId(e.target.value);
-                }}
-              >
-                {communities.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.title}
-                  </option>
-                ))}
-              </select>
+                    setSessionToken(null);
+                    setToken(null);
+                    runAuth();
+                  }}
+                >
+                  Повторить
+                </button>
+              </div>
+            )}
 
-              <button
-                type="button"
-                className="btn btn-primary w-100"
-                disabled={selectedId === '' || applyMutation.isPending}
-                onClick={handleApply}
-              >
-                {applyMutation.isPending ? 'Применяем...' : 'Применить'}
-              </button>
-            </div>
-          )}
+            {!isLoading && !error && communities.length === 0 && (
+              <div className="alert alert-secondary mb-0" role="alert">
+                Вы не состоите ни в одной доступной группе.
+              </div>
+            )}
+
+            {!isLoading && !error && communities.length > 0 && (
+              <div>
+                <label htmlFor="communitySelect" className="form-label fw-medium">
+                  Доступные группы
+                </label>
+                <select
+                  id="communitySelect"
+                  className="form-select bg-dark text-light border-secondary-subtle mb-3"
+                  value={selectedId}
+                  disabled={applyMutation.isPending}
+                  onChange={(e) => {
+                    if (applyMutation.error) {
+                      applyMutation.reset();
+                    }
+                    setSelectedId(e.target.value);
+                  }}
+                >
+                  {communities.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.title}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  className="btn btn-info text-dark fw-semibold w-100"
+                  disabled={selectedId === '' || applyMutation.isPending}
+                  onClick={handleApply}
+                >
+                  {applyMutation.isPending ? 'Применяем...' : 'Применить'}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

@@ -274,238 +274,251 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
 
   return (
     <SubScreen title="Участники" onBack={onBack}>
-      <form onSubmit={handleAdd} className="card border-0 shadow-sm mb-4">
-        <div className="card-body">
-          <h2 className="h6 mb-3">Добавить участника ({community.title})</h2>
-          <div className="row g-2">
-            <div className="col-12 col-sm-6">
-              <label htmlFor="participantName" className="form-label small mb-1">
-                Имя
-              </label>
-              <input
-                id="participantName"
-                type="text"
-                className="form-control"
-                placeholder="Имя участника"
-                value={name}
-                disabled={isMutating}
-                onChange={(e) => setName(e.target.value)}
-              />
+      <div data-bs-theme="dark" className="text-light">
+        <form
+          onSubmit={handleAdd}
+          className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm mb-4"
+        >
+          <div className="card-body">
+            <h2 className="h6 mb-3 text-info">
+              Добавить участника ({community.title})
+            </h2>
+            <div className="row g-2">
+              <div className="col-12 col-sm-6">
+                <label htmlFor="participantName" className="form-label small mb-1">
+                  Имя
+                </label>
+                <input
+                  id="participantName"
+                  type="text"
+                  className="form-control bg-dark text-light border-secondary-subtle"
+                  placeholder="Имя участника"
+                  value={name}
+                  disabled={isMutating}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+
+              <div className="col-12 col-sm-6">
+                <label htmlFor="participantGender" className="form-label small mb-1">
+                  Пол
+                </label>
+                <select
+                  id="participantGender"
+                  className="form-select bg-dark text-light border-secondary-subtle"
+                  value={gender}
+                  disabled={isMutating}
+                  onChange={(e) => setGender(e.target.value as PlayerGender)}
+                >
+                  {GENDER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="col-12 col-sm-6">
+                <label htmlFor="participantUsername" className="form-label small mb-1">
+                  Телеграм Username
+                </label>
+                <input
+                  id="participantUsername"
+                  type="text"
+                  className="form-control bg-dark text-light border-secondary-subtle"
+                  placeholder="@username"
+                  value={telegramUsername}
+                  disabled={isMutating}
+                  onChange={(e) => setTelegramUsername(e.target.value)}
+                />
+              </div>
+
+              <div className="col-12 col-sm-6">
+                <label htmlFor="participantTgId" className="form-label small mb-1">
+                  Телеграм ID
+                </label>
+                <input
+                  id="participantTgId"
+                  type="text"
+                  inputMode="numeric"
+                  className="form-control bg-dark text-light border-secondary-subtle"
+                  placeholder="Например, 123456789"
+                  value={telegramId}
+                  disabled={isMutating}
+                  onChange={(e) => setTelegramId(e.target.value)}
+                />
+              </div>
             </div>
 
-            <div className="col-12 col-sm-6">
-              <label htmlFor="participantGender" className="form-label small mb-1">
-                Пол
-              </label>
-              <select
-                id="participantGender"
-                className="form-select"
-                value={gender}
-                disabled={isMutating}
-                onChange={(e) => setGender(e.target.value as PlayerGender)}
-              >
-                {GENDER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="col-12 col-sm-6">
-              <label htmlFor="participantUsername" className="form-label small mb-1">
-                Телеграм Username
-              </label>
-              <input
-                id="participantUsername"
-                type="text"
-                className="form-control"
-                placeholder="@username"
-                value={telegramUsername}
-                disabled={isMutating}
-                onChange={(e) => setTelegramUsername(e.target.value)}
-              />
-            </div>
-
-            <div className="col-12 col-sm-6">
-              <label htmlFor="participantTgId" className="form-label small mb-1">
-                Телеграм ID
-              </label>
-              <input
-                id="participantTgId"
-                type="text"
-                inputMode="numeric"
-                className="form-control"
-                placeholder="Например, 123456789"
-                value={telegramId}
-                disabled={isMutating}
-                onChange={(e) => setTelegramId(e.target.value)}
-              />
-            </div>
+            <button
+              type="submit"
+              className="btn btn-info text-dark fw-semibold mt-3"
+              disabled={isMutating || !name.trim() || hasInvalidAddTgId || !token}
+            >
+              {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
+            </button>
           </div>
+        </form>
 
-          <button
-            type="submit"
-            className="btn btn-primary mt-3"
-            disabled={isMutating || !name.trim() || hasInvalidAddTgId || !token}
-          >
-            {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
-          </button>
-        </div>
-      </form>
+        {actionError && (
+          <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+            <div className="fw-semibold">{actionError.title}</div>
+            {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+          </div>
+        )}
 
-      {actionError && (
-        <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
-          <div className="fw-semibold">{actionError.title}</div>
-          {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
-        </div>
-      )}
+        <h2 className="h6 mb-2 text-light">Участники в базе</h2>
 
-      <h2 className="h6 mb-2">Участники в базе</h2>
+        {!token && (
+          <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
+            Сессия не найдена. Вернитесь на экран входа.
+          </div>
+        )}
 
-      {!token && (
-        <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
-          Сессия не найдена. Вернитесь на экран входа.
-        </div>
-      )}
+        {token && participantsQuery.isLoading && (
+          <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
+            <span
+              className="spinner-border spinner-border-sm text-info"
+              aria-hidden="true"
+            />
+            <span className="small">Загрузка участников...</span>
+          </div>
+        )}
 
-      {token && participantsQuery.isLoading && (
-        <div className="d-flex align-items-center gap-2 text-secondary py-2">
-          <span className="spinner-border spinner-border-sm" aria-hidden="true" />
-          <span className="small">Загрузка участников...</span>
-        </div>
-      )}
+        {token && !participantsQuery.isLoading && loadError && (
+          <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
+            <div className="fw-semibold">{loadError.title}</div>
+            {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger mt-2"
+              onClick={() => participantsQuery.refetch()}
+            >
+              Повторить
+            </button>
+          </div>
+        )}
 
-      {token && !participantsQuery.isLoading && loadError && (
-        <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
-          <div className="fw-semibold">{loadError.title}</div>
-          {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-danger mt-2"
-            onClick={() => participantsQuery.refetch()}
-          >
-            Повторить
-          </button>
-        </div>
-      )}
+        {token && !participantsQuery.isLoading && !loadError && participants.length === 0 && (
+          <p className="text-body-secondary small m-0">
+            Список участников пока пуст.
+          </p>
+        )}
 
-      {token && !participantsQuery.isLoading && !loadError && participants.length === 0 && (
-        <p className="text-body-secondary small m-0">
-          Список участников пока пуст.
-        </p>
-      )}
+        {token && !participantsQuery.isLoading && !loadError && participants.length > 0 && (
+          <div className="d-grid gap-2">
+            {participants.map((item) => {
+              const isEditing = editingId === item.id;
+              const isDeleting = deletingId === item.id;
+              const formattedUsername = item.telegram_username
+                ? `@${item.telegram_username.replace(/^@+/, '')}`
+                : '—';
+              const formattedTgId =
+                item.telegram_id != null ? String(item.telegram_id) : '—';
 
-      {token && !participantsQuery.isLoading && !loadError && participants.length > 0 && (
-        <div className="d-grid gap-2">
-          {participants.map((item) => {
-            const isEditing = editingId === item.id;
-            const isDeleting = deletingId === item.id;
-            const formattedUsername = item.telegram_username
-              ? `@${item.telegram_username.replace(/^@+/, '')}`
-              : '—';
-            const formattedTgId =
-              item.telegram_id != null ? String(item.telegram_id) : '—';
-
-            return (
-              <div key={item.id} className="card border-0 shadow-sm">
-                <div className="card-body py-2 px-3">
-                  {isEditing ? (
-                    <div className="d-grid gap-2">
-                      <input
-                        type="text"
-                        className="form-control form-control-sm"
-                        placeholder="Имя"
-                        value={editName}
-                        disabled={isMutating}
-                        onChange={(e) => setEditName(e.target.value)}
-                      />
-                      <select
-                        className="form-select form-select-sm"
-                        value={editGender}
-                        disabled={isMutating}
-                        onChange={(e) =>
-                          setEditGender(e.target.value as PlayerGender)
-                        }
-                      >
-                        {GENDER_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        className="form-control form-control-sm"
-                        placeholder="@username"
-                        value={editTelegramUsername}
-                        disabled={isMutating}
-                        onChange={(e) => setEditTelegramUsername(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        className="form-control form-control-sm"
-                        placeholder="Телеграм ID"
-                        value={editTelegramId}
-                        disabled={isMutating}
-                        onChange={(e) => setEditTelegramId(e.target.value)}
-                      />
-                      <div className="d-flex gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-success btn-sm"
-                          disabled={
-                            isMutating || !editName.trim() || hasInvalidEditTgId
-                          }
-                          onClick={() => saveEdit(item.id)}
-                        >
-                          {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline-secondary btn-sm"
+              return (
+                <div
+                  key={item.id}
+                  className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm"
+                >
+                  <div className="card-body py-2 px-3">
+                    {isEditing ? (
+                      <div className="d-grid gap-2">
+                        <input
+                          type="text"
+                          className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          placeholder="Имя"
+                          value={editName}
                           disabled={isMutating}
-                          onClick={cancelEdit}
+                          onChange={(e) => setEditName(e.target.value)}
+                        />
+                        <select
+                          className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+                          value={editGender}
+                          disabled={isMutating}
+                          onChange={(e) =>
+                            setEditGender(e.target.value as PlayerGender)
+                          }
                         >
-                          Отмена
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="d-flex align-items-center justify-content-between gap-2">
-                      <div>
-                        <div className="fw-medium">{item.name}</div>
-                        <div className="text-body-secondary small">
-                          Пол: {formatGender(item.gender)} · Username: {formattedUsername} · ID: {formattedTgId}
+                          {GENDER_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          placeholder="@username"
+                          value={editTelegramUsername}
+                          disabled={isMutating}
+                          onChange={(e) => setEditTelegramUsername(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          placeholder="Телеграм ID"
+                          value={editTelegramId}
+                          disabled={isMutating}
+                          onChange={(e) => setEditTelegramId(e.target.value)}
+                        />
+                        <div className="d-flex gap-2">
+                          <button
+                            type="button"
+                            className="btn btn-info text-dark fw-semibold btn-sm"
+                            disabled={
+                              isMutating || !editName.trim() || hasInvalidEditTgId
+                            }
+                            onClick={() => saveEdit(item.id)}
+                          >
+                            {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm"
+                            disabled={isMutating}
+                            onClick={cancelEdit}
+                          >
+                            Отмена
+                          </button>
                         </div>
                       </div>
-                      <div className="d-flex gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary btn-sm"
-                          disabled={isMutating}
-                          onClick={() => startEdit(item)}
-                        >
-                          Редактировать
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline-danger btn-sm"
-                          disabled={isMutating}
-                          onClick={() => handleDelete(item.id)}
-                        >
-                          {isDeleting ? 'Удаление...' : 'Удалить'}
-                        </button>
+                    ) : (
+                      <div className="d-flex align-items-center justify-content-between gap-2">
+                        <div>
+                          <div className="fw-medium text-light">{item.name}</div>
+                          <div className="text-body-secondary small">
+                            Пол: {formatGender(item.gender)} · Username: {formattedUsername} · ID: {formattedTgId}
+                          </div>
+                        </div>
+                        <div className="d-flex gap-2">
+                          <button
+                            type="button"
+                            className="btn btn-outline-info btn-sm"
+                            disabled={isMutating}
+                            onClick={() => startEdit(item)}
+                          >
+                            Редактировать
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline-danger btn-sm"
+                            disabled={isMutating}
+                            onClick={() => handleDelete(item.id)}
+                          >
+                            {isDeleting ? 'Удаление...' : 'Удалить'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </div>
     </SubScreen>
   );
 };

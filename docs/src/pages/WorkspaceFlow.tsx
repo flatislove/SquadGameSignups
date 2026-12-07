@@ -22,40 +22,48 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
 }) => {
   const [view, setView] = useState<ActiveView>("menu");
 
-  if (view === "menu") {
+  const renderActiveView = () => {
+    if (view === "menu") {
+      return (
+        <MenuPage
+          community={community}
+          onBack={onExitToLogin}
+          onSelectSection={setView}
+        />
+      );
+    }
+    if (view === "game") {
+      return (
+        <GamePage community={community} onBack={() => setView("menu")} />
+      );
+    }
+    if (view === "signup") {
+      return (
+        <SignupPage community={community} onBack={() => setView("menu")} />
+      );
+    }
+    if (view === "reports") {
+      return (
+        <ReportsPage community={community} onBack={() => setView("menu")} />
+      );
+    }
+    if (view === "management") {
+      return (
+        <ManagementPage
+          community={community}
+          token={token ?? undefined}
+          onBack={() => setView("menu")}
+        />
+      );
+    }
     return (
-      <MenuPage
-        community={community}
-        onBack={onExitToLogin}
-        onSelectSection={setView}
-      />
+      <SettingsPage community={community} onBack={() => setView("menu")} />
     );
-  }
-  if (view === "game") {
-    return (
-      <GamePage community={community} onBack={() => setView("menu")} />
-    );
-  }
-  if (view === "signup") {
-    return (
-      <SignupPage community={community} onBack={() => setView("menu")} />
-    );
-  }
-  if (view === "reports") {
-    return (
-      <ReportsPage community={community} onBack={() => setView("menu")} />
-    );
-  }
-  if (view === "management") {
-    return (
-      <ManagementPage
-        community={community}
-        token={token ?? undefined}
-        onBack={() => setView("menu")}
-      />
-    );
-  }
+  };
+
   return (
-    <SettingsPage community={community} onBack={() => setView("menu")} />
+    <div data-bs-theme="dark" className="bg-dark text-light min-vh-100">
+      {renderActiveView()}
+    </div>
   );
 };

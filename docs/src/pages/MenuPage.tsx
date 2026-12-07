@@ -17,38 +17,38 @@ export const MenuPage: React.FC<MenuPageProps> = ({
 }) => {
   return (
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
-      <div className="d-grid gap-2">
+      <div data-bs-theme="dark" className="d-grid gap-2">
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => onSelectSection("game")}
         >
           Игра
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => onSelectSection("signup")}
         >
           Запись
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => onSelectSection("reports")}
         >
           Отчёты
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => onSelectSection("management")}
         >
           Управление
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => onSelectSection("settings")}
         >
           Настройки

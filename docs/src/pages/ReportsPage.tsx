@@ -10,9 +10,14 @@ interface ReportsPageProps {
 export const ReportsPage: React.FC<ReportsPageProps> = ({ community, onBack }) => {
   return (
     <SubScreen title="Отчёты" onBack={onBack}>
-      <p className="text-body-secondary m-0">
-        Окно отчётов для группы «{community.title}».
-      </p>
+      <div
+        data-bs-theme="dark"
+        className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm p-3"
+      >
+        <p className="text-body-secondary m-0">
+          Окно отчётов для группы <span className="text-info fw-semibold">«{community.title}»</span>.
+        </p>
+      </div>
     </SubScreen>
   );
 };

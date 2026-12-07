@@ -13,9 +13,14 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
 }) => {
   return (
     <SubScreen title="Игры" onBack={onBack}>
-      <p className="text-body-secondary m-0">
-        Управление играми для группы «{community.title}».
-      </p>
+      <div
+        data-bs-theme="dark"
+        className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm p-3"
+      >
+        <p className="text-body-secondary m-0">
+          Управление играми для группы <span className="text-info fw-semibold">«{community.title}»</span>.
+        </p>
+      </div>
     </SubScreen>
   );
 };

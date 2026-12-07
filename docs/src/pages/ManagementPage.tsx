@@ -123,31 +123,31 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
 
   return (
     <SubScreen title="Управление" onBack={onBack}>
-      <div className="d-grid gap-2">
+      <div data-bs-theme="dark" className="d-grid gap-2">
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("games")}
         >
           Игры
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("announcements")}
         >
           Анонсы
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("signup")}
         >
           Запись
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("settings")}
         >
           Настройки

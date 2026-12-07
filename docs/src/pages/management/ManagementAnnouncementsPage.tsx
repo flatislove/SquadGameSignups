@@ -327,240 +327,243 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
 
   return (
     <SubScreen title="Анонсы" onBack={onBack}>
-      <form
-        onSubmit={handleSubmit}
-        className="card border-0 shadow-sm p-3"
-        noValidate
-      >
-        <h6 className="mb-3">Новый анонс</h6>
+      <div data-bs-theme="dark">
+        <form
+          onSubmit={handleSubmit}
+          className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm p-3"
+          noValidate
+        >
+          <h6 className="mb-3 text-info">Новый анонс</h6>
 
-        {errorMessage && (
-          <div className="alert alert-danger py-2 px-3 mb-3" role="alert">
-            {errorMessage}
-          </div>
-        )}
+          {errorMessage && (
+            <div className="alert alert-danger py-2 px-3 mb-3" role="alert">
+              {errorMessage}
+            </div>
+          )}
 
-        {venuesError && (
-          <div className="alert alert-warning py-2 px-3 mb-3" role="alert">
-            {venuesError}
-          </div>
-        )}
+          {venuesError && (
+            <div className="alert alert-warning py-2 px-3 mb-3" role="alert">
+              {venuesError}
+            </div>
+          )}
 
-        {successMessage && (
-          <div className="alert alert-success py-2 px-3 mb-3" role="status">
-            {successMessage}
-          </div>
-        )}
+          {successMessage && (
+            <div className="alert alert-success py-2 px-3 mb-3" role="status">
+              {successMessage}
+            </div>
+          )}
 
-        <div className="row g-3 mb-3">
-          <div className="col-12 col-sm-4">
-            <label htmlFor="announcement-game-date" className="form-label">
-              Дата игры
-            </label>
-            <input
-              id="announcement-game-date"
-              type="date"
-              className="form-control"
-              value={gameDate}
-              onChange={(e) => setGameDate(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="col-6 col-sm-4">
-            <label htmlFor="announcement-start-time" className="form-label">
-              Время начала
-            </label>
-            <input
-              id="announcement-start-time"
-              type="time"
-              className="form-control"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="col-6 col-sm-4">
-            <label htmlFor="announcement-end-time" className="form-label">
-              Время окончания
-            </label>
-            <input
-              id="announcement-end-time"
-              type="time"
-              className="form-control"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-        </div>
-
-        <div className="row g-3 mb-3">
-          <div className="col-12 col-sm-4">
-            <label htmlFor="announcement-slots" className="form-label">
-              Количество слотов
-            </label>
-            <input
-              id="announcement-slots"
-              type="number"
-              min={1}
-              max={100}
-              className="form-control"
-              value={slotsCount}
-              onChange={(e) => setSlotsCount(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="col-12 col-sm-8">
-            <label htmlFor="announcement-venue" className="form-label">
-              Площадка
-            </label>
-            <select
-              id="announcement-venue"
-              className="form-select"
-              value={venueId}
-              onChange={(e) => setVenueId(e.target.value)}
-              disabled={submitting || loadingVenues || venueOptions.length === 0}
-            >
-              {loadingVenues ? (
-                <option value="">Загрузка площадок...</option>
-              ) : venueOptions.length === 0 ? (
-                <option value="">Нет доступных площадок</option>
-              ) : (
-                venueOptions.map((venue) => (
-                  <option key={venue.id} value={venue.id}>
-                    {venue.name}
-                  </option>
-                ))
-              )}
-            </select>
-            {selectedVenue?.map_link && (
-              <div className="form-text">
-                <a
-                  href={selectedVenue.map_link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Открыть на карте
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="row g-3 mb-3">
-          <div className="col-12 col-sm-5">
-            <label htmlFor="announcement-price" className="form-label">
-              Стоимость
-            </label>
-            <input
-              id="announcement-price"
-              type="text"
-              inputMode="decimal"
-              className="form-control"
-              placeholder="Например: 2500"
-              value={priceInput}
-              onChange={(e) => setPriceInput(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="col-12 col-sm-7">
-            <label htmlFor="announcement-organizer" className="form-label">
-              Организатор
-            </label>
-            <input
-              id="announcement-organizer"
-              type="text"
-              className="form-control"
-              placeholder="Имя или @username организатора"
-              value={organizer}
-              onChange={(e) => setOrganizer(e.target.value)}
-              maxLength={120}
-              disabled={submitting}
-            />
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <label htmlFor="announcement-payment-details" className="form-label">
-            Реквизиты
-          </label>
-          <input
-            id="announcement-payment-details"
-            type="text"
-            className="form-control"
-            placeholder="Номер карты / Kaspi / телефон получателя"
-            value={paymentDetails}
-            onChange={(e) => setPaymentDetails(e.target.value)}
-            maxLength={256}
-            disabled={submitting}
-          />
-        </div>
-
-        <div className="row g-3 mb-3">
-          <div className="col-12 col-sm-6">
-            <label htmlFor="announcement-publish-mode" className="form-label">
-              Публикация
-            </label>
-            <select
-              id="announcement-publish-mode"
-              className="form-select"
-              value={publishMode}
-              onChange={(e) =>
-                setPublishMode(e.target.value as AnnouncementPublishMode)
-              }
-              disabled={submitting}
-            >
-              <option value="immediate">Опубликовать сейчас</option>
-              <option value="scheduled">По расписанию</option>
-            </select>
-          </div>
-
-          {publishMode === "scheduled" && (
-            <div className="col-12 col-sm-6">
-              <label htmlFor="announcement-publish-at" className="form-label">
-                Дата и время публикации
+          <div className="row g-3 mb-3">
+            <div className="col-12 col-sm-4">
+              <label htmlFor="announcement-game-date" className="form-label">
+                Дата игры
               </label>
               <input
-                id="announcement-publish-at"
-                type="datetime-local"
-                className="form-control"
-                value={publishAtLocal}
-                onChange={(e) => setPublishAtLocal(e.target.value)}
+                id="announcement-game-date"
+                type="date"
+                className="form-control bg-dark text-light border-secondary-subtle"
+                value={gameDate}
+                onChange={(e) => setGameDate(e.target.value)}
                 disabled={submitting}
               />
             </div>
-          )}
-        </div>
 
-        <div className="mb-3">
-          <label htmlFor="announcement-target-chats" className="form-label">
-            Чаты для публикации
-          </label>
-          <input
-            id="announcement-target-chats"
-            type="text"
-            className="form-control"
-            placeholder="-1001234567890"
-            value={chatIdsInput}
-            onChange={(e) => setChatIdsInput(e.target.value)}
-            disabled={submitting}
-          />
-        </div>
+            <div className="col-6 col-sm-4">
+              <label htmlFor="announcement-start-time" className="form-label">
+                Время начала
+              </label>
+              <input
+                id="announcement-start-time"
+                type="time"
+                className="form-control bg-dark text-light border-secondary-subtle"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
 
-        <div className="d-flex justify-content-end">
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting}
-          >
-            {submitting ? "Сохранение..." : "Создать анонс"}
-          </button>
-        </div>
-      </form>
+            <div className="col-6 col-sm-4">
+              <label htmlFor="announcement-end-time" className="form-label">
+                Время окончания
+              </label>
+              <input
+                id="announcement-end-time"
+                type="time"
+                className="form-control bg-dark text-light border-secondary-subtle"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
+          </div>
+
+          <div className="row g-3 mb-3">
+            <div className="col-12 col-sm-4">
+              <label htmlFor="announcement-slots" className="form-label">
+                Количество слотов
+              </label>
+              <input
+                id="announcement-slots"
+                type="number"
+                min={1}
+                max={100}
+                className="form-control bg-dark text-light border-secondary-subtle"
+                value={slotsCount}
+                onChange={(e) => setSlotsCount(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
+
+            <div className="col-12 col-sm-8">
+              <label htmlFor="announcement-venue" className="form-label">
+                Площадка
+              </label>
+              <select
+                id="announcement-venue"
+                className="form-select bg-dark text-light border-secondary-subtle"
+                value={venueId}
+                onChange={(e) => setVenueId(e.target.value)}
+                disabled={submitting || loadingVenues || venueOptions.length === 0}
+              >
+                {loadingVenues ? (
+                  <option value="">Загрузка площадок...</option>
+                ) : venueOptions.length === 0 ? (
+                  <option value="">Нет доступных площадок</option>
+                ) : (
+                  venueOptions.map((venue) => (
+                    <option key={venue.id} value={venue.id}>
+                      {venue.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              {selectedVenue?.map_link && (
+                <div className="form-text">
+                  <a
+                    href={selectedVenue.map_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="link-info text-decoration-none"
+                  >
+                    Открыть на карте
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="row g-3 mb-3">
+            <div className="col-12 col-sm-5">
+              <label htmlFor="announcement-price" className="form-label">
+                Стоимость
+              </label>
+              <input
+                id="announcement-price"
+                type="text"
+                inputMode="decimal"
+                className="form-control bg-dark text-light border-secondary-subtle"
+                placeholder="Например: 2500"
+                value={priceInput}
+                onChange={(e) => setPriceInput(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
+
+            <div className="col-12 col-sm-7">
+              <label htmlFor="announcement-organizer" className="form-label">
+                Организатор
+              </label>
+              <input
+                id="announcement-organizer"
+                type="text"
+                className="form-control bg-dark text-light border-secondary-subtle"
+                placeholder="Имя или @username организатора"
+                value={organizer}
+                onChange={(e) => setOrganizer(e.target.value)}
+                maxLength={120}
+                disabled={submitting}
+              />
+            </div>
+          </div>
+
+          <div className="mb-3">
+            <label htmlFor="announcement-payment-details" className="form-label">
+              Реквизиты
+            </label>
+            <input
+              id="announcement-payment-details"
+              type="text"
+              className="form-control bg-dark text-light border-secondary-subtle"
+              placeholder="Номер карты / Kaspi / телефон получателя"
+              value={paymentDetails}
+              onChange={(e) => setPaymentDetails(e.target.value)}
+              maxLength={256}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="row g-3 mb-3">
+            <div className="col-12 col-sm-6">
+              <label htmlFor="announcement-publish-mode" className="form-label">
+                Публикация
+              </label>
+              <select
+                id="announcement-publish-mode"
+                className="form-select bg-dark text-light border-secondary-subtle"
+                value={publishMode}
+                onChange={(e) =>
+                  setPublishMode(e.target.value as AnnouncementPublishMode)
+                }
+                disabled={submitting}
+              >
+                <option value="immediate">Опубликовать сейчас</option>
+                <option value="scheduled">По расписанию</option>
+              </select>
+            </div>
+
+            {publishMode === "scheduled" && (
+              <div className="col-12 col-sm-6">
+                <label htmlFor="announcement-publish-at" className="form-label">
+                  Дата и время публикации
+                </label>
+                <input
+                  id="announcement-publish-at"
+                  type="datetime-local"
+                  className="form-control bg-dark text-light border-secondary-subtle"
+                  value={publishAtLocal}
+                  onChange={(e) => setPublishAtLocal(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="mb-3">
+            <label htmlFor="announcement-target-chats" className="form-label">
+              Чаты для публикации
+            </label>
+            <input
+              id="announcement-target-chats"
+              type="text"
+              className="form-control bg-dark text-light border-secondary-subtle"
+              placeholder="-1001234567890"
+              value={chatIdsInput}
+              onChange={(e) => setChatIdsInput(e.target.value)}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="d-flex justify-content-end">
+            <button
+              type="submit"
+              className="btn btn-info text-dark fw-semibold"
+              disabled={submitting}
+            >
+              {submitting ? "Сохранение..." : "Создать анонс"}
+            </button>
+          </div>
+        </form>
+      </div>
     </SubScreen>
   );
 };

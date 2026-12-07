@@ -45,24 +45,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   return (
     <SubScreen title="Настройки" onBack={onBack}>
-      <div className="d-grid gap-2">
+      <div data-bs-theme="dark" className="d-grid gap-2">
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("participants")}
         >
           Участники
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("venues")}
         >
           Площадки
         </button>
         <button
           type="button"
-          className="btn btn-primary text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("data")}
         >
           Данные

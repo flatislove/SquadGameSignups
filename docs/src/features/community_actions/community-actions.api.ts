@@ -37,7 +37,7 @@ export async function createCommunityAction(
   return apiRequest<CommunityAction>('/community-actions', {
     method: 'POST',
     token,
-    body: JSON.stringify(payload),
+    body: payload,
   });
 }
 
@@ -49,7 +49,7 @@ export async function updateCommunityAction(
   return apiRequest<CommunityAction>(`/community-actions/${actionId}`, {
     method: 'PATCH',
     token,
-    body: JSON.stringify(payload),
+    body: payload,
   });
 }
 

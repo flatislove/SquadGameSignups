@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { getSessionToken } from "../features/auth/session-store";
 
 export interface SignupPlayer {
   id: string;
@@ -62,13 +63,15 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const [pickerTeamId, setPickerTeamId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const effectiveToken = token?.trim() || getSessionToken() || undefined;
+
   const authHeaders = useMemo<Record<string, string>>(() => {
     const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
+    if (effectiveToken) {
+      headers.Authorization = `Bearer ${effectiveToken}`;
     }
     return headers;
-  }, [token]);
+  }, [effectiveToken]);
 
   useEffect(() => {
     let cancelled = false;

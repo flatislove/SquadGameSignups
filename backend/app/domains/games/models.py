@@ -88,6 +88,7 @@ class Game(Base):
     __table_args__ = (
         UniqueConstraint("id", "community_id", name="uq_games_id_community"),
         CheckConstraint("end_time > start_time", name="chk_games_time_range"),
+        {"extend_existing": True},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -154,6 +155,7 @@ class GameSignup(Base):
             name="fk_game_signups_player_community",
             ondelete="CASCADE",
         ),
+        {"extend_existing": True},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

@@ -25,9 +25,9 @@ _DEFAULT_ENTRY_FEE = Decimal("0.00")
 
 def normalize_telegram_role(status: str | CommunityRole | None) -> TelegramGroupRole:
     value = status.value if isinstance(status, CommunityRole) else status
-    if value == "creator":
+    if value in ("creator", "owner"):
         return "creator"
-    if value == "administrator":
+    if value in ("administrator", "admin"):
         return "administrator"
     return "member"
 

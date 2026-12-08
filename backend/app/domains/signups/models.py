@@ -54,9 +54,8 @@ game_status_enum = PG_ENUM(
 )
 
 community_role_enum = PG_ENUM(
-    "owner",
-    "admin",
-    "moderator",
+    "creator",
+    "administrator",
     "member",
     name="community_role",
     schema="public",

@@ -88,6 +88,7 @@ def _attach_game_fields(
     body: str,
 ) -> Announcement:
     extra_values: dict[str, object] = {
+        "community_id": game.community_id,
         "title": title,
         "body": body,
         "venue_id": game.venue_id,
@@ -168,6 +169,7 @@ class AnnouncementsService:
         for item in items:
             game = games_by_id.get(item.game_id)
             if game is not None:
+                setattr(item, "community_id", game.community_id)
                 resolved_title = game.title or getattr(item, "title", None) or ""
                 _attach_game_fields(
                     item,
@@ -175,6 +177,8 @@ class AnnouncementsService:
                     title=resolved_title,
                     body=getattr(item, "body", None) or "",
                 )
+            else:
+                setattr(item, "community_id", community_id)
         return items
 
     async def _resolve_game(
@@ -306,6 +310,7 @@ class AnnouncementsService:
 
         await self.session.commit()
         await self.session.refresh(announcement)
+        setattr(announcement, "community_id", game.community_id)
         return _attach_game_fields(
             announcement,
             game,

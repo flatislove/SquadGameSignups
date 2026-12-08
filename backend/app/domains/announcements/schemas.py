@@ -48,7 +48,7 @@ class AnnouncementResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    community_id: UUID
+    community_id: UUID | None = None
     game_id: UUID | None = None
     author_user_id: UUID | None = None
     created_by_user_id: UUID | None = None

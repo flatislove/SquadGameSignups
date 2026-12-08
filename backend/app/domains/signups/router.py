@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +26,10 @@ class CurrentUser:
     telegram_id: int
     username: str | None
     display_name: str
+
+
+class AdminAddPlayerSignupRequest(BaseModel):
+    player_id: UUID
 
 
 def _extract_bearer_token(authorization: str | None) -> str:
@@ -160,6 +165,38 @@ async def cancel_game_signup(
         tg_user_id=current_user.telegram_id,
         telegram_username=current_user.username,
         display_name=current_user.display_name,
+    )
+
+
+@router.post("/{game_id}/entries", status_code=status.HTTP_204_NO_CONTENT)
+async def add_player_signup_entry(
+    game_id: UUID,
+    payload: AdminAddPlayerSignupRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    await service.add_player_to_game(
+        game_id=game_id,
+        player_id=payload.player_id,
+        actor_user_id=current_user.id,
+    )
+
+
+@router.delete("/{game_id}/entries/{signup_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_game_signup_entry(
+    game_id: UUID,
+    signup_id: UUID,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    await service.remove_signup_entry(
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_user_id=current_user.id,
     )
 
 

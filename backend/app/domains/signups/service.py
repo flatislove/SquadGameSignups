@@ -12,6 +12,11 @@ from backend.app.domains.signups.repository import (
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
 
 
+def _is_admin_role(role: TelegramGroupRole | str | None) -> bool:
+    normalized = normalize_telegram_role(role) if isinstance(role, str) else role
+    return normalized in ("creator", "administrator")
+
+
 async def _resolve_telegram_group_role(
     bot: Any | None,
     *,
@@ -36,6 +41,34 @@ class SignupsService:
         self.session = session
         self.bot = bot
         self.repo = SignupsRepository(session)
+
+    async def _require_community_admin(
+        self,
+        *,
+        community_id: UUID,
+        chat_id: int,
+        actor_user_id: UUID,
+    ) -> None:
+        actor_player = await self.repo.get_player_by_user(
+            community_id=community_id,
+            user_id=actor_user_id,
+        )
+        actor_tg_id = getattr(actor_player, "telegram_id", None)
+        resolved_role = (
+            await _resolve_telegram_group_role(
+                self.bot,
+                chat_id=chat_id,
+                tg_user_id=actor_tg_id,
+            )
+            if actor_tg_id is not None
+            else None
+        )
+        role = resolved_role or normalize_telegram_role(getattr(actor_player, "role", None))
+        if not _is_admin_role(role):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Недостаточно прав для выполнения действия",
+            )
 
     async def get_available_games(
         self,
@@ -167,7 +200,6 @@ class SignupsService:
         await self.session.commit()
 
     async def cancel_signup(
-        self,
         *,
         game_id: UUID,
         user_id: UUID,
@@ -201,6 +233,80 @@ class SignupsService:
         await self.repo.cancel_signup(game.id, player.id)
         await self.session.commit()
 
+    async def add_player_to_game(
+        self,
+        *,
+        game_id: UUID,
+        player_id: UUID,
+        actor_user_id: UUID,
+    ) -> None:
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
+        if not loaded:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Игра не найдена",
+            )
+
+        game, community, _ = loaded
+        await self._require_community_admin(
+            community_id=community.id,
+            chat_id=community.chat_id,
+            actor_user_id=actor_user_id,
+        )
+
+        player = await self.repo.get_community_player_by_id(
+            community_id=community.id,
+            player_id=player_id,
+        )
+        if not player:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Игрок не найден в сообществе",
+            )
+
+        existing = await self.repo.get_active_signup_by_player(game.id, player.id)
+        if existing:
+            await self.session.commit()
+            return
+
+        await self.repo.create_signup(
+            game_id=game.id,
+            community_id=community.id,
+            player_id=player.id,
+        )
+        await self.session.commit()
+
+    async def remove_signup_entry(
+        self,
+        *,
+        game_id: UUID,
+        signup_id: UUID,
+        actor_user_id: UUID,
+    ) -> None:
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
+        if not loaded:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Игра не найдена",
+            )
+
+        game, community, _ = loaded
+        await self._require_community_admin(
+            community_id=community.id,
+            chat_id=community.chat_id,
+            actor_user_id=actor_user_id,
+        )
+
+        signup = await self.repo.get_signup_by_id(game.id, signup_id)
+        if not signup:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Запись участника не найдена",
+            )
+
+        await self.repo.cancel_signup(game.id, signup.player_id)
+        await self.session.commit()
+
     async def mark_signup_paid(
         self,
         *,
@@ -215,7 +321,13 @@ class SignupsService:
                 detail="Игра не найдена",
             )
 
-        game, _, _ = loaded
+        game, community, _ = loaded
+        await self._require_community_admin(
+            community_id=community.id,
+            chat_id=community.chat_id,
+            actor_user_id=user_id,
+        )
+
         signup = await self.repo.get_signup_by_id(game.id, signup_id)
         if not signup:
             raise HTTPException(

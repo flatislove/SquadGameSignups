@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
 import {
@@ -9,12 +9,36 @@ import {
   type SignupParticipant,
 } from "../../features/signups/signups.api";
 
+interface CommunityPlayerOption {
+  id: string;
+  name: string;
+  username?: string | null;
+}
+
 interface SignupGameDetailsProps {
   apiBaseUrl?: string;
   communityId?: string | null;
   gameId: string;
   token?: string;
+  isAdmin?: boolean;
   onBack: () => void;
+}
+
+function buildApiUrl(apiBaseUrl: string | undefined, path: string): string {
+  const base = (apiBaseUrl ?? "").trim().replace(/\/+$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${base}${normalizedPath}`;
+}
+
+function buildAuthHeaders(token?: string, json = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (json) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token && token.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+  return headers;
 }
 
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
@@ -22,10 +46,17 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   communityId,
   gameId,
   token,
+  isAdmin = false,
   onBack,
 }) => {
   const queryClient = useQueryClient();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [selectedPlayerId, setSelectedPlayerId] = useState("");
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
+  const [communityPlayers, setCommunityPlayers] = useState<CommunityPlayerOption[]>([]);
+  const [loadingPlayers, setLoadingPlayers] = useState(false);
+
   const effectiveCommunityId =
     (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
 
@@ -33,6 +64,68 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     queryKey: ["signup-game-details", gameId],
     queryFn: () => getSignupGameDetails(gameId, apiBaseUrl, token),
   });
+
+  useEffect(() => {
+    if (!isAdmin || !effectiveCommunityId || effectiveCommunityId === "all") {
+      setCommunityPlayers([]);
+      return;
+    }
+
+    let cancelled = false;
+    const loadPlayers = async () => {
+      setLoadingPlayers(true);
+      try {
+        const res = await fetch(
+          buildApiUrl(apiBaseUrl, `/communities/${effectiveCommunityId}/players`),
+          { headers: buildAuthHeaders(token) }
+        );
+        if (!res.ok) return;
+        const json: unknown = await res.json();
+        const rawItems = Array.isArray(json)
+          ? json
+          : Array.isArray((json as { items?: unknown })?.items)
+            ? (json as { items: unknown[] }).items
+            : Array.isArray((json as { players?: unknown })?.players)
+              ? (json as { players: unknown[] }).players
+              : [];
+
+        if (!cancelled) {
+          const mapped: CommunityPlayerOption[] = rawItems.map((raw, idx) => {
+            const item = (raw ?? {}) as Record<string, unknown>;
+            const fullName =
+              typeof item.full_name === "string" && item.full_name.trim()
+                ? item.full_name.trim()
+                : typeof item.player_name === "string" && item.player_name.trim()
+                  ? item.player_name.trim()
+                  : typeof item.name === "string" && item.name.trim()
+                    ? item.name.trim()
+                    : `Игрок ${idx + 1}`;
+            const rawUsername = item.username ?? item.telegram_username;
+            const username =
+              typeof rawUsername === "string" && rawUsername.trim() ? rawUsername.trim() : null;
+
+            return {
+              id: String(item.id ?? item.player_id ?? idx),
+              name: fullName,
+              username,
+            };
+          });
+          setCommunityPlayers(mapped);
+        }
+      } catch {
+        // Ошибка загрузки списка игроков сообщества
+      } finally {
+        if (!cancelled) {
+          setLoadingPlayers(false);
+        }
+      }
+    };
+
+    void loadPlayers();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, effectiveCommunityId, apiBaseUrl, token]);
 
   const refreshState = async () => {
     await Promise.all([
@@ -64,6 +157,71 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     },
   });
 
+  const signupsList = detailQuery.data?.signups ?? [];
+
+  const availablePlayers = useMemo(() => {
+    const signedUpPlayerIds = new Set(signupsList.map((entry) => String(entry.player_id)));
+    return communityPlayers.filter((player) => !signedUpPlayerIds.has(player.id));
+  }, [communityPlayers, signupsList]);
+
+  const handleAddPlayerManual = async () => {
+    if (!selectedPlayerId || !isAdmin) return;
+    setAdminError(null);
+    setBusyEntryId("add-player");
+    try {
+      const res = await fetch(buildApiUrl(apiBaseUrl, `/signups/${gameId}/entries`), {
+        method: "POST",
+        headers: buildAuthHeaders(token, true),
+        body: JSON.stringify({ player_id: selectedPlayerId }),
+      });
+      if (!res.ok) {
+        throw new Error("Не удалось добавить игрока на игру");
+      }
+      setSelectedPlayerId("");
+      await refreshState();
+    } catch (err) {
+      setAdminError((err as Error)?.message || "Ошибка добавления игрока");
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleAdminTogglePaid = async (participant: SignupParticipant) => {
+    if (!isAdmin) return;
+    setAdminError(null);
+    setBusyEntryId(participant.id);
+    try {
+      await payMutation.mutateAsync(participant.id);
+    } catch (err) {
+      setAdminError((err as Error)?.message || "Не удалось обновить оплату");
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleAdminRemoveParticipant = async (participant: SignupParticipant) => {
+    if (!isAdmin) return;
+    setAdminError(null);
+    setBusyEntryId(participant.id);
+    try {
+      const res = await fetch(
+        buildApiUrl(apiBaseUrl, `/signups/${gameId}/entries/${participant.id}`),
+        {
+          method: "DELETE",
+          headers: buildAuthHeaders(token),
+        }
+      );
+      if (!res.ok) {
+        throw new Error("Не удалось удалить игрока из списка");
+      }
+      await refreshState();
+    } catch (err) {
+      setAdminError((err as Error)?.message || "Ошибка удаления игрока");
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
   if (detailQuery.isLoading) {
     return (
       <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
@@ -93,6 +251,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const reserveList = signups.slice(game.player_limit);
   const isUserSignedUp = signups.some((item) => item.tg_user_id === current_tg_user_id);
   const actionError =
+    adminError ||
     (signupMutation.error as Error | null)?.message ||
     (cancelMutation.error as Error | null)?.message ||
     (payMutation.error as Error | null)?.message;
@@ -105,6 +264,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     const rowClasses = participant.is_paid
       ? "bg-warning text-dark border border-warning fw-semibold"
       : "bg-body-secondary border border-secondary-subtle text-body";
+    const isRowBusy = busyEntryId === participant.id;
 
     return (
       <div
@@ -117,16 +277,39 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
           {inReserve && <span className="badge text-bg-secondary">Резерв</span>}
         </div>
 
-        <button
-          type="button"
-          className="btn btn-sm btn-light border py-0 px-2 flex-shrink-0"
-          title={participant.is_paid ? "Оплачено" : "Нажмите, чтобы отметить оплату"}
-          aria-label={participant.is_paid ? "Оплачено" : "Отметить оплату"}
-          disabled={participant.is_paid || payMutation.isPending}
-          onClick={() => payMutation.mutate(participant.id)}
-        >
-          {participant.is_paid ? "💳" : "🪙"}
-        </button>
+        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+          {isAdmin ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-light border py-0 px-2"
+              title={participant.is_paid ? "Оплачено" : "Отметить оплату"}
+              aria-label={participant.is_paid ? "Оплачено" : "Отметить оплату"}
+              disabled={participant.is_paid || isRowBusy || payMutation.isPending}
+              onClick={() => handleAdminTogglePaid(participant)}
+            >
+              {participant.is_paid ? "💳" : "🪙"}
+            </button>
+          ) : (
+            participant.is_paid && (
+              <span className="badge text-bg-success" title="Оплачено">
+                💳
+              </span>
+            )
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger py-0 px-2"
+              title="Удалить игрока из списка"
+              aria-label="Удалить игрока из списка"
+              disabled={isRowBusy}
+              onClick={() => handleAdminRemoveParticipant(participant)}
+            >
+              ×
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -233,6 +416,42 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
           </div>
         )}
       </div>
+
+      {/* Блок ручного добавления игрока из базы — только для админа */}
+      {isAdmin && (
+        <div className="card bg-body-tertiary border mb-3">
+          <div className="card-body p-3">
+            <div className="fw-bold small mb-2">Добавить игрока из базы</div>
+            <div className="d-flex gap-2">
+              <select
+                aria-label="Выбор игрока из базы"
+                className="form-select form-select-sm"
+                value={selectedPlayerId}
+                disabled={loadingPlayers || busyEntryId === "add-player"}
+                onChange={(e) => setSelectedPlayerId(e.target.value)}
+              >
+                <option value="">
+                  {loadingPlayers ? "Загрузка..." : "Выберите игрока"}
+                </option>
+                {availablePlayers.map((player) => (
+                  <option key={player.id} value={player.id}>
+                    {player.name}
+                    {player.username ? ` (${player.username})` : ""}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary fw-semibold flex-shrink-0"
+                disabled={!selectedPlayerId || busyEntryId === "add-player"}
+                onClick={handleAddPlayerManual}
+              >
+                Добавить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Второй блок: список записанных и резерв */}
       <div className="card bg-body-tertiary border">

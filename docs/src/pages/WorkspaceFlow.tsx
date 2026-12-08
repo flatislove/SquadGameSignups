@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useSignupSession } from "../app/providers";
-import type { UserCommunity } from "../features/communities/communities.api";
+import type { CommunityRole, UserCommunity } from "../features/communities/communities.api";
 import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
 import { setSelectedCommunityId, setSessionToken } from "../features/auth/session-store";
 import { MenuPage, type MenuSection } from "./MenuPage";
@@ -23,6 +23,10 @@ interface WorkspaceFlowProps {
   onExitToLogin: () => void;
 }
 
+function hasAdminRights(role: CommunityRole): boolean {
+  return role === "creator" || role === "administrator";
+}
+
 export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   community,
   token,
@@ -38,6 +42,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   const [matchSubView, setMatchSubView] = useState<MatchSubView>("match");
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
+  const isCommunityAdmin = hasAdminRights(community.role);
 
   useEffect(() => {
     if (token && token.trim()) {
@@ -118,9 +123,11 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       if (selectedGameId) {
         return (
           <SignupGameDetails
+            apiBaseUrl={resolvedApiBaseUrl}
             communityId={communityId}
             gameId={selectedGameId}
             token={resolvedToken}
+            isAdmin={isCommunityAdmin}
             onBack={() => setSelectedGameId(null)}
           />
         );

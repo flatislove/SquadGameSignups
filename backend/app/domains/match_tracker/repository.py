@@ -345,7 +345,7 @@ class MatchTrackerRepository:
                     )
                     VALUES (
                         :game_id, :team_a_id, :team_b_id, :match_order, :set_number,
-                        0, 0, 'live'
+                        0, 0, CAST('live' AS public.match_status)
                     )
                     RETURNING id
                     """
@@ -575,7 +575,7 @@ class MatchTrackerRepository:
         if not match_row:
             return
 
-        if match_row["team_a_id"] == team_id:
+        if UUID(str(match_row["team_a_id"])) == team_id:
             await self._session.execute(
                 text(
                     """
@@ -586,7 +586,7 @@ class MatchTrackerRepository:
                 ),
                 {"match_id": str(match_id), "game_id": str(game_id)},
             )
-        elif match_row["team_b_id"] == team_id:
+        elif UUID(str(match_row["team_b_id"])) == team_id:
             await self._session.execute(
                 text(
                     """

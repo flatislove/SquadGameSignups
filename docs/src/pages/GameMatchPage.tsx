@@ -29,7 +29,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   });
 
   return (
-    <div className="container py-3 text-light" style={{ maxWidth: 540 }}>
+    <div className="container py-3 text-light d-flex flex-column min-vh-100">
       <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
         <button
           type="button"
@@ -38,7 +38,16 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         >
           ← Назад
         </button>
-        <span className="badge text-bg-secondary">Матч №{c.matchNumber}</span>
+        <div className="d-flex align-items-center gap-2">
+          {c.isSyncingLiveMatch && (
+            <span
+              className="spinner-border spinner-border-sm text-info"
+              role="status"
+              aria-label="Синхронизация лайв-матча"
+            />
+          )}
+          <span className="badge text-bg-secondary">Матч №{c.matchNumber}</span>
+        </div>
       </div>
 
       <button

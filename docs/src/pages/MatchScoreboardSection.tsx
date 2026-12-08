@@ -1,6 +1,5 @@
 import React from "react";
 import type { MatchTeam } from "./matchPage.types";
-import { SwipeDigitZone } from "./SwipeDigitZone";
 
 export interface ScoreAnimState {
   dir: "up" | "down" | "none";
@@ -21,6 +20,80 @@ export interface MatchScoreboardSectionProps {
   onSwipeDelta: (side: "left" | "right", delta: number) => void;
 }
 
+interface SwipeDigitZoneProps {
+  side: "left" | "right";
+  label: string;
+  value: number;
+  anim: ScoreAnimState;
+  onSwipeDelta: (side: "left" | "right", delta: number) => void;
+}
+
+const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
+  side,
+  label,
+  value,
+  anim,
+  onSwipeDelta,
+}) => {
+  const startYRef = React.useRef<number | null>(null);
+  const triggeredRef = React.useRef<boolean>(false);
+  const threshold = 24;
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    startYRef.current = e.clientY;
+    triggeredRef.current = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (startYRef.current === null || triggeredRef.current) return;
+    const dy = e.clientY - startYRef.current;
+    if (dy <= -threshold) {
+      triggeredRef.current = true;
+      onSwipeDelta(side, 1);
+    } else if (dy >= threshold) {
+      triggeredRef.current = true;
+      onSwipeDelta(side, -1);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    startYRef.current = null;
+    triggeredRef.current = false;
+  };
+
+  const animClass =
+    anim.tick === 0 || anim.dir === "none"
+      ? ""
+      : anim.dir === "up"
+        ? "text-success"
+        : "text-warning";
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${label}: ${value}`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex flex-column justify-content-center"
+    >
+      <div className="small text-secondary text-truncate lh-1 mb-1">{label}</div>
+      <div
+        key={`${side}-${anim.tick}`}
+        className={`fw-bold fs-2 lh-1 ${animClass}`}
+      >
+        {value}
+      </div>
+    </div>
+  );
+};
+
 export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
   teams,
   leftTeamId,
@@ -36,75 +109,55 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
 }) => {
   return (
     <>
-      {/* Компактная область счёта с крупными цифрами */}
-      <div className="d-flex align-items-center gap-2 mb-2">
-        <div className="card bg-dark text-light border border-secondary flex-fill text-center py-1 px-2">
-          <div className="small text-secondary fw-semibold text-truncate">
-            {leftTeamId ? getTeamName(leftTeamId) : "—"}
-          </div>
-          <div style={{ fontSize: "2.6rem", lineHeight: 1.05 }} className="fw-bold">
-            <SwipeDigitZone
-              ariaLabel={`Счёт ${leftTeamId ? getTeamName(leftTeamId) : "левой команды"}`}
-              value={scoreLeft}
-              direction={animLeft.dir}
-              animTick={animLeft.tick}
-              onSwipeDelta={(delta) => onSwipeDelta("left", delta)}
-            />
-          </div>
+      <div className="row g-2 align-items-center mb-2">
+        <div className="col">
+          <SwipeDigitZone
+            side="left"
+            label={getTeamName(leftTeamId) || "K1"}
+            value={scoreLeft}
+            anim={animLeft}
+            onSwipeDelta={onSwipeDelta}
+          />
         </div>
-        <div className="fw-bold fs-4 text-secondary px-1">:</div>
-        <div className="card bg-dark text-light border border-secondary flex-fill text-center py-1 px-2">
-          <div className="small text-secondary fw-semibold text-truncate">
-            {rightTeamId ? getTeamName(rightTeamId) : "—"}
-          </div>
-          <div style={{ fontSize: "2.6rem", lineHeight: 1.05 }} className="fw-bold">
-            <SwipeDigitZone
-              ariaLabel={`Счёт ${rightTeamId ? getTeamName(rightTeamId) : "правой команды"}`}
-              value={scoreRight}
-              direction={animRight.dir}
-              animTick={animRight.tick}
-              onSwipeDelta={(delta) => onSwipeDelta("right", delta)}
-            />
-          </div>
+        <div className="col-auto px-1 fw-bold fs-5 text-secondary">:</div>
+        <div className="col">
+          <SwipeDigitZone
+            side="right"
+            label={getTeamName(rightTeamId) || "K2"}
+            value={scoreRight}
+            anim={animRight}
+            onSwipeDelta={onSwipeDelta}
+          />
         </div>
       </div>
 
-      {/* Выбор команд выпадающими списками слева и справа */}
-      <div className="row g-2 mb-2">
+      <div className="row g-2 mb-3">
         <div className="col-6">
           <select
-            aria-label="Команда слева"
-            className="form-select bg-dark text-light border-secondary fw-semibold"
+            aria-label="Левая команда"
+            className="form-select form-select-sm bg-dark text-light border-secondary"
             value={leftTeamId}
             onChange={(e) => onChangeLeftTeam(e.target.value)}
           >
-            {teams.length === 0 ? (
-              <option value="">Нет команд</option>
-            ) : (
-              teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))
-            )}
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
           </select>
         </div>
         <div className="col-6">
           <select
-            aria-label="Команда справа"
-            className="form-select bg-dark text-light border-secondary fw-semibold"
+            aria-label="Правая команда"
+            className="form-select form-select-sm bg-dark text-light border-secondary"
             value={rightTeamId}
             onChange={(e) => onChangeRightTeam(e.target.value)}
           >
-            {teams.length === 0 ? (
-              <option value="">Нет команд</option>
-            ) : (
-              teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))
-            )}
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
           </select>
         </div>
       </div>

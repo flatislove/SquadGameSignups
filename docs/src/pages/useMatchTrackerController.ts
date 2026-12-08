@@ -191,7 +191,9 @@ export function useMatchTrackerController({
       setRightTeamId("");
       return;
     }
-    setLeftTeamId((prev) => (teams.some((t) => t.id === prev) ? prev : teams[0].id));
+    setLeftTeamId((prev) =>
+      teams.some((t) => t.id === prev) ? prev : teams[0].id
+    );
     setRightTeamId((prev) =>
       teams.some((t) => t.id === prev) ? prev : (teams[1] ?? teams[0]).id
     );
@@ -210,8 +212,10 @@ export function useMatchTrackerController({
   const [finalScoreRight, setFinalScoreRight] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isUndoing, setIsUndoing] = useState<boolean>(false);
+  const [liveSyncCount, setLiveSyncCount] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const isSyncingLiveMatch = liveSyncCount > 0;
   const syncQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
 
   const effectiveToken = token?.trim() || getSessionToken() || undefined;
@@ -289,7 +293,9 @@ export function useMatchTrackerController({
       const candidateRight = overrideRight || rightTeamId;
       const validIds = teams.map((t) => t.id).filter((id) => isUuid(id));
 
-      let resolvedLeft = isUuid(candidateLeft) ? candidateLeft : (validIds[0] ?? "");
+      let resolvedLeft = isUuid(candidateLeft)
+        ? candidateLeft
+        : (validIds[0] ?? "");
       let resolvedRight = isUuid(candidateRight)
         ? candidateRight
         : (validIds.find((id) => id !== resolvedLeft) ?? "");
@@ -322,24 +328,29 @@ export function useMatchTrackerController({
       const [teamAId, teamBId] = pair;
       const runTask = async (): Promise<string | null> => {
         const targetId = params.knownMatchId ?? activeMatchId;
-        const saved = await saveMatchResult(
-          gameId,
-          {
-            match_id: targetId && isUuid(targetId) ? targetId : undefined,
-            team_a_id: teamAId,
-            team_b_id: teamBId,
-            match_order: matchNumber,
-            set_number: 1,
-            team_a_score: Math.max(0, params.nextLeft),
-            team_b_score: Math.max(0, params.nextRight),
-            match_status: "live",
-          },
-          { apiBaseUrl }
-        );
-        if (saved?.id && saved.id !== activeMatchId) {
-          setActiveMatchId(saved.id);
+        setLiveSyncCount((c) => c + 1);
+        try {
+          const saved = await saveMatchResult(
+            gameId,
+            {
+              match_id: targetId && isUuid(targetId) ? targetId : undefined,
+              team_a_id: teamAId,
+              team_b_id: teamBId,
+              match_order: matchNumber,
+              set_number: 1,
+              team_a_score: Math.max(0, params.nextLeft),
+              team_b_score: Math.max(0, params.nextRight),
+              match_status: "live",
+            },
+            { apiBaseUrl }
+          );
+          if (saved?.id && saved.id !== activeMatchId) {
+            setActiveMatchId(saved.id);
+          }
+          return saved?.id ?? targetId ?? null;
+        } finally {
+          setLiveSyncCount((c) => Math.max(0, c - 1));
         }
-        return saved?.id ?? targetId ?? null;
       };
 
       const chained = syncQueueRef.current.then(runTask, runTask);
@@ -530,7 +541,11 @@ export function useMatchTrackerController({
     setActivePlayer(null);
     setSubMode(false);
 
-    if (isUuid(outgoing.teamId) && isUuid(outgoing.id) && isUuid(replacement.id)) {
+    if (
+      isUuid(outgoing.teamId) &&
+      isUuid(outgoing.id) &&
+      isUuid(replacement.id)
+    ) {
       try {
         const resolvedMatchId = await ensureLiveMatchId({
           nextLeft: scoreLeft,
@@ -693,7 +708,11 @@ export function useMatchTrackerController({
       return;
     }
 
-    if (!isUuid(leftTeamId) || !isUuid(rightTeamId) || leftTeamId === rightTeamId) {
+    if (
+      !isUuid(leftTeamId) ||
+      !isUuid(rightTeamId) ||
+      leftTeamId === rightTeamId
+    ) {
       setErrorMessage("Выберите две разные сохранённые команды слева и справа.");
       return;
     }
@@ -704,7 +723,8 @@ export function useMatchTrackerController({
       await saveMatchResult(
         gameId,
         {
-          match_id: activeMatchId && isUuid(activeMatchId) ? activeMatchId : undefined,
+          match_id:
+            activeMatchId && isUuid(activeMatchId) ? activeMatchId : undefined,
           team_a_id: leftTeamId,
           team_b_id: rightTeamId,
           match_order: matchNumber,
@@ -753,6 +773,7 @@ export function useMatchTrackerController({
     finalScoreRight,
     isSubmitting,
     isUndoing,
+    isSyncingLiveMatch,
     errorMessage,
     setActivePlayer,
     setSubMode,

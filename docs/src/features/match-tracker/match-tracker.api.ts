@@ -1,0 +1,258 @@
+import { getSessionToken } from '../auth/session-store';
+
+export interface GameSummaryItem {
+  id: string;
+  community_id: string;
+  title: string;
+  game_date: string;
+  start_time: string;
+  end_time: string;
+  player_limit: number;
+  status: string;
+  confirmed_count: number;
+  reserve_count: number;
+  announcement_status?: string | null;
+}
+
+export interface SignedUpPlayerItem {
+  signup_id: string;
+  player_id: string;
+  name: string;
+  telegram_username?: string | null;
+  gender: string;
+  signup_status: string;
+  payment_status: string;
+}
+
+export interface CommunityActionItem {
+  id: string;
+  community_id: string;
+  title: string;
+  points: number;
+}
+
+export interface GameTeamItem {
+  id: string;
+  game_id: string;
+  name: string;
+  player_ids: string[];
+}
+
+export interface GameMatchItem {
+  id: string;
+  game_id: string;
+  team_a_id: string;
+  team_b_id: string;
+  match_order: number;
+  set_number: number;
+  team_a_score: number;
+  team_b_score: number;
+  match_status: 'pending' | 'scheduled' | 'live' | 'finished';
+  finished_at?: string | null;
+}
+
+export interface SubstitutionItem {
+  id: string;
+  game_id: string;
+  match_id: string;
+  team_id: string;
+  set_number: number;
+  outgoing_player_id: string;
+  incoming_player_id: string;
+  played_full_set: boolean;
+  credit_player_id: string;
+  created_at: string;
+}
+
+export interface ActionLogItem {
+  id: string;
+  game_id: string;
+  match_id?: string | null;
+  action_id: string;
+  action_title: string;
+  points: number;
+  player_id?: string | null;
+  player_name?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ScoreboardInfo {
+  enabled: boolean;
+  scoreboard_id?: string | null;
+  name?: string | null;
+  version: number;
+}
+
+export interface MatchWorkspaceResponse {
+  game_id: string;
+  community_id: string;
+  title: string;
+  game_date: string;
+  start_time: string;
+  end_time: string;
+  status: string;
+  scoreboard: ScoreboardInfo;
+  signups: SignedUpPlayerItem[];
+  actions: CommunityActionItem[];
+  teams: GameTeamItem[];
+  matches: GameMatchItem[];
+  substitutions: SubstitutionItem[];
+  action_logs: ActionLogItem[];
+}
+
+export interface MatchTrackerApiOptions {
+  apiBaseUrl?: string;
+  initDataRaw?: string;
+}
+
+function resolveApiBase(explicitBaseUrl?: string): string {
+  const raw = explicitBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? '';
+  return raw.replace(/\/+$/, '');
+}
+
+function buildHeaders(options?: MatchTrackerApiOptions): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getSessionToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (options?.initDataRaw) {
+    headers['X-Telegram-Init-Data'] = options.initDataRaw;
+  }
+  return headers;
+}
+
+async function handleJson<T>(res: Response, fallback: string): Promise<T> {
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text || fallback);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function fetchCommunityGames(
+  communityId: string,
+  options?: MatchTrackerApiOptions,
+): Promise<GameSummaryItem[]> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/communities/${communityId}/games`,
+    { headers: buildHeaders(options) },
+  );
+  return handleJson<GameSummaryItem[]>(res, 'Не удалось загрузить игры/анонсы группы');
+}
+
+export async function fetchMatchWorkspace(
+  gameId: string,
+  options?: MatchTrackerApiOptions,
+): Promise<MatchWorkspaceResponse> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/match-workspace`,
+    { headers: buildHeaders(options) },
+  );
+  return handleJson<MatchWorkspaceResponse>(res, 'Не удалось загрузить данные матча');
+}
+
+export async function saveGameRosters(
+  gameId: string,
+  teams: Array<{ id?: string; name: string; player_ids: string[] }>,
+  options?: MatchTrackerApiOptions,
+): Promise<GameTeamItem[]> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/rosters`,
+    {
+      method: 'PUT',
+      headers: buildHeaders(options),
+      body: JSON.stringify({ teams }),
+    },
+  );
+  return handleJson<GameTeamItem[]>(res, 'Не удалось сохранить составы');
+}
+
+export async function saveMatchResult(
+  gameId: string,
+  payload: {
+    match_id?: string;
+    team_a_id: string;
+    team_b_id: string;
+    match_order?: number;
+    set_number?: number;
+    team_a_score: number;
+    team_b_score: number;
+    match_status?: 'pending' | 'scheduled' | 'live' | 'finished';
+  },
+  options?: MatchTrackerApiOptions,
+): Promise<GameMatchItem> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/matches`,
+    {
+      method: 'POST',
+      headers: buildHeaders(options),
+      body: JSON.stringify(payload),
+    },
+  );
+  return handleJson<GameMatchItem>(res, 'Не удалось сохранить результат матча');
+}
+
+export async function createSubstitution(
+  gameId: string,
+  payload: {
+    match_id: string;
+    team_id: string;
+    set_number?: number;
+    outgoing_player_id: string;
+    incoming_player_id: string;
+    played_full_set?: boolean;
+    credit_player_id?: string;
+  },
+  options?: MatchTrackerApiOptions,
+): Promise<SubstitutionItem> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/substitutions`,
+    {
+      method: 'POST',
+      headers: buildHeaders(options),
+      body: JSON.stringify(payload),
+    },
+  );
+  return handleJson<SubstitutionItem>(res, 'Не удалось зафиксировать замену');
+}
+
+export async function recordGameAction(
+  gameId: string,
+  payload: {
+    match_id?: string;
+    action_id: string;
+    player_id?: string;
+    increment_score_team_id?: string;
+    details?: Record<string, unknown>;
+  },
+  options?: MatchTrackerApiOptions,
+): Promise<ActionLogItem> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/actions`,
+    {
+      method: 'POST',
+      headers: buildHeaders(options),
+      body: JSON.stringify(payload),
+    },
+  );
+  return handleJson<ActionLogItem>(res, 'Не удалось записать активность');
+}
+
+export async function deleteGameActionLog(
+  gameId: string,
+  actionLogId: string,
+  options?: MatchTrackerApiOptions,
+): Promise<void> {
+  const res = await fetch(
+    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/actions/${actionLogId}`,
+    {
+      method: 'DELETE',
+      headers: buildHeaders(options),
+    },
+  );
+  if (!res.ok) {
+    throw new Error('Не удалось отменить действие');
+  }
+}

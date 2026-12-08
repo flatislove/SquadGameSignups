@@ -132,11 +132,31 @@ CREATE TABLE IF NOT EXISTS public.players (
     telegram_username text,
     name text NOT NULL,
     role public.community_role NOT NULL DEFAULT 'member',
+    gender text NOT NULL DEFAULT 'unknown' CHECK (gender IN ('male', 'female', 'unknown')),
     is_active boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT uq_players_id_community UNIQUE (id, community_id)
 );
+
+-- На случай, если таблица players уже существовала без колонки gender:
+ALTER TABLE public.players
+    ADD COLUMN IF NOT EXISTS gender text NOT NULL DEFAULT 'unknown';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'chk_players_gender'
+          AND conrelid = 'public.players'::regclass
+    ) THEN
+        ALTER TABLE public.players
+            ADD CONSTRAINT chk_players_gender
+            CHECK (gender IN ('male', 'female', 'unknown'));
+    END IF;
+END
+$$;
 
 CREATE TRIGGER trg_players_updated_at
     BEFORE UPDATE ON public.players
@@ -156,6 +176,9 @@ CREATE INDEX IF NOT EXISTS ix_players_community_active
 
 CREATE INDEX IF NOT EXISTS ix_players_community_role
     ON public.players (community_id, role);
+
+CREATE INDEX IF NOT EXISTS ix_players_community_gender
+    ON public.players (community_id, gender);
 
 CREATE INDEX IF NOT EXISTS ix_players_user_id
     ON public.players (user_id)

@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from "react";
+import { useSignupSession } from "../app/providers";
 import type { UserCommunity } from "../features/communities/communities.api";
-import { setSessionToken } from "../features/auth/session-store";
+import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
+import { setSelectedCommunityId, setSessionToken } from "../features/auth/session-store";
 import { MenuPage, type MenuSection } from "./MenuPage";
-import { GamePage } from "./GamePage";
+import { GamesListPage } from "./GamesListPage";
+import { GameMatchPage } from "./GameMatchPage";
 import { ReportsPage } from "./ReportsPage";
 import { ManagementPage } from "./ManagementPage";
 import { SettingsPage } from "./SettingsPage";
@@ -14,16 +17,22 @@ type ActiveView = "menu" | MenuSection;
 interface WorkspaceFlowProps {
   community: UserCommunity;
   token?: string | null;
+  apiBaseUrl?: string;
   onExitToLogin: () => void;
 }
 
 export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   community,
   token,
+  apiBaseUrl,
   onExitToLogin,
 }) => {
+  const session = useSignupSession();
+  const resolvedApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+
   const [view, setView] = useState<ActiveView>("menu");
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [selectedMatchGame, setSelectedMatchGame] = useState<GameSummaryItem | null>(null);
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
 
@@ -34,13 +43,19 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   }, [token]);
 
   useEffect(() => {
+    setSelectedCommunityId(communityId);
     setView("menu");
     setSelectedGameId(null);
+    setSelectedMatchGame(null);
   }, [communityId]);
 
   const handleSelectSection = (nextSection: MenuSection) => {
+    setSelectedCommunityId(communityId);
     if (nextSection === "signup") {
       setSelectedGameId(null);
+    }
+    if (nextSection === "game") {
+      setSelectedMatchGame(null);
     }
     setView(nextSection);
   };
@@ -56,8 +71,23 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       );
     }
     if (view === "game") {
+      if (selectedMatchGame) {
+        return (
+          <GameMatchPage
+            gameId={selectedMatchGame.id}
+            apiBaseUrl={resolvedApiBaseUrl}
+            onBack={() => setSelectedMatchGame(null)}
+          />
+        );
+      }
+
       return (
-        <GamePage community={community} onBack={() => setView("menu")} />
+        <GamesListPage
+          apiBaseUrl={resolvedApiBaseUrl}
+          communityId={communityId}
+          onBack={() => setView("menu")}
+          onSelectGame={(game) => setSelectedMatchGame(game)}
+        />
       );
     }
     if (view === "signup") {

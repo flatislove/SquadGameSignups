@@ -1,8 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSignupSession } from "../app/providers";
 import { getSessionToken, setSessionToken } from "../features/auth/session-store";
 import type { UserCommunity } from "../features/communities/communities.api";
-import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
+import {
+  fetchMatchWorkspace,
+  type GameSummaryItem,
+  type MatchWorkspaceResponse,
+} from "../features/match-tracker/match-tracker.api";
 import {
   GameLineupsPage,
   type LineupTeam,
@@ -26,6 +30,43 @@ interface StoredGameLineups {
   matchPlayers: MatchLineupPlayer[];
 }
 
+function buildLineupsFromWorkspace(
+  workspace: MatchWorkspaceResponse
+): StoredGameLineups {
+  const playerMap = new Map(
+    workspace.signups.map((s) => [
+      s.player_id,
+      { name: s.name, username: s.telegram_username ?? null },
+    ])
+  );
+
+  const teams: LineupTeam[] = workspace.teams.map((t) => ({
+    id: t.id,
+    name: t.name,
+    playerIds: t.player_ids,
+  }));
+
+  const matchTeams: MatchLineupTeam[] = teams.map((t) => ({
+    id: t.id,
+    name: t.name.trim() || "Команда",
+  }));
+
+  const matchPlayers: MatchLineupPlayer[] = [];
+  for (const team of teams) {
+    for (const pid of team.playerIds) {
+      const info = playerMap.get(pid);
+      matchPlayers.push({
+        id: pid,
+        name: info?.name ?? pid.slice(0, 8),
+        username: info?.username ?? null,
+        teamId: team.id,
+      });
+    }
+  }
+
+  return { teams, matchTeams, matchPlayers };
+}
+
 export const GamePage: React.FC<GamePageProps> = ({
   community,
   apiBaseUrl,
@@ -40,6 +81,9 @@ export const GamePage: React.FC<GamePageProps> = ({
   const [selectedGame, setSelectedGame] = useState<GameSummaryItem | null>(null);
   const [viewMode, setViewMode] = useState<GameViewMode>("list");
   const [lineupsByGame, setLineupsByGame] = useState<Record<string, StoredGameLineups>>({});
+  const [workspaceByGame, setWorkspaceByGame] = useState<
+    Record<string, MatchWorkspaceResponse>
+  >({});
 
   useEffect(() => {
     const existing = getSessionToken();
@@ -78,7 +122,29 @@ export const GamePage: React.FC<GamePageProps> = ({
     };
   }, [resolvedApiBaseUrl, session.initDataRaw]);
 
+  const loadWorkspaceForGame = useCallback(
+    async (gameId: string) => {
+      try {
+        const ws = await fetchMatchWorkspace(gameId, {
+          apiBaseUrl: resolvedApiBaseUrl,
+          initDataRaw: session.initDataRaw,
+        });
+        setWorkspaceByGame((prev) => ({ ...prev, [gameId]: ws }));
+        if (ws.teams.length > 0) {
+          setLineupsByGame((prev) => ({
+            ...prev,
+            [gameId]: buildLineupsFromWorkspace(ws),
+          }));
+        }
+      } catch {
+        // Если workspace пока недоступен, оставляем локальные данные
+      }
+    },
+    [resolvedApiBaseUrl, session.initDataRaw]
+  );
+
   const currentLineups = selectedGame ? lineupsByGame[selectedGame.id] : undefined;
+  const currentWorkspace = selectedGame ? workspaceByGame[selectedGame.id] : undefined;
 
   if (selectedGame && viewMode === "lineups") {
     return (
@@ -94,7 +160,10 @@ export const GamePage: React.FC<GamePageProps> = ({
             [selectedGame.id]: payload,
           }));
         }}
-        onBack={() => setViewMode("match")}
+        onBack={() => {
+          void loadWorkspaceForGame(selectedGame.id);
+          setViewMode("match");
+        }}
       />
     );
   }
@@ -108,6 +177,7 @@ export const GamePage: React.FC<GamePageProps> = ({
         token={authToken}
         initialTeams={currentLineups?.matchTeams}
         initialPlayers={currentLineups?.matchPlayers}
+        initialWorkspace={currentWorkspace}
         onOpenLineups={() => setViewMode("lineups")}
         onBack={() => {
           setSelectedGame(null);
@@ -125,6 +195,7 @@ export const GamePage: React.FC<GamePageProps> = ({
       onSelectGame={(game) => {
         setSelectedGame(game);
         setViewMode("match");
+        void loadWorkspaceForGame(game.id);
       }}
     />
   );

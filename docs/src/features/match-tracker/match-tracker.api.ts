@@ -197,7 +197,8 @@ export async function saveMatchResult(
 export async function createSubstitution(
   gameId: string,
   payload: {
-    match_id: string;
+    match_id?: string | null;
+    match_order?: number;
     team_id: string;
     set_number?: number;
     outgoing_player_id: string;

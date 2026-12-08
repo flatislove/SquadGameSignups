@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
+from backend.app.domains.match_tracker.repository import MatchTrackerRepository
 from backend.app.domains.match_tracker.schemas import (
     ActionLogItem,
     CommunityActionItem,
@@ -37,7 +37,7 @@ def _bad_request(detail: str) -> HTTPException:
 
 class MatchTrackerService:
     def __init__(self, session: AsyncSession) -> None:
-        self._session = session
+        self._repo = MatchTrackerRepository(session)
         self._communities = CommunitiesService(session)
 
     async def list_community_games(
@@ -46,93 +46,54 @@ class MatchTrackerService:
         community_id: UUID,
     ) -> list[GameSummaryItem]:
         await self._communities.get_accessible_community_or_404(community_id, tg_user_id)
-
-        rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        g.id,
-                        g.community_id,
-                        g.title,
-                        g.game_date,
-                        g.start_time,
-                        g.end_time,
-                        g.player_limit,
-                        g.status::text AS status,
-                        COUNT(*) FILTER (WHERE gs.signup_status = 'confirmed')::int AS confirmed_count,
-                        COUNT(*) FILTER (WHERE gs.signup_status = 'reserve')::int AS reserve_count,
-                        a.status::text AS announcement_status
-                    FROM public.games g
-                    LEFT JOIN public.game_signups gs
-                        ON gs.game_id = g.id AND gs.community_id = g.community_id
-                    LEFT JOIN public.announcements a
-                        ON a.game_id = g.id
-                    WHERE g.community_id = :community_id
-                      AND g.status IN ('scheduled', 'open', 'live', 'closed')
-                    GROUP BY g.id, a.status
-                    ORDER BY g.game_date DESC, g.start_time DESC, g.created_at DESC
-                    """
-                ),
-                {"community_id": str(community_id)},
-            )
-        ).mappings().all()
-
-        return [GameSummaryItem(**dict(r)) for r in rows]
+        rows = await self._repo.list_community_games(community_id)
+        return [GameSummaryItem(**r) for r in rows]
 
     async def _get_game_and_check_access(self, tg_user_id: int, game_id: UUID) -> dict[str, Any]:
-        game_row = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        g.id,
-                        g.community_id,
-                        g.title,
-                        g.game_date,
-                        g.start_time,
-                        g.end_time,
-                        g.status::text AS status,
-                        c.settings
-                    FROM public.games g
-                    JOIN public.communities c ON c.id = g.community_id
-                    WHERE g.id = :game_id
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().first()
-
-        if not game_row:
+        game = await self._repo.get_game_with_community_settings(game_id)
+        if not game:
             raise NotFoundError("Game not found")
 
         await self._communities.get_accessible_community_or_404(
-            game_row["community_id"],
+            game["community_id"],
             tg_user_id,
         )
-        return dict(game_row)
+        return game
 
     async def _ensure_default_teams(self, game_id: UUID) -> None:
-        existing = (
-            await self._session.execute(
-                text("SELECT id FROM public.game_teams WHERE game_id = :game_id LIMIT 1"),
-                {"game_id": str(game_id)},
-            )
-        ).first()
-        if existing:
+        if await self._repo.has_game_teams(game_id):
             return
 
         for name in ("K1", "K2", "K3"):
-            await self._session.execute(
-                text(
-                    """
-                    INSERT INTO public.game_teams (game_id, name)
-                    VALUES (:game_id, :name)
-                    ON CONFLICT (game_id, name) DO NOTHING
-                    """
-                ),
-                {"game_id": str(game_id), "name": name},
-            )
+            await self._repo.insert_game_team_if_absent(game_id, name)
+
+    async def _get_or_create_live_match_id(
+        self,
+        game_id: UUID,
+        match_order: int,
+        set_number: int,
+        active_team_id: UUID,
+    ) -> UUID:
+        existing_id = await self._repo.find_open_match_id(game_id, match_order, set_number)
+        if existing_id:
+            return existing_id
+
+        team_rows = await self._repo.list_game_teams(game_id)
+        team_ids = [r["id"] for r in team_rows]
+        if active_team_id not in team_ids:
+            raise _bad_request("Team does not belong to this game")
+
+        team_b_id = next((tid for tid in team_ids if tid != active_team_id), None)
+        if team_b_id is None:
+            raise _bad_request("At least two teams are required in the game to create a match")
+
+        return await self._repo.create_live_match(
+            game_id=game_id,
+            team_a_id=active_team_id,
+            team_b_id=team_b_id,
+            match_order=match_order,
+            set_number=set_number,
+        )
 
     async def get_workspace(self, tg_user_id: int, game_id: UUID) -> MatchWorkspaceResponse:
         game = await self._get_game_and_check_access(tg_user_id, game_id)
@@ -141,22 +102,7 @@ class MatchTrackerService:
 
         settings_obj = game.get("settings") or {}
         use_scoreboard = bool(settings_obj.get("use_scoreboard", False))
-
-        sb_row = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT id, name, version
-                    FROM public.scoreboards
-                    WHERE active_game_id = :game_id
-                       OR community_id = :community_id
-                    ORDER BY (active_game_id = :game_id) DESC, updated_at DESC
-                    LIMIT 1
-                    """
-                ),
-                {"game_id": str(game_id), "community_id": str(community_id)},
-            )
-        ).mappings().first()
+        sb_row = await self._repo.get_scoreboard_info(game_id, community_id)
 
         scoreboard = ScoreboardInfo(
             enabled=use_scoreboard,
@@ -165,72 +111,10 @@ class MatchTrackerService:
             version=int(sb_row["version"]) if sb_row else 0,
         )
 
-        signups_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        gs.id AS signup_id,
-                        p.id AS player_id,
-                        p.name,
-                        p.telegram_username,
-                        p.gender,
-                        gs.signup_status::text AS signup_status,
-                        gs.payment_status::text AS payment_status
-                    FROM public.game_signups gs
-                    JOIN public.players p ON p.id = gs.player_id
-                    WHERE gs.game_id = :game_id
-                      AND gs.signup_status <> 'cancelled'
-                    ORDER BY
-                        CASE gs.signup_status WHEN 'confirmed' THEN 0 ELSE 1 END,
-                        gs.created_at ASC
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
-
-        actions_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT id, community_id, title, points
-                    FROM public.community_actions
-                    WHERE community_id = :community_id
-                    ORDER BY created_at ASC, title ASC
-                    """
-                ),
-                {"community_id": str(community_id)},
-            )
-        ).mappings().all()
-
-        teams_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT id, game_id, name
-                    FROM public.game_teams
-                    WHERE game_id = :game_id
-                    ORDER BY created_at ASC, name ASC
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
-
-        lineup_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT team_id, player_id
-                    FROM public.game_lineups
-                    WHERE game_id = :game_id
-                    ORDER BY created_at ASC
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
+        signups_rows = await self._repo.list_game_signups(game_id)
+        actions_rows = await self._repo.list_community_actions(community_id)
+        teams_rows = await self._repo.list_game_teams(game_id)
+        lineup_rows = await self._repo.list_game_lineups(game_id)
 
         players_by_team: dict[UUID, list[UUID]] = {t["id"]: [] for t in teams_rows}
         for lr in lineup_rows:
@@ -246,80 +130,9 @@ class MatchTrackerService:
             for t in teams_rows
         ]
 
-        matches_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        id,
-                        game_id,
-                        team_a_id,
-                        team_b_id,
-                        match_order,
-                        set_number,
-                        team_a_score,
-                        team_b_score,
-                        match_status::text AS match_status,
-                        finished_at
-                    FROM public.game_matches
-                    WHERE game_id = :game_id
-                    ORDER BY match_order ASC, set_number ASC, created_at ASC
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
-
-        subs_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        id,
-                        game_id,
-                        match_id,
-                        team_id,
-                        set_number,
-                        outgoing_player_id,
-                        incoming_player_id,
-                        played_full_set,
-                        credit_player_id,
-                        created_at
-                    FROM public.match_substitutions
-                    WHERE game_id = :game_id
-                    ORDER BY created_at DESC
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
-
-        logs_rows = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT
-                        l.id,
-                        l.game_id,
-                        l.match_id,
-                        l.action_id,
-                        ca.title AS action_title,
-                        ca.points,
-                        l.player_id,
-                        p.name AS player_name,
-                        l.details,
-                        l.created_at
-                    FROM public.game_action_logs l
-                    JOIN public.community_actions ca ON ca.id = l.action_id
-                    LEFT JOIN public.players p ON p.id = l.player_id
-                    WHERE l.game_id = :game_id
-                    ORDER BY l.created_at DESC
-                    LIMIT 100
-                    """
-                ),
-                {"game_id": str(game_id)},
-            )
-        ).mappings().all()
+        matches_rows = await self._repo.list_game_matches(game_id)
+        subs_rows = await self._repo.list_game_substitutions(game_id)
+        logs_rows = await self._repo.list_game_action_logs(game_id, limit=100)
 
         return MatchWorkspaceResponse(
             game_id=game["id"],
@@ -330,12 +143,12 @@ class MatchTrackerService:
             end_time=game["end_time"],
             status=game["status"],
             scoreboard=scoreboard,
-            signups=[SignedUpPlayerItem(**dict(r)) for r in signups_rows],
-            actions=[CommunityActionItem(**dict(r)) for r in actions_rows],
+            signups=[SignedUpPlayerItem(**r) for r in signups_rows],
+            actions=[CommunityActionItem(**r) for r in actions_rows],
             teams=teams,
-            matches=[GameMatchItem(**dict(r)) for r in matches_rows],
-            substitutions=[SubstitutionItem(**dict(r)) for r in subs_rows],
-            action_logs=[ActionLogItem(**dict(r)) for r in logs_rows],
+            matches=[GameMatchItem(**r) for r in matches_rows],
+            substitutions=[SubstitutionItem(**r) for r in subs_rows],
+            action_logs=[ActionLogItem(**r) for r in logs_rows],
         )
 
     async def update_rosters(
@@ -346,87 +159,51 @@ class MatchTrackerService:
     ) -> list[GameTeamItem]:
         await self._get_game_and_check_access(tg_user_id, game_id)
         seen_players: set[UUID] = set()
+        seen_names: set[str] = set()
         result_teams: list[GameTeamItem] = []
 
-        for t_in in payload.teams:
-            clean_name = t_in.name.strip()
-            if not clean_name:
-                raise _bad_request("Team name must not be empty")
+        try:
+            for t_in in payload.teams:
+                clean_name = t_in.name.strip()
+                if not clean_name:
+                    raise _bad_request("Team name must not be empty")
+                if clean_name in seen_names:
+                    raise _bad_request(f"Duplicate team name '{clean_name}' in game")
+                seen_names.add(clean_name)
 
-            if t_in.id is not None:
-                row = (
-                    await self._session.execute(
-                        text(
-                            """
-                            UPDATE public.game_teams
-                            SET name = :name
-                            WHERE id = :team_id AND game_id = :game_id
-                            RETURNING id, game_id, name
-                            """
-                        ),
-                        {
-                            "team_id": str(t_in.id),
-                            "game_id": str(game_id),
-                            "name": clean_name,
-                        },
+                if t_in.id is not None:
+                    row = await self._repo.update_game_team_name(game_id, t_in.id, clean_name)
+                    if not row:
+                        raise NotFoundError("Team not found in game")
+                    team_id: UUID = row["id"]
+                else:
+                    row = await self._repo.upsert_game_team_by_name(game_id, clean_name)
+                    team_id = row["id"]
+
+                await self._repo.delete_team_lineups(game_id, team_id)
+
+                assigned_for_team: list[UUID] = []
+                for pid in t_in.player_ids:
+                    if pid in seen_players:
+                        continue
+                    seen_players.add(pid)
+                    assigned_for_team.append(pid)
+                    await self._repo.upsert_game_lineup(game_id, team_id, pid)
+
+                result_teams.append(
+                    GameTeamItem(
+                        id=team_id,
+                        game_id=game_id,
+                        name=clean_name,
+                        player_ids=assigned_for_team,
                     )
-                ).mappings().first()
-                if not row:
-                    raise NotFoundError("Team not found in game")
-                team_id: UUID = row["id"]
-            else:
-                row = (
-                    await self._session.execute(
-                        text(
-                            """
-                            INSERT INTO public.game_teams (game_id, name)
-                            VALUES (:game_id, :name)
-                            ON CONFLICT (game_id, name) DO UPDATE SET name = EXCLUDED.name
-                            RETURNING id, game_id, name
-                            """
-                        ),
-                        {"game_id": str(game_id), "name": clean_name},
-                    )
-                ).mappings().first()
-                team_id = row["id"]
-
-            await self._session.execute(
-                text("DELETE FROM public.game_lineups WHERE game_id = :game_id AND team_id = :team_id"),
-                {"game_id": str(game_id), "team_id": str(team_id)},
-            )
-
-            assigned_for_team: list[UUID] = []
-            for pid in t_in.player_ids:
-                if pid in seen_players:
-                    continue
-                seen_players.add(pid)
-                assigned_for_team.append(pid)
-                await self._session.execute(
-                    text(
-                        """
-                        INSERT INTO public.game_lineups (game_id, team_id, player_id)
-                        VALUES (:game_id, :team_id, :player_id)
-                        ON CONFLICT (game_id, player_id)
-                        DO UPDATE SET team_id = EXCLUDED.team_id
-                        """
-                    ),
-                    {
-                        "game_id": str(game_id),
-                        "team_id": str(team_id),
-                        "player_id": str(pid),
-                    },
                 )
 
-            result_teams.append(
-                GameTeamItem(
-                    id=team_id,
-                    game_id=game_id,
-                    name=clean_name,
-                    player_ids=assigned_for_team,
-                )
-            )
+            await self._repo.commit()
+        except IntegrityError as exc:
+            await self._repo.rollback()
+            raise _bad_request("Team name or lineup assignment conflicts with game rules") from exc
 
-        await self._session.commit()
         return result_teams
 
     async def upsert_match_result(
@@ -444,76 +221,35 @@ class MatchTrackerService:
         )
 
         if payload.match_id is not None:
-            row = (
-                await self._session.execute(
-                    text(
-                        """
-                        UPDATE public.game_matches
-                        SET
-                            team_a_id = :team_a_id,
-                            team_b_id = :team_b_id,
-                            match_order = :match_order,
-                            set_number = :set_number,
-                            team_a_score = :team_a_score,
-                            team_b_score = :team_b_score,
-                            match_status = CAST(:match_status AS public.match_status),
-                            finished_at = :finished_at
-                        WHERE id = :match_id AND game_id = :game_id
-                        RETURNING
-                            id, game_id, team_a_id, team_b_id, match_order, set_number,
-                            team_a_score, team_b_score, match_status::text AS match_status, finished_at
-                        """
-                    ),
-                    {
-                        "match_id": str(payload.match_id),
-                        "game_id": str(game_id),
-                        "team_a_id": str(payload.team_a_id),
-                        "team_b_id": str(payload.team_b_id),
-                        "match_order": payload.match_order,
-                        "set_number": payload.set_number,
-                        "team_a_score": payload.team_a_score,
-                        "team_b_score": payload.team_b_score,
-                        "match_status": payload.match_status,
-                        "finished_at": finished_at,
-                    },
-                )
-            ).mappings().first()
+            row = await self._repo.update_game_match(
+                game_id=game_id,
+                match_id=payload.match_id,
+                team_a_id=payload.team_a_id,
+                team_b_id=payload.team_b_id,
+                match_order=payload.match_order,
+                set_number=payload.set_number,
+                team_a_score=payload.team_a_score,
+                team_b_score=payload.team_b_score,
+                match_status=payload.match_status,
+                finished_at=finished_at,
+            )
             if not row:
                 raise NotFoundError("Match not found")
         else:
-            row = (
-                await self._session.execute(
-                    text(
-                        """
-                        INSERT INTO public.game_matches (
-                            game_id, team_a_id, team_b_id, match_order, set_number,
-                            team_a_score, team_b_score, match_status, finished_at
-                        )
-                        VALUES (
-                            :game_id, :team_a_id, :team_b_id, :match_order, :set_number,
-                            :team_a_score, :team_b_score, CAST(:match_status AS public.match_status), :finished_at
-                        )
-                        RETURNING
-                            id, game_id, team_a_id, team_b_id, match_order, set_number,
-                            team_a_score, team_b_score, match_status::text AS match_status, finished_at
-                        """
-                    ),
-                    {
-                        "game_id": str(game_id),
-                        "team_a_id": str(payload.team_a_id),
-                        "team_b_id": str(payload.team_b_id),
-                        "match_order": payload.match_order,
-                        "set_number": payload.set_number,
-                        "team_a_score": payload.team_a_score,
-                        "team_b_score": payload.team_b_score,
-                        "match_status": payload.match_status,
-                        "finished_at": finished_at,
-                    },
-                )
-            ).mappings().first()
+            row = await self._repo.insert_game_match(
+                game_id=game_id,
+                team_a_id=payload.team_a_id,
+                team_b_id=payload.team_b_id,
+                match_order=payload.match_order,
+                set_number=payload.set_number,
+                team_a_score=payload.team_a_score,
+                team_b_score=payload.team_b_score,
+                match_status=payload.match_status,
+                finished_at=finished_at,
+            )
 
-        await self._session.commit()
-        return GameMatchItem(**dict(row))
+        await self._repo.commit()
+        return GameMatchItem(**row)
 
     async def create_substitution(
         self,
@@ -526,42 +262,35 @@ class MatchTrackerService:
             raise _bad_request("Outgoing and incoming players must differ")
 
         credit_id = payload.credit_player_id or payload.outgoing_player_id
+        if credit_id not in (payload.outgoing_player_id, payload.incoming_player_id):
+            raise _bad_request("credit_player_id must match outgoing or incoming player")
 
-        row = (
-            await self._session.execute(
-                text(
-                    """
-                    INSERT INTO public.match_substitutions (
-                        game_id, match_id, team_id, set_number,
-                        outgoing_player_id, incoming_player_id,
-                        played_full_set, credit_player_id
-                    )
-                    VALUES (
-                        :game_id, :match_id, :team_id, :set_number,
-                        :outgoing_player_id, :incoming_player_id,
-                        :played_full_set, :credit_player_id
-                    )
-                    RETURNING
-                        id, game_id, match_id, team_id, set_number,
-                        outgoing_player_id, incoming_player_id,
-                        played_full_set, credit_player_id, created_at
-                    """
-                ),
-                {
-                    "game_id": str(game_id),
-                    "match_id": str(payload.match_id),
-                    "team_id": str(payload.team_id),
-                    "set_number": payload.set_number,
-                    "outgoing_player_id": str(payload.outgoing_player_id),
-                    "incoming_player_id": str(payload.incoming_player_id),
-                    "played_full_set": payload.played_full_set,
-                    "credit_player_id": str(credit_id),
-                },
+        match_id = payload.match_id
+        if match_id is None:
+            match_id = await self._get_or_create_live_match_id(
+                game_id=game_id,
+                match_order=payload.match_order,
+                set_number=payload.set_number,
+                active_team_id=payload.team_id,
             )
-        ).mappings().first()
 
-        await self._session.commit()
-        return SubstitutionItem(**dict(row))
+        try:
+            row = await self._repo.insert_substitution(
+                game_id=game_id,
+                match_id=match_id,
+                team_id=payload.team_id,
+                set_number=payload.set_number,
+                outgoing_player_id=payload.outgoing_player_id,
+                incoming_player_id=payload.incoming_player_id,
+                played_full_set=payload.played_full_set,
+                credit_player_id=credit_id,
+            )
+            await self._repo.commit()
+        except IntegrityError as exc:
+            await self._repo.rollback()
+            raise _bad_request("Invalid match, team, or player reference for substitution") from exc
+
+        return SubstitutionItem(**row)
 
     async def record_action(
         self,
@@ -569,66 +298,33 @@ class MatchTrackerService:
         game_id: UUID,
         payload: RecordActionRequest,
     ) -> ActionLogItem:
-        await self._get_game_and_check_access(tg_user_id, game_id)
+        game = await self._get_game_and_check_access(tg_user_id, game_id)
+        community_id: UUID = game["community_id"]
 
-        action_row = (
-            await self._session.execute(
-                text("SELECT id, title, points FROM public.community_actions WHERE id = :action_id"),
-                {"action_id": str(payload.action_id)},
-            )
-        ).mappings().first()
+        action_row = await self._repo.get_community_action(payload.action_id, community_id)
         if not action_row:
-            raise NotFoundError("Action not found")
+            raise NotFoundError("Action not found in game community")
 
         if payload.match_id is not None and payload.increment_score_team_id is not None:
-            match_row = (
-                await self._session.execute(
-                    text("SELECT team_a_id, team_b_id FROM public.game_matches WHERE id = :match_id AND game_id = :game_id"),
-                    {"match_id": str(payload.match_id), "game_id": str(game_id)},
-                )
-            ).mappings().first()
-            if match_row:
-                if match_row["team_a_id"] == payload.increment_score_team_id:
-                    await self._session.execute(
-                        text("UPDATE public.game_matches SET team_a_score = team_a_score + 1 WHERE id = :match_id"),
-                        {"match_id": str(payload.match_id)},
-                    )
-                elif match_row["team_b_id"] == payload.increment_score_team_id:
-                    await self._session.execute(
-                        text("UPDATE public.game_matches SET team_b_score = team_b_score + 1 WHERE id = :match_id"),
-                        {"match_id": str(payload.match_id)},
-                    )
-
-        log_row = (
-            await self._session.execute(
-                text(
-                    """
-                    INSERT INTO public.game_action_logs (game_id, match_id, action_id, player_id, details)
-                    VALUES (:game_id, :match_id, :action_id, :player_id, CAST(:details AS jsonb))
-                    RETURNING id, game_id, match_id, action_id, player_id, details, created_at
-                    """
-                ),
-                {
-                    "game_id": str(game_id),
-                    "match_id": str(payload.match_id) if payload.match_id else None,
-                    "action_id": str(payload.action_id),
-                    "player_id": str(payload.player_id) if payload.player_id else None,
-                    "details": json.dumps(payload.details),
-                },
+            await self._repo.increment_match_score_for_team(
+                game_id=game_id,
+                match_id=payload.match_id,
+                team_id=payload.increment_score_team_id,
             )
-        ).mappings().first()
+
+        log_row = await self._repo.insert_action_log(
+            game_id=game_id,
+            match_id=payload.match_id,
+            action_id=payload.action_id,
+            player_id=payload.player_id,
+            details=payload.details,
+        )
 
         player_name: str | None = None
         if payload.player_id is not None:
-            p_row = (
-                await self._session.execute(
-                    text("SELECT name FROM public.players WHERE id = :player_id"),
-                    {"player_id": str(payload.player_id)},
-                )
-            ).mappings().first()
-            player_name = p_row["name"] if p_row else None
+            player_name = await self._repo.get_player_name(payload.player_id)
 
-        await self._session.commit()
+        await self._repo.commit()
         return ActionLogItem(
             id=log_row["id"],
             game_id=log_row["game_id"],
@@ -649,18 +345,7 @@ class MatchTrackerService:
         action_log_id: UUID,
     ) -> None:
         await self._get_game_and_check_access(tg_user_id, game_id)
-        deleted = (
-            await self._session.execute(
-                text(
-                    """
-                    DELETE FROM public.game_action_logs
-                    WHERE id = :log_id AND game_id = :game_id
-                    RETURNING id
-                    """
-                ),
-                {"log_id": str(action_log_id), "game_id": str(game_id)},
-            )
-        ).first()
+        deleted = await self._repo.delete_action_log(game_id, action_log_id)
         if not deleted:
             raise NotFoundError("Action log entry not found")
-        await self._session.commit()
+        await self._repo.commit()

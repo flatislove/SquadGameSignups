@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { getSessionToken } from "../features/auth/session-store";
+import {
+  fetchMatchWorkspace,
+  saveGameRosters,
+} from "../features/match-tracker/match-tracker.api";
 
 export interface SignupPlayer {
   id: string;
@@ -39,9 +43,16 @@ export interface GameLineupsPageProps {
   onBack: () => void;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}
+
 const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
-  { id: "team-1", name: "K1", playerIds: [] },
-  { id: "team-2", name: "K2", playerIds: [] },
+  { id: "draft-team-1", name: "K1", playerIds: [] },
+  { id: "draft-team-2", name: "K2", playerIds: [] },
 ];
 
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
@@ -58,8 +69,10 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     initialTeams && initialTeams.length > 0 ? initialTeams : DEFAULT_LINEUP_TEAMS
   );
   const [newTeamName, setNewTeamName] = useState<string>("");
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Попап множественного выбора игроков для конкретной команды
   const [pickerTeamId, setPickerTeamId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -75,20 +88,18 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
   useEffect(() => {
     let cancelled = false;
-    const loadSignupsAndRoster = async () => {
+    const loadSignupsAndWorkspace = async () => {
       try {
         const base = apiBaseUrl.replace(/\/+$/, "");
 
         const [signupsRes, rosterRes] = await Promise.all([
           fetch(`${base}/games/${gameId}/signups`, { headers: authHeaders }),
           communityId
-            ? fetch(`${base}/communities/${communityId}/participants`, { headers: authHeaders })
+            ? fetch(`${base}/communities/${communityId}/participants`, {
+                headers: authHeaders,
+              })
             : Promise.resolve(null),
         ]);
-
-        if (!signupsRes.ok) return;
-        const signupsData = await signupsRes.json();
-        const signupRows = Array.isArray(signupsData) ? signupsData : signupsData?.items ?? [];
 
         const rosterMap = new Map<string, { name: string; username?: string | null }>();
         if (rosterRes && rosterRes.ok) {
@@ -103,7 +114,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
             const name = String(
               row.player_name ?? row.name ?? row.display_name ?? row.first_name ?? ""
             ).trim();
-            const username = (row.telegram_username ?? row.username ?? null) as string | null;
+            const username = (row.telegram_username ?? row.username ?? null) as
+              | string
+              | null;
             if (name || username) {
               rosterMap.set(pid, {
                 name: name || username || pid.slice(0, 8),
@@ -113,7 +126,11 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           }
         }
 
-        if (!cancelled) {
+        if (signupsRes.ok && !cancelled) {
+          const signupsData = await signupsRes.json();
+          const signupRows = Array.isArray(signupsData)
+            ? signupsData
+            : signupsData?.items ?? [];
           setSignedUpPlayers(
             signupRows.map((raw: Record<string, unknown>, idx: number) => {
               const pid = String(raw.player_id ?? raw.playerId ?? raw.id ?? idx);
@@ -136,25 +153,36 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
             })
           );
         }
+
+        const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
+        if (!cancelled && ws.teams.length > 0) {
+          setTeams(
+            ws.teams.map((t) => ({
+              id: t.id,
+              name: t.name,
+              playerIds: t.player_ids,
+            }))
+          );
+        }
       } catch {
-        // Ошибка загрузки списка записавшихся на игру
+        // Ошибка загрузки данных
       }
     };
-    loadSignupsAndRoster();
+    void loadSignupsAndWorkspace();
     return () => {
       cancelled = true;
     };
   }, [apiBaseUrl, authHeaders, communityId, gameId]);
 
-  useEffect(() => {
+  const notifyLineupsChange = (nextTeams: LineupTeam[], roster: SignupPlayer[]) => {
     if (!onLineupsChange) return;
-    const playerById = new Map(signedUpPlayers.map((p) => [p.id, p]));
-    const matchTeams: MatchLineupTeam[] = teams.map((t) => ({
+    const playerById = new Map(roster.map((p) => [p.id, p]));
+    const matchTeams: MatchLineupTeam[] = nextTeams.map((t) => ({
       id: t.id,
       name: t.name.trim() || "Команда",
     }));
     const matchPlayers: MatchLineupPlayer[] = [];
-    for (const team of teams) {
+    for (const team of nextTeams) {
       for (const pid of team.playerIds) {
         const found = playerById.get(pid);
         matchPlayers.push({
@@ -166,27 +194,60 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       }
     }
     onLineupsChange({
-      teams,
+      teams: nextTeams,
       matchTeams,
       matchPlayers,
     });
-  }, [teams, signedUpPlayers, onLineupsChange]);
+  };
+
+  const persistRosters = async (nextTeams: LineupTeam[]) => {
+    setIsSaving(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const saved = await saveGameRosters(
+        gameId,
+        nextTeams.map((t) => ({
+          id: isUuid(t.id) ? t.id : undefined,
+          name: t.name.trim() || "Команда",
+          player_ids: t.playerIds.filter((pid) => isUuid(pid)),
+        })),
+        { apiBaseUrl }
+      );
+      const normalized: LineupTeam[] = saved.map((s) => ({
+        id: s.id,
+        name: s.name,
+        playerIds: s.player_ids,
+      }));
+      setTeams(normalized);
+      notifyLineupsChange(normalized, signedUpPlayers);
+      setStatusMessage("Составы сохранены");
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Не удалось сохранить составы"
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const handleAddTeam = () => {
     const trimmed = newTeamName.trim() || `Команда ${teams.length + 1}`;
     const created: LineupTeam = {
-      id: `team-${crypto.randomUUID()}`,
+      id: `draft-${crypto.randomUUID()}`,
       name: trimmed,
       playerIds: [],
     };
-    setTeams((prev) => [...prev, created]);
+    const next = [...teams, created];
+    setTeams(next);
     setNewTeamName("");
+    notifyLineupsChange(next, signedUpPlayers);
   };
 
   const handleRenameTeam = (teamId: string, nextName: string) => {
-    setTeams((prev) =>
-      prev.map((t) => (t.id === teamId ? { ...t, name: nextName } : t))
-    );
+    const next = teams.map((t) => (t.id === teamId ? { ...t, name: nextName } : t));
+    setTeams(next);
+    notifyLineupsChange(next, signedUpPlayers);
   };
 
   const openAddPlayersModal = (team: LineupTeam) => {
@@ -200,26 +261,28 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     );
   };
 
-  const confirmAddPlayers = () => {
+  const confirmAddPlayers = async () => {
     if (!pickerTeamId) return;
     const uniqueSelected = Array.from(new Set(selectedIds));
-    setTeams((prev) =>
-      prev.map((t) =>
-        t.id === pickerTeamId ? { ...t, playerIds: uniqueSelected } : t
-      )
+    const next = teams.map((t) =>
+      t.id === pickerTeamId ? { ...t, playerIds: uniqueSelected } : t
     );
+    setTeams(next);
     setPickerTeamId(null);
     setSelectedIds([]);
+    notifyLineupsChange(next, signedUpPlayers);
+    await persistRosters(next);
   };
 
-  const removePlayerFromTeam = (teamId: string, playerId: string) => {
-    setTeams((prev) =>
-      prev.map((t) =>
-        t.id === teamId
-          ? { ...t, playerIds: t.playerIds.filter((id) => id !== playerId) }
-          : t
-      )
+  const removePlayerFromTeam = async (teamId: string, playerId: string) => {
+    const next = teams.map((t) =>
+      t.id === teamId
+        ? { ...t, playerIds: t.playerIds.filter((id) => id !== playerId) }
+        : t
     );
+    setTeams(next);
+    notifyLineupsChange(next, signedUpPlayers);
+    await persistRosters(next);
   };
 
   const playerMap = new Map(signedUpPlayers.map((p) => [p.id, p]));
@@ -239,6 +302,13 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       </div>
 
       <h1 className="h5 fw-bold mb-3">Составы</h1>
+
+      {statusMessage && (
+        <div className="alert alert-success py-2 small mb-3">{statusMessage}</div>
+      )}
+      {errorMessage && (
+        <div className="alert alert-danger py-2 small mb-3">{errorMessage}</div>
+      )}
 
       {/* Список записавшихся на игру */}
       <div className="card bg-dark text-light border border-secondary p-3 mb-3">
@@ -322,7 +392,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-sm btn-outline-danger py-0 px-2"
-                          onClick={() => removePlayerFromTeam(team.id, pid)}
+                          onClick={() => void removePlayerFromTeam(team.id, pid)}
                         >
                           ×
                         </button>
@@ -334,12 +404,25 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
             </div>
           ))}
         </div>
+
+        <button
+          type="button"
+          className="btn btn-outline-info w-100 py-2 fw-semibold mt-3"
+          disabled={isSaving}
+          onClick={() => void persistRosters(teams)}
+        >
+          {isSaving ? "Сохранение составов..." : "Сохранить составы в БД"}
+        </button>
       </div>
 
       <button
         type="button"
         className="btn btn-success w-100 py-2 fw-semibold"
-        onClick={onBack}
+        disabled={isSaving}
+        onClick={async () => {
+          await persistRosters(teams);
+          onBack();
+        }}
       >
         Вернуться к матчу
       </button>
@@ -415,7 +498,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                   <button
                     type="button"
                     className="btn btn-primary flex-fill py-2 fw-semibold"
-                    onClick={confirmAddPlayers}
+                    onClick={() => void confirmAddPlayers()}
                   >
                     Сохранить ({selectedIds.length})
                   </button>

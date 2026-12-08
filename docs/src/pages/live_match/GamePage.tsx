@@ -1,19 +1,19 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useSignupSession } from "../app/providers";
-import { getSessionToken, setSessionToken } from "../features/auth/session-store";
-import type { UserCommunity } from "../features/communities/communities.api";
+import { useSignupSession } from "../../app/providers";
+import { getSessionToken, setSessionToken } from "../../features/auth/session-store";
+import type { UserCommunity } from "../../features/communities/communities.api";
 import {
   fetchMatchWorkspace,
   type GameSummaryItem,
   type MatchWorkspaceResponse,
-} from "../features/match-tracker/match-tracker.api";
+} from "../../features/match-tracker/match-tracker.api";
 import {
   GameLineupsPage,
   type LineupTeam,
   type MatchLineupPlayer,
   type MatchLineupTeam,
 } from "./GameLineupsPage";
-import { GamesListPage } from "./GamesListPage";
+import { GamesListPage } from "../GamesListPage";
 import { GameMatchPage } from "./GameMatchPage";
 import {
   LiveMatchesPickerModal,

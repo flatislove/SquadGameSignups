@@ -1,12 +1,12 @@
 import { HashRouter, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { useSignupSession } from "./providers";
-import { GameLineupsPage } from "../pages/GameLineupsPage";
-import { GameMatchPage } from "../pages/GameMatchPage";
+import { GameLineupsPage } from "../pages/live_match/GameLineupsPage";
+import { GameMatchPage } from "../pages/live_match/GameMatchPage";
 import { GamesListPage } from "../pages/GamesListPage";
 import { MenuLoginPage } from "../pages/MenuLoginPage";
 import { SignupGameDetails } from "../pages/signup/SignupGameDetails";
 import { SignupGamesList } from "../pages/signup/SignupGamesList";
-import { ReportsPage } from "../pages/ReportsPage";
+import { ReportsPage } from "../pages/reports/ReportsPage";
 import { getSelectedCommunityId } from "../features/auth/session-store";
 import type { UserCommunity } from "../features/communities/communities.api";
 

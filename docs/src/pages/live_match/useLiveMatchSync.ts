@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveMatchResult } from "../features/match-tracker/match-tracker.api";
+import { saveMatchResult } from "../../features/match-tracker/match-tracker.api";
 import { isUuid, type MatchTeam } from "./matchPage.types";
 import type { ScoreAnimState } from "./MatchScoreboardSection";
 

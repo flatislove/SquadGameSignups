@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getSessionToken } from "../features/auth/session-store";
-import type { UserCommunity } from "../features/communities/communities.api";
+import { getSessionToken } from "../../features/auth/session-store";
+import type { UserCommunity } from "../../features/communities/communities.api";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
 import type {
   PersonalReportStats,

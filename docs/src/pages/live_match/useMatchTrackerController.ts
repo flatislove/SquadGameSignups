@@ -5,7 +5,7 @@ import {
   fetchMatchWorkspace,
   recordGameAction,
   saveMatchResult,
-} from "../features/match-tracker/match-tracker.api";
+} from "../../features/match-tracker/match-tracker.api";
 import {
   isUuid,
   mapWorkspaceLogsForMatch,

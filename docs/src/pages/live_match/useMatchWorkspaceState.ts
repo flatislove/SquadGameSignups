@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { getSessionToken } from "../features/auth/session-store";
+import { getSessionToken } from "../../features/auth/session-store";
 import {
   fetchMatchWorkspace,
   type MatchWorkspaceResponse,
-} from "../features/match-tracker/match-tracker.api";
+} from "../../features/match-tracker/match-tracker.api";
 import {
   buildPlayersFromWorkspace,
   isUuid,

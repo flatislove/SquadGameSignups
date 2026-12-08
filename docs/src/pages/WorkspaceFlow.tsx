@@ -7,16 +7,16 @@ import {
   type GameSummaryItem,
   type MatchWorkspaceResponse,
 } from "../features/match-tracker/match-tracker.api";
-import { GameLineupsPage } from "./GameLineupsPage";
-import { GameMatchPage } from "./GameMatchPage";
+import { GameLineupsPage } from "./live_match/GameLineupsPage";
+import { GameMatchPage } from "./live_match/GameMatchPage";
 import { GamesListPage } from "./GamesListPage";
 import {
   LiveMatchesPickerModal,
   type LiveWorkspaceMatch,
-} from "./LiveMatchesPickerModal";
+} from "./live_match/LiveMatchesPickerModal";
 import { ManagementPage } from "./ManagementPage";
 import { MenuPage, type MenuSection } from "./MenuPage";
-import { ReportsPage } from "./ReportsPage";
+import { ReportsPage } from "./reports/ReportsPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";

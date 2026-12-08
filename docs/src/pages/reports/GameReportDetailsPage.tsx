@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { getSessionToken } from "../features/auth/session-store";
+import { getSessionToken } from "../../features/auth/session-store";
 import type {
   DayTeamStandingRow,
   GameReportDetailsData,

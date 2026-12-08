@@ -7,7 +7,7 @@ import type {
   ReportGameSummary,
   ReportsOverviewData,
   TeamRosterMember,
-} from '../../pages/reports.types';
+} from '../../pages/reports/reports.types';
 
 export interface ReportsRequestOptions {
   apiBaseUrl?: string;

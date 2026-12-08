@@ -1,4 +1,4 @@
-import type { MatchWorkspaceResponse } from "../features/match-tracker/match-tracker.api";
+import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 
 export interface MatchTeam {
   id: string;

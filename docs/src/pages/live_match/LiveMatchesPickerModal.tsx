@@ -1,5 +1,5 @@
 import React from "react";
-import type { MatchWorkspaceResponse } from "../features/match-tracker/match-tracker.api";
+import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 
 export type LiveWorkspaceMatch = MatchWorkspaceResponse["matches"][number];
 

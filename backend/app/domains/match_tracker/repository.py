@@ -136,12 +136,28 @@ class MatchTrackerRepository:
         return row is not None
 
     async def insert_game_team_if_absent(self, game_id: UUID, name: str) -> None:
+        existing = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT id
+                    FROM public.game_teams
+                    WHERE game_id = :game_id AND name = :name
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 1
+                    """
+                ),
+                {"game_id": str(game_id), "name": name},
+            )
+        ).first()
+        if existing:
+            return
+
         await self._session.execute(
             text(
                 """
                 INSERT INTO public.game_teams (game_id, name)
                 VALUES (:game_id, :name)
-                ON CONFLICT (game_id, name) DO NOTHING
                 """
             ),
             {"game_id": str(game_id), "name": name},
@@ -285,13 +301,29 @@ class MatchTrackerRepository:
         return dict(row) if row else None
 
     async def upsert_game_team_by_name(self, game_id: UUID, name: str) -> dict[str, Any]:
+        existing = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT id, game_id, name
+                    FROM public.game_teams
+                    WHERE game_id = :game_id AND name = :name
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 1
+                    """
+                ),
+                {"game_id": str(game_id), "name": name},
+            )
+        ).mappings().first()
+        if existing:
+            return dict(existing)
+
         row = (
             await self._session.execute(
                 text(
                     """
                     INSERT INTO public.game_teams (game_id, name)
                     VALUES (:game_id, :name)
-                    ON CONFLICT (game_id, name) DO UPDATE SET name = EXCLUDED.name
                     RETURNING id, game_id, name
                     """
                 ),

@@ -12,10 +12,7 @@ from backend.app.db.session import Base
 from backend.app.domains.communities.models import CommunityRole
 
 community_role_enum = PG_ENUM(
-    "owner",
-    "admin",
-    "moderator",
-    "member",
+    *(role.value for role in CommunityRole),
     name="community_role",
     schema="public",
     create_type=False,
@@ -86,7 +83,7 @@ class Participant(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),
-        server_onupdate=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
         nullable=False,
     )
 

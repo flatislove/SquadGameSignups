@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -203,6 +204,7 @@ class AnnouncementsService:
         venue_id = payload.venue_id or getattr(community, "default_venue_id", None)
 
         game = Game(
+            id=uuid.uuid4(),
             community_id=payload.community_id,
             venue_id=venue_id,
             title=clean_title,

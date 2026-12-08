@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, ForeignKeyConstraint, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB
@@ -34,14 +34,6 @@ announcement_publish_mode_enum = PG_ENUM(
 
 class Announcement(Base):
     __tablename__ = "announcements"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["game_id", "community_id"],
-            ["games.id", "games.community_id"],
-            name="fk_announcements_game_community",
-            ondelete="CASCADE",
-        ),
-    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -51,12 +43,7 @@ class Announcement(Base):
     )
     game_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        index=True,
-        nullable=False,
-    )
-    community_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("communities.id", ondelete="CASCADE"),
+        ForeignKey("games.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -77,10 +64,6 @@ class Announcement(Base):
         nullable=False,
         server_default="immediate",
         default="immediate",
-    )
-    publish_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
     )
     published_messages: Mapped[dict[str, Any] | list[Any]] = mapped_column(
         JSONB,

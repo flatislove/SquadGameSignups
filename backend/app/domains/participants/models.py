@@ -56,6 +56,12 @@ class Participant(Base):
         server_default=CommunityRole.MEMBER.value,
         default=CommunityRole.MEMBER,
     )
+    gender: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        server_default="unknown",
+        default="unknown",
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

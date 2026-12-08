@@ -36,6 +36,7 @@ class PlayersService:
             community_id=community_id,
             name=payload.name,
             role=payload.role,
+            gender=payload.gender,
             telegram_id=payload.telegram_id,
             telegram_username=payload.telegram_username,
             user_id=payload.user_id,

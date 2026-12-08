@@ -18,10 +18,18 @@ interface SettingsParticipantsPageProps {
   onBack: () => void;
 }
 
+export type ParticipantGender = 'male' | 'female' | 'unknown';
+
 const ROLE_OPTIONS: { value: TelegramGroupRole; label: string }[] = [
   { value: 'member', label: 'Участник (member)' },
   { value: 'administrator', label: 'Администратор (administrator)' },
   { value: 'creator', label: 'Создатель (creator)' },
+];
+
+const GENDER_OPTIONS: { value: ParticipantGender; label: string }[] = [
+  { value: 'unknown', label: 'Не указан (unknown)' },
+  { value: 'male', label: 'Мужской (male)' },
+  { value: 'female', label: 'Женский (female)' },
 ];
 
 function formatRole(role?: TelegramGroupRole | null): string {
@@ -33,6 +41,24 @@ function formatRole(role?: TelegramGroupRole | null): string {
     default:
       return 'member';
   }
+}
+
+function formatGender(gender?: ParticipantGender | string | null): string {
+  switch (gender) {
+    case 'male':
+      return 'male';
+    case 'female':
+      return 'female';
+    default:
+      return 'unknown';
+  }
+}
+
+function normalizeGender(gender?: ParticipantGender | string | null): ParticipantGender {
+  if (gender === 'male' || gender === 'female') {
+    return gender;
+  }
+  return 'unknown';
 }
 
 function normalizeUsername(raw: string): string | null {
@@ -62,12 +88,14 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
 
   const [name, setName] = useState('');
   const [role, setRole] = useState<TelegramGroupRole>('member');
+  const [gender, setGender] = useState<ParticipantGender>('unknown');
   const [telegramUsername, setTelegramUsername] = useState('');
   const [telegramId, setTelegramId] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<TelegramGroupRole>('member');
+  const [editGender, setEditGender] = useState<ParticipantGender>('unknown');
   const [editTelegramUsername, setEditTelegramUsername] = useState('');
   const [editTelegramId, setEditTelegramId] = useState('');
 
@@ -89,6 +117,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     {
       name: string;
       role: TelegramGroupRole;
+      gender: ParticipantGender;
       telegram_username: string | null;
       telegram_id: number | null;
     }
@@ -98,6 +127,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       setActionError(null);
       setName('');
       setRole('member');
+      setGender('unknown');
       setTelegramUsername('');
       setTelegramId('');
       await invalidateParticipants();
@@ -112,6 +142,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       participantId: string;
       name: string;
       role: TelegramGroupRole;
+      gender: ParticipantGender;
       telegram_username: string | null;
       telegram_id: number | null;
     }
@@ -120,6 +151,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       participantId,
       name: nextName,
       role: nextRole,
+      gender: nextGender,
       telegram_username: nextUsername,
       telegram_id: nextTgId,
     }) =>
@@ -129,6 +161,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         {
           name: nextName,
           role: nextRole,
+          gender: nextGender,
           telegram_username: nextUsername,
           telegram_id: nextTgId,
         },
@@ -139,6 +172,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       setEditingId(null);
       setEditName('');
       setEditRole('member');
+      setEditGender('unknown');
       setEditTelegramUsername('');
       setEditTelegramId('');
       await invalidateParticipants();
@@ -157,6 +191,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         setEditingId(null);
         setEditName('');
         setEditRole('member');
+        setEditGender('unknown');
         setEditTelegramUsername('');
         setEditTelegramId('');
       }
@@ -207,6 +242,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     createMutation.mutate({
       name: trimmedName,
       role,
+      gender,
       telegram_username: normalizeUsername(telegramUsername),
       telegram_id: parsedAddTgId,
     });
@@ -217,6 +253,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setEditingId(item.id);
     setEditName(item.name);
     setEditRole(item.role ?? 'member');
+    setEditGender(normalizeGender((item as Participant & { gender?: string | null }).gender));
     setEditTelegramUsername(item.telegram_username ?? '');
     setEditTelegramId(item.telegram_id != null ? String(item.telegram_id) : '');
   };
@@ -226,6 +263,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setEditingId(null);
     setEditName('');
     setEditRole('member');
+    setEditGender('unknown');
     setEditTelegramUsername('');
     setEditTelegramId('');
   };
@@ -256,6 +294,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       participantId,
       name: trimmedName,
       role: editRole,
+      gender: editGender,
       telegram_username: normalizeUsername(editTelegramUsername),
       telegram_id: parsedEditTgId,
     });
@@ -311,6 +350,25 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                   onChange={(e) => setRole(e.target.value as TelegramGroupRole)}
                 >
                   {ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="col-12 col-sm-6">
+                <label htmlFor="participantGender" className="form-label small mb-1">
+                  Пол
+                </label>
+                <select
+                  id="participantGender"
+                  className="form-select bg-dark text-light border-secondary-subtle"
+                  value={gender}
+                  disabled={isMutating}
+                  onChange={(e) => setGender(e.target.value as ParticipantGender)}
+                >
+                  {GENDER_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
@@ -415,6 +473,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 : '—';
               const formattedTgId =
                 item.telegram_id != null ? String(item.telegram_id) : '—';
+              const itemGender = (item as Participant & { gender?: string | null }).gender;
 
               return (
                 <div
@@ -441,6 +500,20 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           }
                         >
                           {ROLE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+                          value={editGender}
+                          disabled={isMutating}
+                          onChange={(e) =>
+                            setEditGender(e.target.value as ParticipantGender)
+                          }
+                        >
+                          {GENDER_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
                               {opt.label}
                             </option>
@@ -489,7 +562,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         <div>
                           <div className="fw-medium text-light">{item.name}</div>
                           <div className="text-body-secondary small">
-                            Роль: {formatRole(item.role)} · Username: {formattedUsername} · ID: {formattedTgId}
+                            Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
                           </div>
                         </div>
                         <div className="d-flex gap-2">

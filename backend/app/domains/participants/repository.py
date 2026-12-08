@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -7,6 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.participants.models import Participant
+
+ParticipantGender = Literal["male", "female", "unknown"]
+
+
+def _normalize_gender(gender: str | None) -> ParticipantGender:
+    if gender == "male":
+        return "male"
+    if gender == "female":
+        return "female"
+    return "unknown"
 
 
 class ParticipantsRepository:
@@ -42,6 +53,7 @@ class ParticipantsRepository:
         community_id: UUID,
         name: str,
         role: CommunityRole = CommunityRole.MEMBER,
+        gender: ParticipantGender | str | None = "unknown",
         telegram_username: str | None = None,
         telegram_id: int | None = None,
         user_id: UUID | None = None,
@@ -52,6 +64,7 @@ class ParticipantsRepository:
             user_id=user_id,
             name=name,
             role=role,
+            gender=_normalize_gender(gender),
             telegram_username=telegram_username,
             telegram_id=telegram_id,
             is_active=True,
@@ -66,11 +79,13 @@ class ParticipantsRepository:
         participant: Participant,
         name: str,
         role: CommunityRole,
+        gender: ParticipantGender | str | None,
         telegram_username: str | None,
         telegram_id: int | None,
     ) -> Participant:
         participant.name = name
         participant.role = role
+        participant.gender = _normalize_gender(gender)
         participant.telegram_username = telegram_username
         participant.telegram_id = telegram_id
         await self._session.flush()

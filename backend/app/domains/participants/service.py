@@ -55,6 +55,7 @@ class ParticipantsService:
                 community_id=community_id,
                 name=clean_name,
                 role=payload.role,
+                gender=payload.gender,
                 telegram_username=payload.telegram_username,
                 telegram_id=payload.telegram_id,
             )
@@ -81,6 +82,7 @@ class ParticipantsService:
                 participant=item,
                 name=clean_name,
                 role=payload.role,
+                gender=payload.gender,
                 telegram_username=payload.telegram_username,
                 telegram_id=payload.telegram_id,
             )

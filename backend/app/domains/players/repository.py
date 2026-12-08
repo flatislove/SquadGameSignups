@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.domains.players.models import Player
 
 TelegramGroupRole = Literal["creator", "administrator", "member"]
+PlayerGender = Literal["male", "female", "unknown"]
 
 
 def _normalize_role(role: str | None) -> TelegramGroupRole | None:
@@ -19,6 +20,14 @@ def _normalize_role(role: str | None) -> TelegramGroupRole | None:
     if role == "member":
         return "member"
     return None
+
+
+def _normalize_gender(gender: str | None) -> PlayerGender:
+    if gender == "male":
+        return "male"
+    if gender == "female":
+        return "female"
+    return "unknown"
 
 
 class PlayersRepository:
@@ -52,16 +61,20 @@ class PlayersRepository:
         community_id: UUID,
         name: str,
         role: TelegramGroupRole | str | None = "member",
+        gender: PlayerGender | str | None = "unknown",
         telegram_id: int | None = None,
         telegram_username: str | None = None,
         user_id: UUID | None = None,
         is_active: bool = True,
     ) -> Player:
         normalized_role = _normalize_role(role) or "member"
+        normalized_gender = _normalize_gender(gender)
         player = Player(
+            id=uuid4(),
             community_id=community_id,
             name=name.strip(),
             role=normalized_role,
+            gender=normalized_gender,
             telegram_id=telegram_id,
             telegram_username=telegram_username,
             user_id=user_id,
@@ -80,6 +93,7 @@ class PlayersRepository:
         telegram_username: str | None,
         display_name: str,
         role: TelegramGroupRole | str | None = None,
+        gender: PlayerGender | str | None = "unknown",
     ) -> Player:
         stmt = (
             select(Player)
@@ -104,6 +118,7 @@ class PlayersRepository:
                 telegram_username=telegram_username,
                 name=display_name,
                 role=normalized_role or "member",
+                gender=gender,
                 is_active=True,
             )
 

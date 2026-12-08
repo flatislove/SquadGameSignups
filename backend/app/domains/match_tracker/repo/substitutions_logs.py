@@ -23,7 +23,7 @@ class SubstitutionsLogsRepoMixin:
                         ms.team_id,
                         ms.outgoing_player_id,
                         ms.incoming_player_id,
-                        ms.played_full_set,
+                        false::boolean AS played_full_set,
                         ms.credit_player_id,
                         ms.created_at
                     FROM public.match_substitutions ms
@@ -54,17 +54,17 @@ class SubstitutionsLogsRepoMixin:
                     INSERT INTO public.match_substitutions (
                         match_id, team_id,
                         outgoing_player_id, incoming_player_id,
-                        played_full_set, credit_player_id
+                        credit_player_id
                     )
                     VALUES (
                         :match_id, :team_id,
                         :outgoing_player_id, :incoming_player_id,
-                        :played_full_set, :credit_player_id
+                        :credit_player_id
                     )
                     RETURNING
                         id, match_id, team_id,
                         outgoing_player_id, incoming_player_id,
-                        played_full_set, credit_player_id, created_at
+                        credit_player_id, created_at
                     """
                 ),
                 {
@@ -72,13 +72,13 @@ class SubstitutionsLogsRepoMixin:
                     "team_id": str(team_id),
                     "outgoing_player_id": str(outgoing_player_id),
                     "incoming_player_id": str(incoming_player_id),
-                    "played_full_set": played_full_set,
                     "credit_player_id": str(credit_player_id),
                 },
             )
         ).mappings().first()
         result = dict(row)
         result["game_id"] = game_id
+        result["played_full_set"] = played_full_set
         return result
 
     async def list_game_action_logs(self, game_id: UUID, limit: int = 100) -> list[dict[str, Any]]:

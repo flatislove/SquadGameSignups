@@ -174,7 +174,7 @@ class MatchTrackerService:
                 if t_in.id is not None:
                     row = await self._repo.update_game_team_name(game_id, t_in.id, clean_name)
                     if not row:
-                        raise NotFoundError("Team not found in game")
+                        row = await self._repo.upsert_game_team_by_name(game_id, clean_name)
                     team_id: UUID = row["id"]
                 else:
                     row = await self._repo.upsert_game_team_by_name(game_id, clean_name)

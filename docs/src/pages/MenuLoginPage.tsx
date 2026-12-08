@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { applyCommunity, authenticateTelegram } from '../features/auth/auth.api';
 import {
@@ -34,7 +34,14 @@ export function MenuLoginPage() {
     },
   });
 
-  const { mutate: runAuth, status: authStatus } = authMutation;
+  const { mutate: runAuth, reset: resetAuth, status: authStatus } = authMutation;
+
+  const startFreshAuth = useCallback(() => {
+    setSessionToken(null);
+    setToken(null);
+    resetAuth();
+    runAuth();
+  }, [resetAuth, runAuth]);
 
   useEffect(() => {
     if (!token && authStatus === 'idle') {
@@ -51,11 +58,9 @@ export function MenuLoginPage() {
 
   useEffect(() => {
     if (communitiesQuery.error?.status === 401 && token && authStatus !== 'pending') {
-      setSessionToken(null);
-      setToken(null);
-      runAuth();
+      startFreshAuth();
     }
-  }, [communitiesQuery.error?.status, token, authStatus, runAuth]);
+  }, [communitiesQuery.error?.status, token, authStatus, startFreshAuth]);
 
   const communities = communitiesQuery.data ?? [];
   const selectedCommunity =
@@ -68,7 +73,7 @@ export function MenuLoginPage() {
       }
       return;
     }
-    const exists = selectedId !== '' && communities.some((group) => group.id === selectedId);
+    const exists = communities.some((group) => group.id === selectedId);
     if (!exists) {
       setSelectedId(communities[0].id);
     }
@@ -92,7 +97,7 @@ export function MenuLoginPage() {
   });
 
   const handleApply = () => {
-    if (selectedId === '' || !selectedCommunity || applyMutation.isPending) {
+    if (!selectedCommunity || applyMutation.isPending) {
       return;
     }
     applyMutation.mutate(selectedCommunity);
@@ -150,9 +155,13 @@ export function MenuLoginPage() {
                   className="btn btn-sm btn-outline-danger mt-2"
                   onClick={() => {
                     applyMutation.reset();
-                    setSessionToken(null);
-                    setToken(null);
-                    runAuth();
+                    if (error.status === 401 || !token || authMutation.error) {
+                      startFreshAuth();
+                    } else if (selectedCommunity) {
+                      applyMutation.mutate(selectedCommunity);
+                    } else {
+                      void communitiesQuery.refetch();
+                    }
                   }}
                 >
                   Повторить
@@ -177,9 +186,7 @@ export function MenuLoginPage() {
                   value={selectedId}
                   disabled={applyMutation.isPending}
                   onChange={(e) => {
-                    if (applyMutation.error) {
-                      applyMutation.reset();
-                    }
+                    applyMutation.reset();
                     setSelectedId(e.target.value);
                   }}
                 >
@@ -193,7 +200,7 @@ export function MenuLoginPage() {
                 <button
                   type="button"
                   className="btn btn-info text-dark fw-semibold w-100"
-                  disabled={selectedId === '' || applyMutation.isPending}
+                  disabled={!selectedCommunity || applyMutation.isPending}
                   onClick={handleApply}
                 >
                   {applyMutation.isPending ? 'Применяем...' : 'Применить'}

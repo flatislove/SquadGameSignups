@@ -81,7 +81,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("data")}
         >
-          Данные
+          Предустановки
         </button>
       </div>
     </SubScreen>

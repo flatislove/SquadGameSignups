@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getSessionToken } from "../features/auth/session-store";
 
 export interface MatchTeam {
   id: string;
@@ -67,7 +68,7 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   useEffect(() => {
     if (animTick === 0 || direction === "none" || !digitRef.current) return;
     const offsetY = direction === "up" ? 16 : -16;
-    digitRef.current.animate(
+    const anim = digitRef.current.animate(
       [
         { opacity: 0.2, transform: `translateY(${offsetY}px) scale(0.86)` },
         { opacity: 1, transform: "translateY(0px) scale(1.1)" },
@@ -75,6 +76,9 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       ],
       { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
     );
+    return () => {
+      anim.cancel();
+    };
   }, [value, direction, animTick]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -201,13 +205,15 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const effectiveToken = token?.trim() || getSessionToken() || undefined;
+
   const authHeaders = useMemo<Record<string, string>>(() => {
     const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
+    if (effectiveToken) {
+      headers.Authorization = `Bearer ${effectiveToken}`;
     }
     return headers;
-  }, [token]);
+  }, [effectiveToken]);
 
   useEffect(() => {
     let cancelled = false;

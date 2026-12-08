@@ -143,15 +143,15 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     };
   }, [apiBaseUrl, authHeaders, communityId, gameId]);
 
-  const emitLineupsUpdate = (nextTeams: LineupTeam[]) => {
+  useEffect(() => {
     if (!onLineupsChange) return;
     const playerById = new Map(signedUpPlayers.map((p) => [p.id, p]));
-    const matchTeams: MatchLineupTeam[] = nextTeams.map((t) => ({
+    const matchTeams: MatchLineupTeam[] = teams.map((t) => ({
       id: t.id,
       name: t.name.trim() || "Команда",
     }));
     const matchPlayers: MatchLineupPlayer[] = [];
-    for (const team of nextTeams) {
+    for (const team of teams) {
       for (const pid of team.playerIds) {
         const found = playerById.get(pid);
         matchPlayers.push({
@@ -163,19 +163,11 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       }
     }
     onLineupsChange({
-      teams: nextTeams,
+      teams,
       matchTeams,
       matchPlayers,
     });
-  };
-
-  const updateTeamsState = (updater: (prev: LineupTeam[]) => LineupTeam[]) => {
-    setTeams((prev) => {
-      const next = updater(prev);
-      emitLineupsUpdate(next);
-      return next;
-    });
-  };
+  }, [teams, signedUpPlayers, onLineupsChange]);
 
   const handleAddTeam = () => {
     const trimmed = newTeamName.trim() || `Команда ${teams.length + 1}`;
@@ -184,12 +176,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       name: trimmed,
       playerIds: [],
     };
-    updateTeamsState((prev) => [...prev, created]);
+    setTeams((prev) => [...prev, created]);
     setNewTeamName("");
   };
 
   const handleRenameTeam = (teamId: string, nextName: string) => {
-    updateTeamsState((prev) =>
+    setTeams((prev) =>
       prev.map((t) => (t.id === teamId ? { ...t, name: nextName } : t))
     );
   };
@@ -208,7 +200,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const confirmAddPlayers = () => {
     if (!pickerTeamId) return;
     const uniqueSelected = Array.from(new Set(selectedIds));
-    updateTeamsState((prev) =>
+    setTeams((prev) =>
       prev.map((t) =>
         t.id === pickerTeamId ? { ...t, playerIds: uniqueSelected } : t
       )
@@ -218,7 +210,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   };
 
   const removePlayerFromTeam = (teamId: string, playerId: string) => {
-    updateTeamsState((prev) =>
+    setTeams((prev) =>
       prev.map((t) =>
         t.id === teamId
           ? { ...t, playerIds: t.playerIds.filter((id) => id !== playerId) }

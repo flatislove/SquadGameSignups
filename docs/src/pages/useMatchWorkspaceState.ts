@@ -1,0 +1,266 @@
+import { useEffect, useMemo, useState } from "react";
+import { getSessionToken } from "../features/auth/session-store";
+import {
+  fetchMatchWorkspace,
+  type MatchWorkspaceResponse,
+} from "../features/match-tracker/match-tracker.api";
+import {
+  buildPlayersFromWorkspace,
+  isUuid,
+  mapWorkspaceLogsForMatch,
+  type CommunityActionItem,
+  type GameMatchPageProps,
+  type MatchLogEntry,
+  type MatchPlayer,
+  type MatchTeam,
+} from "./matchPage.types";
+
+export function useMatchWorkspaceState({
+  gameId,
+  communityId,
+  apiBaseUrl = "",
+  token,
+  initialTeams,
+  initialPlayers,
+  initialWorkspace,
+}: Pick<
+  GameMatchPageProps,
+  | "gameId"
+  | "communityId"
+  | "apiBaseUrl"
+  | "token"
+  | "initialTeams"
+  | "initialPlayers"
+  | "initialWorkspace"
+>) {
+  const [workspace, setWorkspace] = useState<MatchWorkspaceResponse | undefined>(
+    initialWorkspace
+  );
+
+  useEffect(() => {
+    if (initialWorkspace) {
+      setWorkspace(initialWorkspace);
+    }
+  }, [initialWorkspace]);
+
+  const finishedMatchesCount = useMemo(
+    () =>
+      (workspace?.matches ?? []).filter((m) => m.match_status === "finished")
+        .length,
+    [workspace]
+  );
+
+  const liveMatch = useMemo(
+    () =>
+      (workspace?.matches ?? []).find((m) => m.match_status !== "finished") ??
+      null,
+    [workspace]
+  );
+
+  const [matchNumber, setMatchNumber] = useState<number>(
+    () => liveMatch?.match_order ?? finishedMatchesCount + 1
+  );
+  const [activeMatchId, setActiveMatchId] = useState<string | null>(
+    () => liveMatch?.id ?? null
+  );
+  const [scoreLeft, setScoreLeft] = useState<number>(
+    () => liveMatch?.team_a_score ?? 0
+  );
+  const [scoreRight, setScoreRight] = useState<number>(
+    () => liveMatch?.team_b_score ?? 0
+  );
+
+  const [fetchedTeams, setFetchedTeams] = useState<MatchTeam[]>([]);
+  const [fetchedPlayers, setFetchedPlayers] = useState<MatchPlayer[]>([]);
+  const [logs, setLogs] = useState<MatchLogEntry[]>(() =>
+    workspace
+      ? mapWorkspaceLogsForMatch(
+          workspace,
+          liveMatch?.id ?? null,
+          liveMatch?.team_a_score ?? 0,
+          liveMatch?.team_b_score ?? 0
+        )
+      : []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadWorkspaceIfNeeded = async () => {
+      if (initialTeams && initialTeams.length > 0 && initialPlayers) {
+        return;
+      }
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, "");
+        const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
+        if (cancelled) return;
+        setWorkspace(ws);
+        setFetchedTeams(
+          (ws.teams ?? []).map((t) => ({ id: t.id, name: t.name }))
+        );
+        setFetchedPlayers(buildPlayersFromWorkspace(ws));
+
+        const finishedCount = (ws.matches ?? []).filter(
+          (m) => m.match_status === "finished"
+        ).length;
+        const openMatch =
+          (ws.matches ?? []).find((m) => m.match_status !== "finished") ?? null;
+
+        if (openMatch) {
+          setActiveMatchId(openMatch.id);
+          setMatchNumber(openMatch.match_order);
+          setScoreLeft(openMatch.team_a_score);
+          setScoreRight(openMatch.team_b_score);
+          setLogs(
+            mapWorkspaceLogsForMatch(
+              ws,
+              openMatch.id,
+              openMatch.team_a_score,
+              openMatch.team_b_score
+            )
+          );
+        } else {
+          setActiveMatchId(null);
+          setMatchNumber(finishedCount + 1);
+          setScoreLeft(0);
+          setScoreRight(0);
+          setLogs([]);
+        }
+      } catch {
+        // Ошибка загрузки рабочего пространства
+      }
+    };
+    void loadWorkspaceIfNeeded();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, gameId, initialPlayers, initialTeams]);
+
+  const teams = useMemo<MatchTeam[]>(() => {
+    if (initialTeams && initialTeams.length > 0) return initialTeams;
+    if (workspace && workspace.teams.length > 0) {
+      return workspace.teams.map((t) => ({ id: t.id, name: t.name }));
+    }
+    return fetchedTeams;
+  }, [fetchedTeams, initialTeams, workspace]);
+
+  const [leftTeamId, setLeftTeamId] = useState<string>(() => {
+    if (liveMatch?.team_a_id && isUuid(liveMatch.team_a_id)) {
+      return liveMatch.team_a_id;
+    }
+    return teams[0]?.id ?? "";
+  });
+  const [rightTeamId, setRightTeamId] = useState<string>(() => {
+    if (liveMatch?.team_b_id && isUuid(liveMatch.team_b_id)) {
+      return liveMatch.team_b_id;
+    }
+    return teams[1]?.id ?? teams[0]?.id ?? "";
+  });
+
+  const [players, setPlayers] = useState<MatchPlayer[]>(() => {
+    if (initialPlayers) return initialPlayers;
+    if (workspace && workspace.teams.length > 0) {
+      return buildPlayersFromWorkspace(workspace);
+    }
+    return fetchedPlayers;
+  });
+
+  useEffect(() => {
+    if (initialPlayers) {
+      setPlayers(initialPlayers);
+    } else if (fetchedPlayers.length > 0) {
+      setPlayers(fetchedPlayers);
+    }
+  }, [fetchedPlayers, initialPlayers]);
+
+  useEffect(() => {
+    if (teams.length === 0) {
+      setLeftTeamId("");
+      setRightTeamId("");
+      return;
+    }
+    setLeftTeamId((prev) =>
+      teams.some((t) => t.id === prev) ? prev : teams[0].id
+    );
+    setRightTeamId((prev) =>
+      teams.some((t) => t.id === prev) ? prev : (teams[1] ?? teams[0]).id
+    );
+  }, [teams]);
+
+  const [actions, setActions] = useState<CommunityActionItem[]>(
+    () => workspace?.actions ?? []
+  );
+  const [actionsLoading, setActionsLoading] = useState<boolean>(false);
+
+  const effectiveToken = token?.trim() || getSessionToken() || undefined;
+
+  const authHeaders = useMemo<Record<string, string>>(() => {
+    const headers: Record<string, string> = {};
+    if (effectiveToken) {
+      headers.Authorization = `Bearer ${effectiveToken}`;
+    }
+    return headers;
+  }, [effectiveToken]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadActions = async () => {
+      if (!communityId) return;
+      setActionsLoading(true);
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, "");
+        const res = await fetch(`${base}/communities/${communityId}/actions`, {
+          headers: authHeaders,
+        });
+        if (!res.ok) {
+          if (!cancelled && !workspace?.actions?.length) setActions([]);
+          return;
+        }
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data?.items ?? [];
+        if (!cancelled) {
+          setActions(
+            list.map((item: Record<string, unknown>, idx: number) => ({
+              id: String(item.id ?? item.action_id ?? idx),
+              title: String(item.title ?? item.name ?? item.label ?? ""),
+              points: Number(item.points ?? 0) || 0,
+              deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
+              deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
+            }))
+          );
+        }
+      } catch {
+        if (!cancelled && !workspace?.actions?.length) setActions([]);
+      } finally {
+        if (!cancelled) setActionsLoading(false);
+      }
+    };
+    void loadActions();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, authHeaders, communityId, workspace?.actions?.length]);
+
+  return {
+    workspace,
+    setWorkspace,
+    matchNumber,
+    setMatchNumber,
+    activeMatchId,
+    setActiveMatchId,
+    scoreLeft,
+    setScoreLeft,
+    scoreRight,
+    setScoreRight,
+    teams,
+    leftTeamId,
+    setLeftTeamId,
+    rightTeamId,
+    setRightTeamId,
+    players,
+    setPlayers,
+    actions,
+    actionsLoading,
+    logs,
+    setLogs,
+  };
+}

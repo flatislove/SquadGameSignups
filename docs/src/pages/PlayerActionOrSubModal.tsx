@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import type { CommunityActionItem, MatchPlayer } from "./matchPage.types";
 
 export interface PlayerActionOrSubModalProps {
@@ -15,6 +15,25 @@ export interface PlayerActionOrSubModalProps {
   onSubstitute: (replacement: MatchPlayer) => void;
 }
 
+function resolveActionWeight(act: CommunityActionItem): number {
+  if (typeof act.points === "number" && act.points !== 0) {
+    return act.points;
+  }
+  const deltaSum = (act.deltaLeft ?? 0) + (act.deltaRight ?? 0);
+  if (deltaSum !== 0) {
+    return deltaSum;
+  }
+  if (act.title.includes("(+)")) return 1;
+  if (act.title.includes("(-)")) return -1;
+  return act.points ?? 0;
+}
+
+function getActionButtonClass(weight: number): string {
+  if (weight > 0) return "btn btn-outline-success text-start py-2 fw-semibold";
+  if (weight < 0) return "btn btn-outline-danger text-start py-2 fw-semibold";
+  return "btn btn-outline-light text-start py-2";
+}
+
 export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   activePlayer,
   subMode,
@@ -28,6 +47,17 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   onSelectAction,
   onSubstitute,
 }) => {
+  const sortedActions = useMemo(() => {
+    return [...actions].sort((a, b) => {
+      const weightA = resolveActionWeight(a);
+      const weightB = resolveActionWeight(b);
+      if (weightB !== weightA) {
+        return weightB - weightA;
+      }
+      return a.title.localeCompare(b.title, "ru", { sensitivity: "base" });
+    });
+  }, [actions]);
+
   return (
     <div
       className="modal fade show d-block bg-dark bg-opacity-75"
@@ -59,22 +89,25 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                 <div className="small text-secondary mb-2">Активности</div>
                 {actionsLoading ? (
                   <div className="small text-secondary py-2">Загрузка...</div>
-                ) : actions.length === 0 ? (
+                ) : sortedActions.length === 0 ? (
                   <div className="small text-secondary py-2">
                     Нет активностей в сообществе
                   </div>
                 ) : (
                   <div className="d-grid gap-2 mb-3">
-                    {actions.map((act) => (
-                      <button
-                        key={act.id}
-                        type="button"
-                        className="btn btn-outline-light text-start py-2"
-                        onClick={() => onSelectAction(act)}
-                      >
-                        {act.title}
-                      </button>
-                    ))}
+                    {sortedActions.map((act) => {
+                      const weight = resolveActionWeight(act);
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          className={getActionButtonClass(weight)}
+                          onClick={() => onSelectAction(act)}
+                        >
+                          {act.title}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 

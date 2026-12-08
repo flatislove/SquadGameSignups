@@ -23,12 +23,12 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   onOpenFinishModal,
 }) => {
   const renderPlayerColumn = (items: MatchPlayer[]) => (
-    <div className="d-grid gap-2">
+    <div className="d-flex flex-column gap-2 h-100">
       {items.map((player) => (
         <button
           key={player.id}
           type="button"
-          className="btn btn-primary text-start px-3 py-2 d-flex flex-column justify-content-center w-100"
+          className="btn btn-outline-info text-start px-3 py-2 d-flex flex-column justify-content-center w-100 flex-fill"
           onClick={() => onSelectPlayer(player)}
         >
           <span className="fw-semibold text-truncate lh-sm">{player.name}</span>
@@ -40,28 +40,32 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
     </div>
   );
 
+  const visibleLogs = logs.slice(0, 3);
+
   return (
     <div className="d-flex flex-column flex-grow-1">
-      <div className="row g-2 mb-3">
-        <div className="col-6">{renderPlayerColumn(leftPlayers)}</div>
-        <div className="col-6">{renderPlayerColumn(rightPlayers)}</div>
+      <div className="row g-2 mb-2 flex-grow-1">
+        <div className="col-6 d-flex flex-column">{renderPlayerColumn(leftPlayers)}</div>
+        <div className="col-6 d-flex flex-column">{renderPlayerColumn(rightPlayers)}</div>
       </div>
 
-      <div className="card bg-dark text-light border border-secondary p-3 mb-3 flex-grow-1 d-flex flex-column">
-        <div className="fw-semibold mb-2">Лог активностей ({logs.length})</div>
-        {logs.length > 0 && (
-          <div className="d-flex flex-column gap-1 small overflow-auto flex-grow-1">
-            {logs.map((entry) => (
+      <div className="card bg-dark text-light border border-secondary px-3 py-2 mb-2">
+        <div className="small fw-semibold text-secondary mb-1">
+          Лог активностей ({logs.length})
+        </div>
+        {visibleLogs.length > 0 && (
+          <div className="d-flex flex-column gap-1 small">
+            {visibleLogs.map((entry) => (
               <div
                 key={entry.id}
                 className="d-flex justify-content-between align-items-center border-bottom border-secondary pb-1"
               >
-                <span>
+                <span className="text-truncate">
                   <span className="text-secondary me-1">{entry.timestamp}</span>
                   <strong className="me-1">[{entry.teamName}]</strong>
                   <span>{entry.playerName}:</span> {entry.actionTitle}
                 </span>
-                <span className="badge text-bg-info ms-2">
+                <span className="badge text-bg-secondary ms-2">
                   {entry.scoreSnapshot.left}:{entry.scoreSnapshot.right}
                 </span>
               </div>

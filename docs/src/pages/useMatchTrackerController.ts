@@ -1,24 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getSessionToken } from "../features/auth/session-store";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createSubstitution,
   deleteGameActionLog,
   fetchMatchWorkspace,
   recordGameAction,
   saveMatchResult,
-  type MatchWorkspaceResponse,
 } from "../features/match-tracker/match-tracker.api";
 import {
-  buildPlayersFromWorkspace,
   isUuid,
   mapWorkspaceLogsForMatch,
   type CommunityActionItem,
   type GameMatchPageProps,
-  type MatchLogEntry,
   type MatchPlayer,
-  type MatchTeam,
 } from "./matchPage.types";
-import type { ScoreAnimState } from "./MatchScoreboardSection";
+import { useLiveMatchSync } from "./useLiveMatchSync";
+import { useMatchWorkspaceState } from "./useMatchWorkspaceState";
 
 export function useMatchTrackerController({
   gameId,
@@ -38,171 +34,15 @@ export function useMatchTrackerController({
   | "initialPlayers"
   | "initialWorkspace"
 >) {
-  const [workspace, setWorkspace] = useState<MatchWorkspaceResponse | undefined>(
-    initialWorkspace
-  );
-
-  useEffect(() => {
-    if (initialWorkspace) {
-      setWorkspace(initialWorkspace);
-    }
-  }, [initialWorkspace]);
-
-  const finishedMatchesCount = useMemo(
-    () =>
-      (workspace?.matches ?? []).filter((m) => m.match_status === "finished")
-        .length,
-    [workspace]
-  );
-
-  const liveMatch = useMemo(
-    () =>
-      (workspace?.matches ?? []).find((m) => m.match_status !== "finished") ??
-      null,
-    [workspace]
-  );
-
-  const [matchNumber, setMatchNumber] = useState<number>(
-    () => liveMatch?.match_order ?? finishedMatchesCount + 1
-  );
-  const [activeMatchId, setActiveMatchId] = useState<string | null>(
-    () => liveMatch?.id ?? null
-  );
-  const [scoreLeft, setScoreLeft] = useState<number>(
-    () => liveMatch?.team_a_score ?? 0
-  );
-  const [scoreRight, setScoreRight] = useState<number>(
-    () => liveMatch?.team_b_score ?? 0
-  );
-  const [animLeft, setAnimLeft] = useState<ScoreAnimState>({
-    dir: "none",
-    tick: 0,
+  const wsState = useMatchWorkspaceState({
+    gameId,
+    communityId,
+    apiBaseUrl,
+    token,
+    initialTeams,
+    initialPlayers,
+    initialWorkspace,
   });
-  const [animRight, setAnimRight] = useState<ScoreAnimState>({
-    dir: "none",
-    tick: 0,
-  });
-
-  const [fetchedTeams, setFetchedTeams] = useState<MatchTeam[]>([]);
-  const [fetchedPlayers, setFetchedPlayers] = useState<MatchPlayer[]>([]);
-  const [logs, setLogs] = useState<MatchLogEntry[]>(() =>
-    workspace
-      ? mapWorkspaceLogsForMatch(
-          workspace,
-          liveMatch?.id ?? null,
-          liveMatch?.team_a_score ?? 0,
-          liveMatch?.team_b_score ?? 0
-        )
-      : []
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadWorkspaceIfNeeded = async () => {
-      if (initialTeams && initialTeams.length > 0 && initialPlayers) {
-        return;
-      }
-      try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
-        if (cancelled) return;
-        setWorkspace(ws);
-        setFetchedTeams(
-          (ws.teams ?? []).map((t) => ({ id: t.id, name: t.name }))
-        );
-        setFetchedPlayers(buildPlayersFromWorkspace(ws));
-
-        const finishedCount = (ws.matches ?? []).filter(
-          (m) => m.match_status === "finished"
-        ).length;
-        const openMatch =
-          (ws.matches ?? []).find((m) => m.match_status !== "finished") ?? null;
-
-        if (openMatch) {
-          setActiveMatchId(openMatch.id);
-          setMatchNumber(openMatch.match_order);
-          setScoreLeft(openMatch.team_a_score);
-          setScoreRight(openMatch.team_b_score);
-          setLogs(
-            mapWorkspaceLogsForMatch(
-              ws,
-              openMatch.id,
-              openMatch.team_a_score,
-              openMatch.team_b_score
-            )
-          );
-        } else {
-          setActiveMatchId(null);
-          setMatchNumber(finishedCount + 1);
-          setScoreLeft(0);
-          setScoreRight(0);
-          setLogs([]);
-        }
-      } catch {
-        // Ошибка загрузки рабочего пространства
-      }
-    };
-    void loadWorkspaceIfNeeded();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBaseUrl, gameId, initialPlayers, initialTeams]);
-
-  const teams = useMemo<MatchTeam[]>(() => {
-    if (initialTeams && initialTeams.length > 0) return initialTeams;
-    if (workspace && workspace.teams.length > 0) {
-      return workspace.teams.map((t) => ({ id: t.id, name: t.name }));
-    }
-    return fetchedTeams;
-  }, [fetchedTeams, initialTeams, workspace]);
-
-  const [leftTeamId, setLeftTeamId] = useState<string>(() => {
-    if (liveMatch?.team_a_id && isUuid(liveMatch.team_a_id)) {
-      return liveMatch.team_a_id;
-    }
-    return teams[0]?.id ?? "";
-  });
-  const [rightTeamId, setRightTeamId] = useState<string>(() => {
-    if (liveMatch?.team_b_id && isUuid(liveMatch.team_b_id)) {
-      return liveMatch.team_b_id;
-    }
-    return teams[1]?.id ?? teams[0]?.id ?? "";
-  });
-
-  const [players, setPlayers] = useState<MatchPlayer[]>(() => {
-    if (initialPlayers) return initialPlayers;
-    if (workspace && workspace.teams.length > 0) {
-      return buildPlayersFromWorkspace(workspace);
-    }
-    return fetchedPlayers;
-  });
-
-  useEffect(() => {
-    if (initialPlayers) {
-      setPlayers(initialPlayers);
-    } else if (fetchedPlayers.length > 0) {
-      setPlayers(fetchedPlayers);
-    }
-  }, [fetchedPlayers, initialPlayers]);
-
-  useEffect(() => {
-    if (teams.length === 0) {
-      setLeftTeamId("");
-      setRightTeamId("");
-      return;
-    }
-    setLeftTeamId((prev) =>
-      teams.some((t) => t.id === prev) ? prev : teams[0].id
-    );
-    setRightTeamId((prev) =>
-      teams.some((t) => t.id === prev) ? prev : (teams[1] ?? teams[0]).id
-    );
-  }, [teams]);
-
-  const [actions, setActions] = useState<CommunityActionItem[]>(
-    () => workspace?.actions ?? []
-  );
-  const [actionsLoading, setActionsLoading] = useState<boolean>(false);
 
   const [activePlayer, setActivePlayer] = useState<MatchPlayer | null>(null);
   const [subMode, setSubMode] = useState<boolean>(false);
@@ -212,251 +52,75 @@ export function useMatchTrackerController({
   const [finalScoreRight, setFinalScoreRight] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isUndoing, setIsUndoing] = useState<boolean>(false);
-  const [liveSyncCount, setLiveSyncCount] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const isSyncingLiveMatch = liveSyncCount > 0;
-  const syncQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
-
-  const effectiveToken = token?.trim() || getSessionToken() || undefined;
-
-  const authHeaders = useMemo<Record<string, string>>(() => {
-    const headers: Record<string, string> = {};
-    if (effectiveToken) {
-      headers.Authorization = `Bearer ${effectiveToken}`;
-    }
-    return headers;
-  }, [effectiveToken]);
-
   useEffect(() => {
-    let cancelled = false;
-    const loadActions = async () => {
-      if (!communityId) return;
-      setActionsLoading(true);
-      try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const res = await fetch(`${base}/communities/${communityId}/actions`, {
-          headers: authHeaders,
-        });
-        if (!res.ok) {
-          if (!cancelled && !workspace?.actions?.length) setActions([]);
-          return;
-        }
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : data?.items ?? [];
-        if (!cancelled) {
-          setActions(
-            list.map((item: Record<string, unknown>, idx: number) => ({
-              id: String(item.id ?? item.action_id ?? idx),
-              title: String(item.title ?? item.name ?? item.label ?? ""),
-              points: Number(item.points ?? 0) || 0,
-              deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
-              deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
-            }))
-          );
-        }
-      } catch {
-        if (!cancelled && !workspace?.actions?.length) setActions([]);
-      } finally {
-        if (!cancelled) setActionsLoading(false);
-      }
-    };
-    void loadActions();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBaseUrl, authHeaders, communityId, workspace?.actions?.length]);
+    if (!errorMessage) return;
+    const timer = window.setTimeout(() => {
+      setErrorMessage(null);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [errorMessage]);
+
+  const sync = useLiveMatchSync({
+    gameId,
+    apiBaseUrl,
+    matchNumber: wsState.matchNumber,
+    activeMatchId: wsState.activeMatchId,
+    setActiveMatchId: wsState.setActiveMatchId,
+    teams: wsState.teams,
+    leftTeamId: wsState.leftTeamId,
+    setLeftTeamId: wsState.setLeftTeamId,
+    rightTeamId: wsState.rightTeamId,
+    setRightTeamId: wsState.setRightTeamId,
+    scoreLeft: wsState.scoreLeft,
+    setScoreLeft: wsState.setScoreLeft,
+    scoreRight: wsState.scoreRight,
+    setScoreRight: wsState.setScoreRight,
+    setErrorMessage,
+  });
 
   const leftPlayers = useMemo(
-    () => players.filter((p) => p.teamId === leftTeamId),
-    [players, leftTeamId]
+    () => wsState.players.filter((p) => p.teamId === wsState.leftTeamId),
+    [wsState.players, wsState.leftTeamId]
   );
 
   const rightPlayers = useMemo(
-    () => players.filter((p) => p.teamId === rightTeamId),
-    [players, rightTeamId]
+    () => wsState.players.filter((p) => p.teamId === wsState.rightTeamId),
+    [wsState.players, wsState.rightTeamId]
   );
 
   const benchPlayers = useMemo(
-    () => (activePlayer ? players.filter((p) => p.id !== activePlayer.id) : []),
-    [players, activePlayer]
+    () =>
+      activePlayer
+        ? wsState.players.filter((p) => p.id !== activePlayer.id)
+        : [],
+    [wsState.players, activePlayer]
   );
 
   const getTeamName = useCallback(
-    (teamId: string) => teams.find((t) => t.id === teamId)?.name ?? teamId,
-    [teams]
-  );
-
-  const resolvePairTeamIds = useCallback(
-    (overrideLeft?: string, overrideRight?: string): [string, string] | null => {
-      const candidateLeft = overrideLeft || leftTeamId;
-      const candidateRight = overrideRight || rightTeamId;
-      const validIds = teams.map((t) => t.id).filter((id) => isUuid(id));
-
-      let resolvedLeft = isUuid(candidateLeft)
-        ? candidateLeft
-        : (validIds[0] ?? "");
-      let resolvedRight = isUuid(candidateRight)
-        ? candidateRight
-        : (validIds.find((id) => id !== resolvedLeft) ?? "");
-
-      if (!resolvedLeft || !resolvedRight || resolvedLeft === resolvedRight) {
-        const pair = validIds.slice(0, 2);
-        if (pair.length < 2) return null;
-        resolvedLeft = pair[0];
-        resolvedRight = pair[1];
-      }
-      return [resolvedLeft, resolvedRight];
-    },
-    [leftTeamId, rightTeamId, teams]
-  );
-
-  const ensureLiveMatchId = useCallback(
-    async (params: {
-      nextLeft: number;
-      nextRight: number;
-      overrideLeftTeamId?: string;
-      overrideRightTeamId?: string;
-      knownMatchId?: string | null;
-    }): Promise<string | null> => {
-      const pair = resolvePairTeamIds(
-        params.overrideLeftTeamId,
-        params.overrideRightTeamId
-      );
-      if (!pair) return params.knownMatchId ?? activeMatchId;
-
-      const [teamAId, teamBId] = pair;
-      const runTask = async (): Promise<string | null> => {
-        const targetId = params.knownMatchId ?? activeMatchId;
-        setLiveSyncCount((c) => c + 1);
-        try {
-          const saved = await saveMatchResult(
-            gameId,
-            {
-              match_id: targetId && isUuid(targetId) ? targetId : undefined,
-              team_a_id: teamAId,
-              team_b_id: teamBId,
-              match_order: matchNumber,
-              set_number: 1,
-              team_a_score: Math.max(0, params.nextLeft),
-              team_b_score: Math.max(0, params.nextRight),
-              match_status: "live",
-            },
-            { apiBaseUrl }
-          );
-          if (saved?.id && saved.id !== activeMatchId) {
-            setActiveMatchId(saved.id);
-          }
-          return saved?.id ?? targetId ?? null;
-        } finally {
-          setLiveSyncCount((c) => Math.max(0, c - 1));
-        }
-      };
-
-      const chained = syncQueueRef.current.then(runTask, runTask);
-      syncQueueRef.current = chained.catch(() => null);
-      return chained;
-    },
-    [activeMatchId, apiBaseUrl, gameId, matchNumber, resolvePairTeamIds]
-  );
-
-  const handleChangeLeftTeam = useCallback(
-    (nextLeftTeamId: string) => {
-      setLeftTeamId(nextLeftTeamId);
-      if (activeMatchId && isUuid(activeMatchId)) {
-        void ensureLiveMatchId({
-          nextLeft: scoreLeft,
-          nextRight: scoreRight,
-          overrideLeftTeamId: nextLeftTeamId,
-          knownMatchId: activeMatchId,
-        });
-      }
-    },
-    [activeMatchId, ensureLiveMatchId, scoreLeft, scoreRight]
-  );
-
-  const handleChangeRightTeam = useCallback(
-    (nextRightTeamId: string) => {
-      setRightTeamId(nextRightTeamId);
-      if (activeMatchId && isUuid(activeMatchId)) {
-        void ensureLiveMatchId({
-          nextLeft: scoreLeft,
-          nextRight: scoreRight,
-          overrideRightTeamId: nextRightTeamId,
-          knownMatchId: activeMatchId,
-        });
-      }
-    },
-    [activeMatchId, ensureLiveMatchId, scoreLeft, scoreRight]
-  );
-
-  const handleSwipeSide = useCallback(
-    (side: "left" | "right", delta: number) => {
-      setErrorMessage(null);
-      if (side === "left") {
-        setScoreLeft((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimLeft((a) => ({
-              dir: next > prev ? "up" : "down",
-              tick: a.tick + 1,
-            }));
-            void ensureLiveMatchId({
-              nextLeft: next,
-              nextRight: scoreRight,
-            }).catch((err) => {
-              setErrorMessage(
-                err instanceof Error
-                  ? err.message
-                  : "Не удалось обновить лайв-матч"
-              );
-            });
-          }
-          return next;
-        });
-      } else {
-        setScoreRight((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimRight((a) => ({
-              dir: next > prev ? "up" : "down",
-              tick: a.tick + 1,
-            }));
-            void ensureLiveMatchId({
-              nextLeft: scoreLeft,
-              nextRight: next,
-            }).catch((err) => {
-              setErrorMessage(
-                err instanceof Error
-                  ? err.message
-                  : "Не удалось обновить лайв-матч"
-              );
-            });
-          }
-          return next;
-        });
-      }
-    },
-    [ensureLiveMatchId, scoreLeft, scoreRight]
+    (teamId: string) =>
+      wsState.teams.find((t) => t.id === teamId)?.name ?? teamId,
+    [wsState.teams]
   );
 
   const handleSelectAction = async (action: CommunityActionItem) => {
     if (!activePlayer) return;
     const player = activePlayer;
-    const nextLeft = Math.max(0, scoreLeft + (action.deltaLeft ?? 0));
-    const nextRight = Math.max(0, scoreRight + (action.deltaRight ?? 0));
+    const nextLeft = Math.max(0, wsState.scoreLeft + (action.deltaLeft ?? 0));
+    const nextRight = Math.max(0, wsState.scoreRight + (action.deltaRight ?? 0));
 
-    if (nextLeft !== scoreLeft) {
-      setScoreLeft(nextLeft);
-      setAnimLeft((a) => ({
-        dir: nextLeft > scoreLeft ? "up" : "down",
+    if (nextLeft !== wsState.scoreLeft) {
+      wsState.setScoreLeft(nextLeft);
+      sync.setAnimLeft((a) => ({
+        dir: nextLeft > wsState.scoreLeft ? "up" : "down",
         tick: a.tick + 1,
       }));
     }
-    if (nextRight !== scoreRight) {
-      setScoreRight(nextRight);
-      setAnimRight((a) => ({
-        dir: nextRight > scoreRight ? "up" : "down",
+    if (nextRight !== wsState.scoreRight) {
+      wsState.setScoreRight(nextRight);
+      sync.setAnimRight((a) => ({
+        dir: nextRight > wsState.scoreRight ? "up" : "down",
         tick: a.tick + 1,
       }));
     }
@@ -464,7 +128,7 @@ export function useMatchTrackerController({
     const localId = crypto.randomUUID();
     const teamName = getTeamName(player.teamId);
 
-    setLogs((old) => [
+    wsState.setLogs((old) => [
       {
         id: localId,
         timestamp: new Date().toLocaleTimeString([], {
@@ -489,7 +153,7 @@ export function useMatchTrackerController({
 
     if (isUuid(action.id)) {
       try {
-        const resolvedMatchId = await ensureLiveMatchId({
+        const resolvedMatchId = await sync.ensureLiveMatchId({
           nextLeft,
           nextRight,
         });
@@ -503,7 +167,7 @@ export function useMatchTrackerController({
             action_id: action.id,
             player_id: isUuid(player.id) ? player.id : undefined,
             details: {
-              match_number: matchNumber,
+              match_number: wsState.matchNumber,
               team_id: player.teamId,
               team_name: teamName,
               action_title: action.title,
@@ -513,7 +177,7 @@ export function useMatchTrackerController({
           },
           { apiBaseUrl }
         );
-        setLogs((old) =>
+        wsState.setLogs((old) =>
           old.map((entry) =>
             entry.id === localId ? { ...entry, serverLogId: savedLog.id } : entry
           )
@@ -530,7 +194,7 @@ export function useMatchTrackerController({
     if (!activePlayer) return;
     const outgoing = activePlayer;
 
-    setPlayers((prev) =>
+    wsState.setPlayers((prev) =>
       prev.map((p) => {
         if (p.id === outgoing.id) return { ...p, teamId: replacement.teamId };
         if (p.id === replacement.id) return { ...p, teamId: outgoing.teamId };
@@ -547,9 +211,9 @@ export function useMatchTrackerController({
       isUuid(replacement.id)
     ) {
       try {
-        const resolvedMatchId = await ensureLiveMatchId({
-          nextLeft: scoreLeft,
-          nextRight: scoreRight,
+        const resolvedMatchId = await sync.ensureLiveMatchId({
+          nextLeft: wsState.scoreLeft,
+          nextRight: wsState.scoreRight,
         });
         const createdSub = await createSubstitution(
           gameId,
@@ -558,7 +222,7 @@ export function useMatchTrackerController({
               resolvedMatchId && isUuid(resolvedMatchId)
                 ? resolvedMatchId
                 : undefined,
-            match_order: matchNumber,
+            match_order: wsState.matchNumber,
             team_id: outgoing.teamId,
             set_number: 1,
             outgoing_player_id: outgoing.id,
@@ -569,7 +233,7 @@ export function useMatchTrackerController({
           { apiBaseUrl }
         );
         if (createdSub.match_id) {
-          setActiveMatchId(createdSub.match_id);
+          wsState.setActiveMatchId(createdSub.match_id);
         }
       } catch (err) {
         setErrorMessage(
@@ -584,18 +248,18 @@ export function useMatchTrackerController({
     setErrorMessage(null);
     try {
       const base = apiBaseUrl.replace(/\/+$/, "");
-      const [lastLocal, ...restLocal] = logs;
+      const [lastLocal, ...restLocal] = wsState.logs;
 
       if (lastLocal) {
         if (lastLocal.serverLogId && isUuid(lastLocal.serverLogId)) {
           await deleteGameActionLog(gameId, lastLocal.serverLogId, {
             apiBaseUrl: base,
           });
-        } else if (activeMatchId && isUuid(activeMatchId)) {
+        } else if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
           const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
-          setWorkspace(ws);
+          wsState.setWorkspace(ws);
           const matchActions = (ws.action_logs ?? []).filter(
-            (entry) => entry.match_id === activeMatchId
+            (entry) => entry.match_id === wsState.activeMatchId
           );
           if (matchActions[0]) {
             await deleteGameActionLog(gameId, matchActions[0].id, {
@@ -603,24 +267,26 @@ export function useMatchTrackerController({
             });
           }
         }
-        setLogs(restLocal);
-        setScoreLeft(lastLocal.scoreSnapshot.left);
-        setScoreRight(lastLocal.scoreSnapshot.right);
+        wsState.setLogs(restLocal);
+        wsState.setScoreLeft(lastLocal.scoreSnapshot.left);
+        wsState.setScoreRight(lastLocal.scoreSnapshot.right);
 
-        if (activeMatchId && isUuid(activeMatchId)) {
-          await ensureLiveMatchId({
+        if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
+          await sync.ensureLiveMatchId({
             nextLeft: lastLocal.scoreSnapshot.left,
             nextRight: lastLocal.scoreSnapshot.right,
-            knownMatchId: activeMatchId,
+            knownMatchId: wsState.activeMatchId,
           });
         }
         return;
       }
 
       const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
-      setWorkspace(ws);
-      const matchActions = activeMatchId
-        ? (ws.action_logs ?? []).filter((entry) => entry.match_id === activeMatchId)
+      wsState.setWorkspace(ws);
+      const matchActions = wsState.activeMatchId
+        ? (ws.action_logs ?? []).filter(
+            (entry) => entry.match_id === wsState.activeMatchId
+          )
         : (ws.action_logs ?? []);
       const latestAction = matchActions[0];
 
@@ -635,27 +301,27 @@ export function useMatchTrackerController({
       const prevRight = Number(latestAction.details?.score_right);
       const nextLeft = Number.isFinite(prevLeft)
         ? Math.max(0, prevLeft)
-        : scoreLeft;
+        : wsState.scoreLeft;
       const nextRight = Number.isFinite(prevRight)
         ? Math.max(0, prevRight)
-        : scoreRight;
+        : wsState.scoreRight;
 
-      setScoreLeft(nextLeft);
-      setScoreRight(nextRight);
-      setLogs(
+      wsState.setScoreLeft(nextLeft);
+      wsState.setScoreRight(nextRight);
+      wsState.setLogs(
         mapWorkspaceLogsForMatch(
           { ...ws, action_logs: matchActions.slice(1) },
-          activeMatchId,
+          wsState.activeMatchId,
           nextLeft,
           nextRight
         )
       );
 
-      if (activeMatchId && isUuid(activeMatchId)) {
-        await ensureLiveMatchId({
+      if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
+        await sync.ensureLiveMatchId({
           nextLeft,
           nextRight,
-          knownMatchId: activeMatchId,
+          knownMatchId: wsState.activeMatchId,
         });
       }
     } catch (err) {
@@ -670,27 +336,29 @@ export function useMatchTrackerController({
   };
 
   const handleReset = () => {
-    setScoreLeft(0);
-    setScoreRight(0);
-    setLogs([]);
+    wsState.setScoreLeft(0);
+    wsState.setScoreRight(0);
+    wsState.setLogs([]);
     setErrorMessage(null);
-    setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
-    setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
-    if (activeMatchId && isUuid(activeMatchId)) {
-      void ensureLiveMatchId({
-        nextLeft: 0,
-        nextRight: 0,
-        knownMatchId: activeMatchId,
-      }).catch(() => {
-        // Ошибка синхронизации сброса
-      });
+    sync.setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
+    sync.setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
+    if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
+      void sync
+        .ensureLiveMatchId({
+          nextLeft: 0,
+          nextRight: 0,
+          knownMatchId: wsState.activeMatchId,
+        })
+        .catch(() => {
+          // Ошибка синхронизации сброса
+        });
     }
   };
 
   const openFinishModal = () => {
     setErrorMessage(null);
-    setFinalScoreLeft(String(scoreLeft));
-    setFinalScoreRight(String(scoreRight));
+    setFinalScoreLeft(String(wsState.scoreLeft));
+    setFinalScoreRight(String(wsState.scoreRight));
     setFinishModalOpen(true);
   };
 
@@ -709,9 +377,9 @@ export function useMatchTrackerController({
     }
 
     if (
-      !isUuid(leftTeamId) ||
-      !isUuid(rightTeamId) ||
-      leftTeamId === rightTeamId
+      !isUuid(wsState.leftTeamId) ||
+      !isUuid(wsState.rightTeamId) ||
+      wsState.leftTeamId === wsState.rightTeamId
     ) {
       setErrorMessage("Выберите две разные сохранённые команды слева и справа.");
       return;
@@ -724,10 +392,12 @@ export function useMatchTrackerController({
         gameId,
         {
           match_id:
-            activeMatchId && isUuid(activeMatchId) ? activeMatchId : undefined,
-          team_a_id: leftTeamId,
-          team_b_id: rightTeamId,
-          match_order: matchNumber,
+            wsState.activeMatchId && isUuid(wsState.activeMatchId)
+              ? wsState.activeMatchId
+              : undefined,
+          team_a_id: wsState.leftTeamId,
+          team_b_id: wsState.rightTeamId,
+          match_order: wsState.matchNumber,
           set_number: 1,
           team_a_score: parsedLeft,
           team_b_score: parsedRight,
@@ -737,13 +407,13 @@ export function useMatchTrackerController({
       );
 
       setFinishModalOpen(false);
-      setActiveMatchId(null);
-      setMatchNumber((n) => n + 1);
-      setScoreLeft(0);
-      setScoreRight(0);
-      setLogs([]);
-      setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
-      setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
+      wsState.setActiveMatchId(null);
+      wsState.setMatchNumber((n) => n + 1);
+      wsState.setScoreLeft(0);
+      wsState.setScoreRight(0);
+      wsState.setLogs([]);
+      sync.setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
+      sync.setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
     } catch {
       setErrorMessage("Не удалось завершить матч.");
     } finally {
@@ -752,20 +422,20 @@ export function useMatchTrackerController({
   };
 
   return {
-    matchNumber,
-    teams,
-    leftTeamId,
-    rightTeamId,
-    scoreLeft,
-    scoreRight,
-    animLeft,
-    animRight,
+    matchNumber: wsState.matchNumber,
+    teams: wsState.teams,
+    leftTeamId: wsState.leftTeamId,
+    rightTeamId: wsState.rightTeamId,
+    scoreLeft: wsState.scoreLeft,
+    scoreRight: wsState.scoreRight,
+    animLeft: sync.animLeft,
+    animRight: sync.animRight,
     leftPlayers,
     rightPlayers,
     benchPlayers,
-    actions,
-    actionsLoading,
-    logs,
+    actions: wsState.actions,
+    actionsLoading: wsState.actionsLoading,
+    logs: wsState.logs,
     activePlayer,
     subMode,
     finishModalOpen,
@@ -773,7 +443,7 @@ export function useMatchTrackerController({
     finalScoreRight,
     isSubmitting,
     isUndoing,
-    isSyncingLiveMatch,
+    isSyncingLiveMatch: sync.isSyncingLiveMatch,
     errorMessage,
     setActivePlayer,
     setSubMode,
@@ -781,9 +451,9 @@ export function useMatchTrackerController({
     setFinalScoreRight,
     setFinishModalOpen,
     getTeamName,
-    handleChangeLeftTeam,
-    handleChangeRightTeam,
-    handleSwipeSide,
+    handleChangeLeftTeam: sync.handleChangeLeftTeam,
+    handleChangeRightTeam: sync.handleChangeRightTeam,
+    handleSwipeSide: sync.handleSwipeSide,
     handleSelectAction,
     handleSubstitute,
     handleUndoAction,

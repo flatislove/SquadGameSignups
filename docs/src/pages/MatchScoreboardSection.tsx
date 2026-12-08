@@ -37,17 +37,10 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 }) => {
   const startYRef = React.useRef<number | null>(null);
   const triggeredRef = React.useRef<boolean>(false);
-  const threshold = 24;
+  const threshold = 20;
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    startYRef.current = e.clientY;
-    triggeredRef.current = false;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const processDeltaY = (dy: number) => {
     if (startYRef.current === null || triggeredRef.current) return;
-    const dy = e.clientY - startYRef.current;
     if (dy <= -threshold) {
       triggeredRef.current = true;
       onSwipeDelta(side, 1);
@@ -57,12 +50,31 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
+  const resetGesture = () => {
     startYRef.current = null;
     triggeredRef.current = false;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    startYRef.current = e.clientY;
+    triggeredRef.current = false;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (startYRef.current === null) return;
+    processDeltaY(e.clientY - startYRef.current);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length > 0) {
+      startYRef.current = e.touches[0].clientY;
+      triggeredRef.current = false;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (startYRef.current === null || e.touches.length === 0) return;
+    processDeltaY(e.touches[0].clientY - startYRef.current);
   };
 
   const animClass =
@@ -79,8 +91,12 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       aria-label={`${label}: ${value}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerUp={resetGesture}
+      onPointerCancel={resetGesture}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={resetGesture}
+      onTouchCancel={resetGesture}
       className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex flex-column justify-content-center"
     >
       <div className="small text-secondary text-truncate lh-1 mb-1">{label}</div>
@@ -131,7 +147,7 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
         </div>
       </div>
 
-      <div className="row g-2 mb-3">
+      <div className="row g-2 mb-2">
         <div className="col-6">
           <select
             aria-label="Левая команда"

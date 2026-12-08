@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +47,7 @@ class ParticipantsRepository:
         user_id: UUID | None = None,
     ) -> Participant:
         item = Participant(
+            id=uuid4(),
             community_id=community_id,
             user_id=user_id,
             name=name,

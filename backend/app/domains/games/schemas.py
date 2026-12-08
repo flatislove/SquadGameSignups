@@ -11,6 +11,7 @@ from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupSt
 
 class GameCreateRequest(BaseModel):
     community_id: uuid.UUID
+    preset_id: uuid.UUID | None = None
     title: str = Field(..., min_length=1, max_length=160)
     venue_id: uuid.UUID | None = None
     game_date: date | None = None
@@ -53,6 +54,7 @@ class GameCreateRequest(BaseModel):
 
 
 class GameUpdateRequest(BaseModel):
+    preset_id: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     venue_id: uuid.UUID | None = None
     game_date: date | None = None
@@ -109,6 +111,7 @@ class GameResponse(BaseModel):
 
     id: uuid.UUID
     community_id: uuid.UUID
+    preset_id: uuid.UUID | None = None
     venue_id: uuid.UUID | None = None
     title: str = ""
     game_date: date

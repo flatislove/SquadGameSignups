@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, time
-from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,31 +35,25 @@ class GamesRepository:
         game_date: date,
         start_time: time,
         end_time: time,
-        player_limit: int = 18,
-        entry_fee: Decimal = Decimal("0.00"),
+        preset_id: uuid.UUID | None = None,
         venue_id: uuid.UUID | None = None,
-        organizer_name: str = "",
-        payment_details: str = "",
         status: str = GameStatus.OPEN.value,
     ) -> Game:
         game = Game(
             community_id=community_id,
+            preset_id=preset_id,
             venue_id=venue_id,
             title=title,
             game_date=game_date,
             start_time=start_time,
             end_time=end_time,
-            entry_fee=entry_fee,
-            player_limit=player_limit,
-            organizer_name=organizer_name,
-            payment_details=payment_details,
             status=status,
         )
         self.session.add(game)
         await self.session.flush()
         return game
 
-    async def update_game(self, game: Game, **values: Any) -> Game:
+    async def update_game(self, game: Game, **values: object) -> Game:
         for key, value in values.items():
             if value is not None and hasattr(game, key):
                 setattr(game, key, value)

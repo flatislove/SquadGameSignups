@@ -3,22 +3,22 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import date, datetime, time
-from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
-    Integer,
-    Numeric,
     Text,
     Time,
     UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -103,6 +103,11 @@ class Game(Base):
         index=True,
         nullable=False,
     )
+    preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("community_game_presets.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     venue_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("venues.id", ondelete="SET NULL"),
@@ -112,30 +117,45 @@ class Game(Base):
     game_date: Mapped[date] = mapped_column(Date, nullable=False)
     start_time: Mapped[time] = mapped_column(Time(timezone=False), nullable=False)
     end_time: Mapped[time] = mapped_column(Time(timezone=False), nullable=False)
-    entry_fee: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2),
-        default=Decimal("0.00"),
-        server_default="0.00",
-        nullable=False,
-    )
-    player_limit: Mapped[int] = mapped_column(
-        Integer,
-        default=18,
-        server_default="18",
-        nullable=False,
-    )
-    organizer_name: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
-    payment_details: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     status: Mapped[str] = mapped_column(
         game_status_enum,
         default=GameStatus.OPEN.value,
         server_default=GameStatus.OPEN.value,
         nullable=False,
     )
+    publish_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    payment_reminders: Mapped[list[Any]] = mapped_column(
+        JSONB,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+        nullable=False,
+    )
+    is_editing_closed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),
         nullable=False,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    closed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
 
@@ -199,6 +219,6 @@ class GameSignup(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),
-        server_onupdate=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
         nullable=False,
     )

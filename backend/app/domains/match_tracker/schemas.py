@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -14,11 +15,15 @@ class GameSummaryItem(BaseModel):
 
     id: UUID
     community_id: UUID
+    preset_id: UUID | None = None
     title: str
     game_date: date
     start_time: time
     end_time: time
-    player_limit: int
+    player_limit: int = 18
+    entry_fee: Decimal = Decimal("0.00")
+    organizer_name: str = ""
+    payment_details: str = ""
     status: str
     confirmed_count: int = 0
     reserve_count: int = 0

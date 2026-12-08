@@ -26,23 +26,51 @@ class MatchTrackerRepository:
                     SELECT
                         g.id,
                         g.community_id,
+                        g.preset_id,
                         g.title,
                         g.game_date,
                         g.start_time,
                         g.end_time,
-                        g.player_limit,
+                        COALESCE(p.default_player_limit, 18)::int AS player_limit,
+                        COALESCE(p.default_entry_fee, 0)::numeric(12, 2) AS entry_fee,
+                        COALESCE(p.organizer_name, '') AS organizer_name,
+                        COALESCE(p.payment_details, '') AS payment_details,
                         g.status::text AS status,
                         COUNT(*) FILTER (WHERE gs.signup_status = 'confirmed')::int AS confirmed_count,
                         COUNT(*) FILTER (WHERE gs.signup_status = 'reserve')::int AS reserve_count,
                         a.status::text AS announcement_status
                     FROM public.games g
+                    LEFT JOIN LATERAL (
+                        SELECT
+                            cgp.default_player_limit,
+                            cgp.default_entry_fee,
+                            cgp.organizer_name,
+                            cgp.payment_details
+                        FROM public.community_game_presets cgp
+                        WHERE cgp.community_id = g.community_id
+                          AND (
+                              (g.preset_id IS NOT NULL AND cgp.id = g.preset_id)
+                              OR g.preset_id IS NULL
+                          )
+                        ORDER BY
+                            (g.preset_id IS NOT NULL AND cgp.id = g.preset_id) DESC,
+                            cgp.is_default DESC,
+                            cgp.created_at ASC
+                        LIMIT 1
+                    ) p ON TRUE
                     LEFT JOIN public.game_signups gs
                         ON gs.game_id = g.id AND gs.community_id = g.community_id
                     LEFT JOIN public.announcements a
                         ON a.game_id = g.id
                     WHERE g.community_id = :community_id
                       AND g.status IN ('scheduled', 'open', 'live', 'closed')
-                    GROUP BY g.id, a.status
+                    GROUP BY
+                        g.id,
+                        p.default_player_limit,
+                        p.default_entry_fee,
+                        p.organizer_name,
+                        p.payment_details,
+                        a.status
                     ORDER BY g.game_date DESC, g.start_time DESC, g.created_at DESC
                     """
                 ),
@@ -59,14 +87,37 @@ class MatchTrackerRepository:
                     SELECT
                         g.id,
                         g.community_id,
+                        g.preset_id,
                         g.title,
                         g.game_date,
                         g.start_time,
                         g.end_time,
+                        COALESCE(p.default_player_limit, 18)::int AS player_limit,
+                        COALESCE(p.default_entry_fee, 0)::numeric(12, 2) AS entry_fee,
+                        COALESCE(p.organizer_name, '') AS organizer_name,
+                        COALESCE(p.payment_details, '') AS payment_details,
                         g.status::text AS status,
                         c.settings
                     FROM public.games g
                     JOIN public.communities c ON c.id = g.community_id
+                    LEFT JOIN LATERAL (
+                        SELECT
+                            cgp.default_player_limit,
+                            cgp.default_entry_fee,
+                            cgp.organizer_name,
+                            cgp.payment_details
+                        FROM public.community_game_presets cgp
+                        WHERE cgp.community_id = g.community_id
+                          AND (
+                              (g.preset_id IS NOT NULL AND cgp.id = g.preset_id)
+                              OR g.preset_id IS NULL
+                          )
+                        ORDER BY
+                            (g.preset_id IS NOT NULL AND cgp.id = g.preset_id) DESC,
+                            cgp.is_default DESC,
+                            cgp.created_at ASC
+                        LIMIT 1
+                    ) p ON TRUE
                     WHERE g.id = :game_id
                     """
                 ),

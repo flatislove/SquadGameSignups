@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,9 +56,13 @@ class GamesRepository:
         return game
 
     async def update_game(self, game: Game, **values: object) -> Game:
+        changed = False
         for key, value in values.items():
             if value is not _UNSET and hasattr(game, key):
                 setattr(game, key, value)
+                changed = True
+        if changed and hasattr(game, "updated_at"):
+            setattr(game, "updated_at", datetime.now(timezone.utc))
         await self.session.flush()
         return game
 

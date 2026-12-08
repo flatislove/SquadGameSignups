@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 export interface SignupPlayer {
   id: string;
@@ -12,57 +12,170 @@ export interface LineupTeam {
   playerIds: string[];
 }
 
+export interface MatchLineupTeam {
+  id: string;
+  name: string;
+}
+
+export interface MatchLineupPlayer {
+  id: string;
+  name: string;
+  username?: string | null;
+  teamId: string;
+}
+
 export interface GameLineupsPageProps {
   gameId: string;
   communityId: string;
   apiBaseUrl?: string;
+  token?: string;
+  initialTeams?: LineupTeam[];
+  onLineupsChange?: (payload: {
+    teams: LineupTeam[];
+    matchTeams: MatchLineupTeam[];
+    matchPlayers: MatchLineupPlayer[];
+  }) => void;
   onBack: () => void;
 }
+
+const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
+  { id: "team-1", name: "K1", playerIds: [] },
+  { id: "team-2", name: "K2", playerIds: [] },
+];
 
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   gameId,
   communityId,
   apiBaseUrl = "",
+  token,
+  initialTeams,
+  onLineupsChange,
   onBack,
 }) => {
   const [signedUpPlayers, setSignedUpPlayers] = useState<SignupPlayer[]>([]);
-  const [teams, setTeams] = useState<LineupTeam[]>([
-    { id: "team-1", name: "K1", playerIds: [] },
-    { id: "team-2", name: "K2", playerIds: [] },
-  ]);
+  const [teams, setTeams] = useState<LineupTeam[]>(() =>
+    initialTeams && initialTeams.length > 0 ? initialTeams : DEFAULT_LINEUP_TEAMS
+  );
   const [newTeamName, setNewTeamName] = useState<string>("");
 
   // Попап множественного выбора игроков для конкретной команды
   const [pickerTeamId, setPickerTeamId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const authHeaders = useMemo<Record<string, string>>(() => {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, [token]);
+
   useEffect(() => {
     let cancelled = false;
-    const loadSignups = async () => {
+    const loadSignupsAndRoster = async () => {
       try {
         const base = apiBaseUrl.replace(/\/+$/, "");
-        const res = await fetch(`${base}/games/${gameId}/signups`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : data?.items ?? [];
+
+        const [signupsRes, rosterRes] = await Promise.all([
+          fetch(`${base}/games/${gameId}/signups`, { headers: authHeaders }),
+          communityId
+            ? fetch(`${base}/communities/${communityId}/participants`, { headers: authHeaders })
+            : Promise.resolve(null),
+        ]);
+
+        if (!signupsRes.ok) return;
+        const signupsData = await signupsRes.json();
+        const signupRows = Array.isArray(signupsData) ? signupsData : signupsData?.items ?? [];
+
+        const rosterMap = new Map<string, { name: string; username?: string | null }>();
+        if (rosterRes && rosterRes.ok) {
+          const rosterData = await rosterRes.json();
+          const rosterRows = Array.isArray(rosterData)
+            ? rosterData
+            : rosterData?.items ?? rosterData?.participants ?? rosterData?.players ?? [];
+          for (const item of rosterRows) {
+            const row = item as Record<string, unknown>;
+            const pid = String(row.player_id ?? row.id ?? "");
+            if (!pid) continue;
+            const name = String(
+              row.player_name ?? row.name ?? row.display_name ?? row.first_name ?? ""
+            ).trim();
+            const username = (row.telegram_username ?? row.username ?? null) as string | null;
+            if (name || username) {
+              rosterMap.set(pid, {
+                name: name || username || pid.slice(0, 8),
+                username,
+              });
+            }
+          }
+        }
+
         if (!cancelled) {
           setSignedUpPlayers(
-            list.map((row: Record<string, unknown>, idx: number) => ({
-              id: String(row.player_id ?? row.playerId ?? row.id ?? idx),
-              name: String(row.player_name ?? row.name ?? `Игрок ${idx + 1}`),
-              username: (row.telegram_username ?? row.username ?? null) as string | null,
-            }))
+            signupRows.map((raw: Record<string, unknown>, idx: number) => {
+              const pid = String(raw.player_id ?? raw.playerId ?? raw.id ?? idx);
+              const fromRoster = rosterMap.get(pid);
+              const directName = String(raw.player_name ?? raw.name ?? "").trim();
+              const directUsername = (raw.telegram_username ??
+                raw.username ??
+                fromRoster?.username ??
+                null) as string | null;
+
+              return {
+                id: pid,
+                name:
+                  directName ||
+                  fromRoster?.name ||
+                  directUsername ||
+                  `Игрок ${idx + 1}`,
+                username: directUsername,
+              };
+            })
           );
         }
       } catch {
         // Ошибка загрузки списка записавшихся на игру
       }
     };
-    loadSignups();
+    loadSignupsAndRoster();
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, gameId]);
+  }, [apiBaseUrl, authHeaders, communityId, gameId]);
+
+  const emitLineupsUpdate = (nextTeams: LineupTeam[]) => {
+    if (!onLineupsChange) return;
+    const playerById = new Map(signedUpPlayers.map((p) => [p.id, p]));
+    const matchTeams: MatchLineupTeam[] = nextTeams.map((t) => ({
+      id: t.id,
+      name: t.name.trim() || "Команда",
+    }));
+    const matchPlayers: MatchLineupPlayer[] = [];
+    for (const team of nextTeams) {
+      for (const pid of team.playerIds) {
+        const found = playerById.get(pid);
+        matchPlayers.push({
+          id: pid,
+          name: found?.name ?? pid,
+          username: found?.username ?? null,
+          teamId: team.id,
+        });
+      }
+    }
+    onLineupsChange({
+      teams: nextTeams,
+      matchTeams,
+      matchPlayers,
+    });
+  };
+
+  const updateTeamsState = (updater: (prev: LineupTeam[]) => LineupTeam[]) => {
+    setTeams((prev) => {
+      const next = updater(prev);
+      emitLineupsUpdate(next);
+      return next;
+    });
+  };
 
   const handleAddTeam = () => {
     const trimmed = newTeamName.trim() || `Команда ${teams.length + 1}`;
@@ -71,12 +184,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       name: trimmed,
       playerIds: [],
     };
-    setTeams((prev) => [...prev, created]);
+    updateTeamsState((prev) => [...prev, created]);
     setNewTeamName("");
   };
 
   const handleRenameTeam = (teamId: string, nextName: string) => {
-    setTeams((prev) =>
+    updateTeamsState((prev) =>
       prev.map((t) => (t.id === teamId ? { ...t, name: nextName } : t))
     );
   };
@@ -94,11 +207,10 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
   const confirmAddPlayers = () => {
     if (!pickerTeamId) return;
-    setTeams((prev) =>
+    const uniqueSelected = Array.from(new Set(selectedIds));
+    updateTeamsState((prev) =>
       prev.map((t) =>
-        t.id === pickerTeamId
-          ? { ...t, playerIds: Array.from(new Set(selectedIds)) }
-          : t
+        t.id === pickerTeamId ? { ...t, playerIds: uniqueSelected } : t
       )
     );
     setPickerTeamId(null);
@@ -106,7 +218,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   };
 
   const removePlayerFromTeam = (teamId: string, playerId: string) => {
-    setTeams((prev) =>
+    updateTeamsState((prev) =>
       prev.map((t) =>
         t.id === teamId
           ? { ...t, playerIds: t.playerIds.filter((id) => id !== playerId) }
@@ -285,7 +397,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                             checked={checked}
                             onChange={() => togglePlayerSelection(player.id)}
                           />
-                          <span className="fw-semibold">{player.name}</span>
+                          <div>
+                            <div className="fw-semibold">{player.name}</div>
+                            {player.username && (
+                              <div className="small text-secondary">{player.username}</div>
+                            )}
+                          </div>
                         </label>
                       );
                     })}

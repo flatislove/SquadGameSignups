@@ -52,6 +52,19 @@ async def get_game(
     return await service.to_game_response(game)
 
 
+@router.get("/{game_id}/signups", response_model=list[GameSignupResponse])
+async def list_game_signups(
+    game_id: uuid.UUID,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[GameSignupResponse]:
+    service = GamesService(session)
+    game = await service.get_game_or_404(game_id)
+    await service.communities_service.ensure_member(game.community_id, tg_user_id)
+    signups = await service.repo.list_signups(game.id)
+    return [GameSignupResponse.model_validate(item) for item in signups]
+
+
 @router.patch("/{game_id}", response_model=GameResponse)
 async def update_game(
     game_id: uuid.UUID,

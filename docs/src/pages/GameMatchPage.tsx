@@ -36,6 +36,9 @@ export interface GameMatchPageProps {
   gameId: string;
   communityId?: string;
   apiBaseUrl?: string;
+  token?: string;
+  initialTeams?: MatchTeam[];
+  initialPlayers?: MatchPlayer[];
   onOpenLineups: () => void;
   onBack: () => void;
 }
@@ -123,15 +126,25 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   );
 };
 
-const INITIAL_TEAMS: MatchTeam[] = [
+const DEFAULT_TEAMS: MatchTeam[] = [
   { id: "t1", name: "K1" },
   { id: "t2", name: "K2" },
+];
+
+const DEFAULT_PLAYERS: MatchPlayer[] = [
+  { id: "p1", name: "Игрок 1", username: null, teamId: "t1" },
+  { id: "p2", name: "Игрок 2", username: null, teamId: "t1" },
+  { id: "p3", name: "Игрок 3", username: null, teamId: "t2" },
+  { id: "p4", name: "Игрок 4", username: null, teamId: "t2" },
 ];
 
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
   communityId,
   apiBaseUrl = "",
+  token,
+  initialTeams,
+  initialPlayers,
   onOpenLineups,
   onBack,
 }) => {
@@ -147,16 +160,33 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     tick: 0,
   });
 
-  const teams = INITIAL_TEAMS;
-  const [leftTeamId, setLeftTeamId] = useState<string>("t1");
-  const [rightTeamId, setRightTeamId] = useState<string>("t2");
+  const teams = useMemo(
+    () => (initialTeams && initialTeams.length > 0 ? initialTeams : DEFAULT_TEAMS),
+    [initialTeams]
+  );
+  const [leftTeamId, setLeftTeamId] = useState<string>(() => teams[0]?.id ?? "t1");
+  const [rightTeamId, setRightTeamId] = useState<string>(
+    () => teams[1]?.id ?? teams[0]?.id ?? "t2"
+  );
 
-  const [players, setPlayers] = useState<MatchPlayer[]>([
-    { id: "p1", name: "Влад В.", username: "@uladzislau_v", teamId: "t1" },
-    { id: "p2", name: "Игрок 2", username: null, teamId: "t1" },
-    { id: "p3", name: "Игрок 3", username: null, teamId: "t2" },
-    { id: "p4", name: "Игрок 4", username: null, teamId: "t2" },
-  ]);
+  const [players, setPlayers] = useState<MatchPlayer[]>(() =>
+    initialPlayers && initialPlayers.length > 0 ? initialPlayers : DEFAULT_PLAYERS
+  );
+
+  useEffect(() => {
+    if (initialPlayers && initialPlayers.length > 0) {
+      setPlayers(initialPlayers);
+    }
+  }, [initialPlayers]);
+
+  useEffect(() => {
+    if (teams.length > 0) {
+      setLeftTeamId((prev) => (teams.some((t) => t.id === prev) ? prev : teams[0].id));
+      setRightTeamId((prev) =>
+        teams.some((t) => t.id === prev) ? prev : (teams[1] ?? teams[0]).id
+      );
+    }
+  }, [teams]);
 
   const [actions, setActions] = useState<CommunityActionItem[]>([]);
   const [actionsLoading, setActionsLoading] = useState<boolean>(false);
@@ -171,6 +201,14 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const authHeaders = useMemo<Record<string, string>>(() => {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, [token]);
+
   useEffect(() => {
     let cancelled = false;
     const loadActions = async () => {
@@ -178,8 +216,13 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       setActionsLoading(true);
       try {
         const base = apiBaseUrl.replace(/\/+$/, "");
-        const res = await fetch(`${base}/communities/${communityId}/actions`);
-        if (!res.ok) return;
+        const res = await fetch(`${base}/communities/${communityId}/actions`, {
+          headers: authHeaders,
+        });
+        if (!res.ok) {
+          if (!cancelled) setActions([]);
+          return;
+        }
         const data = await res.json();
         const list = Array.isArray(data) ? data : data?.items ?? [];
         if (!cancelled) {
@@ -193,7 +236,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
           );
         }
       } catch {
-        // Ошибка загрузки списка действий из community_actions
+        if (!cancelled) setActions([]);
       } finally {
         if (!cancelled) setActionsLoading(false);
       }
@@ -202,7 +245,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, communityId]);
+  }, [apiBaseUrl, authHeaders, communityId]);
 
   const leftPlayers = useMemo(
     () => players.filter((p) => p.teamId === leftTeamId),
@@ -231,29 +274,26 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       second: "2-digit",
     });
 
-  const handleSwipeSide = useCallback(
-    (side: "left" | "right", delta: number) => {
-      setErrorMessage(null);
-      if (side === "left") {
-        setScoreLeft((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimLeft((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
-          }
-          return next;
-        });
-      } else {
-        setScoreRight((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimRight((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
-          }
-          return next;
-        });
-      }
-    },
-    []
-  );
+  const handleSwipeSide = useCallback((side: "left" | "right", delta: number) => {
+    setErrorMessage(null);
+    if (side === "left") {
+      setScoreLeft((prev) => {
+        const next = Math.max(0, prev + delta);
+        if (next !== prev) {
+          setAnimLeft((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
+        }
+        return next;
+      });
+    } else {
+      setScoreRight((prev) => {
+        const next = Math.max(0, prev + delta);
+        if (next !== prev) {
+          setAnimRight((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
+        }
+        return next;
+      });
+    }
+  }, []);
 
   const handleSelectAction = (action: CommunityActionItem) => {
     if (!activePlayer) return;
@@ -344,7 +384,10 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
       const res = await fetch(`${normalizedBase}/games/${gameId}/matches/complete`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({
           match_number: matchNumber,
           left_team_id: leftTeamId,

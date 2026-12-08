@@ -274,7 +274,12 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     }
     if (view === "reports") {
       return (
-        <ReportsPage community={community} onBack={() => setView("menu")} />
+        <ReportsPage
+          community={community}
+          apiBaseUrl={resolvedApiBaseUrl}
+          token={resolvedToken}
+          onBack={() => setView("menu")}
+        />
       );
     }
     if (view === "management") {

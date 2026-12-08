@@ -6,7 +6,9 @@ import { GamesListPage } from "../pages/GamesListPage";
 import { MenuLoginPage } from "../pages/MenuLoginPage";
 import { SignupGameDetails } from "../pages/signup/SignupGameDetails";
 import { SignupGamesList } from "../pages/signup/SignupGamesList";
+import { ReportsPage } from "../pages/ReportsPage";
 import { getSelectedCommunityId } from "../features/auth/session-store";
+import type { UserCommunity } from "../features/communities/communities.api";
 
 interface RouterProps {
   apiBaseUrl?: string;
@@ -25,6 +27,18 @@ function resolveCommunityId(
     return fromStore;
   }
   return contextCommunityId ?? null;
+}
+
+function buildFallbackCommunity(communityId: string): UserCommunity {
+  return {
+    id: communityId,
+    chat_id: 0,
+    chat_type: "group",
+    title: "Сообщество",
+    is_active: true,
+    default_player_limit: 18,
+    role: "member",
+  };
 }
 
 function SignupGamesListRoute({ apiBaseUrl, communityId }: RouterProps) {
@@ -120,6 +134,27 @@ function GameLineupsRoute({ apiBaseUrl, communityId }: RouterProps) {
   );
 }
 
+function ReportsRoute({ apiBaseUrl, communityId }: RouterProps) {
+  const navigate = useNavigate();
+  const session = useSignupSession();
+  const resolvedApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+  const resolvedCommunityId = resolveCommunityId(communityId, session.communityId);
+
+  if (!resolvedCommunityId) {
+    return <Navigate to="/" replace />;
+  }
+
+  const community = buildFallbackCommunity(resolvedCommunityId);
+
+  return (
+    <ReportsPage
+      community={community}
+      apiBaseUrl={resolvedApiBaseUrl}
+      onBack={() => navigate("/")}
+    />
+  );
+}
+
 export function AppRouter({ apiBaseUrl, communityId }: RouterProps) {
   const session = useSignupSession();
   const resolvedApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
@@ -155,6 +190,12 @@ export function AppRouter({ apiBaseUrl, communityId }: RouterProps) {
           path="/games/:gameId/lineups"
           element={
             <GameLineupsRoute apiBaseUrl={resolvedApiBaseUrl} communityId={communityId} />
+          }
+        />
+        <Route
+          path="/reports"
+          element={
+            <ReportsRoute apiBaseUrl={resolvedApiBaseUrl} communityId={communityId} />
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

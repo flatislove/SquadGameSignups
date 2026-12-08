@@ -1,23 +1,271 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { getSessionToken } from "../features/auth/session-store";
 import type { UserCommunity } from "../features/communities/communities.api";
-import { SubScreen } from "../components/SubScreen";
+import { GameReportDetailsPage } from "./GameReportDetailsPage";
+import type {
+  PersonalReportStats,
+  ReportGameSummary,
+  ReportsOverviewData,
+} from "./reports.types";
 
-interface ReportsPageProps {
+export interface ReportsPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
+  token?: string;
   onBack: () => void;
 }
 
-export const ReportsPage: React.FC<ReportsPageProps> = ({ community, onBack }) => {
+function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverviewData {
+  const statsRaw = (raw.personal_stats ??
+    raw.personalStats ??
+    raw.stats ??
+    {}) as Record<string, unknown>;
+
+  const gamesCount =
+    Number(statsRaw.games_count ?? statsRaw.gamesCount ?? statsRaw.days_count ?? 0) ||
+    0;
+  const rawWinRate =
+    Number(statsRaw.win_rate ?? statsRaw.winRate ?? statsRaw.winrate ?? 0) || 0;
+  const winRate = rawWinRate > 0 && rawWinRate <= 1 ? rawWinRate * 100 : rawWinRate;
+  const lastVisitRaw =
+    statsRaw.last_visit_date ?? statsRaw.lastVisitDate ?? statsRaw.last_visit ?? null;
+
+  const personalStats: PersonalReportStats = {
+    gamesCount,
+    winRate,
+    lastVisitDate: typeof lastVisitRaw === "string" && lastVisitRaw ? lastVisitRaw : null,
+  };
+
+  const gamesListRaw = Array.isArray(raw.games)
+    ? raw.games
+    : Array.isArray(raw.items)
+      ? raw.items
+      : [];
+
+  const games: ReportGameSummary[] = gamesListRaw.map((item: unknown, idx: number) => {
+    const g = (item ?? {}) as Record<string, unknown>;
+    const gameDate = String(g.game_date ?? g.gameDate ?? g.date ?? "");
+    return {
+      id: String(g.id ?? g.game_id ?? idx),
+      title: String(g.title ?? (gameDate ? `Игра ${gameDate}` : `Игра #${idx + 1}`)),
+      gameDate,
+      startTime: typeof g.start_time === "string" ? g.start_time : undefined,
+      endTime: typeof g.end_time === "string" ? g.end_time : undefined,
+      status: typeof g.status === "string" ? g.status : undefined,
+      participated: Boolean(
+        g.participated ?? g.is_participant ?? g.attended ?? g.user_participated ?? false
+      ),
+    };
+  });
+
+  return { personalStats, games };
+}
+
+export const ReportsPage: React.FC<ReportsPageProps> = ({
+  community,
+  apiBaseUrl = "",
+  token,
+  onBack,
+}) => {
+  const [overview, setOverview] = useState<ReportsOverviewData | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+
+  const loadedCommunityIdRef = useRef<string | null>(null);
+  const communityId = String(community.id);
+
+  useEffect(() => {
+    if (selectedGameId) return;
+    let cancelled = false;
+    const isInitialLoad = loadedCommunityIdRef.current !== communityId;
+
+    const loadReports = async () => {
+      if (isInitialLoad) {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, "");
+        const effectiveToken = token?.trim() || getSessionToken() || undefined;
+        const headers: Record<string, string> = {};
+        if (effectiveToken) {
+          headers.Authorization = `Bearer ${effectiveToken}`;
+        }
+        const res = await fetch(`${base}/communities/${communityId}/reports`, {
+          headers,
+        });
+        if (!res.ok) {
+          throw new Error(`Не удалось загрузить отчёты (${res.status})`);
+        }
+        const json = (await res.json()) as Record<string, unknown>;
+        const payload =
+          json.data && typeof json.data === "object"
+            ? (json.data as Record<string, unknown>)
+            : json;
+        if (!cancelled) {
+          setOverview(normalizeReportsOverview(payload));
+          loadedCommunityIdRef.current = communityId;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Ошибка загрузки отчётов"
+          );
+        }
+      } finally {
+        if (!cancelled && isInitialLoad) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadReports();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, communityId, selectedGameId, token]);
+
+  if (selectedGameId) {
+    return (
+      <GameReportDetailsPage
+        gameId={selectedGameId}
+        communityId={communityId}
+        apiBaseUrl={apiBaseUrl}
+        token={token}
+        onBack={() => setSelectedGameId(null)}
+      />
+    );
+  }
+
+  const stats = overview?.personalStats ?? {
+    gamesCount: 0,
+    winRate: 0,
+    lastVisitDate: null,
+  };
+  const games = overview?.games ?? [];
+
   return (
-    <SubScreen title="Отчёты" onBack={onBack}>
-      <div
-        data-bs-theme="dark"
-        className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm p-3"
-      >
-        <p className="text-body-secondary m-0">
-          Окно отчётов для группы <span className="text-info fw-semibold">«{community.title}»</span>.
-        </p>
+    <div data-bs-theme="dark" className="bg-dark text-light min-vh-100 py-3">
+      <div className="container">
+        <div className="d-flex justify-content-between align-items-center gap-2 mb-3">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary text-light"
+            onClick={onBack}
+          >
+            ← В меню
+          </button>
+          <span className="small text-secondary text-truncate">
+            {community.title}
+          </span>
+        </div>
+
+        <h1 className="h5 fw-bold mb-3">Отчёты</h1>
+
+        {loading && (
+          <div className="d-flex align-items-center gap-2 text-secondary py-4">
+            <span className="spinner-border spinner-border-sm text-info" />
+            <span className="small">Загрузка отчётов...</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="alert alert-danger py-2 px-3 small" role="alert">
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && (
+          <>
+            {/* Блок 1: Общая личная статистика */}
+            <div className="card bg-dark text-light border border-secondary mb-3">
+              <div className="card-header border-secondary fw-semibold">
+                Общая личная статистика
+              </div>
+              <div className="card-body">
+                <div className="row g-2 text-center">
+                  <div className="col-4">
+                    <div className="border border-secondary rounded p-2">
+                      <div className="small text-secondary">Игр / дней</div>
+                      <div className="fs-5 fw-bold">{stats.gamesCount}</div>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="border border-secondary rounded p-2">
+                      <div className="small text-secondary">Винрейт</div>
+                      <div className="fs-5 fw-bold text-success">
+                        {stats.winRate.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="border border-secondary rounded p-2">
+                      <div className="small text-secondary">Последний визит</div>
+                      <div className="fs-6 fw-bold text-truncate">
+                        {stats.lastVisitDate || "—"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Блок 2: Список всех игр группы */}
+            <div className="card bg-dark text-light border border-secondary">
+              <div className="card-header border-secondary fw-semibold">
+                Игры группы ({games.length})
+              </div>
+              <div className="card-body">
+                {games.length === 0 ? (
+                  <div className="small text-secondary">
+                    В группе пока нет игр для отчётов.
+                  </div>
+                ) : (
+                  <div className="d-grid gap-2">
+                    {games.map((game) => (
+                      <button
+                        key={game.id}
+                        type="button"
+                        className="btn btn-outline-secondary text-light text-start px-3 py-2 d-flex justify-content-between align-items-center gap-2"
+                        onClick={() => setSelectedGameId(game.id)}
+                      >
+                        <div className="text-truncate">
+                          <div className="fw-semibold text-truncate">
+                            {game.title}
+                          </div>
+                          {game.gameDate && (
+                            <div className="small text-secondary">
+                              {game.gameDate}
+                              {game.startTime
+                                ? ` · ${game.startTime.slice(0, 5)}`
+                                : ""}
+                              {game.endTime ? `–${game.endTime.slice(0, 5)}` : ""}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="d-flex align-items-center gap-2">
+                          {game.participated && (
+                            <span
+                              className="badge text-bg-success"
+                              title="Участвовал в игре"
+                              aria-label="Участвовал в игре"
+                            >
+                              ✓ Участие
+                            </span>
+                          )}
+                          <span className="text-secondary">›</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
-    </SubScreen>
+    </div>
   );
 };

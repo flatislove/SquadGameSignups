@@ -1,5 +1,6 @@
 import { HashRouter, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { useSignupSession } from "./providers";
+import { GameLineupsPage } from "../pages/GameLineupsPage";
 import { GameMatchPage } from "../pages/GameMatchPage";
 import { GamesListPage } from "../pages/GamesListPage";
 import { MenuLoginPage } from "../pages/MenuLoginPage";
@@ -92,7 +93,29 @@ function GameMatchRoute({ apiBaseUrl }: RouterProps) {
     <GameMatchPage
       apiBaseUrl={resolvedApiBaseUrl}
       gameId={gameId}
+      onOpenLineups={() => navigate(`/games/${gameId}/lineups`)}
       onBack={() => navigate("/games")}
+    />
+  );
+}
+
+function GameLineupsRoute({ apiBaseUrl, communityId }: RouterProps) {
+  const navigate = useNavigate();
+  const { gameId } = useParams<{ gameId: string }>();
+  const session = useSignupSession();
+  const resolvedApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+  const resolvedCommunityId = resolveCommunityId(communityId, session.communityId) ?? "";
+
+  if (!gameId) {
+    return <Navigate to="/games" replace />;
+  }
+
+  return (
+    <GameLineupsPage
+      apiBaseUrl={resolvedApiBaseUrl}
+      communityId={resolvedCommunityId}
+      gameId={gameId}
+      onBack={() => navigate(`/games/${gameId}`)}
     />
   );
 }
@@ -127,6 +150,12 @@ export function AppRouter({ apiBaseUrl, communityId }: RouterProps) {
         <Route
           path="/games/:gameId"
           element={<GameMatchRoute apiBaseUrl={resolvedApiBaseUrl} />}
+        />
+        <Route
+          path="/games/:gameId/lineups"
+          element={
+            <GameLineupsRoute apiBaseUrl={resolvedApiBaseUrl} communityId={communityId} />
+          }
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

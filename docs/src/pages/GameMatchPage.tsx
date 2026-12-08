@@ -1,622 +1,685 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SubScreen } from '../components/SubScreen';
-import {
-  createSubstitution,
-  deleteGameActionLog,
-  fetchMatchWorkspace,
-  recordGameAction,
-  saveGameRosters,
-  saveMatchResult,
-  type MatchWorkspaceResponse,
-  type SignedUpPlayerItem,
-} from '../features/match-tracker/match-tracker.api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-interface GameMatchPageProps {
+export type TeamCode = "K1" | "K2";
+
+export interface MatchPlayer {
+  id: string;
+  name: string;
+  username?: string | null;
+  team: TeamCode;
+}
+
+export interface ActivityOption {
+  id: string;
+  label: string;
+  deltaK1?: number;
+  deltaK2?: number;
+}
+
+export interface MatchLogEntry {
+  id: string;
+  timestamp: string;
+  playerId?: string;
+  playerName: string;
+  team: TeamCode;
+  actionLabel: string;
+  kind: "activity" | "substitution" | "score";
+  scoreSnapshot: { k1: number; k2: number };
+}
+
+export interface GameMatchPageProps {
   gameId: string;
   apiBaseUrl?: string;
+  onOpenLineups: () => void;
   onBack: () => void;
 }
 
-export const GameMatchPage: React.FC<GameMatchPageProps> = ({
-  gameId,
-  apiBaseUrl,
-  onBack,
+const DEFAULT_ACTIVITIES: ActivityOption[] = [
+  { id: "point", label: "Очко", deltaK1: 0, deltaK2: 0 },
+  { id: "ace", label: "Подача навылет", deltaK1: 0, deltaK2: 0 },
+  { id: "attack", label: "Успешная атака", deltaK1: 0, deltaK2: 0 },
+  { id: "block", label: "Блок", deltaK1: 0, deltaK2: 0 },
+  { id: "error", label: "Ошибка", deltaK1: 0, deltaK2: 0 },
+];
+
+interface AnimatedScoreNumberProps {
+  value: number;
+  direction: "up" | "down" | "none";
+  animTick: number;
+}
+
+const AnimatedScoreNumber: React.FC<AnimatedScoreNumberProps> = ({
+  value,
+  direction,
+  animTick,
 }) => {
-  const queryClient = useQueryClient();
-  const workspaceKey = ['match-workspace', gameId, apiBaseUrl];
-
-  const workspaceQuery = useQuery<MatchWorkspaceResponse, Error>({
-    queryKey: workspaceKey,
-    queryFn: () => fetchMatchWorkspace(gameId, { apiBaseUrl }),
-  });
-
-  const ws = workspaceQuery.data;
-
-  // Левая и правая выбранные команды (ID из game_teams)
-  const [leftTeamId, setLeftTeamId] = useState<string>('');
-  const [rightTeamId, setRightTeamId] = useState<string>('');
-
-  // Редактируемые названия команд и списки игроков по командам
-  const [teamNames, setTeamNames] = useState<Record<string, string>>({});
-  const [rostersByTeam, setRostersByTeam] = useState<Record<string, string[]>>({});
-  const [isRostersOpen, setIsRostersOpen] = useState(false);
-
-  // Выбор игрока для показа доступных активностей группы
-  const [selectedPlayer, setSelectedPlayer] = useState<SignedUpPlayerItem | null>(null);
-  const [selectedPlayerTeamId, setSelectedPlayerTeamId] = useState<string | undefined>(undefined);
-  const [incrementScoreOnAction, setIncrementScoreOnAction] = useState(true);
-
-  // Замена: выбираем команду и заменяемого игрока на площадке + выходящего со скамейки/записанных
-  const [swapState, setSwapState] = useState<{
-    teamId: string;
-    outgoingPlayerId?: string;
-    incomingPlayerId?: string;
-  } | null>(null);
-
-  // Запись результата матча между командами
-  const [setNumber, setSetNumber] = useState(1);
-  const [scoreA, setScoreA] = useState(0);
-  const [scoreB, setScoreB] = useState(0);
+  const numRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
-    if (!ws) return;
-
-    const namesMap: Record<string, string> = {};
-    const rostersMap: Record<string, string[]> = {};
-    for (const t of ws.teams) {
-      namesMap[t.id] = t.name;
-      rostersMap[t.id] = [...t.player_ids];
-    }
-    setTeamNames(namesMap);
-    setRostersByTeam(rostersMap);
-
-    if (ws.teams.length > 0 && !leftTeamId) {
-      setLeftTeamId(ws.teams[0].id);
-    }
-    if (ws.teams.length > 1 && !rightTeamId) {
-      setRightTeamId(ws.teams[1].id);
-    }
-
-    const activeMatch = ws.matches[ws.matches.length - 1];
-    if (activeMatch) {
-      setSetNumber(activeMatch.set_number);
-      setScoreA(activeMatch.team_a_score);
-      setScoreB(activeMatch.team_b_score);
-    }
-  }, [ws, leftTeamId, rightTeamId]);
-
-  const signupsByPlayerId = useMemo(() => {
-    const map = new Map<string, SignedUpPlayerItem>();
-    for (const s of ws?.signups ?? []) {
-      map.set(s.player_id, s);
-    }
-    return map;
-  }, [ws?.signups]);
-
-  const leftPlayers = useMemo(
-    () =>
-      (rostersByTeam[leftTeamId] ?? [])
-        .map((pid) => signupsByPlayerId.get(pid))
-        .filter((p): p is SignedUpPlayerItem => Boolean(p)),
-    [rostersByTeam, leftTeamId, signupsByPlayerId],
-  );
-
-  const rightPlayers = useMemo(
-    () =>
-      (rostersByTeam[rightTeamId] ?? [])
-        .map((pid) => signupsByPlayerId.get(pid))
-        .filter((p): p is SignedUpPlayerItem => Boolean(p)),
-    [rostersByTeam, rightTeamId, signupsByPlayerId],
-  );
-
-  const rostersMutation = useMutation({
-    mutationFn: async () => {
-      if (!ws) return;
-      const payloadTeams = ws.teams.map((t) => ({
-        id: t.id,
-        name: (teamNames[t.id] ?? t.name).trim() || t.name,
-        player_ids: rostersByTeam[t.id] ?? [],
-      }));
-      return saveGameRosters(gameId, payloadTeams, { apiBaseUrl });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKey });
-    },
-  });
-
-  const actionMutation = useMutation({
-    mutationFn: async (actionId: string) => {
-      const currentMatch = ws?.matches[ws.matches.length - 1];
-      return recordGameAction(
-        gameId,
-        {
-          match_id: currentMatch?.id,
-          action_id: actionId,
-          player_id: selectedPlayer?.player_id,
-          increment_score_team_id: incrementScoreOnAction ? selectedPlayerTeamId : undefined,
-        },
-        { apiBaseUrl },
-      );
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKey });
-    },
-  });
-
-  const undoMutation = useMutation({
-    mutationFn: async (actionLogId: string) => {
-      return deleteGameActionLog(gameId, actionLogId, { apiBaseUrl });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKey });
-    },
-  });
-
-  const subMutation = useMutation({
-    mutationFn: async () => {
-      if (!swapState?.outgoingPlayerId || !swapState?.incomingPlayerId) return;
-      const currentMatch = ws?.matches[ws.matches.length - 1];
-      if (!currentMatch) {
-        throw new Error('Сначала создайте или начните матч между командами');
-      }
-      return createSubstitution(
-        gameId,
-        {
-          match_id: currentMatch.id,
-          team_id: swapState.teamId,
-          set_number: setNumber,
-          outgoing_player_id: swapState.outgoingPlayerId,
-          incoming_player_id: swapState.incomingPlayerId,
-        },
-        { apiBaseUrl },
-      );
-    },
-    onSuccess: () => {
-      if (swapState?.outgoingPlayerId && swapState?.incomingPlayerId) {
-        setRostersByTeam((prev) => {
-          const currentList = prev[swapState.teamId] ?? [];
-          const nextList = currentList.map((id) =>
-            id === swapState.outgoingPlayerId ? swapState.incomingPlayerId! : id,
-          );
-          return { ...prev, [swapState.teamId]: nextList };
-        });
-      }
-      setSwapState(null);
-      queryClient.invalidateQueries({ queryKey: workspaceKey });
-    },
-  });
-
-  const matchResultMutation = useMutation({
-    mutationFn: async (status: 'live' | 'finished') => {
-      if (!leftTeamId || !rightTeamId || leftTeamId === rightTeamId) {
-        throw new Error('Выберите две разные команды для матча');
-      }
-      const currentMatch = ws?.matches[ws.matches.length - 1];
-      return saveMatchResult(
-        gameId,
-        {
-          match_id: currentMatch?.id,
-          team_a_id: leftTeamId,
-          team_b_id: rightTeamId,
-          match_order: (ws?.matches.length ?? 0) + 1,
-          set_number: setNumber,
-          team_a_score: scoreA,
-          team_b_score: scoreB,
-          match_status: status,
-        },
-        { apiBaseUrl },
-      );
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKey });
-    },
-  });
-
-  const togglePlayerInTeam = (teamId: string, playerId: string) => {
-    setRostersByTeam((prev) => {
-      const next: Record<string, string[]> = {};
-      for (const [tid, list] of Object.entries(prev)) {
-        next[tid] = list.filter((id) => id !== playerId);
-      }
-      const targetList = prev[teamId] ?? [];
-      if (!targetList.includes(playerId)) {
-        next[teamId] = [...(next[teamId] ?? []), playerId];
-      }
-      return next;
-    });
-  };
-
-  const renderSide = (
-    side: 'left' | 'right',
-    teamId: string,
-    onChangeTeam: (id: string) => void,
-    players: SignedUpPlayerItem[],
-  ) => {
-    const isSwapMode = swapState?.teamId === teamId;
-
-    return (
-      <div className="d-flex flex-column gap-2">
-        <button
-          type="button"
-          className={`btn w-100 py-2 fw-medium ${
-            isSwapMode ? 'btn-warning text-dark' : 'btn-outline-secondary text-light'
-          }`}
-          onClick={() =>
-            setSwapState((prev) =>
-              prev?.teamId === teamId ? null : { teamId },
-            )
-          }
-        >
-          ⇄ {isSwapMode ? 'Отмена замены' : 'Замена'}
-        </button>
-
-        <select
-          className="form-select bg-dark text-light border-secondary-subtle"
-          value={teamId}
-          onChange={(e) => onChangeTeam(e.target.value)}
-        >
-          {(ws?.teams ?? []).map((t) => (
-            <option key={t.id} value={t.id}>
-              {teamNames[t.id] ?? t.name}
-            </option>
-          ))}
-        </select>
-
-        {players.map((p) => {
-          const isSelectedPlayer = selectedPlayer?.player_id === p.player_id;
-          const isOutgoing = swapState?.outgoingPlayerId === p.player_id;
-
-          return (
-            <button
-              key={p.player_id}
-              type="button"
-              onClick={() => {
-                if (isSwapMode) {
-                  setSwapState((prev) => ({
-                    teamId,
-                    outgoingPlayerId: p.player_id,
-                    incomingPlayerId: prev?.incomingPlayerId,
-                  }));
-                  return;
-                }
-                setSelectedPlayer(p);
-                setSelectedPlayerTeamId(teamId);
-              }}
-              className={`btn w-100 py-2 px-2 text-center border ${
-                isOutgoing
-                  ? 'btn-warning text-dark'
-                  : isSelectedPlayer
-                    ? 'btn-success text-light'
-                    : side === 'left'
-                      ? 'btn-primary bg-opacity-75 text-light border-primary-subtle'
-                      : 'btn-info bg-opacity-25 text-light border-info-subtle'
-              }`}
-            >
-              <div className="fw-semibold lh-sm">{p.name}</div>
-              {p.telegram_username && (
-                <div className="small opacity-75 lh-sm mt-1">
-                  @{p.telegram_username.replace(/^@+/, '')}
-                </div>
-              )}
-            </button>
-          );
-        })}
-      </div>
+    if (animTick === 0 || direction === "none" || !numRef.current) return;
+    const offsetY = direction === "up" ? 16 : -16;
+    numRef.current.animate(
+      [
+        { opacity: 0, transform: `translateY(${offsetY}px) scale(0.85)` },
+        { opacity: 1, transform: "translateY(0px) scale(1.12)" },
+        { opacity: 1, transform: "translateY(0px) scale(1)" },
+      ],
+      { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
     );
-  };
-
-  const lastLog = ws?.action_logs?.[0] ?? null;
+  }, [value, direction, animTick]);
 
   return (
-    <SubScreen title={ws?.title || 'Матч'} onBack={onBack}>
-      <div data-bs-theme="dark" className="text-light d-flex flex-column gap-2 pb-4">
-        {workspaceQuery.isLoading && (
-          <div className="small text-body-secondary py-2">Загрузка данных игры...</div>
-        )}
+    <span ref={numRef} className="d-inline-block fw-bold display-5 lh-1">
+      {value}
+    </span>
+  );
+};
 
-        {/* Табло, если включена настройка use_scoreboard */}
-        {ws?.scoreboard.enabled && (
-          <div className="card bg-dark border-info">
-            <div className="card-body py-2 px-3 d-flex justify-content-between align-items-center small">
-              <span className="text-info fw-semibold">
-                Табло: {ws.scoreboard.name || 'Активно'}
-              </span>
-              <span className="badge text-bg-info text-dark">
-                v{ws.scoreboard.version}
-              </span>
-            </div>
-          </div>
-        )}
+interface SwipeTeamScoreCardProps {
+  teamLabel: string;
+  score: number;
+  direction: "up" | "down" | "none";
+  animTick: number;
+  onSwipeDelta: (delta: number) => void;
+}
 
-        {/* Кнопка Составы выше кнопок замен */}
+const SwipeTeamScoreCard: React.FC<SwipeTeamScoreCardProps> = ({
+  teamLabel,
+  score,
+  direction,
+  animTick,
+  onSwipeDelta,
+}) => {
+  const startXRef = useRef<number | null>(null);
+  const triggeredRef = useRef<boolean>(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  const SWIPE_THRESHOLD = 28;
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    startXRef.current = e.clientX;
+    triggeredRef.current = false;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (startXRef.current === null || !cardRef.current) return;
+    const deltaX = e.clientX - startXRef.current;
+    const clamped = Math.max(-32, Math.min(32, deltaX * 0.4));
+    cardRef.current.style.transform = `translateX(${clamped}px)`;
+
+    if (!triggeredRef.current && Math.abs(deltaX) >= SWIPE_THRESHOLD) {
+      triggeredRef.current = true;
+      onSwipeDelta(deltaX > 0 ? 1 : -1);
+    }
+  };
+
+  const resetPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    startXRef.current = null;
+    triggeredRef.current = false;
+    if (cardRef.current) {
+      cardRef.current.animate(
+        [
+          { transform: cardRef.current.style.transform || "translateX(0px)" },
+          { transform: "translateX(0px)" },
+        ],
+        { duration: 140, easing: "ease-out", fill: "forwards" }
+      );
+      cardRef.current.style.transform = "";
+    }
+  };
+
+  return (
+    <div
+      ref={cardRef}
+      role="group"
+      aria-label={`Счёт ${teamLabel}`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={resetPointer}
+      onPointerCancel={resetPointer}
+      className="card bg-dark text-light border border-secondary flex-fill text-center p-2 user-select-none"
+    >
+      <div className="small text-secondary fw-semibold mb-1">{teamLabel}</div>
+      <AnimatedScoreNumber value={score} direction={direction} animTick={animTick} />
+      <div className="small text-secondary mt-1">← −1 / +1 →</div>
+    </div>
+  );
+};
+
+export const GameMatchPage: React.FC<GameMatchPageProps> = ({
+  gameId,
+  apiBaseUrl = "",
+  onOpenLineups,
+  onBack,
+}) => {
+  const [matchNumber, setMatchNumber] = useState<number>(1);
+  const [scoreK1, setScoreK1] = useState<number>(0);
+  const [scoreK2, setScoreK2] = useState<number>(0);
+  const [animK1, setAnimK1] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
+    dir: "none",
+    tick: 0,
+  });
+  const [animK2, setAnimK2] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
+    dir: "none",
+    tick: 0,
+  });
+
+  const [selectedTeam, setSelectedTeam] = useState<TeamCode>("K1");
+  const [players, setPlayers] = useState<MatchPlayer[]>([
+    { id: "p1", name: "Влад В.", username: "@uladzislau_v", team: "K1" },
+    { id: "p2", name: "Игрок 2", username: null, team: "K1" },
+    { id: "p3", name: "Игрок 3", username: null, team: "K2" },
+    { id: "p4", name: "Игрок 4", username: null, team: "K2" },
+  ]);
+
+  const [logs, setLogs] = useState<MatchLogEntry[]>([]);
+  const [activePlayer, setActivePlayer] = useState<MatchPlayer | null>(null);
+  const [subMode, setSubMode] = useState<boolean>(false);
+
+  const [finishModalOpen, setFinishModalOpen] = useState<boolean>(false);
+  const [finalScoreK1, setFinalScoreK1] = useState<string>("0");
+  const [finalScoreK2, setFinalScoreK2] = useState<string>("0");
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const visiblePlayers = useMemo(
+    () => players.filter((p) => p.team === selectedTeam),
+    [players, selectedTeam]
+  );
+
+  const benchPlayers = useMemo(
+    () => (activePlayer ? players.filter((p) => p.id !== activePlayer.id) : []),
+    [players, activePlayer]
+  );
+
+  const formatNow = () =>
+    new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+  const handleSwipeDelta = useCallback(
+    (team: TeamCode, delta: number) => {
+      setErrorMessage(null);
+      if (team === "K1") {
+        setScoreK1((prev) => {
+          const next = Math.max(0, prev + delta);
+          if (next !== prev) {
+            setAnimK1((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
+            setLogs((old) => [
+              {
+                id: crypto.randomUUID(),
+                timestamp: formatNow(),
+                playerName: "Счёт K1",
+                team: "K1",
+                actionLabel: delta > 0 ? `+1 (${prev} → ${next})` : `−1 (${prev} → ${next})`,
+                kind: "score",
+                scoreSnapshot: { k1: next, k2: scoreK2 },
+              },
+              ...old,
+            ]);
+          }
+          return next;
+        });
+      } else {
+        setScoreK2((prev) => {
+          const next = Math.max(0, prev + delta);
+          if (next !== prev) {
+            setAnimK2((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
+            setLogs((old) => [
+              {
+                id: crypto.randomUUID(),
+                timestamp: formatNow(),
+                playerName: "Счёт K2",
+                team: "K2",
+                actionLabel: delta > 0 ? `+1 (${prev} → ${next})` : `−1 (${prev} → ${next})`,
+                kind: "score",
+                scoreSnapshot: { k1: scoreK1, k2: next },
+              },
+              ...old,
+            ]);
+          }
+          return next;
+        });
+      }
+    },
+    [scoreK1, scoreK2]
+  );
+
+  const handleSelectActivity = (activity: ActivityOption) => {
+    if (!activePlayer) return;
+    const nextK1 = Math.max(0, scoreK1 + (activity.deltaK1 ?? 0));
+    const nextK2 = Math.max(0, scoreK2 + (activity.deltaK2 ?? 0));
+
+    if (nextK1 !== scoreK1) {
+      setScoreK1(nextK1);
+      setAnimK1((a) => ({ dir: nextK1 > scoreK1 ? "up" : "down", tick: a.tick + 1 }));
+    }
+    if (nextK2 !== scoreK2) {
+      setScoreK2(nextK2);
+      setAnimK2((a) => ({ dir: nextK2 > scoreK2 ? "up" : "down", tick: a.tick + 1 }));
+    }
+
+    setLogs((old) => [
+      {
+        id: crypto.randomUUID(),
+        timestamp: formatNow(),
+        playerId: activePlayer.id,
+        playerName: activePlayer.name,
+        team: activePlayer.team,
+        actionLabel: activity.label,
+        kind: "activity",
+        scoreSnapshot: { k1: nextK1, k2: nextK2 },
+      },
+      ...old,
+    ]);
+
+    setActivePlayer(null);
+    setSubMode(false);
+  };
+
+  const handleSubstitute = (replacement: MatchPlayer) => {
+    if (!activePlayer) return;
+    const outgoing = activePlayer;
+
+    setPlayers((prev) =>
+      prev.map((p) => {
+        if (p.id === outgoing.id) return { ...p, team: replacement.team };
+        if (p.id === replacement.id) return { ...p, team: outgoing.team };
+        return p;
+      })
+    );
+
+    setLogs((old) => [
+      {
+        id: crypto.randomUUID(),
+        timestamp: formatNow(),
+        playerId: outgoing.id,
+        playerName: outgoing.name,
+        team: outgoing.team,
+        actionLabel: `Замена: ${outgoing.name} ↔ ${replacement.name}`,
+        kind: "substitution",
+        scoreSnapshot: { k1: scoreK1, k2: scoreK2 },
+      },
+      ...old,
+    ]);
+
+    setActivePlayer(null);
+    setSubMode(false);
+  };
+
+  const handleUndoAction = () => {
+    const [last, ...rest] = logs;
+    if (!last) return;
+    setLogs(rest);
+    setScoreK1(last.scoreSnapshot.k1);
+    setScoreK2(last.scoreSnapshot.k2);
+  };
+
+  const handleReset = () => {
+    setScoreK1(0);
+    setScoreK2(0);
+    setLogs([]);
+    setErrorMessage(null);
+    setAnimK1((a) => ({ dir: "none", tick: a.tick + 1 }));
+    setAnimK2((a) => ({ dir: "none", tick: a.tick + 1 }));
+  };
+
+  const openFinishModal = () => {
+    setErrorMessage(null);
+    setFinalScoreK1(String(scoreK1));
+    setFinalScoreK2(String(scoreK2));
+    setFinishModalOpen(true);
+  };
+
+  const handleConfirmFinish = async () => {
+    const parsedK1 = Number.parseInt(finalScoreK1, 10);
+    const parsedK2 = Number.parseInt(finalScoreK2, 10);
+
+    if (Number.isNaN(parsedK1) || Number.isNaN(parsedK2) || parsedK1 < 0 || parsedK2 < 0) {
+      setErrorMessage("Введите корректный счёт (0 или выше) для обеих команд.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
+      const endpoint = `${normalizedBase}/games/${gameId}/matches/complete`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          match_number: matchNumber,
+          score_k1: parsedK1,
+          score_k2: parsedK2,
+          events: logs,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error("Request failed");
+      }
+
+      setFinishModalOpen(false);
+      setMatchNumber((n) => n + 1);
+      setScoreK1(0);
+      setScoreK2(0);
+      setLogs([]);
+      setAnimK1((a) => ({ dir: "none", tick: a.tick + 1 }));
+      setAnimK2((a) => ({ dir: "none", tick: a.tick + 1 }));
+    } catch {
+      setErrorMessage("Не удалось сохранить завершение матча.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="container py-3 text-light" style={{ maxWidth: 540 }}>
+      <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
         <button
           type="button"
-          className="btn btn-outline-info w-100 py-2 fw-semibold"
-          onClick={() => setIsRostersOpen((v) => !v)}
+          className="btn btn-outline-secondary btn-sm text-light"
+          onClick={onBack}
         >
-          Составы
+          ← Назад
         </button>
+        <span className="badge text-bg-secondary">Матч №{matchNumber}</span>
+      </div>
 
-        {/* Панель переименования команд и деления записавшихся игроков */}
-        {isRostersOpen && ws && (
-          <div className="card bg-body-tertiary border-info-subtle">
-            <div className="card-body p-3 d-flex flex-column gap-3">
-              <div className="d-flex justify-content-between align-items-center">
-                <h2 className="h6 m-0 text-info">Команды и составы</h2>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-info text-dark fw-semibold"
-                  disabled={rostersMutation.isPending}
-                  onClick={() => rostersMutation.mutate()}
-                >
-                  {rostersMutation.isPending ? 'Сохранение...' : 'Сохранить составы'}
-                </button>
-              </div>
+      <button
+        type="button"
+        className="btn btn-outline-info w-100 py-2 fw-semibold mb-3"
+        onClick={onOpenLineups}
+      >
+        Составы
+      </button>
 
-              <div className="row g-2">
-                {ws.teams.map((t) => (
-                  <div key={t.id} className="col-4">
-                    <input
-                      type="text"
-                      className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                      value={teamNames[t.id] ?? t.name}
-                      onChange={(e) =>
-                        setTeamNames((prev) => ({ ...prev, [t.id]: e.target.value }))
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
+      <div className="d-flex align-items-stretch gap-2 mb-3">
+        <SwipeTeamScoreCard
+          teamLabel="K1"
+          score={scoreK1}
+          direction={animK1.dir}
+          animTick={animK1.tick}
+          onSwipeDelta={(delta) => handleSwipeDelta("K1", delta)}
+        />
+        <div className="d-flex align-items-center fw-bold fs-3 text-secondary px-1">:</div>
+        <SwipeTeamScoreCard
+          teamLabel="K2"
+          score={scoreK2}
+          direction={animK2.dir}
+          animTick={animK2.tick}
+          onSwipeDelta={(delta) => handleSwipeDelta("K2", delta)}
+        />
+      </div>
 
-              <div className="small text-body-secondary">
-                Записавшиеся на игру ({ws.signups.length}):
-              </div>
-
-              <div className="d-grid gap-2" style={{ maxHeight: '260px', overflowY: 'auto' }}>
-                {ws.signups.map((s) => (
-                  <div
-                    key={s.signup_id}
-                    className="d-flex align-items-center justify-content-between gap-2 border-bottom border-secondary-subtle pb-1"
-                  >
-                    <div className="small text-truncate">
-                      {s.name}{' '}
-                      <span className="text-body-secondary">({s.signup_status})</span>
-                    </div>
-                    <div className="btn-group btn-group-sm">
-                      {ws.teams.map((t) => {
-                        const inTeam = (rostersByTeam[t.id] ?? []).includes(s.player_id);
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            className={`btn ${
-                              inTeam ? 'btn-info text-dark fw-semibold' : 'btn-outline-secondary text-light'
-                            }`}
-                            onClick={() => togglePlayerInTeam(t.id, s.player_id)}
-                          >
-                            {teamNames[t.id] ?? t.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Панель замены игрока */}
-        {swapState && ws && (
-          <div className="card bg-body-tertiary border-warning">
-            <div className="card-body p-2 d-flex flex-column gap-2 small">
-              <div className="fw-semibold text-warning">
-                Замена в команде {teamNames[swapState.teamId] ?? swapState.teamId}
-              </div>
-              <div>
-                Уходит с площадки:{' '}
-                <strong>
-                  {swapState.outgoingPlayerId
-                    ? signupsByPlayerId.get(swapState.outgoingPlayerId)?.name
-                    : 'нажмите на игрока в списке команды'}
-                </strong>
-              </div>
-              <select
-                className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
-                value={swapState.incomingPlayerId ?? ''}
-                onChange={(e) =>
-                  setSwapState((prev) =>
-                    prev ? { ...prev, incomingPlayerId: e.target.value } : null,
-                  )
-                }
-              >
-                <option value="">Выберите входящего игрока...</option>
-                {ws.signups.map((s) => (
-                  <option key={s.player_id} value={s.player_id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-sm btn-warning text-dark fw-semibold"
-                disabled={
-                  !swapState.outgoingPlayerId ||
-                  !swapState.incomingPlayerId ||
-                  subMutation.isPending
-                }
-                onClick={() => subMutation.mutate()}
-              >
-                Подтвердить замену
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Левая и правая команды */}
-        <div className="row g-2">
-          <div className="col-6">
-            {renderSide('left', leftTeamId, setLeftTeamId, leftPlayers)}
-          </div>
-          <div className="col-6">
-            {renderSide('right', rightTeamId, setRightTeamId, rightPlayers)}
-          </div>
+      <div className="row g-2 mb-3">
+        <div className="col-6">
+          <button
+            type="button"
+            className={`btn w-100 py-2 fw-semibold ${
+              selectedTeam === "K1" ? "btn-primary" : "btn-outline-secondary text-light"
+            }`}
+            onClick={() => setSelectedTeam("K1")}
+          >
+            K1
+          </button>
         </div>
+        <div className="col-6">
+          <button
+            type="button"
+            className={`btn w-100 py-2 fw-semibold ${
+              selectedTeam === "K2" ? "btn-primary" : "btn-outline-secondary text-light"
+            }`}
+            onClick={() => setSelectedTeam("K2")}
+          >
+            K2
+          </button>
+        </div>
+      </div>
 
-        {/* Доступные активности группы после нажатия на игрока */}
-        {selectedPlayer && ws && (
-          <div className="card bg-body-tertiary border-success">
-            <div className="card-body p-2 d-flex flex-column gap-2">
-              <div className="d-flex justify-content-between align-items-center small">
+      <div className="d-grid gap-2 mb-3">
+        {visiblePlayers.map((player) => (
+          <button
+            key={player.id}
+            type="button"
+            className="btn btn-primary text-start py-2 px-3"
+            onClick={() => {
+              setSubMode(false);
+              setActivePlayer(player);
+            }}
+          >
+            <div className="fw-semibold">{player.name}</div>
+            {player.username && <div className="small opacity-75">{player.username}</div>}
+          </button>
+        ))}
+      </div>
+
+      <div className="card bg-dark text-light border border-secondary p-3 mb-3">
+        <div className="fw-semibold mb-2">Лог активностей ({logs.length})</div>
+        {logs.length > 0 && (
+          <div className="d-flex flex-column gap-1 small overflow-auto" style={{ maxHeight: 180 }}>
+            {logs.map((entry) => (
+              <div
+                key={entry.id}
+                className="d-flex justify-content-between align-items-center border-bottom border-secondary pb-1"
+              >
                 <span>
-                  Игрок: <strong>{selectedPlayer.name}</strong>
+                  <span className="text-secondary me-1">{entry.timestamp}</span>
+                  <strong className="me-1">[{entry.team}]</strong>
+                  <span>{entry.playerName}:</span> {entry.actionLabel}
                 </span>
+                <span className="badge text-bg-info ms-2">
+                  {entry.scoreSnapshot.k1}:{entry.scoreSnapshot.k2}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-outline-secondary text-light w-100 py-2 mb-2"
+        onClick={handleUndoAction}
+        disabled={logs.length === 0}
+      >
+        ↩ ОТМЕНИТЬ ДЕЙСТВИЕ
+      </button>
+
+      <div className="row g-2">
+        <div className="col-6">
+          <button
+            type="button"
+            className="btn btn-outline-secondary text-light w-100 py-2 fw-semibold"
+            onClick={handleReset}
+          >
+            СБРОС
+          </button>
+        </div>
+        <div className="col-6">
+          <button
+            type="button"
+            className="btn btn-success w-100 py-2 fw-semibold"
+            onClick={openFinishModal}
+          >
+            ЗАВЕРШИТЬ
+          </button>
+        </div>
+      </div>
+
+      {activePlayer && (
+        <div
+          className="modal fade show d-block bg-dark bg-opacity-75"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActivePlayer(null)}
+        >
+          <div
+            className="modal-dialog modal-dialog-centered px-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-content bg-dark text-light border border-secondary">
+              <div className="modal-header border-secondary">
+                <div>
+                  <h5 className="modal-title fs-6 fw-bold mb-0">{activePlayer.name}</h5>
+                  <div className="small text-secondary">Команда {activePlayer.team}</div>
+                </div>
                 <button
                   type="button"
                   className="btn-close btn-close-white"
-                  onClick={() => setSelectedPlayer(null)}
+                  aria-label="Закрыть"
+                  onClick={() => setActivePlayer(null)}
                 />
               </div>
 
-              <div className="form-check small">
-                <input
-                  id="incScoreCheck"
-                  type="checkbox"
-                  className="form-check-input"
-                  checked={incrementScoreOnAction}
-                  onChange={(e) => setIncrementScoreOnAction(e.target.checked)}
-                />
-                <label htmlFor="incScoreCheck" className="form-check-label">
-                  Добавлять +1 к счёту команды
-                </label>
-              </div>
+              <div className="modal-body">
+                {!subMode ? (
+                  <>
+                    <div className="small text-secondary mb-2">Активности</div>
+                    <div className="d-grid gap-2 mb-3">
+                      {DEFAULT_ACTIVITIES.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          className="btn btn-outline-light text-start py-2"
+                          onClick={() => handleSelectActivity(act)}
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                    </div>
 
-              <div className="d-flex flex-wrap gap-1">
-                {ws.actions.map((act) => (
-                  <button
-                    key={act.id}
-                    type="button"
-                    className="btn btn-sm btn-outline-success text-light"
-                    disabled={actionMutation.isPending}
-                    onClick={() => actionMutation.mutate(act.id)}
-                  >
-                    {act.title} ({act.points > 0 ? `+${act.points}` : act.points})
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+                    <hr className="border-secondary" />
 
-        {/* Результат матча между командами */}
-        <div className="card bg-body-tertiary border-secondary-subtle">
-          <div className="card-body p-2 d-flex flex-column gap-2 small">
-            <div className="fw-semibold">Результат матча</div>
-            <div className="row g-2 align-items-center">
-              <div className="col-4">
-                <label className="form-label mb-1">Сет</label>
-                <input
-                  type="number"
-                  min={1}
-                  className="form-control form-control-sm bg-dark text-light"
-                  value={setNumber}
-                  onChange={(e) => setSetNumber(Math.max(1, Number(e.target.value) || 1))}
-                />
+                    <button
+                      type="button"
+                      className="btn btn-warning text-dark w-100 py-2 fw-semibold"
+                      onClick={() => setSubMode(true)}
+                    >
+                      ⇄ Замена
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="small text-secondary mb-2">
+                      Выберите игрока для замены ({activePlayer.name})
+                    </div>
+                    <div className="d-grid gap-2 mb-3">
+                      {benchPlayers.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          className="btn btn-outline-info text-start py-2"
+                          onClick={() => handleSubstitute(candidate)}
+                        >
+                          {candidate.name}{" "}
+                          <span className="small text-secondary">({candidate.team})</span>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary text-light w-100 py-2"
+                      onClick={() => setSubMode(false)}
+                    >
+                      Назад к активностям
+                    </button>
+                  </>
+                )}
               </div>
-              <div className="col-4">
-                <label className="form-label mb-1">
-                  {teamNames[leftTeamId] ?? 'K1'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  className="form-control form-control-sm bg-dark text-light"
-                  value={scoreA}
-                  onChange={(e) => setScoreA(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </div>
-              <div className="col-4">
-                <label className="form-label mb-1">
-                  {teamNames[rightTeamId] ?? 'K2'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  className="form-control form-control-sm bg-dark text-light"
-                  value={scoreB}
-                  onChange={(e) => setScoreB(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-info"
-              disabled={matchResultMutation.isPending}
-              onClick={() => matchResultMutation.mutate('live')}
-            >
-              Сохранить счёт сета/матча
-            </button>
-          </div>
-        </div>
-
-        {/* Лог действий */}
-        <div className="card bg-body-tertiary border-secondary-subtle">
-          <div className="card-body p-2 small">
-            <div className="fw-semibold mb-1">Лог активностей ({ws?.action_logs.length ?? 0})</div>
-            <div className="d-grid gap-1" style={{ maxHeight: '140px', overflowY: 'auto' }}>
-              {(ws?.action_logs ?? []).map((item) => (
-                <div key={item.id} className="text-body-secondary">
-                  {item.player_name ? `${item.player_name}: ` : ''}
-                  <strong className="text-light">{item.action_title}</strong> ({item.points})
-                </div>
-              ))}
             </div>
           </div>
         </div>
+      )}
 
-        {/* Отменить действие */}
-        <button
-          type="button"
-          className="btn btn-outline-secondary text-light w-100 py-2 fw-semibold"
-          disabled={!lastLog || undoMutation.isPending}
-          onClick={() => lastLog && undoMutation.mutate(lastLog.id)}
+      {finishModalOpen && (
+        <div
+          className="modal fade show d-block bg-dark bg-opacity-75"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isSubmitting && setFinishModalOpen(false)}
         >
-          ↩ ОТМЕНИТЬ ДЕЙСТВИЕ
-        </button>
+          <div
+            className="modal-dialog modal-dialog-centered px-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-content bg-dark text-light border border-secondary">
+              <div className="modal-header border-secondary">
+                <h5 className="modal-title fs-6 fw-bold mb-0">
+                  Завершение матча №{matchNumber}
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  aria-label="Закрыть"
+                  disabled={isSubmitting}
+                  onClick={() => setFinishModalOpen(false)}
+                />
+              </div>
 
-        {/* Сброс и Завершить */}
-        <div className="row g-2">
-          <div className="col-5">
-            <button
-              type="button"
-              className="btn btn-dark border-secondary-subtle text-light w-100 py-2 fw-semibold"
-              onClick={() => {
-                setScoreA(0);
-                setScoreB(0);
-                setSelectedPlayer(null);
-                setSwapState(null);
-              }}
-            >
-              СБРОС
-            </button>
-          </div>
-          <div className="col-7">
-            <button
-              type="button"
-              className="btn btn-success w-100 py-2 fw-semibold"
-              disabled={matchResultMutation.isPending}
-              onClick={() => {
-                matchResultMutation.mutate('finished', {
-                  onSuccess: () => onBack(),
-                });
-              }}
-            >
-              ЗАВЕРШИТЬ
-            </button>
+              <div className="modal-body">
+                <div className="small text-secondary mb-3">
+                  Счёт подставлен автоматически — при необходимости отредактируйте и подтвердите.
+                </div>
+
+                <div className="row g-2 mb-3">
+                  <div className="col-6">
+                    <label className="form-label small text-secondary">K1</label>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
+                      value={finalScoreK1}
+                      onChange={(e) => setFinalScoreK1(e.target.value)}
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label className="form-label small text-secondary">K2</label>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
+                      value={finalScoreK2}
+                      onChange={(e) => setFinalScoreK2(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {errorMessage && (
+                  <div className="alert alert-danger py-2 small mb-3">{errorMessage}</div>
+                )}
+
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary text-light flex-fill py-2"
+                    disabled={isSubmitting}
+                    onClick={() => setFinishModalOpen(false)}
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-success flex-fill py-2 fw-semibold"
+                    disabled={isSubmitting}
+                    onClick={handleConfirmFinish}
+                  >
+                    {isSubmitting ? "Сохранение..." : "Подтвердить"}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </SubScreen>
+      )}
+    </div>
   );
 };

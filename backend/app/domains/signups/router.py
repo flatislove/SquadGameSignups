@@ -177,7 +177,6 @@ async def add_player_signup_entry(
     await service.add_player_to_game(
         game_id=game_id,
         player_id=payload.player_id,
-        actor_user_id=current_user.id,
         actor_tg_user_id=current_user.telegram_id,
     )
 
@@ -194,7 +193,6 @@ async def delete_game_signup_entry(
     await service.remove_signup_entry(
         game_id=game_id,
         signup_id=signup_id,
-        actor_user_id=current_user.id,
         actor_tg_user_id=current_user.telegram_id,
     )
 
@@ -211,6 +209,5 @@ async def mark_signup_paid(
     await service.mark_signup_paid(
         game_id=game_id,
         signup_id=signup_id,
-        user_id=current_user.id,
         actor_tg_user_id=current_user.telegram_id,
     )

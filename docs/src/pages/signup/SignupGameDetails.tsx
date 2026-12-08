@@ -31,7 +31,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [selectedPlayerId, setSelectedPlayerId] = useState("");
+  const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
+  const [playerSearch, setPlayerSearch] = useState("");
   const [adminError, setAdminError] = useState<string | null>(null);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
 
@@ -75,15 +76,20 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     },
   });
 
-  const addPlayerMutation = useMutation({
-    mutationFn: (playerId: string) => postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token),
+  const addPlayersMutation = useMutation({
+    mutationFn: async (playerIds: string[]) => {
+      for (const playerId of playerIds) {
+        await postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token);
+      }
+    },
     onSuccess: async () => {
       setAdminError(null);
-      setSelectedPlayerId("");
+      setSelectedPlayerIds([]);
+      setPlayerSearch("");
       await refreshState();
     },
     onError: (err) => {
-      setAdminError((err as Error)?.message || "Ошибка добавления игрока");
+      setAdminError((err as Error)?.message || "Ошибка добавления игроков");
     },
   });
 
@@ -114,13 +120,26 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   const availablePlayers = useMemo(() => {
     const signedUpPlayerIds = new Set(signupsList.map((entry) => String(entry.player_id)));
-    return communityPlayers.filter((player) => !signedUpPlayerIds.has(player.id));
-  }, [communityPlayers, signupsList]);
+    const q = playerSearch.trim().toLowerCase();
+    return communityPlayers.filter((player) => {
+      if (signedUpPlayerIds.has(player.id)) return false;
+      if (!q) return true;
+      const nameMatch = player.name.toLowerCase().includes(q);
+      const userMatch = player.username ? player.username.toLowerCase().includes(q) : false;
+      return nameMatch || userMatch;
+    });
+  }, [communityPlayers, signupsList, playerSearch]);
 
-  const handleAddPlayerManual = async () => {
-    if (!selectedPlayerId || !canManage) return;
+  const togglePlayerSelection = (playerId: string) => {
+    setSelectedPlayerIds((prev) =>
+      prev.includes(playerId) ? prev.filter((id) => id !== playerId) : [...prev, playerId]
+    );
+  };
+
+  const handleAddPlayersManual = async () => {
+    if (selectedPlayerIds.length === 0 || !canManage) return;
     setAdminError(null);
-    await addPlayerMutation.mutateAsync(selectedPlayerId);
+    await addPlayersMutation.mutateAsync(selectedPlayerIds);
   };
 
   const handleAdminTogglePaid = async (participant: SignupParticipant) => {
@@ -339,38 +358,80 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         )}
       </div>
 
-      {/* Блок ручного добавления игрока из базы — только для админа */}
+      {/* Блок ручного добавления нескольких игроков из базы — только для админа */}
       {canManage && (
         <div className="card bg-body-tertiary border mb-3">
           <div className="card-body p-3">
-            <div className="fw-bold small mb-2">Добавить игрока из базы</div>
-            <div className="d-flex gap-2">
-              <select
-                aria-label="Выбор игрока из базы"
-                className="form-select form-select-sm"
-                value={selectedPlayerId}
-                disabled={playersQuery.isLoading || addPlayerMutation.isPending}
-                onChange={(e) => setSelectedPlayerId(e.target.value)}
-              >
-                <option value="">
-                  {playersQuery.isLoading ? "Загрузка..." : "Выберите игрока"}
-                </option>
-                {availablePlayers.map((player) => (
-                  <option key={player.id} value={player.id}>
-                    {player.name}
-                    {player.username ? ` (${player.username})` : ""}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary fw-semibold flex-shrink-0"
-                disabled={!selectedPlayerId || addPlayerMutation.isPending}
-                onClick={handleAddPlayerManual}
-              >
-                Добавить
-              </button>
+            <div className="d-flex justify-content-between align-items-center mb-2">
+              <div className="fw-bold small">Добавить игроков из базы</div>
+              {selectedPlayerIds.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm p-0 small text-decoration-none"
+                  disabled={addPlayersMutation.isPending}
+                  onClick={() => setSelectedPlayerIds([])}
+                >
+                  Сбросить ({selectedPlayerIds.length})
+                </button>
+              )}
             </div>
+
+            <input
+              type="search"
+              className="form-control form-control-sm mb-2"
+              placeholder="Поиск по имени или @username..."
+              aria-label="Поиск игроков из базы"
+              value={playerSearch}
+              disabled={playersQuery.isLoading || addPlayersMutation.isPending}
+              onChange={(e) => setPlayerSearch(e.target.value)}
+            />
+
+            <div
+              className="border rounded-2 bg-body p-2 mb-2 d-flex flex-column gap-1"
+              style={{ maxHeight: "180px", overflowY: "auto" }}
+            >
+              {playersQuery.isLoading ? (
+                <div className="small text-body-secondary">Загрузка игроков...</div>
+              ) : availablePlayers.length === 0 ? (
+                <div className="small text-body-secondary">Нет доступных игроков</div>
+              ) : (
+                availablePlayers.map((player) => {
+                  const checked = selectedPlayerIds.includes(player.id);
+                  return (
+                    <label
+                      key={player.id}
+                      className="form-check small d-flex align-items-center gap-2 mb-0 py-1 px-1 rounded-1"
+                      style={{ cursor: "pointer" }}
+                    >
+                      <input
+                        type="checkbox"
+                        className="form-check-input mt-0"
+                        checked={checked}
+                        disabled={addPlayersMutation.isPending}
+                        onChange={() => togglePlayerSelection(player.id)}
+                      />
+                      <span className="text-truncate">
+                        {player.name}
+                        {player.username ? ` (${player.username})` : ""}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-primary w-100 fw-semibold"
+              disabled={selectedPlayerIds.length === 0 || addPlayersMutation.isPending}
+              onClick={handleAddPlayersManual}
+            >
+              {addPlayersMutation.isPending
+                ? "Добавляем..."
+                : selectedPlayerIds.length > 0
+                  ? `Добавить (${selectedPlayerIds.length})`
+                  : "Добавить"}
+            </button>
           </div>
         </div>
       )}

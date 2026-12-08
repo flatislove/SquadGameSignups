@@ -1,5 +1,4 @@
 from datetime import date, datetime, time
-from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -7,9 +6,6 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Integer,
-    Numeric,
-    String,
     Text,
     Time,
     text,
@@ -117,15 +113,12 @@ class GameReadModel(Base):
         server_default=text("gen_random_uuid()"),
     )
     community_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    preset_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     venue_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     game_date: Mapped[date] = mapped_column(Date, nullable=False)
     start_time: Mapped[time] = mapped_column(Time, nullable=False)
     end_time: Mapped[time] = mapped_column(Time, nullable=False)
-    entry_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    player_limit: Mapped[int] = mapped_column(Integer, nullable=False)
-    organizer_name: Mapped[str] = mapped_column(Text, nullable=False)
-    payment_details: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(
         game_status_enum,
         nullable=False,
@@ -198,8 +191,8 @@ class UserReadModel(Base):
         server_default=text("gen_random_uuid()"),
     )
     telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    username: Mapped[str | None] = mapped_column(String, nullable=True)
-    first_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    username: Mapped[str | None] = mapped_column(Text, nullable=True)
+    first_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

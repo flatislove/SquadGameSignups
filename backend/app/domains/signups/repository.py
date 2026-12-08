@@ -111,6 +111,9 @@ class SignupsRepository:
         self,
         community_ids: list[UUID],
     ) -> tuple[dict[UUID, dict[str, object]], dict[UUID, dict[str, object]]]:
+        if not community_ids:
+            return {}, {}
+
         rows = (
             await self.session.execute(
                 text(
@@ -137,8 +140,10 @@ class SignupsRepository:
         default_by_community: dict[UUID, dict[str, object]] = {}
         for row in rows:
             item = dict(row)
-            preset_uuid = UUID(str(item["id"]))
-            comm_uuid = UUID(str(item["community_id"]))
+            raw_id = item["id"]
+            raw_comm_id = item["community_id"]
+            preset_uuid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+            comm_uuid = raw_comm_id if isinstance(raw_comm_id, UUID) else UUID(str(raw_comm_id))
             by_id[preset_uuid] = item
             if comm_uuid not in default_by_community:
                 default_by_community[comm_uuid] = item

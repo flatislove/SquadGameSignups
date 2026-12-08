@@ -1,7 +1,9 @@
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.signups.repository import (
@@ -10,6 +12,9 @@ from backend.app.domains.signups.repository import (
     normalize_telegram_role,
 )
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
+
+_DEFAULT_PLAYER_LIMIT = 18
+_DEFAULT_ENTRY_FEE = Decimal("0.00")
 
 
 def _is_admin_role(role: TelegramGroupRole | str | None) -> bool:
@@ -41,6 +46,69 @@ class SignupsService:
         self.session = session
         self.bot = bot
         self.repo = SignupsRepository(session)
+
+    async def _resolve_preset(
+        self,
+        community_id: UUID,
+        preset_id: UUID | None,
+    ) -> dict[str, Any] | None:
+        if preset_id is not None:
+            row = (
+                await self.session.execute(
+                    text(
+                        """
+                        SELECT
+                            id,
+                            community_id,
+                            default_player_limit,
+                            default_entry_fee,
+                            organizer_name,
+                            payment_details
+                        FROM public.community_game_presets
+                        WHERE id = :preset_id AND community_id = :community_id
+                        LIMIT 1
+                        """
+                    ),
+                    {"preset_id": preset_id, "community_id": community_id},
+                )
+            ).mappings().first()
+            if row is not None:
+                return dict(row)
+
+        row = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT
+                        id,
+                        community_id,
+                        default_player_limit,
+                        default_entry_fee,
+                        organizer_name,
+                        payment_details
+                    FROM public.community_game_presets
+                    WHERE community_id = :community_id
+                    ORDER BY is_default DESC, created_at ASC
+                    LIMIT 1
+                    """
+                ),
+                {"community_id": community_id},
+            )
+        ).mappings().first()
+        return dict(row) if row is not None else None
+
+    @staticmethod
+    def _extract_preset_fields(
+        preset: dict[str, Any] | None,
+    ) -> tuple[Decimal, int, str, str]:
+        raw_fee = preset.get("default_entry_fee") if preset else None
+        raw_limit = preset.get("default_player_limit") if preset else None
+        organizer_name = str((preset.get("organizer_name") if preset else None) or "")
+        payment_details = str((preset.get("payment_details") if preset else None) or "")
+
+        entry_fee = Decimal(str(raw_fee)) if raw_fee is not None else _DEFAULT_ENTRY_FEE
+        player_limit = int(raw_limit) if raw_limit is not None else _DEFAULT_PLAYER_LIMIT
+        return entry_fee, player_limit, organizer_name, payment_details
 
     async def _require_community_admin(
         self,
@@ -111,6 +179,11 @@ class SignupsService:
             current_role = normalize_telegram_role(player.role)
             await self.session.commit()
 
+        preset = await self._resolve_preset(community.id, game.preset_id)
+        entry_fee, player_limit, organizer_name, payment_details = self._extract_preset_fields(
+            preset
+        )
+
         signups = await self.repo.list_game_signups(game.id)
         game_dto = SignupGroupGame(
             id=game.id,
@@ -120,10 +193,10 @@ class SignupsService:
             game_date=game.game_date,
             start_time=game.start_time,
             end_time=game.end_time,
-            entry_fee=game.entry_fee,
-            organizer_name=game.organizer_name,
-            payment_details=game.payment_details,
-            player_limit=game.player_limit,
+            entry_fee=entry_fee,
+            organizer_name=organizer_name,
+            payment_details=payment_details,
+            player_limit=player_limit,
             signups_count=len(signups),
         )
 
@@ -177,8 +250,11 @@ class SignupsService:
             await self.session.commit()
             return
 
+        preset = await self._resolve_preset(community.id, game.preset_id)
+        _, player_limit, _, _ = self._extract_preset_fields(preset)
+
         active_count = await self.repo.count_active_signups(game.id)
-        if active_count >= game.player_limit:
+        if active_count >= player_limit:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Свободных мест больше нет",

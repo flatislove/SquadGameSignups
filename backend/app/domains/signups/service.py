@@ -45,26 +45,19 @@ class SignupsService:
     async def _require_community_admin(
         self,
         *,
-        community_id: UUID,
         chat_id: int,
-        actor_user_id: UUID,
+        actor_tg_user_id: int | None = None,
     ) -> None:
-        actor_player = await self.repo.get_player_by_user(
-            community_id=community_id,
-            user_id=actor_user_id,
-        )
-        actor_tg_id = getattr(actor_player, "telegram_id", None)
         resolved_role = (
             await _resolve_telegram_group_role(
                 self.bot,
                 chat_id=chat_id,
-                tg_user_id=actor_tg_id,
+                tg_user_id=actor_tg_user_id,
             )
-            if actor_tg_id is not None
+            if actor_tg_user_id is not None
             else None
         )
-        role = resolved_role or normalize_telegram_role(getattr(actor_player, "role", None))
-        if not _is_admin_role(role):
+        if not _is_admin_role(resolved_role):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Недостаточно прав для выполнения действия",
@@ -73,7 +66,6 @@ class SignupsService:
     async def get_available_games(
         self,
         *,
-        user_id: UUID,
         community_id: UUID | None = None,
     ) -> list[SignupGroupGame]:
         target_ids = (
@@ -200,6 +192,7 @@ class SignupsService:
         await self.session.commit()
 
     async def cancel_signup(
+        self,
         *,
         game_id: UUID,
         user_id: UUID,
@@ -238,7 +231,7 @@ class SignupsService:
         *,
         game_id: UUID,
         player_id: UUID,
-        actor_user_id: UUID,
+        actor_tg_user_id: int | None = None,
     ) -> None:
         loaded = await self.repo.get_game_context(game_id, for_update=True)
         if not loaded:
@@ -249,9 +242,8 @@ class SignupsService:
 
         game, community, _ = loaded
         await self._require_community_admin(
-            community_id=community.id,
             chat_id=community.chat_id,
-            actor_user_id=actor_user_id,
+            actor_tg_user_id=actor_tg_user_id,
         )
 
         player = await self.repo.get_community_player_by_id(
@@ -281,7 +273,7 @@ class SignupsService:
         *,
         game_id: UUID,
         signup_id: UUID,
-        actor_user_id: UUID,
+        actor_tg_user_id: int | None = None,
     ) -> None:
         loaded = await self.repo.get_game_context(game_id, for_update=True)
         if not loaded:
@@ -292,9 +284,8 @@ class SignupsService:
 
         game, community, _ = loaded
         await self._require_community_admin(
-            community_id=community.id,
             chat_id=community.chat_id,
-            actor_user_id=actor_user_id,
+            actor_tg_user_id=actor_tg_user_id,
         )
 
         signup = await self.repo.get_signup_by_id(game.id, signup_id)
@@ -312,7 +303,7 @@ class SignupsService:
         *,
         game_id: UUID,
         signup_id: UUID,
-        user_id: UUID,
+        actor_tg_user_id: int | None = None,
     ) -> None:
         loaded = await self.repo.get_game_context(game_id)
         if not loaded:
@@ -323,9 +314,8 @@ class SignupsService:
 
         game, community, _ = loaded
         await self._require_community_admin(
-            community_id=community.id,
             chat_id=community.chat_id,
-            actor_user_id=user_id,
+            actor_tg_user_id=actor_tg_user_id,
         )
 
         signup = await self.repo.get_signup_by_id(game.id, signup_id)

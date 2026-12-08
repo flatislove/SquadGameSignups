@@ -107,14 +107,11 @@ async def get_current_user(
 @router.get("/games", response_model=list[SignupGroupGame])
 async def list_signup_games(
     community_id: UUID | None = Query(default=None),
-    current_user: CurrentUser = Depends(get_current_user),
+    _: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[SignupGroupGame]:
     service = SignupsService(session)
-    return await service.get_available_games(
-        user_id=current_user.id,
-        community_id=community_id,
-    )
+    return await service.get_available_games(community_id=community_id)
 
 
 @router.get("/{game_id}", response_model=SignupGamePagePayload)
@@ -181,6 +178,7 @@ async def add_player_signup_entry(
         game_id=game_id,
         player_id=payload.player_id,
         actor_user_id=current_user.id,
+        actor_tg_user_id=current_user.telegram_id,
     )
 
 
@@ -197,6 +195,7 @@ async def delete_game_signup_entry(
         game_id=game_id,
         signup_id=signup_id,
         actor_user_id=current_user.id,
+        actor_tg_user_id=current_user.telegram_id,
     )
 
 
@@ -204,12 +203,14 @@ async def delete_game_signup_entry(
 async def mark_signup_paid(
     game_id: UUID,
     signup_id: UUID,
+    request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    service = SignupsService(session)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
     await service.mark_signup_paid(
         game_id=game_id,
         signup_id=signup_id,
         user_id=current_user.id,
+        actor_tg_user_id=current_user.telegram_id,
     )

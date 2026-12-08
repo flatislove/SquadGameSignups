@@ -35,6 +35,19 @@ class SignupsRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_community_player_by_id(
+        self,
+        *,
+        community_id: UUID,
+        player_id: UUID,
+    ) -> PlayerReadModel | None:
+        stmt = select(PlayerReadModel).where(
+            PlayerReadModel.community_id == community_id,
+            PlayerReadModel.id == player_id,
+            PlayerReadModel.is_active.is_(True),
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
     async def get_or_create_player(
         self,
         *,

@@ -117,6 +117,7 @@ class SignupsRepository:
                 GameReadModel.player_limit,
                 func.coalesce(active_count_subq.c.signups_count, 0).label("signups_count"),
             )
+            .select_from(GameReadModel)
             .join(CommunityReadModel, CommunityReadModel.id == GameReadModel.community_id)
             .outerjoin(VenueReadModel, VenueReadModel.id == GameReadModel.venue_id)
             .outerjoin(active_count_subq, active_count_subq.c.game_id == GameReadModel.id)
@@ -138,6 +139,7 @@ class SignupsRepository:
     ) -> tuple[GameReadModel, CommunityReadModel, VenueReadModel | None] | None:
         stmt = (
             select(GameReadModel, CommunityReadModel, VenueReadModel)
+            .select_from(GameReadModel)
             .join(CommunityReadModel, CommunityReadModel.id == GameReadModel.community_id)
             .outerjoin(VenueReadModel, VenueReadModel.id == GameReadModel.venue_id)
             .where(GameReadModel.id == game_id)
@@ -162,6 +164,7 @@ class SignupsRepository:
                 GameSignupModel.payment_status,
                 GameSignupModel.created_at,
             )
+            .select_from(GameSignupModel)
             .join(PlayerReadModel, PlayerReadModel.id == GameSignupModel.player_id)
             .outerjoin(UserReadModel, UserReadModel.id == PlayerReadModel.user_id)
             .where(

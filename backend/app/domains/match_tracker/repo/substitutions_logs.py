@@ -17,18 +17,19 @@ class SubstitutionsLogsRepoMixin:
                 text(
                     """
                     SELECT
-                        id,
-                        game_id,
-                        match_id,
-                        team_id,
-                        outgoing_player_id,
-                        incoming_player_id,
-                        played_full_set,
-                        credit_player_id,
-                        created_at
-                    FROM public.match_substitutions
-                    WHERE game_id = :game_id
-                    ORDER BY created_at DESC
+                        ms.id,
+                        gm.game_id,
+                        ms.match_id,
+                        ms.team_id,
+                        ms.outgoing_player_id,
+                        ms.incoming_player_id,
+                        ms.played_full_set,
+                        ms.credit_player_id,
+                        ms.created_at
+                    FROM public.match_substitutions ms
+                    JOIN public.game_matches gm ON gm.id = ms.match_id
+                    WHERE gm.game_id = :game_id
+                    ORDER BY ms.created_at DESC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -51,23 +52,22 @@ class SubstitutionsLogsRepoMixin:
                 text(
                     """
                     INSERT INTO public.match_substitutions (
-                        game_id, match_id, team_id,
+                        match_id, team_id,
                         outgoing_player_id, incoming_player_id,
                         played_full_set, credit_player_id
                     )
                     VALUES (
-                        :game_id, :match_id, :team_id,
+                        :match_id, :team_id,
                         :outgoing_player_id, :incoming_player_id,
                         :played_full_set, :credit_player_id
                     )
                     RETURNING
-                        id, game_id, match_id, team_id,
+                        id, match_id, team_id,
                         outgoing_player_id, incoming_player_id,
                         played_full_set, credit_player_id, created_at
                     """
                 ),
                 {
-                    "game_id": str(game_id),
                     "match_id": str(match_id),
                     "team_id": str(team_id),
                     "outgoing_player_id": str(outgoing_player_id),
@@ -77,7 +77,9 @@ class SubstitutionsLogsRepoMixin:
                 },
             )
         ).mappings().first()
-        return dict(row)
+        result = dict(row)
+        result["game_id"] = game_id
+        return result
 
     async def list_game_action_logs(self, game_id: UUID, limit: int = 100) -> list[dict[str, Any]]:
         rows = (

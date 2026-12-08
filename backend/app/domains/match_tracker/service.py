@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select, text
+from fastapi import HTTPException, status
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import BadRequestError, NotFoundError
+from backend.app.core.errors import NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.match_tracker.schemas import (
     ActionLogItem,
@@ -24,6 +26,13 @@ from backend.app.domains.match_tracker.schemas import (
     UpdateRostersRequest,
     UpsertMatchResultRequest,
 )
+
+
+def _bad_request(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=detail,
+    )
 
 
 class MatchTrackerService:
@@ -342,7 +351,7 @@ class MatchTrackerService:
         for t_in in payload.teams:
             clean_name = t_in.name.strip()
             if not clean_name:
-                raise BadRequestError("Team name must not be empty")
+                raise _bad_request("Team name must not be empty")
 
             if t_in.id is not None:
                 row = (
@@ -428,7 +437,7 @@ class MatchTrackerService:
     ) -> GameMatchItem:
         await self._get_game_and_check_access(tg_user_id, game_id)
         if payload.team_a_id == payload.team_b_id:
-            raise BadRequestError("Teams must be different")
+            raise _bad_request("Teams must be different")
 
         finished_at = (
             datetime.now(timezone.utc) if payload.match_status == "finished" else None
@@ -514,7 +523,7 @@ class MatchTrackerService:
     ) -> SubstitutionItem:
         await self._get_game_and_check_access(tg_user_id, game_id)
         if payload.outgoing_player_id == payload.incoming_player_id:
-            raise BadRequestError("Outgoing and incoming players must differ")
+            raise _bad_request("Outgoing and incoming players must differ")
 
         credit_id = payload.credit_player_id or payload.outgoing_player_id
 
@@ -604,7 +613,7 @@ class MatchTrackerService:
                     "match_id": str(payload.match_id) if payload.match_id else None,
                     "action_id": str(payload.action_id),
                     "player_id": str(payload.player_id) if payload.player_id else None,
-                    "details": __import__("json").dumps(payload.details),
+                    "details": json.dumps(payload.details),
                 },
             )
         ).mappings().first()

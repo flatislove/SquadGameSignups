@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
@@ -66,6 +66,18 @@ class GamesService:
     ) -> uuid.UUID:
         row = (
             await self.session.execute(
+                select(GameSignup.player_id).where(
+                    GameSignup.community_id == community_id,
+                    GameSignup.game_id == GameSignup.game_id,
+                ).limit(0)
+            )
+        ).first()
+        _ = row
+
+        from sqlalchemy import text
+
+        existing_row = (
+            await self.session.execute(
                 text(
                     """
                     SELECT id FROM public.players
@@ -76,8 +88,8 @@ class GamesService:
                 {"community_id": community_id, "user_id": user_id},
             )
         ).first()
-        if row is not None:
-            return row.id
+        if existing_row is not None:
+            return existing_row.id
 
         created = (
             await self.session.execute(
@@ -345,7 +357,6 @@ class GamesService:
         )
 
         game.status = GameStatus.CLOSED.value
-        game.finished_at = datetime.now(timezone.utc)
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)

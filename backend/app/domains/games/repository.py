@@ -128,21 +128,17 @@ class GamesRepository:
     ) -> GameSignup:
         existing = await self.get_signup(game_id, player_id, include_cancelled=True)
         if existing is not None:
-            if hasattr(existing, "community_id"):
-                existing.community_id = community_id
+            existing.community_id = community_id
             existing.signup_status = signup_status
             await self.session.flush()
             return existing
 
-        signup_kwargs: dict[str, Any] = {
-            "game_id": game_id,
-            "player_id": player_id,
-            "signup_status": signup_status,
-        }
-        if hasattr(GameSignup, "community_id"):
-            signup_kwargs["community_id"] = community_id
-
-        signup = GameSignup(**signup_kwargs)
+        signup = GameSignup(
+            game_id=game_id,
+            community_id=community_id,
+            player_id=player_id,
+            signup_status=signup_status,
+        )
         self.session.add(signup)
         await self.session.flush()
         return signup

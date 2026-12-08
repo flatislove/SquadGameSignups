@@ -40,11 +40,9 @@ class CommunitiesRepository:
         title: str,
         chat_type: str = "group",
         is_active: bool = True,
-        default_player_limit: int = 18,
         default_start_time: time | None = None,
+        default_duration_minutes: int | None = None,
         default_venue_id: UUID | None = None,
-        game_day_weekday: int | None = None,
-        settings: dict | None = None,
     ) -> Community:
         community = Community(
             id=id if id is not None else uuid4(),
@@ -52,11 +50,9 @@ class CommunitiesRepository:
             chat_type=chat_type,
             title=title,
             is_active=is_active,
-            default_player_limit=default_player_limit,
             default_start_time=default_start_time,
+            default_duration_minutes=default_duration_minutes,
             default_venue_id=default_venue_id,
-            game_day_weekday=game_day_weekday,
-            settings=settings if settings is not None else {"use_scoreboard": False},
         )
         self.session.add(community)
         await self.session.flush()

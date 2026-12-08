@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -14,7 +14,7 @@ class ReportsRepository:
         sql = text("""
             SELECT id, title, game_date, start_time, end_time, status::text AS status
             FROM public.games
-            WHERE community_id = :community_id
+            WHERE community_id = CAST(:community_id AS uuid)
             ORDER BY game_date DESC, created_at DESC
         """)
         rows = (await self._session.execute(sql, {"community_id": community_id})).mappings().all()
@@ -42,7 +42,7 @@ class ReportsRepository:
                 m.match_status::text AS match_status
             FROM public.game_matches m
             JOIN public.games g ON g.id = m.game_id
-            WHERE g.community_id = :community_id
+            WHERE g.community_id = CAST(:community_id AS uuid)
         """)
         rows = (await self._session.execute(sql, {"community_id": community_id})).mappings().all()
         return [
@@ -62,7 +62,7 @@ class ReportsRepository:
         sql = text("""
             SELECT game_id, player_id
             FROM public.game_signups
-            WHERE community_id = :community_id
+            WHERE community_id = CAST(:community_id AS uuid)
               AND signup_status <> 'cancelled'
         """)
         rows = (await self._session.execute(sql, {"community_id": community_id})).mappings().all()
@@ -84,7 +84,7 @@ class ReportsRepository:
             FROM public.game_teams t
             JOIN public.games g ON g.id = t.game_id
             LEFT JOIN public.game_lineups l ON l.team_id = t.id AND l.game_id = t.game_id
-            WHERE g.community_id = :community_id
+            WHERE g.community_id = CAST(:community_id AS uuid)
             GROUP BY t.id, t.game_id, t.name
         """)
         rows = (await self._session.execute(sql, {"community_id": community_id})).mappings().all()
@@ -103,7 +103,7 @@ class ReportsRepository:
         sql = text("""
             SELECT id, title, game_date, start_time, end_time, status::text AS status
             FROM public.games
-            WHERE id = :game_id AND community_id = :community_id
+            WHERE id = CAST(:game_id AS uuid) AND community_id = CAST(:community_id AS uuid)
             LIMIT 1
         """)
         row = (
@@ -131,7 +131,7 @@ class ReportsRepository:
             FROM public.game_teams t
             LEFT JOIN public.game_lineups l ON l.team_id = t.id AND l.game_id = t.game_id
             LEFT JOIN public.players p ON p.id = l.player_id
-            WHERE t.game_id = :game_id
+            WHERE t.game_id = CAST(:game_id AS uuid)
             ORDER BY t.created_at, p.name NULLS LAST
         """)
         rows = (await self._session.execute(sql, {"game_id": game_id})).mappings().all()
@@ -169,7 +169,7 @@ class ReportsRepository:
             FROM public.game_action_logs gal
             JOIN public.community_actions ca ON ca.id = gal.action_id
             LEFT JOIN public.players p ON p.id = gal.player_id
-            WHERE gal.game_id = :game_id
+            WHERE gal.game_id = CAST(:game_id AS uuid)
             ORDER BY gal.created_at DESC
         """)
         rows = (await self._session.execute(sql, {"game_id": game_id})).mappings().all()
@@ -203,8 +203,11 @@ class ReportsRepository:
                 m.match_status::text AS match_status
             FROM public.game_matches m
             JOIN public.games g ON g.id = m.game_id
-            WHERE g.community_id = :community_id
-              AND (g.id::text = :game_id OR g.game_date::text = :game_date)
+            WHERE g.community_id = CAST(:community_id AS uuid)
+              AND (
+                  g.id = CAST(:game_id AS uuid)
+                  OR (:game_date <> '' AND g.game_date = CAST(:game_date AS date))
+              )
         """)
         rows = (
             await self._session.execute(

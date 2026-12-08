@@ -75,7 +75,6 @@ class SubstitutionItem(BaseModel):
     game_id: UUID
     match_id: UUID
     team_id: UUID
-    set_number: int
     outgoing_player_id: UUID
     incoming_player_id: UUID
     played_full_set: bool
@@ -147,7 +146,6 @@ class CreateSubstitutionRequest(BaseModel):
     match_id: UUID | None = None
     match_order: int = Field(default=1, ge=1)
     team_id: UUID
-    set_number: int = Field(default=1, ge=1)
     outgoing_player_id: UUID
     incoming_player_id: UUID
     played_full_set: bool = False

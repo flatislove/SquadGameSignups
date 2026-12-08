@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from backend.app.core.security import (
 from backend.app.domains.auth.models import User
 from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.auth.schemas import SessionResponse, UserProfileResponse
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.models import CommunityReadModel
 
@@ -81,7 +82,7 @@ class AuthService:
         username_raw = tg_user.get("username")
         username = str(username_raw).strip() if username_raw else None
 
-        user_id = uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}")
+        user_id = uuid4()
 
         token = issue_session_token(tg_user_id, ttl_seconds=SESSION_TTL_SECONDS)
         profile = UserProfileResponse(
@@ -190,15 +191,17 @@ class AuthService:
             username=username,
             tg_user_id=tg_user_id,
         )
+        resolved_role = CommunityRole(role or "member")
 
         if player is None:
             player = Player(
+                id=uuid4(),
                 community_id=community_id,
                 user_id=user.id,
                 telegram_id=tg_user_id,
                 telegram_username=username,
                 name=display_name,
-                role=role or "member",
+                role=resolved_role,
                 is_active=True,
             )
             self.session.add(player)
@@ -207,8 +210,8 @@ class AuthService:
             player.telegram_id = tg_user_id
             player.telegram_username = username
             player.is_active = True
-            if role is not None and player.role != role:
-                player.role = role
+            if role is not None and player.role != resolved_role:
+                player.role = resolved_role
             if not player.name or not player.name.strip():
                 player.name = display_name
 

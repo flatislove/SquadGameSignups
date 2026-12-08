@@ -64,18 +64,22 @@ class ReportsService:
         user_team_ids: Set[str] = set()
 
         for game in games:
-            gid = str(game["id"])
+            gid = str(game.get("id") or "")
+            if not gid:
+                continue
             signed_ids = {str(pid) for pid in signups_by_game.get(gid, set())}
             in_team = False
             for team in teams_by_game.get(gid, []):
                 team_player_ids = {str(pid) for pid in (team.get("player_ids") or [])}
                 if user_player_id and user_player_id in team_player_ids:
                     in_team = True
-                    user_team_ids.add(str(team["id"]))
+                    tid = str(team.get("id") or "")
+                    if tid:
+                        user_team_ids.add(tid)
             if user_player_id and (user_player_id in signed_ids or in_team):
                 participated_game_ids.add(gid)
 
-        game_by_id = {str(g["id"]): g for g in games}
+        game_by_id = {str(g.get("id") or ""): g for g in games if g.get("id")}
         attended_dates: List[str] = []
         for gid in participated_game_ids:
             g_date = str(game_by_id.get(gid, {}).get("game_date") or "").strip()
@@ -102,18 +106,23 @@ class ReportsService:
         win_rate = round((wins / decided_matches) * 100.0, 1) if decided_matches > 0 else 0.0
         last_visit_date = max(attended_dates) if attended_dates else None
 
-        game_summaries = [
-            ReportGameSummaryOut(
-                id=str(g["id"]),
-                title=str(g.get("title") or f"Игра {g.get('game_date', '')}").strip(),
-                game_date=str(g.get("game_date") or ""),
-                start_time=g.get("start_time"),
-                end_time=g.get("end_time"),
-                status=g.get("status"),
-                participated=str(g["id"]) in participated_game_ids,
+        game_summaries: List[ReportGameSummaryOut] = []
+        for g in games:
+            gid = str(g.get("id") or "")
+            if not gid:
+                continue
+            g_date = str(g.get("game_date") or "")
+            game_summaries.append(
+                ReportGameSummaryOut(
+                    id=gid,
+                    title=str(g.get("title") or f"Игра {g_date}").strip(),
+                    game_date=g_date,
+                    start_time=g.get("start_time"),
+                    end_time=g.get("end_time"),
+                    status=g.get("status"),
+                    participated=gid in participated_game_ids,
+                )
             )
-            for g in games
-        ]
 
         return ReportsOverviewOut(
             personal_stats=PersonalReportStatsOut(
@@ -139,15 +148,21 @@ class ReportsService:
             game_date=game_date,
         )
 
-        team_map: Dict[str, Dict[str, Any]] = {str(t["id"]): t for t in teams}
+        team_map: Dict[str, Dict[str, Any]] = {
+            str(t["id"]): t for t in teams if t.get("id")
+        }
         player_to_team: Dict[str, Tuple[str, str]] = {}
         player_meta: Dict[str, Tuple[str, Optional[str]]] = {}
 
         for team in teams:
-            tid = str(team["id"])
+            tid = str(team.get("id") or "")
+            if not tid:
+                continue
             tname = str(team.get("name") or "Команда")
             for member in team.get("roster") or []:
-                pid = str(member["id"])
+                pid = str(member.get("id") or "")
+                if not pid:
+                    continue
                 player_to_team[pid] = (tid, tname)
                 player_meta[pid] = (
                     str(member.get("name") or "Игрок"),
@@ -254,7 +269,11 @@ class ReportsService:
                     stats_by_team[a_id]["losses"] += 1
                     stats_by_team[a_id]["points"] += 1
 
-        standing_team_ids = list(dict.fromkeys([*team_map.keys(), *stats_by_team.keys()]))
+        standing_team_ids = [
+            tid
+            for tid in dict.fromkeys([*team_map.keys(), *stats_by_team.keys()])
+            if tid
+        ]
         standings_unsorted: List[Dict[str, Any]] = []
 
         for tid in standing_team_ids:
@@ -262,11 +281,12 @@ class ReportsService:
             st = stats_by_team[tid]
             roster_members = [
                 TeamRosterMemberOut(
-                    id=str(m["id"]),
+                    id=str(m.get("id") or ""),
                     name=str(m.get("name") or "Игрок"),
                     username=m.get("username"),
                 )
                 for m in (t_info.get("roster") or [])
+                if m.get("id")
             ]
             standings_unsorted.append(
                 {
@@ -309,7 +329,7 @@ class ReportsService:
         ]
 
         return GameReportDetailsOut(
-            game_id=str(game["id"]),
+            game_id=str(game.get("id") or game_id),
             game_title=str(game.get("title") or f"Игра {game_date}").strip(),
             game_date=game_date,
             action_columns=action_columns,

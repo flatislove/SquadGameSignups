@@ -5,7 +5,7 @@ from uuid import UUID
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
@@ -154,11 +154,9 @@ class CommunitiesService:
             chat_id=data.chat_id,
             title=data.title.strip(),
             chat_type=data.chat_type.strip(),
-            default_player_limit=data.default_player_limit,
             default_start_time=data.default_start_time,
+            default_duration_minutes=data.default_duration_minutes,
             default_venue_id=data.default_venue_id,
-            game_day_weekday=data.game_day_weekday,
-            settings=data.settings,
         )
         await self.session.commit()
         await self.session.refresh(community)
@@ -177,16 +175,12 @@ class CommunitiesService:
             community.title = data.title.strip()
         if data.is_active is not None:
             community.is_active = data.is_active
-        if data.default_player_limit is not None:
-            community.default_player_limit = data.default_player_limit
         if data.default_start_time is not None:
             community.default_start_time = data.default_start_time
+        if data.default_duration_minutes is not None:
+            community.default_duration_minutes = data.default_duration_minutes
         if data.default_venue_id is not None:
             community.default_venue_id = data.default_venue_id
-        if data.game_day_weekday is not None:
-            community.game_day_weekday = data.game_day_weekday
-        if data.settings is not None:
-            community.settings = data.settings
 
         await self.session.commit()
         await self.session.refresh(community)

@@ -134,10 +134,11 @@ class FinanceService:
         if existing is not None:
             return existing
 
+        community_recipient = getattr(community, "default_recipient", None)
         expected_recipient = (
             game.payment_recipient.strip()
             if game.payment_recipient and game.payment_recipient.strip()
-            else (community.default_recipient.strip() if community.default_recipient else None)
+            else (community_recipient.strip() if isinstance(community_recipient, str) and community_recipient.strip() else None)
         )
 
         if normalized_ct == "application/pdf":

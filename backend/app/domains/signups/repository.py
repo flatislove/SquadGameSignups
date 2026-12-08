@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.signups.models import (
     CommunityReadModel,
     GameReadModel,
@@ -18,10 +19,11 @@ from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipa
 TelegramGroupRole = Literal["creator", "administrator", "member"]
 
 
-def normalize_telegram_role(status: str | None) -> TelegramGroupRole:
-    if status == "creator":
+def normalize_telegram_role(status: str | CommunityRole | None) -> TelegramGroupRole:
+    value = status.value if isinstance(status, CommunityRole) else status
+    if value == "creator":
         return "creator"
-    if status == "administrator":
+    if value == "administrator":
         return "administrator"
     return "member"
 

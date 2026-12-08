@@ -1,17 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
-
-
-def _default_end_time(game_date: date, start_time: time) -> time:
-    end_dt = datetime.combine(game_date, start_time) + timedelta(hours=2)
-    return time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
 
 
 class GameCreateRequest(BaseModel):

@@ -27,7 +27,7 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
     if old_status not in ACTIVE_STATUSES and new_status in ACTIVE_STATUSES:
         actor_tg_id = event.from_user.id if event.from_user else None
         payload = TelegramGroupUpsertIn(
-            telegram_chat_id=event.chat.id,
+            chat_id=event.chat.id,
             title=(event.chat.title or f"Chat {event.chat.id}")[:128],
             chat_type=event.chat.type,
         )

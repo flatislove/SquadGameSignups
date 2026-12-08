@@ -108,4 +108,3 @@ class VenuesService:
             raise NotFoundError("Venue not found")
         await self._repo.delete(venue)
         await self._session.commit()
-        

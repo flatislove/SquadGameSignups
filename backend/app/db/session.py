@@ -23,7 +23,7 @@ def create_db_engine(database_url: str | None = None) -> AsyncEngine:
         url,
         pool_pre_ping=True,
         pool_size=settings.db_pool_size,
-        max_overflow=settings.db_max_overflow,
+        max_overflow=settings.db_pool_timeout if False else settings.db_max_overflow,
         pool_timeout=settings.db_pool_timeout,
         pool_recycle=settings.db_pool_recycle,
         connect_args={

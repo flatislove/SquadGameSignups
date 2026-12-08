@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
-from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -9,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.announcements.models import Announcement
+from backend.app.domains.communities.models import Community
 from backend.app.domains.games.models import Game
 
 PublishMode = Literal["immediate", "now", "scheduled"]
@@ -29,32 +28,61 @@ class AnnouncementsRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_by_id(self, announcement_id: UUID) -> Announcement | None:
+        stmt = select(Announcement).where(Announcement.id == announcement_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_game_id(self, game_id: UUID) -> Announcement | None:
+        stmt = select(Announcement).where(Announcement.game_id == game_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def _resolve_target_chat_id(
+        self,
+        *,
+        game_id: UUID,
+        community_id: UUID | None = None,
+        target_chat_id: int | None = None,
+    ) -> int:
+        if target_chat_id is not None:
+            return target_chat_id
+
+        if community_id is not None:
+            stmt = select(Community.chat_id).where(Community.id == community_id)
+        else:
+            stmt = (
+                select(Community.chat_id)
+                .select_from(Game)
+                .join(Community, Community.id == Game.community_id)
+                .where(Game.id == game_id)
+            )
+        result = await self.session.execute(stmt)
+        chat_id = result.scalar_one_or_none()
+        if chat_id is None:
+            raise ValueError("target_chat_id is required to create an announcement")
+        return chat_id
+
     async def create_announcement(
         self,
         *,
-        community_id: UUID,
         game_id: UUID,
+        community_id: UUID | None = None,
+        target_chat_id: int | None = None,
         author_user_id: UUID | None = None,
         created_by_user_id: UUID | None = None,
-        title: str | None = None,
-        body: str | None = None,
-        venue_id: UUID | None = None,
-        game_date: date | None = None,
-        start_time: time | None = None,
-        end_time: time | None = None,
-        slots_count: int | None = None,
-        price: Decimal | None = None,
-        organizer: str | None = None,
-        payment_details: str | None = None,
         status: str | None = None,
         publish_mode: PublishMode | str | None = None,
-        publish_at: datetime | None = None,
-        target_chat_ids: list[int] | None = None,
-        published_messages: dict[str, Any] | None = None,
+        published_messages: list[Any] | dict[str, Any] | None = None,
     ) -> Announcement:
         if game_id is None:
             raise ValueError("game_id is required to create an announcement")
 
+        resolved_target_chat_id = await self._resolve_target_chat_id(
+            game_id=game_id,
+            community_id=community_id,
+            target_chat_id=target_chat_id,
+        )
         resolved_author_id = (
             created_by_user_id if created_by_user_id is not None else author_user_id
         )
@@ -63,24 +91,12 @@ class AnnouncementsRepository:
         )
 
         fields: dict[str, object] = {
-            "community_id": community_id,
-            "created_by_user_id": resolved_author_id,
             "game_id": game_id,
-            "title": title,
-            "body": body,
-            "venue_id": venue_id,
-            "game_date": game_date,
-            "start_time": start_time,
-            "end_time": end_time,
-            "slots_count": slots_count,
-            "price": price,
-            "organizer": organizer,
-            "payment_details": payment_details,
+            "target_chat_id": resolved_target_chat_id,
             "status": status,
             "publish_mode": normalized_publish_mode,
-            "publish_at": publish_at,
-            "target_chat_ids": target_chat_ids,
-            "published_messages": published_messages if published_messages is not None else {},
+            "published_messages": published_messages if published_messages is not None else [],
+            "created_by_user_id": resolved_author_id,
         }
 
         model_kwargs = {

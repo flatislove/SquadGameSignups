@@ -7,13 +7,13 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     DateTime,
-    Enum,
     ForeignKey,
     Integer,
     String,
     Text,
-    func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,20 @@ class OutboxStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+outbox_status_enum = PG_ENUM(
+    "pending",
+    "sent",
+    "failed",
+    name="outbox_status",
+    schema="public",
+    create_type=False,
+)
+
+
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
 class NotificationOutbox(Base):
     __tablename__ = "notification_outbox"
 
@@ -33,7 +47,7 @@ class NotificationOutbox(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
-        server_default=func.gen_random_uuid(),
+        server_default=text("gen_random_uuid()"),
     )
     idempotency_key: Mapped[str] = mapped_column(
         String(128), unique=True, index=True, nullable=False
@@ -47,13 +61,10 @@ class NotificationOutbox(Base):
     tg_user_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
     message_text: Mapped[str] = mapped_column(Text, nullable=False)
 
-    status: Mapped[OutboxStatus] = mapped_column(
-        Enum(
-            OutboxStatus,
-            name="outbox_status",
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-        ),
-        default=OutboxStatus.PENDING,
+    status: Mapped[str] = mapped_column(
+        outbox_status_enum,
+        default=OutboxStatus.PENDING.value,
+        server_default=OutboxStatus.PENDING.value,
         index=True,
         nullable=False,
     )
@@ -65,6 +76,6 @@ class NotificationOutbox(Base):
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )

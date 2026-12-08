@@ -4,8 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, func
-from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
+from sqlalchemy import BigInteger, DateTime, ForeignKey, text
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -32,6 +31,10 @@ announcement_publish_mode_enum = PG_ENUM(
 )
 
 
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
 class Announcement(Base):
     __tablename__ = "announcements"
 
@@ -39,53 +42,50 @@ class Announcement(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
-        server_default=func.gen_random_uuid(),
+        server_default=text("gen_random_uuid()"),
     )
     game_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("games.id", ondelete="CASCADE"),
-        index=True,
+        unique=True,
         nullable=False,
     )
-    target_chat_ids: Mapped[list[int]] = mapped_column(
-        PG_ARRAY(BigInteger),
+    target_chat_id: Mapped[int] = mapped_column(
+        BigInteger,
         nullable=False,
-        server_default="{}",
-        default=list,
     )
     status: Mapped[str] = mapped_column(
         announcement_status_enum,
         nullable=False,
-        server_default="draft",
+        server_default=text("'draft'"),
         default="draft",
     )
     publish_mode: Mapped[str] = mapped_column(
         announcement_publish_mode_enum,
         nullable=False,
-        server_default="immediate",
+        server_default=text("'immediate'"),
         default="immediate",
     )
-    published_messages: Mapped[dict[str, Any] | list[Any]] = mapped_column(
+    published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
-        server_default="{}",
-        default=dict,
+        server_default=text("'[]'::jsonb"),
+        default=list,
     )
     created_by_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
-        index=True,
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
+        server_default=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
         nullable=False,
     )
 

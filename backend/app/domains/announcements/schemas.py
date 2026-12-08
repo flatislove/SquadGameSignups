@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -14,26 +13,13 @@ AnnouncementStatus = Literal["draft", "scheduled", "published", "cancelled"]
 
 class AnnouncementCreateRequest(BaseModel):
     community_id: UUID
-    title: str = Field(..., min_length=1, max_length=160)
-    body: str = Field(..., min_length=1, max_length=4000)
-
     game_id: UUID | None = None
-    venue_id: UUID | None = None
-    game_date: date | None = None
-    start_time: time | None = None
-    end_time: time | None = None
-    slots_count: int = Field(default=18, ge=1, le=100)
-    price: Decimal | None = Field(default=None, ge=0)
-    organizer: str | None = Field(default=None, max_length=120)
-    payment_details: str | None = Field(default=None, max_length=256)
+    target_chat_id: int | None = None
     publish_mode: PublishMode = "immediate"
     publish_at: datetime | None = None
-    target_chat_ids: list[int] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_schedule_and_time(self) -> AnnouncementCreateRequest:
-        if self.start_time and self.end_time and self.end_time <= self.start_time:
-            raise ValueError("end_time must be after start_time")
         if self.publish_mode == "scheduled" and self.publish_at is None:
             raise ValueError("publish_at is required when publish_mode is 'scheduled'")
         return self
@@ -50,23 +36,12 @@ class AnnouncementResponse(BaseModel):
     id: UUID
     community_id: UUID | None = None
     game_id: UUID | None = None
+    target_chat_id: int | None = None
     author_user_id: UUID | None = None
     created_by_user_id: UUID | None = None
-    title: str | None = None
-    body: str | None = None
-    venue_id: UUID | None = None
-    game_date: date | None = None
-    start_time: time | None = None
-    end_time: time | None = None
-    slots_count: int = 18
-    price: Decimal | None = None
-    organizer: str | None = None
-    payment_details: str | None = None
     status: AnnouncementStatus | None = None
     publish_mode: str = "immediate"
-    publish_at: datetime | None = None
-    published_messages: dict[str, Any] | list[Any] | None = None
-    target_chat_ids: list[int] = Field(default_factory=list)
+    published_messages: list[Any] | dict[str, Any] | None = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime | None = None
 

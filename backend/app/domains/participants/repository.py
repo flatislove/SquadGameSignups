@@ -20,6 +20,10 @@ def _normalize_gender(gender: str | None) -> ParticipantGender:
     return "unknown"
 
 
+def _normalize_role(role: CommunityRole | str) -> str:
+    return role.value if isinstance(role, CommunityRole) else str(role)
+
+
 class ParticipantsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -52,7 +56,7 @@ class ParticipantsRepository:
         self,
         community_id: UUID,
         name: str,
-        role: CommunityRole = CommunityRole.MEMBER,
+        role: CommunityRole | str = CommunityRole.MEMBER,
         gender: ParticipantGender | str | None = "unknown",
         telegram_username: str | None = None,
         telegram_id: int | None = None,
@@ -63,7 +67,7 @@ class ParticipantsRepository:
             community_id=community_id,
             user_id=user_id,
             name=name,
-            role=role,
+            role=_normalize_role(role),
             gender=_normalize_gender(gender),
             telegram_username=telegram_username,
             telegram_id=telegram_id,
@@ -78,13 +82,13 @@ class ParticipantsRepository:
         self,
         participant: Participant,
         name: str,
-        role: CommunityRole,
+        role: CommunityRole | str,
         gender: ParticipantGender | str | None,
         telegram_username: str | None,
         telegram_id: int | None,
     ) -> Participant:
         participant.name = name
-        participant.role = role
+        participant.role = _normalize_role(role)
         participant.gender = _normalize_gender(gender)
         participant.telegram_username = telegram_username
         participant.telegram_id = telegram_id

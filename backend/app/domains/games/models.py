@@ -16,7 +16,7 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
-    func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -79,6 +79,10 @@ payment_status_enum = PG_ENUM(
 )
 
 
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
 class Game(Base):
     __tablename__ = "games"
     __table_args__ = (
@@ -90,7 +94,7 @@ class Game(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
-        server_default=func.gen_random_uuid(),
+        server_default=text("gen_random_uuid()"),
     )
     community_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -129,7 +133,7 @@ class Game(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )
 
@@ -156,7 +160,7 @@ class GameSignup(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
-        server_default=func.gen_random_uuid(),
+        server_default=text("gen_random_uuid()"),
     )
     game_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -187,12 +191,12 @@ class GameSignup(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
+        server_default=_utc_now_expr(),
+        server_onupdate=_utc_now_expr(),
         nullable=False,
     )

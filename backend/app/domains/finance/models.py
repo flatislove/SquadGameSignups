@@ -12,7 +12,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -26,6 +26,10 @@ class ReceiptStatus(str, enum.Enum):
     REJECTED = "rejected"
 
 
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
 class PaymentReceipt(Base):
     __tablename__ = "payment_receipts"
 
@@ -33,6 +37,7 @@ class PaymentReceipt(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
     )
     game_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -67,6 +72,6 @@ class PaymentReceipt(Base):
     receipt_local_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )

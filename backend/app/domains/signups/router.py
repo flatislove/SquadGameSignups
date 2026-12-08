@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import UnauthorizedError
@@ -79,18 +79,18 @@ async def get_current_user(
     stmt = select(UserReadModel).where(UserReadModel.telegram_id == tg_user_id)
     user = (await session.execute(stmt)).scalar_one_or_none()
     if user is None:
-        now = datetime.now(timezone.utc)
         user = UserReadModel(
-            id=uuid4(),
             telegram_id=tg_user_id,
             username=None,
             first_name=None,
-            created_at=now,
-            updated_at=now,
         )
         session.add(user)
-        await session.commit()
-        await session.refresh(user)
+        try:
+            await session.commit()
+            await session.refresh(user)
+        except IntegrityError:
+            await session.rollback()
+            user = (await session.execute(stmt)).scalar_one()
 
     return CurrentUser(
         id=user.id,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel
@@ -165,7 +165,7 @@ async def auth_me(
         return UserProfileResponse.model_validate(user)
 
     return UserProfileResponse(
-        id=uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}"),
+        id=uuid4(),
         tg_user_id=tg_user_id,
         username=None,
         first_name="Player",

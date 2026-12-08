@@ -3,12 +3,27 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, text
+from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
 from backend.app.domains.communities.models import CommunityRole
+
+community_role_enum = PG_ENUM(
+    "owner",
+    "admin",
+    "moderator",
+    "member",
+    name="community_role",
+    schema="public",
+    create_type=False,
+)
+
+
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
 
 
 class Participant(Base):
@@ -18,7 +33,7 @@ class Participant(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
-        server_default=func.gen_random_uuid(),
+        server_default=text("gen_random_uuid()"),
     )
     community_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -45,16 +60,11 @@ class Participant(Base):
         String,
         nullable=False,
     )
-    role: Mapped[CommunityRole] = mapped_column(
-        Enum(
-            CommunityRole,
-            name="community_role",
-            create_type=False,
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-        ),
+    role: Mapped[str] = mapped_column(
+        community_role_enum,
         nullable=False,
         server_default=CommunityRole.MEMBER.value,
-        default=CommunityRole.MEMBER,
+        default=CommunityRole.MEMBER.value,
     )
     gender: Mapped[str] = mapped_column(
         String,
@@ -70,13 +80,13 @@ class Participant(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
+        server_default=_utc_now_expr(),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
+        server_default=_utc_now_expr(),
+        server_onupdate=_utc_now_expr(),
         nullable=False,
     )
 

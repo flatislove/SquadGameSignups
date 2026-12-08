@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -43,7 +42,6 @@ class CommunityActionsRepository:
             community_id=community_id,
             title=title.strip(),
             points=points,
-            created_at=datetime.now(timezone.utc),
         )
         self.session.add(action)
         await self.session.flush()

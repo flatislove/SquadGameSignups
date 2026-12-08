@@ -22,9 +22,13 @@ def _resolve_game_window(
     payload: AnnouncementCreateRequest,
     default_start_time: time | None = None,
 ) -> tuple[date, time, time]:
-    game_date = payload.game_date or datetime.now().astimezone().date()
-    start_time = payload.start_time or default_start_time or time(19, 0)
-    end_time = payload.end_time
+    raw_date = getattr(payload, "game_date", None)
+    raw_start = getattr(payload, "start_time", None)
+    raw_end = getattr(payload, "end_time", None)
+
+    game_date = raw_date or datetime.now().astimezone().date()
+    start_time = raw_start or default_start_time or time(19, 0)
+    end_time = raw_end
 
     if end_time is None or end_time <= start_time:
         start_dt = datetime.combine(game_date, start_time)
@@ -38,10 +42,12 @@ def _build_announcement_text(
     *,
     community_title: str,
     title: str,
-    payload: AnnouncementCreateRequest,
     game: Game,
+    player_limit: int | None = None,
+    entry_fee: Decimal | None = None,
     venue_name: str | None = None,
     venue_map_link: str | None = None,
+    body: str | None = None,
 ) -> str:
     lines: list[str] = [f"<b>{community_title}: {title}</b>"]
 
@@ -54,55 +60,32 @@ def _build_announcement_text(
         )
     elif game.start_time is not None:
         details.append(f"Начало: {game.start_time.strftime('%H:%M')}")
-    if game.player_limit:
-        details.append(f"Слотов: {game.player_limit}")
+    if player_limit:
+        details.append(f"Слотов: {player_limit}")
     if venue_name:
         venue_line = f"Площадка: {venue_name}"
         if venue_map_link:
             venue_line += f" ({venue_map_link})"
         details.append(venue_line)
-    if game.entry_fee is not None:
-        details.append(f"Стоимость: {game.entry_fee:g}")
-    if game.organizer_name:
-        details.append(f"Организатор: {game.organizer_name}")
-    if game.payment_details:
-        details.append(f"Реквизиты: {game.payment_details}")
+    if entry_fee is not None:
+        details.append(f"Стоимость: {entry_fee:g}")
+    organizer_name = getattr(game, "organizer_name", None)
+    if organizer_name:
+        details.append(f"Организатор: {organizer_name}")
+    payment_details = getattr(game, "payment_details", None)
+    if payment_details:
+        details.append(f"Реквизиты: {payment_details}")
 
     if details:
         lines.append("")
         lines.extend(details)
 
-    custom_body = (payload.body or "").strip()
+    custom_body = (body or "").strip()
     if custom_body:
         lines.append("")
         lines.append(custom_body)
 
     return "\n".join(lines)
-
-
-def _attach_game_fields(
-    announcement: Announcement,
-    game: Game,
-    *,
-    title: str,
-    body: str,
-) -> Announcement:
-    extra_values: dict[str, object] = {
-        "community_id": game.community_id,
-        "title": title,
-        "body": body,
-        "venue_id": game.venue_id,
-        "game_date": game.game_date,
-        "start_time": game.start_time,
-        "end_time": game.end_time,
-        "slots_count": game.player_limit,
-        "price": game.entry_fee,
-        "organizer": game.organizer_name or None,
-        "payment_details": game.payment_details or None,
-    }
-    for attr, val in extra_values.items():
-        setattr(announcement, attr, val)
-    return announcement
 
 
 class AnnouncementsService:
@@ -116,22 +99,9 @@ class AnnouncementsService:
     async def _get_venue_info(
         self,
         venue_id: UUID | None,
-        payload: AnnouncementCreateRequest,
     ) -> tuple[str | None, str | None]:
-        payload_name = getattr(payload, "venue_name", None)
-        payload_link = getattr(payload, "venue_map_link", None)
-        fallback_name = (
-            payload_name.strip()
-            if isinstance(payload_name, str) and payload_name.strip()
-            else None
-        )
-        fallback_link = (
-            payload_link.strip()
-            if isinstance(payload_link, str) and payload_link.strip()
-            else None
-        )
         if venue_id is None:
-            return fallback_name, fallback_link
+            return None, None
 
         row = (
             await self.session.execute(
@@ -147,38 +117,42 @@ class AnnouncementsService:
             )
         ).first()
         if row is None:
-            return fallback_name, fallback_link
+            return None, None
 
-        name = (row.name or "").strip() or fallback_name
-        map_link = (row.map_link or "").strip() or fallback_link
+        name = (row.name or "").strip() or None
+        map_link = (row.map_link or "").strip() or None
         return name, map_link
+
+    async def _get_preset_limits(
+        self,
+        preset_id: UUID | None,
+    ) -> tuple[int | None, Decimal | None]:
+        if preset_id is None:
+            return None, None
+
+        row = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT player_limit, entry_fee
+                    FROM public.community_game_presets
+                    WHERE id = :preset_id
+                    LIMIT 1
+                    """
+                ),
+                {"preset_id": preset_id},
+            )
+        ).first()
+        if row is None:
+            return None, None
+
+        return row.player_limit, row.entry_fee
 
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         items = await self.repo.list_by_community(community_id)
-        if not items:
-            return []
-
-        game_ids = list({item.game_id for item in items if item.game_id is not None})
-        games_by_id: dict[UUID, Game] = {}
-        if game_ids:
-            stmt = select(Game).where(Game.id.in_(game_ids))
-            for g in (await self.session.execute(stmt)).scalars().all():
-                games_by_id[g.id] = g
-
         for item in items:
-            game = games_by_id.get(item.game_id)
-            if game is not None:
-                setattr(item, "community_id", game.community_id)
-                resolved_title = game.title or getattr(item, "title", None) or ""
-                _attach_game_fields(
-                    item,
-                    game,
-                    title=resolved_title,
-                    body=getattr(item, "body", None) or "",
-                )
-            else:
-                setattr(item, "community_id", community_id)
+            setattr(item, "community_id", community_id)
         return items
 
     async def _resolve_game(
@@ -186,7 +160,6 @@ class AnnouncementsService:
         *,
         community: object,
         payload: AnnouncementCreateRequest,
-        clean_title: str,
     ) -> Game:
         if payload.game_id is not None:
             game = (
@@ -202,23 +175,23 @@ class AnnouncementsService:
             payload,
             default_start_time=getattr(community, "default_start_time", None),
         )
-        default_limit = getattr(community, "default_player_limit", 18) or 18
-        player_limit = payload.slots_count if payload.slots_count > 0 else default_limit
-        entry_fee = payload.price if payload.price is not None else Decimal("0.00")
-        venue_id = payload.venue_id or getattr(community, "default_venue_id", None)
+        venue_id = getattr(payload, "venue_id", None) or getattr(community, "default_venue_id", None)
+        preset_id = getattr(payload, "preset_id", None)
+        clean_title = (
+            getattr(payload, "title", None)
+            or getattr(community, "title", None)
+            or "Game"
+        ).strip()
 
         game = Game(
             id=uuid.uuid4(),
             community_id=payload.community_id,
             venue_id=venue_id,
+            preset_id=preset_id,
             title=clean_title,
             game_date=game_date,
             start_time=start_time,
             end_time=end_time,
-            entry_fee=entry_fee,
-            player_limit=player_limit,
-            organizer_name=(payload.organizer or "").strip(),
-            payment_details=(payload.payment_details or "").strip(),
             status=GameStatus.OPEN.value,
         )
         self.session.add(game)
@@ -237,83 +210,64 @@ class AnnouncementsService:
         if author is None:
             raise UnauthorizedError("Authenticated user not found")
 
-        clean_title = payload.title.strip()
-        clean_body = (payload.body or "").strip()
         game = await self._resolve_game(
             community=community,
             payload=payload,
-            clean_title=clean_title,
         )
 
-        target_chats: list[int] = list(dict.fromkeys(payload.target_chat_ids or []))
-        fallback_chat_id = getattr(community, "chat_id", None)
-        if not target_chats and fallback_chat_id is not None:
-            target_chats = [int(fallback_chat_id)]
+        target_chat_id = payload.target_chat_id
+        if target_chat_id is None:
+            fallback_chat_id = getattr(community, "chat_id", None)
+            if fallback_chat_id is None:
+                raise ConflictError("Target chat ID is not configured for community")
+            target_chat_id = int(fallback_chat_id)
 
         normalized_mode = (
             "immediate" if payload.publish_mode == "now" else payload.publish_mode
         )
-
+        publish_at = getattr(payload, "publish_at", None)
         should_enqueue_now = normalized_mode != "scheduled" or (
-            payload.publish_at is not None
-            and payload.publish_at
-            <= datetime.now(
-                payload.publish_at.tzinfo if payload.publish_at.tzinfo else timezone.utc
-            )
+            publish_at is not None
+            and publish_at
+            <= datetime.now(publish_at.tzinfo if publish_at.tzinfo else timezone.utc)
         )
 
-        create_kwargs: dict[str, object] = {
-            "community_id": payload.community_id,
-            "game_id": game.id,
-            "author_user_id": author.id,
-        }
+        announcement = await self.repo.create_announcement(
+            game_id=game.id,
+            community_id=payload.community_id,
+            target_chat_id=target_chat_id,
+            created_by_user_id=author.id,
+            status="published" if should_enqueue_now else "scheduled",
+            publish_mode=normalized_mode,
+        )
 
-        if (
-            hasattr(Announcement, "created_by_user_id")
-            and "author_user_id" not in Announcement.__table__.columns
-        ):
-            create_kwargs["created_by_user_id"] = author.id
-        if hasattr(Announcement, "status"):
-            create_kwargs["status"] = "published" if should_enqueue_now else "scheduled"
-        if hasattr(Announcement, "publish_mode"):
-            create_kwargs["publish_mode"] = normalized_mode
-        if hasattr(Announcement, "publish_at"):
-            create_kwargs["publish_at"] = payload.publish_at
-        if hasattr(Announcement, "target_chat_ids"):
-            create_kwargs["target_chat_ids"] = target_chats
-
-        announcement = await self.repo.create_announcement(**create_kwargs)  # type: ignore[arg-type]
-
-        venue_name, venue_map_link = await self._get_venue_info(game.venue_id, payload)
+        venue_name, venue_map_link = await self._get_venue_info(game.venue_id)
+        player_limit, entry_fee = await self._get_preset_limits(getattr(game, "preset_id", None))
         community_title = (
             getattr(community, "title", None)
             or getattr(community, "name", None)
             or "Group"
         )
-        announcement_title = getattr(announcement, "title", None) or clean_title
-        text = _build_announcement_text(
+        announcement_title = (game.title or community_title).strip()
+        announcement_text = _build_announcement_text(
             community_title=community_title,
             title=announcement_title,
-            payload=payload,
             game=game,
+            player_limit=player_limit,
+            entry_fee=entry_fee,
             venue_name=venue_name,
             venue_map_link=venue_map_link,
+            body=getattr(payload, "body", None),
         )
 
         if should_enqueue_now and hasattr(self.notifications_service, "enqueue_chat_notification"):
-            for chat_id in target_chats:
-                await self.notifications_service.enqueue_chat_notification(
-                    chat_id=chat_id,
-                    message_text=text,
-                    idempotency_prefix=f"announcement:{announcement.id}",
-                )
+            await self.notifications_service.enqueue_chat_notification(
+                chat_id=target_chat_id,
+                message_text=announcement_text,
+                idempotency_prefix=f"announcement:{announcement.id}",
+            )
 
         await self.session.commit()
         await self.session.refresh(announcement)
-        setattr(announcement, "community_id", game.community_id)
-        return _attach_game_fields(
-            announcement,
-            game,
-            title=clean_title,
-            body=clean_body,
-        )
+        setattr(announcement, "community_id", payload.community_id)
+        return announcement

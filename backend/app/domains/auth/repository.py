@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,7 +59,7 @@ class AuthRepository:
         user = await self.get_by_tg_user_id(tg_user_id)
         if user is None:
             user = User(
-                id=uuid5(NAMESPACE_DNS, f"tg-user:{tg_user_id}"),
+                id=uuid4(),
                 tg_user_id=tg_user_id,
                 first_name=first_name,
                 username=username,

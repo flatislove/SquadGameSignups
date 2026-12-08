@@ -35,10 +35,10 @@ async def _resolve_community_player_id(
         await session.execute(
             text(
                 """
-                SELECT p.id::text
+                SELECT p.id::text AS id
                 FROM public.players p
                 LEFT JOIN public.users u ON u.id = p.user_id
-                WHERE p.community_id = :community_id
+                WHERE p.community_id = CAST(:community_id AS uuid)
                   AND COALESCE(p.is_active, true) = true
                   AND (
                     p.telegram_id = :tg_user_id

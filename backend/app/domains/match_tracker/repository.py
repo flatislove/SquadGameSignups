@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -373,7 +372,7 @@ class MatchTrackerRepository:
         team_a_score: int,
         team_b_score: int,
         match_status: str,
-        finished_at: datetime | None,
+        finished_at: Any,
     ) -> dict[str, Any] | None:
         row = (
             await self._session.execute(
@@ -421,7 +420,7 @@ class MatchTrackerRepository:
         team_a_score: int,
         team_b_score: int,
         match_status: str,
-        finished_at: datetime | None,
+        finished_at: Any,
     ) -> dict[str, Any]:
         row = (
             await self._session.execute(
@@ -578,13 +577,25 @@ class MatchTrackerRepository:
 
         if match_row["team_a_id"] == team_id:
             await self._session.execute(
-                text("UPDATE public.game_matches SET team_a_score = team_a_score + 1 WHERE id = :match_id"),
-                {"match_id": str(match_id)},
+                text(
+                    """
+                    UPDATE public.game_matches
+                    SET team_a_score = team_a_score + 1
+                    WHERE id = :match_id AND game_id = :game_id
+                    """
+                ),
+                {"match_id": str(match_id), "game_id": str(game_id)},
             )
         elif match_row["team_b_id"] == team_id:
             await self._session.execute(
-                text("UPDATE public.game_matches SET team_b_score = team_b_score + 1 WHERE id = :match_id"),
-                {"match_id": str(match_id)},
+                text(
+                    """
+                    UPDATE public.game_matches
+                    SET team_b_score = team_b_score + 1
+                    WHERE id = :match_id AND game_id = :game_id
+                    """
+                ),
+                {"match_id": str(match_id), "game_id": str(game_id)},
             )
 
     async def insert_action_log(

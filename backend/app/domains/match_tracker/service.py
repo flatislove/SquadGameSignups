@@ -338,6 +338,38 @@ class MatchTrackerService:
             created_at=log_row["created_at"],
         )
 
+    async def undo_last_match_action(
+        self,
+        tg_user_id: int,
+        game_id: UUID,
+        match_id: UUID | None = None,
+    ) -> ActionLogItem:
+        game = await self._get_game_and_check_access(tg_user_id, game_id)
+        community_id: UUID = game["community_id"]
+
+        deleted_row = await self._repo.delete_latest_action_log_for_match(game_id, match_id)
+        if not deleted_row:
+            raise NotFoundError("No action log entry to undo")
+
+        action_row = await self._repo.get_community_action(deleted_row["action_id"], community_id)
+        player_name: str | None = None
+        if deleted_row["player_id"] is not None:
+            player_name = await self._repo.get_player_name(deleted_row["player_id"])
+
+        await self._repo.commit()
+        return ActionLogItem(
+            id=deleted_row["id"],
+            game_id=deleted_row["game_id"],
+            match_id=deleted_row["match_id"],
+            action_id=deleted_row["action_id"],
+            action_title=action_row["title"] if action_row else "",
+            points=float(action_row["points"]) if action_row else 0.0,
+            player_id=deleted_row["player_id"],
+            player_name=player_name,
+            details=dict(deleted_row["details"] or {}),
+            created_at=deleted_row["created_at"],
+        )
+
     async def undo_action(
         self,
         tg_user_id: int,

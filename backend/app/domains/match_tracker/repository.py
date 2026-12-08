@@ -638,3 +638,49 @@ class MatchTrackerRepository:
             )
         ).first()
         return deleted is not None
+
+    async def delete_latest_action_log_for_match(
+        self,
+        game_id: UUID,
+        match_id: UUID | None,
+    ) -> dict[str, Any] | None:
+        if match_id is not None:
+            row = (
+                await self._session.execute(
+                    text(
+                        """
+                        DELETE FROM public.game_action_logs
+                        WHERE id = (
+                            SELECT id
+                            FROM public.game_action_logs
+                            WHERE game_id = :game_id AND match_id = :match_id
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                        )
+                        RETURNING id, game_id, match_id, action_id, player_id, details, created_at
+                        """
+                    ),
+                    {"game_id": str(game_id), "match_id": str(match_id)},
+                )
+            ).mappings().first()
+            return dict(row) if row else None
+
+        row = (
+            await self._session.execute(
+                text(
+                    """
+                    DELETE FROM public.game_action_logs
+                    WHERE id = (
+                        SELECT id
+                        FROM public.game_action_logs
+                        WHERE game_id = :game_id AND match_id IS NULL
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    )
+                    RETURNING id, game_id, match_id, action_id, player_id, details, created_at
+                    """
+                ),
+                {"game_id": str(game_id)},
+            )
+        ).mappings().first()
+        return dict(row) if row else None

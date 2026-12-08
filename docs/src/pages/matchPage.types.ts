@@ -75,3 +75,41 @@ export function buildPlayersFromWorkspace(ws: MatchWorkspaceResponse): MatchPlay
   }
   return result;
 }
+
+export function mapWorkspaceLogsForMatch(
+  ws: MatchWorkspaceResponse,
+  matchId: string | null,
+  fallbackLeft: number,
+  fallbackRight: number
+): MatchLogEntry[] {
+  const source = ws.action_logs ?? [];
+  const filtered = matchId
+    ? source.filter((item) => item.match_id === matchId)
+    : source;
+
+  return filtered.map((item) => {
+    const details = (item.details ?? {}) as Record<string, unknown>;
+    const leftVal = Number(details.score_left);
+    const rightVal = Number(details.score_right);
+    return {
+      id: item.id,
+      serverLogId: item.id,
+      timestamp: new Date(item.created_at).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
+      playerId: item.player_id ?? "",
+      playerName: item.player_name ?? "Игрок",
+      teamId: String(details.team_id ?? ""),
+      teamName: String(details.team_name ?? ""),
+      actionId: item.action_id,
+      actionTitle: item.action_title,
+      kind: "activity",
+      scoreSnapshot: {
+        left: Number.isFinite(leftVal) ? Math.max(0, leftVal) : fallbackLeft,
+        right: Number.isFinite(rightVal) ? Math.max(0, rightVal) : fallbackRight,
+      },
+    };
+  });
+}

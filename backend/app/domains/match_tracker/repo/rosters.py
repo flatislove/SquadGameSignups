@@ -143,37 +143,15 @@ class RostersRepoMixin:
         )
 
     async def upsert_game_lineup(self, game_id: UUID, team_id: UUID, player_id: UUID) -> None:
-        existing = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT id
-                    FROM public.game_lineups
-                    WHERE game_id = :game_id AND player_id = :player_id
-                    ORDER BY created_at ASC, id ASC
-                    LIMIT 1
-                    """
-                ),
-                {"game_id": str(game_id), "player_id": str(player_id)},
-            )
-        ).mappings().first()
-
-        if existing:
-            await self._session.execute(
-                text(
-                    """
-                    UPDATE public.game_lineups
-                    SET team_id = :team_id
-                    WHERE id = :lineup_id AND game_id = :game_id
-                    """
-                ),
-                {
-                    "lineup_id": str(existing["id"]),
-                    "game_id": str(game_id),
-                    "team_id": str(team_id),
-                },
-            )
-            return
+        await self._session.execute(
+            text(
+                """
+                DELETE FROM public.game_lineups
+                WHERE game_id = :game_id AND player_id = :player_id
+                """
+            ),
+            {"game_id": str(game_id), "player_id": str(player_id)},
+        )
 
         await self._session.execute(
             text(

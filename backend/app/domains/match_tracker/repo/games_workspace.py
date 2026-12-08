@@ -91,7 +91,6 @@ class GamesWorkspaceRepoMixin:
                         g.status::text AS status,
                         '{}'::jsonb AS settings
                     FROM public.games g
-                    JOIN public.communities c ON c.id = g.community_id
                     LEFT JOIN LATERAL (
                         SELECT
                             cgp.default_player_limit,

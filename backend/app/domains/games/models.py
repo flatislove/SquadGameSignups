@@ -83,6 +83,24 @@ def _utc_now_expr():
     return text("timezone('utc'::text, now())")
 
 
+class CommunityGamePreset(Base):
+    __tablename__ = "community_game_presets"
+    __table_args__ = {"extend_existing": True}
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    community_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("communities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+
 class Game(Base):
     __tablename__ = "games"
     __table_args__ = (

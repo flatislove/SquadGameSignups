@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import enum
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -12,19 +13,32 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
 
+
+class AnnouncementStatus(str, enum.Enum):
+    DRAFT = "draft"
+    SCHEDULED = "scheduled"
+    PUBLISHED = "published"
+    CANCELLED = "cancelled"
+
+
+class AnnouncementPublishMode(str, enum.Enum):
+    IMMEDIATE = "immediate"
+    SCHEDULED = "scheduled"
+
+
 announcement_status_enum = PG_ENUM(
-    "draft",
-    "scheduled",
-    "published",
-    "cancelled",
+    AnnouncementStatus.DRAFT.value,
+    AnnouncementStatus.SCHEDULED.value,
+    AnnouncementStatus.PUBLISHED.value,
+    AnnouncementStatus.CANCELLED.value,
     name="announcement_status",
     schema="public",
     create_type=False,
 )
 
 announcement_publish_mode_enum = PG_ENUM(
-    "immediate",
-    "scheduled",
+    AnnouncementPublishMode.IMMEDIATE.value,
+    AnnouncementPublishMode.SCHEDULED.value,
     name="announcement_publish_mode",
     schema="public",
     create_type=False,
@@ -37,6 +51,7 @@ def _utc_now_expr():
 
 class Announcement(Base):
     __tablename__ = "announcements"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -58,13 +73,13 @@ class Announcement(Base):
         announcement_status_enum,
         nullable=False,
         server_default=text("'draft'"),
-        default="draft",
+        default=AnnouncementStatus.DRAFT.value,
     )
     publish_mode: Mapped[str] = mapped_column(
         announcement_publish_mode_enum,
         nullable=False,
         server_default=text("'immediate'"),
-        default="immediate",
+        default=AnnouncementPublishMode.IMMEDIATE.value,
     )
     published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
         JSONB,

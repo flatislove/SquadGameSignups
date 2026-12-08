@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Any, Literal
 from uuid import UUID
 
@@ -14,6 +14,13 @@ AnnouncementStatus = Literal["draft", "scheduled", "published", "cancelled"]
 class AnnouncementCreateRequest(BaseModel):
     community_id: UUID
     game_id: UUID | None = None
+    preset_id: UUID | None = None
+    venue_id: UUID | None = None
+    title: str | None = Field(default=None, max_length=160)
+    game_date: date | None = None
+    start_time: time | None = None
+    end_time: time | None = None
+    body: str | None = Field(default=None, max_length=2000)
     target_chat_id: int | None = None
     publish_mode: PublishMode = "immediate"
     publish_at: datetime | None = None
@@ -22,6 +29,8 @@ class AnnouncementCreateRequest(BaseModel):
     def validate_schedule_and_time(self) -> AnnouncementCreateRequest:
         if self.publish_mode == "scheduled" and self.publish_at is None:
             raise ValueError("publish_at is required when publish_mode is 'scheduled'")
+        if self.start_time is not None and self.end_time is not None and self.end_time <= self.start_time:
+            raise ValueError("end_time must be after start_time")
         return self
 
     def normalized_publish_mode(self) -> NormalizedPublishMode:

@@ -27,9 +27,9 @@ class OutboxStatus(str, enum.Enum):
 
 
 outbox_status_enum = PG_ENUM(
-    "pending",
-    "sent",
-    "failed",
+    OutboxStatus.PENDING.value,
+    OutboxStatus.SENT.value,
+    OutboxStatus.FAILED.value,
     name="outbox_status",
     schema="public",
     create_type=False,
@@ -42,6 +42,7 @@ def _utc_now_expr():
 
 class NotificationOutbox(Base):
     __tablename__ = "notification_outbox"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),

@@ -36,7 +36,7 @@ class NotificationsService:
         message_text: str,
         idempotency_prefix: str,
     ) -> list[NotificationOutbox]:
-        unique_ids = list(dict.fromkeys(tg_user_ids))
+        unique_ids = list(dict.fromkeys(uid for uid in tg_user_ids if uid))
         created: list[NotificationOutbox] = []
 
         for tg_uid in unique_ids:
@@ -71,6 +71,7 @@ class NotificationsService:
             except Exception as exc:
                 item.status = OutboxStatus.FAILED.value
                 item.last_error = str(exc)[:500]
+            await self.session.flush()
 
         await self.session.commit()
         return sent_count

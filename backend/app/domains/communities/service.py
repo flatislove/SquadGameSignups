@@ -106,8 +106,8 @@ class CommunitiesService:
         community_id: UUID,
         tg_user_id: int,
     ) -> AccessibleCommunityResponse:
-        community = await self.get_community_or_404(community_id)
         role = await self.ensure_member(community_id, tg_user_id)
+        community = await self.get_community_or_404(community_id)
         await self.session.commit()
         return AccessibleCommunityResponse(
             id=community.id,
@@ -226,6 +226,6 @@ class CommunitiesService:
                 is_active=True,
             )
 
-        await self.session.flush()
+        await self.session.commit()
         await self.session.refresh(community)
         return community

@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.notifications.models import NotificationOutbox, OutboxStatus
@@ -45,9 +46,16 @@ class NotificationsRepository:
             message_text=message_text,
             status=_status_value(status, OutboxStatus.PENDING),
         )
-        self.session.add(item)
-        await self.session.flush()
-        return item
+        try:
+            async with self.session.begin_nested():
+                self.session.add(item)
+                await self.session.flush()
+            return item
+        except IntegrityError:
+            existing_after_race = await self.get_by_idempotency_key(idempotency_key)
+            if existing_after_race is not None:
+                return existing_after_race
+            raise
 
     async def list_pending(self, limit: int = 50) -> list[NotificationOutbox]:
         stmt = (
@@ -60,6 +68,7 @@ class NotificationsRepository:
             )
             .order_by(NotificationOutbox.created_at.asc())
             .limit(limit)
+            .with_for_update(skip_locked=True)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

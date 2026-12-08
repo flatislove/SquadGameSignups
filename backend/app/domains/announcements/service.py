@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -21,6 +22,7 @@ from backend.app.domains.notifications.service import NotificationsService
 def _resolve_game_window(
     payload: AnnouncementCreateRequest,
     default_start_time: time | None = None,
+    default_end_time: time | None = None,
 ) -> tuple[date, time, time]:
     raw_date = getattr(payload, "game_date", None)
     raw_start = getattr(payload, "start_time", None)
@@ -28,7 +30,7 @@ def _resolve_game_window(
 
     game_date = raw_date or datetime.now().astimezone().date()
     start_time = raw_start or default_start_time or time(19, 0)
-    end_time = raw_end
+    end_time = raw_end or default_end_time
 
     if end_time is None or end_time <= start_time:
         start_dt = datetime.combine(game_date, start_time)
@@ -45,6 +47,8 @@ def _build_announcement_text(
     game: Game,
     player_limit: int | None = None,
     entry_fee: Decimal | None = None,
+    organizer_name: str | None = None,
+    payment_details: str | None = None,
     venue_name: str | None = None,
     venue_map_link: str | None = None,
     body: str | None = None,
@@ -69,12 +73,12 @@ def _build_announcement_text(
         details.append(venue_line)
     if entry_fee is not None:
         details.append(f"Стоимость: {entry_fee:g}")
-    organizer_name = getattr(game, "organizer_name", None)
-    if organizer_name:
-        details.append(f"Организатор: {organizer_name}")
-    payment_details = getattr(game, "payment_details", None)
-    if payment_details:
-        details.append(f"Реквизиты: {payment_details}")
+    clean_organizer = (organizer_name or "").strip()
+    if clean_organizer:
+        details.append(f"Организатор: {clean_organizer}")
+    clean_payment_details = (payment_details or "").strip()
+    if clean_payment_details:
+        details.append(f"Реквизиты: {clean_payment_details}")
 
     if details:
         lines.append("")
@@ -123,30 +127,62 @@ class AnnouncementsService:
         map_link = (row.map_link or "").strip() or None
         return name, map_link
 
-    async def _get_preset_limits(
+    async def _resolve_preset(
         self,
-        preset_id: UUID | None,
-    ) -> tuple[int | None, Decimal | None]:
-        if preset_id is None:
-            return None, None
+        community_id: UUID,
+        preset_id: UUID | None = None,
+    ) -> dict[str, Any] | None:
+        if preset_id is not None:
+            row = (
+                await self.session.execute(
+                    text(
+                        """
+                        SELECT
+                            id,
+                            community_id,
+                            default_player_limit,
+                            default_entry_fee,
+                            default_start_time,
+                            default_end_time,
+                            default_venue_id,
+                            organizer_name,
+                            payment_details
+                        FROM public.community_game_presets
+                        WHERE id = :preset_id AND community_id = :community_id
+                        LIMIT 1
+                        """
+                    ),
+                    {"preset_id": preset_id, "community_id": community_id},
+                )
+            ).mappings().first()
+            if row is None:
+                raise NotFoundError("Game preset not found")
+            return dict(row)
 
         row = (
             await self.session.execute(
                 text(
                     """
-                    SELECT player_limit, entry_fee
+                    SELECT
+                        id,
+                        community_id,
+                        default_player_limit,
+                        default_entry_fee,
+                        default_start_time,
+                        default_end_time,
+                        default_venue_id,
+                        organizer_name,
+                        payment_details
                     FROM public.community_game_presets
-                    WHERE id = :preset_id
+                    WHERE community_id = :community_id
+                    ORDER BY is_default DESC, created_at ASC
                     LIMIT 1
                     """
                 ),
-                {"preset_id": preset_id},
+                {"community_id": community_id},
             )
-        ).first()
-        if row is None:
-            return None, None
-
-        return row.player_limit, row.entry_fee
+        ).mappings().first()
+        return dict(row) if row is not None else None
 
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
         await self.communities_service.ensure_member(community_id, tg_user_id)
@@ -160,6 +196,7 @@ class AnnouncementsService:
         *,
         community: object,
         payload: AnnouncementCreateRequest,
+        preset: dict[str, Any] | None = None,
     ) -> Game:
         if payload.game_id is not None:
             game = (
@@ -173,10 +210,13 @@ class AnnouncementsService:
 
         game_date, start_time, end_time = _resolve_game_window(
             payload,
-            default_start_time=getattr(community, "default_start_time", None),
+            default_start_time=preset.get("default_start_time") if preset else None,
+            default_end_time=preset.get("default_end_time") if preset else None,
         )
-        venue_id = getattr(payload, "venue_id", None) or getattr(community, "default_venue_id", None)
-        preset_id = getattr(payload, "preset_id", None)
+        venue_id = getattr(payload, "venue_id", None) or (
+            preset.get("default_venue_id") if preset else None
+        )
+        preset_id = preset["id"] if preset is not None else getattr(payload, "preset_id", None)
         clean_title = (
             getattr(payload, "title", None)
             or getattr(community, "title", None)
@@ -210,10 +250,19 @@ class AnnouncementsService:
         if author is None:
             raise UnauthorizedError("Authenticated user not found")
 
+        preset = await self._resolve_preset(
+            payload.community_id,
+            getattr(payload, "preset_id", None),
+        )
+
         game = await self._resolve_game(
             community=community,
             payload=payload,
+            preset=preset,
         )
+
+        if preset is None and getattr(game, "preset_id", None) is not None:
+            preset = await self._resolve_preset(payload.community_id, game.preset_id)
 
         target_chat_id = payload.target_chat_id
         if target_chat_id is None:
@@ -242,7 +291,27 @@ class AnnouncementsService:
         )
 
         venue_name, venue_map_link = await self._get_venue_info(game.venue_id)
-        player_limit, entry_fee = await self._get_preset_limits(getattr(game, "preset_id", None))
+        player_limit = (
+            int(preset["default_player_limit"])
+            if preset is not None and preset.get("default_player_limit") is not None
+            else None
+        )
+        entry_fee = (
+            Decimal(str(preset["default_entry_fee"]))
+            if preset is not None and preset.get("default_entry_fee") is not None
+            else None
+        )
+        organizer_name = (
+            str(preset.get("organizer_name") or "")
+            if preset is not None
+            else None
+        )
+        payment_details = (
+            str(preset.get("payment_details") or "")
+            if preset is not None
+            else None
+        )
+
         community_title = (
             getattr(community, "title", None)
             or getattr(community, "name", None)
@@ -255,6 +324,8 @@ class AnnouncementsService:
             game=game,
             player_limit=player_limit,
             entry_fee=entry_fee,
+            organizer_name=organizer_name,
+            payment_details=payment_details,
             venue_name=venue_name,
             venue_map_link=venue_map_link,
             body=getattr(payload, "body", None),

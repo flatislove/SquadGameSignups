@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import time
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -40,9 +39,6 @@ class CommunitiesRepository:
         title: str,
         chat_type: str = "group",
         is_active: bool = True,
-        default_start_time: time | None = None,
-        default_duration_minutes: int | None = None,
-        default_venue_id: UUID | None = None,
     ) -> Community:
         community = Community(
             id=id if id is not None else uuid4(),
@@ -50,9 +46,6 @@ class CommunitiesRepository:
             chat_type=chat_type,
             title=title,
             is_active=is_active,
-            default_start_time=default_start_time,
-            default_duration_minutes=default_duration_minutes,
-            default_venue_id=default_venue_id,
         )
         self.session.add(community)
         await self.session.flush()

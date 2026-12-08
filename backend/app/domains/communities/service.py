@@ -6,6 +6,7 @@ from uuid import UUID
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
@@ -15,7 +16,6 @@ from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.schemas import (
     AccessibleCommunityResponse,
     CommunityCreateRequest,
-    CommunityResponse,
     CommunityUpdateRequest,
     TelegramGroupUpsertIn,
 )
@@ -109,8 +109,16 @@ class CommunitiesService:
         community = await self.get_community_or_404(community_id)
         role = await self.ensure_member(community_id, tg_user_id)
         await self.session.commit()
-        base = CommunityResponse.model_validate(community)
-        return AccessibleCommunityResponse(**base.model_dump(), role=role)
+        return AccessibleCommunityResponse(
+            id=community.id,
+            chat_id=community.chat_id,
+            chat_type=community.chat_type,
+            title=community.title,
+            is_active=community.is_active,
+            created_at=community.created_at,
+            updated_at=community.updated_at,
+            role=role,
+        )
 
     async def list_my_communities(self, tg_user_id: int) -> list[AccessibleCommunityResponse]:
         communities = await self.repo.list_active()
@@ -122,14 +130,12 @@ class CommunitiesService:
         async def _check(
             bot_client: Bot,
             comm: Community,
-        ) -> AccessibleCommunityResponse | None:
+        ) -> tuple[Community, CommunityRole] | None:
             async with semaphore:
                 role = await self._resolve_member_role(bot_client, comm, tg_user_id)
                 if role is None:
                     return None
-                await self._sync_player_role_if_exists(comm.id, tg_user_id, role)
-                base = CommunityResponse.model_validate(comm)
-                return AccessibleCommunityResponse(**base.model_dump(), role=role)
+                return (comm, role)
 
         if self.bot is not None:
             results = await asyncio.gather(*(_check(self.bot, c) for c in communities))
@@ -137,8 +143,27 @@ class CommunitiesService:
             async with Bot(token=settings.bot_token) as bot_client:
                 results = await asyncio.gather(*(_check(bot_client, c) for c in communities))
 
+        items: list[AccessibleCommunityResponse] = []
+        for entry in results:
+            if entry is None:
+                continue
+            comm, role = entry
+            await self._sync_player_role_if_exists(comm.id, tg_user_id, role)
+            items.append(
+                AccessibleCommunityResponse(
+                    id=comm.id,
+                    chat_id=comm.chat_id,
+                    chat_type=comm.chat_type,
+                    title=comm.title,
+                    is_active=comm.is_active,
+                    created_at=comm.created_at,
+                    updated_at=comm.updated_at,
+                    role=role,
+                )
+            )
+
         await self.session.commit()
-        return [item for item in results if item is not None]
+        return items
 
     async def create_community(
         self,
@@ -150,15 +175,17 @@ class CommunitiesService:
         if existing is not None:
             raise ConflictError("Community with this chat_id already exists")
 
-        community = await self.repo.create_community(
-            chat_id=data.chat_id,
-            title=data.title.strip(),
-            chat_type=data.chat_type.strip(),
-            default_start_time=data.default_start_time,
-            default_duration_minutes=data.default_duration_minutes,
-            default_venue_id=data.default_venue_id,
-        )
-        await self.session.commit()
+        try:
+            community = await self.repo.create_community(
+                chat_id=data.chat_id,
+                title=data.title.strip(),
+                chat_type=data.chat_type.strip(),
+            )
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            raise ConflictError("Community with this chat_id already exists") from exc
+
         await self.session.refresh(community)
         return community
 
@@ -175,12 +202,6 @@ class CommunitiesService:
             community.title = data.title.strip()
         if data.is_active is not None:
             community.is_active = data.is_active
-        if data.default_start_time is not None:
-            community.default_start_time = data.default_start_time
-        if data.default_duration_minutes is not None:
-            community.default_duration_minutes = data.default_duration_minutes
-        if data.default_venue_id is not None:
-            community.default_venue_id = data.default_venue_id
 
         await self.session.commit()
         await self.session.refresh(community)

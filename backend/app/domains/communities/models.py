@@ -1,17 +1,14 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime, time
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
-    ForeignKey,
-    Integer,
     String,
-    Time,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -43,15 +40,6 @@ class Community(Base):
     chat_type: Mapped[str] = mapped_column(String(32), default="group", nullable=False)
     title: Mapped[str] = mapped_column(String(128), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-
-    default_start_time: Mapped[time | None] = mapped_column(Time(timezone=False), nullable=True)
-    default_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    default_venue_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("venues.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),

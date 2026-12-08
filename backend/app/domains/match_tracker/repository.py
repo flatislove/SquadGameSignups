@@ -97,7 +97,7 @@ class MatchTrackerRepository:
                         COALESCE(p.organizer_name, '') AS organizer_name,
                         COALESCE(p.payment_details, '') AS payment_details,
                         g.status::text AS status,
-                        c.settings
+                        '{}'::jsonb AS settings
                     FROM public.games g
                     JOIN public.communities c ON c.id = g.community_id
                     LEFT JOIN LATERAL (

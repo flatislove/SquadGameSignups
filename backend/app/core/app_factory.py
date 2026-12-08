@@ -7,6 +7,7 @@ from backend.app.api.routes import router as system_router
 from backend.app.core.config import settings
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.lifespan import lifespan
+from backend.app.db.session import register_models
 from backend.app.domains.announcements.router import router as announcements_router
 from backend.app.domains.auth.router import router as auth_router
 from backend.app.domains.communities.router import router as communities_router
@@ -22,6 +23,7 @@ from backend.app.domains.venues.router import router as venues_router
 
 
 def build_app() -> FastAPI:
+    register_models()
     app = FastAPI(title="SquadGameSignups API", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,

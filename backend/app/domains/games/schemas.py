@@ -47,7 +47,11 @@ class GameCreateRequest(BaseModel):
         if not self.payment_details and self.payment_recipient:
             self.payment_details = self.payment_recipient
 
-        if self.start_time and self.end_time and self.end_time <= self.start_time:
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.end_time <= self.start_time
+        ):
             raise ValueError("end_time must be after start_time")
 
         return self
@@ -86,7 +90,11 @@ class GameUpdateRequest(BaseModel):
         if self.payment_details is None and self.payment_recipient is not None:
             self.payment_details = self.payment_recipient
 
-        if self.start_time and self.end_time and self.end_time <= self.start_time:
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.end_time <= self.start_time
+        ):
             raise ValueError("end_time must be after start_time")
 
         return self

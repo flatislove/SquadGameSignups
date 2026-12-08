@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, NotFoundError, UnauthorizedError
+from backend.app.core.time import utc_now
 from backend.app.domains.announcements.models import Announcement
 from backend.app.domains.announcements.repository import AnnouncementsRepository
 from backend.app.domains.announcements.schemas import AnnouncementCreateRequest
@@ -28,7 +29,7 @@ def _resolve_game_window(
     raw_start = getattr(payload, "start_time", None)
     raw_end = getattr(payload, "end_time", None)
 
-    game_date = raw_date or datetime.now().astimezone().date()
+    game_date = raw_date or utc_now().date()
     start_time = raw_start or default_start_time or time(19, 0)
     end_time = raw_end or default_end_time
 

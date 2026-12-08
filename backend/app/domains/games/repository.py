@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.games.models import Game, GameSignup, GameStatus, SignupStatus
 
+_UNSET = object()
+
 
 class GamesRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -55,7 +57,7 @@ class GamesRepository:
 
     async def update_game(self, game: Game, **values: object) -> Game:
         for key, value in values.items():
-            if value is not None and hasattr(game, key):
+            if value is not _UNSET and hasattr(game, key):
                 setattr(game, key, value)
         await self.session.flush()
         return game

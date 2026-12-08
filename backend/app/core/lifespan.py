@@ -6,31 +6,17 @@ from fastapi import FastAPI
 
 from backend.app.bot import configure_bot_logging, create_bot_and_dispatcher
 from backend.app.db.session import Base, dispose_db_engine, engine
-from backend.app.domains.announcements import models as announcements_models
-from backend.app.domains.auth import models as auth_models
-from backend.app.domains.communities import models as communities_models
-from backend.app.domains.community_actions import models as community_actions_models
-from backend.app.domains.finance import models as finance_models
-from backend.app.domains.games import models as games_models
-from backend.app.domains.notifications import models as notifications_models
-from backend.app.domains.participants import models as participants_models
-from backend.app.domains.players import models as players_models
-from backend.app.domains.signups import models as signups_models
-from backend.app.domains.venues import models as venues_models
-
-_MODELS = (
-    announcements_models,
-    auth_models,
-    communities_models,
-    community_actions_models,
-    finance_models,
-    games_models,
-    notifications_models,
-    participants_models,
-    players_models,
-    signups_models,
-    venues_models,
-)
+from backend.app.domains.announcements import models as announcements_models  # noqa: F401
+from backend.app.domains.auth import models as auth_models  # noqa: F401
+from backend.app.domains.communities import models as communities_models  # noqa: F401
+from backend.app.domains.community_actions import models as community_actions_models  # noqa: F401
+from backend.app.domains.finance import models as finance_models  # noqa: F401
+from backend.app.domains.games import models as games_models  # noqa: F401
+from backend.app.domains.notifications import models as notifications_models  # noqa: F401
+from backend.app.domains.participants import models as participants_models  # noqa: F401
+from backend.app.domains.players import models as players_models  # noqa: F401
+from backend.app.domains.signups import models as signups_models  # noqa: F401
+from backend.app.domains.venues import models as venues_models  # noqa: F401
 
 
 @asynccontextmanager

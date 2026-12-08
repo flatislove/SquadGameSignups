@@ -22,6 +22,7 @@ _DOMAIN_MODEL_MODULES: tuple[str, ...] = (
     "backend.app.domains.announcements.models",
     "backend.app.domains.communities.models",
     "backend.app.domains.games.models",
+    "backend.app.domains.notifications.models",
     "backend.app.domains.players.models",
     "backend.app.domains.venues.models",
 )
@@ -32,8 +33,10 @@ def register_models() -> None:
     for module_path in _DOMAIN_MODEL_MODULES:
         try:
             importlib.import_module(module_path)
-        except ModuleNotFoundError:
-            continue
+        except ModuleNotFoundError as exc:
+            if exc.name == module_path:
+                continue
+            raise
 
 
 def create_db_engine(database_url: str | None = None) -> AsyncEngine:

@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
+from backend.app.core.time import utc_now
 from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
@@ -198,7 +199,7 @@ class GamesService:
         game_date = getattr(payload, "game_date", None) or (
             payload.starts_at.date()
             if getattr(payload, "starts_at", None) is not None
-            else datetime.now().astimezone().date()
+            else utc_now().date()
         )
         raw_start = getattr(payload, "start_time", None) or (
             payload.starts_at.timetz().replace(tzinfo=None)
@@ -242,7 +243,11 @@ class GamesService:
         counts = await self.repo.count_signups_by_games([g.id for g in games])
         default_preset = await self._resolve_preset(community_id, None)
         return [
-            await self.to_game_response(g, signups_count=counts.get(g.id, 0), preset=default_preset)
+            await self.to_game_response(
+                g,
+                signups_count=counts.get(g.id, 0),
+                preset=default_preset if g.preset_id is None else None,
+            )
             for g in games
         ]
 

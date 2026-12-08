@@ -71,10 +71,9 @@ class MatchTrackerService:
         self,
         game_id: UUID,
         match_order: int,
-        set_number: int,
         active_team_id: UUID,
     ) -> UUID:
-        existing_id = await self._repo.find_open_match_id(game_id, match_order, set_number)
+        existing_id = await self._repo.find_open_match_id(game_id, match_order)
         if existing_id:
             return existing_id
 
@@ -92,7 +91,6 @@ class MatchTrackerService:
             team_a_id=active_team_id,
             team_b_id=team_b_id,
             match_order=match_order,
-            set_number=set_number,
         )
 
     async def get_workspace(self, tg_user_id: int, game_id: UUID) -> MatchWorkspaceResponse:
@@ -227,7 +225,6 @@ class MatchTrackerService:
                 team_a_id=payload.team_a_id,
                 team_b_id=payload.team_b_id,
                 match_order=payload.match_order,
-                set_number=payload.set_number,
                 team_a_score=payload.team_a_score,
                 team_b_score=payload.team_b_score,
                 match_status=payload.match_status,
@@ -241,7 +238,6 @@ class MatchTrackerService:
                 team_a_id=payload.team_a_id,
                 team_b_id=payload.team_b_id,
                 match_order=payload.match_order,
-                set_number=payload.set_number,
                 team_a_score=payload.team_a_score,
                 team_b_score=payload.team_b_score,
                 match_status=payload.match_status,
@@ -265,13 +261,11 @@ class MatchTrackerService:
         if credit_id not in (payload.outgoing_player_id, payload.incoming_player_id):
             raise _bad_request("credit_player_id must match outgoing or incoming player")
 
-        set_number = getattr(payload, "set_number", 1)
         match_id = payload.match_id
         if match_id is None:
             match_id = await self._get_or_create_live_match_id(
                 game_id=game_id,
                 match_order=payload.match_order,
-                set_number=set_number,
                 active_team_id=payload.team_id,
             )
 
@@ -280,7 +274,6 @@ class MatchTrackerService:
                 game_id=game_id,
                 match_id=match_id,
                 team_id=payload.team_id,
-                set_number=set_number,
                 outgoing_player_id=payload.outgoing_player_id,
                 incoming_player_id=payload.incoming_player_id,
                 played_full_set=payload.played_full_set,

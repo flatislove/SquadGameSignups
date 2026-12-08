@@ -66,7 +66,6 @@ class GameMatchItem(BaseModel):
     team_a_id: UUID
     team_b_id: UUID
     match_order: int
-    set_number: int
     team_a_score: int
     team_b_score: int
     match_status: str
@@ -141,7 +140,6 @@ class UpsertMatchResultRequest(BaseModel):
     team_a_id: UUID
     team_b_id: UUID
     match_order: int = Field(default=1, ge=1)
-    set_number: int = Field(default=1, ge=1)
     team_a_score: int = Field(default=0, ge=0)
     team_b_score: int = Field(default=0, ge=0)
     match_status: MatchStatusValue = "finished"

@@ -1,199 +1,227 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-export type TeamCode = "K1" | "K2";
+export interface MatchTeam {
+  id: string;
+  name: string;
+}
 
 export interface MatchPlayer {
   id: string;
   name: string;
   username?: string | null;
-  team: TeamCode;
+  teamId: string;
 }
 
-export interface ActivityOption {
+export interface CommunityActionItem {
   id: string;
-  label: string;
-  deltaK1?: number;
-  deltaK2?: number;
+  title: string;
+  deltaLeft?: number;
+  deltaRight?: number;
 }
 
 export interface MatchLogEntry {
   id: string;
   timestamp: string;
-  playerId?: string;
+  playerId: string;
   playerName: string;
-  team: TeamCode;
-  actionLabel: string;
-  kind: "activity" | "substitution" | "score";
-  scoreSnapshot: { k1: number; k2: number };
+  teamId: string;
+  teamName: string;
+  actionId: string;
+  actionTitle: string;
+  kind: "activity";
+  scoreSnapshot: { left: number; right: number };
 }
 
 export interface GameMatchPageProps {
   gameId: string;
+  communityId?: string;
   apiBaseUrl?: string;
   onOpenLineups: () => void;
   onBack: () => void;
 }
 
-const DEFAULT_ACTIVITIES: ActivityOption[] = [
-  { id: "point", label: "Очко", deltaK1: 0, deltaK2: 0 },
-  { id: "ace", label: "Подача навылет", deltaK1: 0, deltaK2: 0 },
-  { id: "attack", label: "Успешная атака", deltaK1: 0, deltaK2: 0 },
-  { id: "block", label: "Блок", deltaK1: 0, deltaK2: 0 },
-  { id: "error", label: "Ошибка", deltaK1: 0, deltaK2: 0 },
-];
-
-interface AnimatedScoreNumberProps {
+interface SwipeDigitZoneProps {
+  ariaLabel: string;
   value: number;
-  direction: "up" | "down" | "none";
-  animTick: number;
-}
-
-const AnimatedScoreNumber: React.FC<AnimatedScoreNumberProps> = ({
-  value,
-  direction,
-  animTick,
-}) => {
-  const numRef = useRef<HTMLSpanElement | null>(null);
-
-  useEffect(() => {
-    if (animTick === 0 || direction === "none" || !numRef.current) return;
-    const offsetY = direction === "up" ? 16 : -16;
-    numRef.current.animate(
-      [
-        { opacity: 0, transform: `translateY(${offsetY}px) scale(0.85)` },
-        { opacity: 1, transform: "translateY(0px) scale(1.12)" },
-        { opacity: 1, transform: "translateY(0px) scale(1)" },
-      ],
-      { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-    );
-  }, [value, direction, animTick]);
-
-  return (
-    <span ref={numRef} className="d-inline-block fw-bold display-5 lh-1">
-      {value}
-    </span>
-  );
-};
-
-interface SwipeTeamScoreCardProps {
-  teamLabel: string;
-  score: number;
   direction: "up" | "down" | "none";
   animTick: number;
   onSwipeDelta: (delta: number) => void;
 }
 
-const SwipeTeamScoreCard: React.FC<SwipeTeamScoreCardProps> = ({
-  teamLabel,
-  score,
+const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
+  ariaLabel,
+  value,
   direction,
   animTick,
   onSwipeDelta,
 }) => {
   const startXRef = useRef<number | null>(null);
-  const triggeredRef = useRef<boolean>(false);
-  const cardRef = useRef<HTMLDivElement | null>(null);
+  const firedRef = useRef<boolean>(false);
+  const digitRef = useRef<HTMLDivElement | null>(null);
 
-  const SWIPE_THRESHOLD = 28;
+  const SWIPE_THRESHOLD = 18;
+
+  useEffect(() => {
+    if (animTick === 0 || direction === "none" || !digitRef.current) return;
+    const offsetY = direction === "up" ? 16 : -16;
+    digitRef.current.animate(
+      [
+        { opacity: 0.2, transform: `translateY(${offsetY}px) scale(0.86)` },
+        { opacity: 1, transform: "translateY(0px) scale(1.1)" },
+        { opacity: 1, transform: "translateY(0px) scale(1)" },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+  }, [value, direction, animTick]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     startXRef.current = e.clientX;
-    triggeredRef.current = false;
+    firedRef.current = false;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (startXRef.current === null || !cardRef.current) return;
-    const deltaX = e.clientX - startXRef.current;
-    const clamped = Math.max(-32, Math.min(32, deltaX * 0.4));
-    cardRef.current.style.transform = `translateX(${clamped}px)`;
+    if (startXRef.current === null || !digitRef.current) return;
+    const dx = e.clientX - startXRef.current;
+    const clamped = Math.max(-28, Math.min(28, dx * 0.5));
+    digitRef.current.style.transform = `translateX(${clamped}px)`;
 
-    if (!triggeredRef.current && Math.abs(deltaX) >= SWIPE_THRESHOLD) {
-      triggeredRef.current = true;
-      onSwipeDelta(deltaX > 0 ? 1 : -1);
+    if (!firedRef.current && Math.abs(dx) >= SWIPE_THRESHOLD) {
+      firedRef.current = true;
+      onSwipeDelta(dx > 0 ? 1 : -1);
     }
   };
 
-  const resetPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+  const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     startXRef.current = null;
-    triggeredRef.current = false;
-    if (cardRef.current) {
-      cardRef.current.animate(
-        [
-          { transform: cardRef.current.style.transform || "translateX(0px)" },
-          { transform: "translateX(0px)" },
-        ],
-        { duration: 140, easing: "ease-out", fill: "forwards" }
-      );
-      cardRef.current.style.transform = "";
+    firedRef.current = false;
+    if (digitRef.current) {
+      digitRef.current.style.transform = "";
     }
   };
 
   return (
     <div
-      ref={cardRef}
-      role="group"
-      aria-label={`Счёт ${teamLabel}`}
+      role="button"
+      tabIndex={0}
+      aria-label={ariaLabel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={resetPointer}
-      onPointerCancel={resetPointer}
-      className="card bg-dark text-light border border-secondary flex-fill text-center p-2 user-select-none"
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
+      style={{ touchAction: "none", cursor: "ew-resize" }}
+      className="py-3 px-2 user-select-none"
     >
-      <div className="small text-secondary fw-semibold mb-1">{teamLabel}</div>
-      <AnimatedScoreNumber value={score} direction={direction} animTick={animTick} />
-      <div className="small text-secondary mt-1">← −1 / +1 →</div>
+      <div ref={digitRef} className="fw-bold display-4 lh-1">
+        {value}
+      </div>
     </div>
   );
 };
 
+const INITIAL_TEAMS: MatchTeam[] = [
+  { id: "t1", name: "K1" },
+  { id: "t2", name: "K2" },
+];
+
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
+  communityId,
   apiBaseUrl = "",
   onOpenLineups,
   onBack,
 }) => {
   const [matchNumber, setMatchNumber] = useState<number>(1);
-  const [scoreK1, setScoreK1] = useState<number>(0);
-  const [scoreK2, setScoreK2] = useState<number>(0);
-  const [animK1, setAnimK1] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
+  const [scoreLeft, setScoreLeft] = useState<number>(0);
+  const [scoreRight, setScoreRight] = useState<number>(0);
+  const [animLeft, setAnimLeft] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
     dir: "none",
     tick: 0,
   });
-  const [animK2, setAnimK2] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
+  const [animRight, setAnimRight] = useState<{ dir: "up" | "down" | "none"; tick: number }>({
     dir: "none",
     tick: 0,
   });
 
-  const [selectedTeam, setSelectedTeam] = useState<TeamCode>("K1");
+  const teams = INITIAL_TEAMS;
+  const [leftTeamId, setLeftTeamId] = useState<string>("t1");
+  const [rightTeamId, setRightTeamId] = useState<string>("t2");
+
   const [players, setPlayers] = useState<MatchPlayer[]>([
-    { id: "p1", name: "Влад В.", username: "@uladzislau_v", team: "K1" },
-    { id: "p2", name: "Игрок 2", username: null, team: "K1" },
-    { id: "p3", name: "Игрок 3", username: null, team: "K2" },
-    { id: "p4", name: "Игрок 4", username: null, team: "K2" },
+    { id: "p1", name: "Влад В.", username: "@uladzislau_v", teamId: "t1" },
+    { id: "p2", name: "Игрок 2", username: null, teamId: "t1" },
+    { id: "p3", name: "Игрок 3", username: null, teamId: "t2" },
+    { id: "p4", name: "Игрок 4", username: null, teamId: "t2" },
   ]);
+
+  const [actions, setActions] = useState<CommunityActionItem[]>([]);
+  const [actionsLoading, setActionsLoading] = useState<boolean>(false);
 
   const [logs, setLogs] = useState<MatchLogEntry[]>([]);
   const [activePlayer, setActivePlayer] = useState<MatchPlayer | null>(null);
   const [subMode, setSubMode] = useState<boolean>(false);
 
   const [finishModalOpen, setFinishModalOpen] = useState<boolean>(false);
-  const [finalScoreK1, setFinalScoreK1] = useState<string>("0");
-  const [finalScoreK2, setFinalScoreK2] = useState<string>("0");
+  const [finalScoreLeft, setFinalScoreLeft] = useState<string>("0");
+  const [finalScoreRight, setFinalScoreRight] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const visiblePlayers = useMemo(
-    () => players.filter((p) => p.team === selectedTeam),
-    [players, selectedTeam]
+  useEffect(() => {
+    let cancelled = false;
+    const loadActions = async () => {
+      if (!communityId) return;
+      setActionsLoading(true);
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, "");
+        const res = await fetch(`${base}/communities/${communityId}/actions`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data?.items ?? [];
+        if (!cancelled) {
+          setActions(
+            list.map((item: Record<string, unknown>, idx: number) => ({
+              id: String(item.id ?? item.action_id ?? idx),
+              title: String(item.title ?? item.name ?? item.label ?? ""),
+              deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
+              deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
+            }))
+          );
+        }
+      } catch {
+        // Ошибка загрузки списка действий из community_actions
+      } finally {
+        if (!cancelled) setActionsLoading(false);
+      }
+    };
+    loadActions();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, communityId]);
+
+  const leftPlayers = useMemo(
+    () => players.filter((p) => p.teamId === leftTeamId),
+    [players, leftTeamId]
+  );
+
+  const rightPlayers = useMemo(
+    () => players.filter((p) => p.teamId === rightTeamId),
+    [players, rightTeamId]
   );
 
   const benchPlayers = useMemo(
     () => (activePlayer ? players.filter((p) => p.id !== activePlayer.id) : []),
     [players, activePlayer]
+  );
+
+  const getTeamName = useCallback(
+    (teamId: string) => teams.find((t) => t.id === teamId)?.name ?? teamId,
+    [teams]
   );
 
   const formatNow = () =>
@@ -203,66 +231,42 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       second: "2-digit",
     });
 
-  const handleSwipeDelta = useCallback(
-    (team: TeamCode, delta: number) => {
+  const handleSwipeSide = useCallback(
+    (side: "left" | "right", delta: number) => {
       setErrorMessage(null);
-      if (team === "K1") {
-        setScoreK1((prev) => {
+      if (side === "left") {
+        setScoreLeft((prev) => {
           const next = Math.max(0, prev + delta);
           if (next !== prev) {
-            setAnimK1((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
-            setLogs((old) => [
-              {
-                id: crypto.randomUUID(),
-                timestamp: formatNow(),
-                playerName: "Счёт K1",
-                team: "K1",
-                actionLabel: delta > 0 ? `+1 (${prev} → ${next})` : `−1 (${prev} → ${next})`,
-                kind: "score",
-                scoreSnapshot: { k1: next, k2: scoreK2 },
-              },
-              ...old,
-            ]);
+            setAnimLeft((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
           }
           return next;
         });
       } else {
-        setScoreK2((prev) => {
+        setScoreRight((prev) => {
           const next = Math.max(0, prev + delta);
           if (next !== prev) {
-            setAnimK2((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
-            setLogs((old) => [
-              {
-                id: crypto.randomUUID(),
-                timestamp: formatNow(),
-                playerName: "Счёт K2",
-                team: "K2",
-                actionLabel: delta > 0 ? `+1 (${prev} → ${next})` : `−1 (${prev} → ${next})`,
-                kind: "score",
-                scoreSnapshot: { k1: scoreK1, k2: next },
-              },
-              ...old,
-            ]);
+            setAnimRight((a) => ({ dir: next > prev ? "up" : "down", tick: a.tick + 1 }));
           }
           return next;
         });
       }
     },
-    [scoreK1, scoreK2]
+    []
   );
 
-  const handleSelectActivity = (activity: ActivityOption) => {
+  const handleSelectAction = (action: CommunityActionItem) => {
     if (!activePlayer) return;
-    const nextK1 = Math.max(0, scoreK1 + (activity.deltaK1 ?? 0));
-    const nextK2 = Math.max(0, scoreK2 + (activity.deltaK2 ?? 0));
+    const nextLeft = Math.max(0, scoreLeft + (action.deltaLeft ?? 0));
+    const nextRight = Math.max(0, scoreRight + (action.deltaRight ?? 0));
 
-    if (nextK1 !== scoreK1) {
-      setScoreK1(nextK1);
-      setAnimK1((a) => ({ dir: nextK1 > scoreK1 ? "up" : "down", tick: a.tick + 1 }));
+    if (nextLeft !== scoreLeft) {
+      setScoreLeft(nextLeft);
+      setAnimLeft((a) => ({ dir: nextLeft > scoreLeft ? "up" : "down", tick: a.tick + 1 }));
     }
-    if (nextK2 !== scoreK2) {
-      setScoreK2(nextK2);
-      setAnimK2((a) => ({ dir: nextK2 > scoreK2 ? "up" : "down", tick: a.tick + 1 }));
+    if (nextRight !== scoreRight) {
+      setScoreRight(nextRight);
+      setAnimRight((a) => ({ dir: nextRight > scoreRight ? "up" : "down", tick: a.tick + 1 }));
     }
 
     setLogs((old) => [
@@ -271,10 +275,12 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         timestamp: formatNow(),
         playerId: activePlayer.id,
         playerName: activePlayer.name,
-        team: activePlayer.team,
-        actionLabel: activity.label,
+        teamId: activePlayer.teamId,
+        teamName: getTeamName(activePlayer.teamId),
+        actionId: action.id,
+        actionTitle: action.title,
         kind: "activity",
-        scoreSnapshot: { k1: nextK1, k2: nextK2 },
+        scoreSnapshot: { left: nextLeft, right: nextRight },
       },
       ...old,
     ]);
@@ -289,25 +295,11 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
     setPlayers((prev) =>
       prev.map((p) => {
-        if (p.id === outgoing.id) return { ...p, team: replacement.team };
-        if (p.id === replacement.id) return { ...p, team: outgoing.team };
+        if (p.id === outgoing.id) return { ...p, teamId: replacement.teamId };
+        if (p.id === replacement.id) return { ...p, teamId: outgoing.teamId };
         return p;
       })
     );
-
-    setLogs((old) => [
-      {
-        id: crypto.randomUUID(),
-        timestamp: formatNow(),
-        playerId: outgoing.id,
-        playerName: outgoing.name,
-        team: outgoing.team,
-        actionLabel: `Замена: ${outgoing.name} ↔ ${replacement.name}`,
-        kind: "substitution",
-        scoreSnapshot: { k1: scoreK1, k2: scoreK2 },
-      },
-      ...old,
-    ]);
 
     setActivePlayer(null);
     setSubMode(false);
@@ -317,31 +309,31 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     const [last, ...rest] = logs;
     if (!last) return;
     setLogs(rest);
-    setScoreK1(last.scoreSnapshot.k1);
-    setScoreK2(last.scoreSnapshot.k2);
+    setScoreLeft(last.scoreSnapshot.left);
+    setScoreRight(last.scoreSnapshot.right);
   };
 
   const handleReset = () => {
-    setScoreK1(0);
-    setScoreK2(0);
+    setScoreLeft(0);
+    setScoreRight(0);
     setLogs([]);
     setErrorMessage(null);
-    setAnimK1((a) => ({ dir: "none", tick: a.tick + 1 }));
-    setAnimK2((a) => ({ dir: "none", tick: a.tick + 1 }));
+    setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
+    setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
   };
 
   const openFinishModal = () => {
     setErrorMessage(null);
-    setFinalScoreK1(String(scoreK1));
-    setFinalScoreK2(String(scoreK2));
+    setFinalScoreLeft(String(scoreLeft));
+    setFinalScoreRight(String(scoreRight));
     setFinishModalOpen(true);
   };
 
   const handleConfirmFinish = async () => {
-    const parsedK1 = Number.parseInt(finalScoreK1, 10);
-    const parsedK2 = Number.parseInt(finalScoreK2, 10);
+    const parsedLeft = Number.parseInt(finalScoreLeft, 10);
+    const parsedRight = Number.parseInt(finalScoreRight, 10);
 
-    if (Number.isNaN(parsedK1) || Number.isNaN(parsedK2) || parsedK1 < 0 || parsedK2 < 0) {
+    if (Number.isNaN(parsedLeft) || Number.isNaN(parsedRight) || parsedLeft < 0 || parsedRight < 0) {
       setErrorMessage("Введите корректный счёт (0 или выше) для обеих команд.");
       return;
     }
@@ -350,15 +342,16 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     setErrorMessage(null);
     try {
       const normalizedBase = apiBaseUrl.replace(/\/+$/, "");
-      const endpoint = `${normalizedBase}/games/${gameId}/matches/complete`;
-      const res = await fetch(endpoint, {
+      const res = await fetch(`${normalizedBase}/games/${gameId}/matches/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           match_number: matchNumber,
-          score_k1: parsedK1,
-          score_k2: parsedK2,
-          events: logs,
+          left_team_id: leftTeamId,
+          right_team_id: rightTeamId,
+          score_left: parsedLeft,
+          score_right: parsedRight,
+          actions: logs,
         }),
       });
       if (!res.ok) {
@@ -367,13 +360,13 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
       setFinishModalOpen(false);
       setMatchNumber((n) => n + 1);
-      setScoreK1(0);
-      setScoreK2(0);
+      setScoreLeft(0);
+      setScoreRight(0);
       setLogs([]);
-      setAnimK1((a) => ({ dir: "none", tick: a.tick + 1 }));
-      setAnimK2((a) => ({ dir: "none", tick: a.tick + 1 }));
+      setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
+      setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
     } catch {
-      setErrorMessage("Не удалось сохранить завершение матча.");
+      setErrorMessage("Не удалось завершить матч.");
     } finally {
       setIsSubmitting(false);
     }
@@ -400,66 +393,108 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         Составы
       </button>
 
-      <div className="d-flex align-items-stretch gap-2 mb-3">
-        <SwipeTeamScoreCard
-          teamLabel="K1"
-          score={scoreK1}
-          direction={animK1.dir}
-          animTick={animK1.tick}
-          onSwipeDelta={(delta) => handleSwipeDelta("K1", delta)}
-        />
-        <div className="d-flex align-items-center fw-bold fs-3 text-secondary px-1">:</div>
-        <SwipeTeamScoreCard
-          teamLabel="K2"
-          score={scoreK2}
-          direction={animK2.dir}
-          animTick={animK2.tick}
-          onSwipeDelta={(delta) => handleSwipeDelta("K2", delta)}
-        />
+      {/* Счёт со свайпом по всей области цифры */}
+      <div className="d-flex align-items-center gap-2 mb-3">
+        <div className="card bg-dark text-light border border-secondary flex-fill text-center p-2">
+          <div className="small text-secondary fw-semibold">{getTeamName(leftTeamId)}</div>
+          <SwipeDigitZone
+            ariaLabel={`Счёт ${getTeamName(leftTeamId)}`}
+            value={scoreLeft}
+            direction={animLeft.dir}
+            animTick={animLeft.tick}
+            onSwipeDelta={(delta) => handleSwipeSide("left", delta)}
+          />
+        </div>
+        <div className="fw-bold fs-3 text-secondary px-1">:</div>
+        <div className="card bg-dark text-light border border-secondary flex-fill text-center p-2">
+          <div className="small text-secondary fw-semibold">{getTeamName(rightTeamId)}</div>
+          <SwipeDigitZone
+            ariaLabel={`Счёт ${getTeamName(rightTeamId)}`}
+            value={scoreRight}
+            direction={animRight.dir}
+            animTick={animRight.tick}
+            onSwipeDelta={(delta) => handleSwipeSide("right", delta)}
+          />
+        </div>
       </div>
 
+      {/* Выбор команд выпадающими списками слева и справа */}
+      <div className="row g-2 mb-2">
+        <div className="col-6">
+          <select
+            aria-label="Команда слева"
+            className="form-select bg-dark text-light border-secondary fw-semibold"
+            value={leftTeamId}
+            onChange={(e) => setLeftTeamId(e.target.value)}
+          >
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="col-6">
+          <select
+            aria-label="Команда справа"
+            className="form-select bg-dark text-light border-secondary fw-semibold"
+            value={rightTeamId}
+            onChange={(e) => setRightTeamId(e.target.value)}
+          >
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Игроки левой и правой команд в двух колонках */}
       <div className="row g-2 mb-3">
         <div className="col-6">
-          <button
-            type="button"
-            className={`btn w-100 py-2 fw-semibold ${
-              selectedTeam === "K1" ? "btn-primary" : "btn-outline-secondary text-light"
-            }`}
-            onClick={() => setSelectedTeam("K1")}
-          >
-            K1
-          </button>
+          <div className="d-grid gap-2">
+            {leftPlayers.map((player) => (
+              <button
+                key={player.id}
+                type="button"
+                className="btn btn-primary text-start py-2 px-3"
+                onClick={() => {
+                  setSubMode(false);
+                  setActivePlayer(player);
+                }}
+              >
+                <div className="fw-semibold text-truncate">{player.name}</div>
+                {player.username && (
+                  <div className="small opacity-75 text-truncate">{player.username}</div>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="col-6">
-          <button
-            type="button"
-            className={`btn w-100 py-2 fw-semibold ${
-              selectedTeam === "K2" ? "btn-primary" : "btn-outline-secondary text-light"
-            }`}
-            onClick={() => setSelectedTeam("K2")}
-          >
-            K2
-          </button>
+          <div className="d-grid gap-2">
+            {rightPlayers.map((player) => (
+              <button
+                key={player.id}
+                type="button"
+                className="btn btn-primary text-start py-2 px-3"
+                onClick={() => {
+                  setSubMode(false);
+                  setActivePlayer(player);
+                }}
+              >
+                <div className="fw-semibold text-truncate">{player.name}</div>
+                {player.username && (
+                  <div className="small opacity-75 text-truncate">{player.username}</div>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="d-grid gap-2 mb-3">
-        {visiblePlayers.map((player) => (
-          <button
-            key={player.id}
-            type="button"
-            className="btn btn-primary text-start py-2 px-3"
-            onClick={() => {
-              setSubMode(false);
-              setActivePlayer(player);
-            }}
-          >
-            <div className="fw-semibold">{player.name}</div>
-            {player.username && <div className="small opacity-75">{player.username}</div>}
-          </button>
-        ))}
-      </div>
-
+      {/* Лог только активностей из community_actions */}
       <div className="card bg-dark text-light border border-secondary p-3 mb-3">
         <div className="fw-semibold mb-2">Лог активностей ({logs.length})</div>
         {logs.length > 0 && (
@@ -471,11 +506,11 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
               >
                 <span>
                   <span className="text-secondary me-1">{entry.timestamp}</span>
-                  <strong className="me-1">[{entry.team}]</strong>
-                  <span>{entry.playerName}:</span> {entry.actionLabel}
+                  <strong className="me-1">[{entry.teamName}]</strong>
+                  <span>{entry.playerName}:</span> {entry.actionTitle}
                 </span>
                 <span className="badge text-bg-info ms-2">
-                  {entry.scoreSnapshot.k1}:{entry.scoreSnapshot.k2}
+                  {entry.scoreSnapshot.left}:{entry.scoreSnapshot.right}
                 </span>
               </div>
             ))}
@@ -513,6 +548,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       </div>
 
+      {/* Попап игрока: активности из community_actions + отдельно ниже кнопка Замена */}
       {activePlayer && (
         <div
           className="modal fade show d-block bg-dark bg-opacity-75"
@@ -528,7 +564,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
               <div className="modal-header border-secondary">
                 <div>
                   <h5 className="modal-title fs-6 fw-bold mb-0">{activePlayer.name}</h5>
-                  <div className="small text-secondary">Команда {activePlayer.team}</div>
+                  <div className="small text-secondary">{getTeamName(activePlayer.teamId)}</div>
                 </div>
                 <button
                   type="button"
@@ -542,18 +578,24 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
                 {!subMode ? (
                   <>
                     <div className="small text-secondary mb-2">Активности</div>
-                    <div className="d-grid gap-2 mb-3">
-                      {DEFAULT_ACTIVITIES.map((act) => (
-                        <button
-                          key={act.id}
-                          type="button"
-                          className="btn btn-outline-light text-start py-2"
-                          onClick={() => handleSelectActivity(act)}
-                        >
-                          {act.label}
-                        </button>
-                      ))}
-                    </div>
+                    {actionsLoading ? (
+                      <div className="small text-secondary py-2">Загрузка...</div>
+                    ) : actions.length === 0 ? (
+                      <div className="small text-secondary py-2">Нет активностей в сообществе</div>
+                    ) : (
+                      <div className="d-grid gap-2 mb-3">
+                        {actions.map((act) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            className="btn btn-outline-light text-start py-2"
+                            onClick={() => handleSelectAction(act)}
+                          >
+                            {act.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     <hr className="border-secondary" />
 
@@ -579,7 +621,9 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
                           onClick={() => handleSubstitute(candidate)}
                         >
                           {candidate.name}{" "}
-                          <span className="small text-secondary">({candidate.team})</span>
+                          <span className="small text-secondary">
+                            ({getTeamName(candidate.teamId)})
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -598,6 +642,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       )}
 
+      {/* Попап завершения одиночного матча с редактируемым счётом */}
       {finishModalOpen && (
         <div
           className="modal fade show d-block bg-dark bg-opacity-75"
@@ -625,30 +670,34 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
               <div className="modal-body">
                 <div className="small text-secondary mb-3">
-                  Счёт подставлен автоматически
+                  Счёт подставлен — при необходимости измените и подтвердите завершение.
                 </div>
 
                 <div className="row g-2 mb-3">
                   <div className="col-6">
-                    <label className="form-label small text-secondary">K1</label>
+                    <label className="form-label small text-secondary">
+                      {getTeamName(leftTeamId)}
+                    </label>
                     <input
                       type="number"
                       min={0}
                       inputMode="numeric"
                       className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
-                      value={finalScoreK1}
-                      onChange={(e) => setFinalScoreK1(e.target.value)}
+                      value={finalScoreLeft}
+                      onChange={(e) => setFinalScoreLeft(e.target.value)}
                     />
                   </div>
                   <div className="col-6">
-                    <label className="form-label small text-secondary">K2</label>
+                    <label className="form-label small text-secondary">
+                      {getTeamName(rightTeamId)}
+                    </label>
                     <input
                       type="number"
                       min={0}
                       inputMode="numeric"
                       className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
-                      value={finalScoreK2}
-                      onChange={(e) => setFinalScoreK2(e.target.value)}
+                      value={finalScoreRight}
+                      onChange={(e) => setFinalScoreRight(e.target.value)}
                     />
                   </div>
                 </div>

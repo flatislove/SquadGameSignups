@@ -91,6 +91,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
         return (
           <GameMatchPage
             gameId={selectedMatchGame.id}
+            communityId={communityId}
             apiBaseUrl={resolvedApiBaseUrl}
             onOpenLineups={() => setMatchSubView("lineups")}
             onBack={() => {

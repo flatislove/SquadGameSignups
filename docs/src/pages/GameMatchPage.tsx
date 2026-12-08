@@ -625,7 +625,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
               <div className="modal-body">
                 <div className="small text-secondary mb-3">
-                  Счёт подставлен автоматически — при необходимости отредактируйте и подтвердите.
+                  Счёт подставлен автоматически
                 </div>
 
                 <div className="row g-2 mb-3">

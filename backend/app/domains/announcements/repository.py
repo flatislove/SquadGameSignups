@@ -21,6 +21,7 @@ class AnnouncementsRepository:
     async def list_by_community(self, community_id: UUID) -> list[Announcement]:
         stmt = (
             select(Announcement)
+            .select_from(Announcement)
             .join(Game, Game.id == Announcement.game_id)
             .where(Game.community_id == community_id)
             .order_by(Announcement.created_at.desc())

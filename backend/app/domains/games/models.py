@@ -4,10 +4,8 @@ import enum
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import (
-    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -21,7 +19,6 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -130,42 +127,10 @@ class Game(Base):
         server_default=GameStatus.OPEN.value,
         nullable=False,
     )
-    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    payment_reminders: Mapped[list[Any]] = mapped_column(
-        JSONB,
-        default=list,
-        server_default="[]",
-        nullable=False,
-    )
-    is_editing_closed: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        server_default="false",
-        nullable=False,
-    )
-    rating_recalculated: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        server_default="false",
-        nullable=False,
-    )
-    rating_snapshot: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
-        default=dict,
-        server_default="{}",
-        nullable=False,
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
-    )
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    closed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
     )
 
 

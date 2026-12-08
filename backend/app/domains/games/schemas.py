@@ -125,7 +125,6 @@ class GameResponse(BaseModel):
     payment_details: str = ""
     status: GameStatus | str = GameStatus.OPEN.value
     publish_at: datetime | None = None
-    announcement_message_id: int | None = None
     is_editing_closed: bool = False
     rating_recalculated: bool = False
     signups_count: int = 0

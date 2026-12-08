@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -138,7 +137,6 @@ class Game(Base):
         server_default="[]",
         nullable=False,
     )
-    announcement_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     is_editing_closed: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

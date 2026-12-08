@@ -15,6 +15,10 @@ import {
 } from "./GameLineupsPage";
 import { GamesListPage } from "./GamesListPage";
 import { GameMatchPage } from "./GameMatchPage";
+import {
+  LiveMatchesPickerModal,
+  type LiveWorkspaceMatch,
+} from "./LiveMatchesPickerModal";
 
 interface GamePageProps {
   community: UserCommunity;
@@ -28,6 +32,12 @@ interface StoredGameLineups {
   teams: LineupTeam[];
   matchTeams: MatchLineupTeam[];
   matchPlayers: MatchLineupPlayer[];
+}
+
+interface PendingLiveSelection {
+  game: GameSummaryItem;
+  workspace: MatchWorkspaceResponse;
+  liveMatches: LiveWorkspaceMatch[];
 }
 
 function buildLineupsFromWorkspace(
@@ -67,6 +77,17 @@ function buildLineupsFromWorkspace(
   return { teams, matchTeams, matchPlayers };
 }
 
+function focusWorkspaceOnMatch(
+  ws: MatchWorkspaceResponse,
+  chosenMatchId: string
+): MatchWorkspaceResponse {
+  const ordered = [
+    ...ws.matches.filter((m) => m.id === chosenMatchId),
+    ...ws.matches.filter((m) => m.id !== chosenMatchId),
+  ];
+  return { ...ws, matches: ordered };
+}
+
 export const GamePage: React.FC<GamePageProps> = ({
   community,
   apiBaseUrl,
@@ -80,10 +101,15 @@ export const GamePage: React.FC<GamePageProps> = ({
   );
   const [selectedGame, setSelectedGame] = useState<GameSummaryItem | null>(null);
   const [viewMode, setViewMode] = useState<GameViewMode>("list");
-  const [lineupsByGame, setLineupsByGame] = useState<Record<string, StoredGameLineups>>({});
+  const [lineupsByGame, setLineupsByGame] = useState<
+    Record<string, StoredGameLineups>
+  >({});
   const [workspaceByGame, setWorkspaceByGame] = useState<
     Record<string, MatchWorkspaceResponse>
   >({});
+  const [pendingPicker, setPendingPicker] = useState<PendingLiveSelection | null>(
+    null
+  );
 
   useEffect(() => {
     const existing = getSessionToken();
@@ -116,11 +142,24 @@ export const GamePage: React.FC<GamePageProps> = ({
         // Fallback if /auth/apply is unavailable
       }
     };
-    applyInitData();
+    void applyInitData();
     return () => {
       cancelled = true;
     };
   }, [resolvedApiBaseUrl, session.initDataRaw]);
+
+  const applyWorkspace = useCallback(
+    (gameId: string, ws: MatchWorkspaceResponse) => {
+      setWorkspaceByGame((prev) => ({ ...prev, [gameId]: ws }));
+      if (ws.teams.length > 0) {
+        setLineupsByGame((prev) => ({
+          ...prev,
+          [gameId]: buildLineupsFromWorkspace(ws),
+        }));
+      }
+    },
+    []
+  );
 
   const loadWorkspaceForGame = useCallback(
     async (gameId: string) => {
@@ -129,22 +168,69 @@ export const GamePage: React.FC<GamePageProps> = ({
           apiBaseUrl: resolvedApiBaseUrl,
           initDataRaw: session.initDataRaw,
         });
-        setWorkspaceByGame((prev) => ({ ...prev, [gameId]: ws }));
-        if (ws.teams.length > 0) {
-          setLineupsByGame((prev) => ({
-            ...prev,
-            [gameId]: buildLineupsFromWorkspace(ws),
-          }));
-        }
+        applyWorkspace(gameId, ws);
       } catch {
         // Если workspace пока недоступен, оставляем локальные данные
       }
     },
-    [resolvedApiBaseUrl, session.initDataRaw]
+    [applyWorkspace, resolvedApiBaseUrl, session.initDataRaw]
+  );
+
+  const handleGameSelect = useCallback(
+    async (game: GameSummaryItem) => {
+      try {
+        const ws = await fetchMatchWorkspace(game.id, {
+          apiBaseUrl: resolvedApiBaseUrl,
+          initDataRaw: session.initDataRaw,
+        });
+        const liveMatches = (ws.matches ?? []).filter(
+          (m) => m.match_status !== "finished"
+        );
+        if (liveMatches.length > 1) {
+          setWorkspaceByGame((prev) => ({ ...prev, [game.id]: ws }));
+          setPendingPicker({ game, workspace: ws, liveMatches });
+          return;
+        }
+        applyWorkspace(game.id, ws);
+      } catch {
+        // При ошибке загрузки рабочего пространства открываем игру с текущими данными
+      }
+      setSelectedGame(game);
+      setViewMode("match");
+    },
+    [applyWorkspace, resolvedApiBaseUrl, session.initDataRaw]
+  );
+
+  const handlePickLiveMatch = useCallback(
+    (chosenMatch: LiveWorkspaceMatch) => {
+      if (!pendingPicker) return;
+      const focusedWs = focusWorkspaceOnMatch(
+        pendingPicker.workspace,
+        chosenMatch.id
+      );
+      applyWorkspace(pendingPicker.game.id, focusedWs);
+      setSelectedGame(pendingPicker.game);
+      setPendingPicker(null);
+      setViewMode("match");
+    },
+    [applyWorkspace, pendingPicker]
+  );
+
+  const getTeamNameInPicker = useCallback(
+    (teamId: string) => {
+      if (!pendingPicker) return teamId;
+      return (
+        pendingPicker.workspace.teams.find((t) => t.id === teamId)?.name ??
+        teamId
+      );
+    },
+    [pendingPicker]
   );
 
   const currentLineups = selectedGame ? lineupsByGame[selectedGame.id] : undefined;
-  const currentWorkspace = selectedGame ? workspaceByGame[selectedGame.id] : undefined;
+  const currentWorkspace = selectedGame
+    ? workspaceByGame[selectedGame.id]
+    : undefined;
 
   if (selectedGame && viewMode === "lineups") {
     return (
@@ -188,15 +274,25 @@ export const GamePage: React.FC<GamePageProps> = ({
   }
 
   return (
-    <GamesListPage
-      apiBaseUrl={resolvedApiBaseUrl}
-      communityId={community.id}
-      onBack={onBack}
-      onSelectGame={(game) => {
-        setSelectedGame(game);
-        setViewMode("match");
-        void loadWorkspaceForGame(game.id);
-      }}
-    />
+    <>
+      <GamesListPage
+        apiBaseUrl={resolvedApiBaseUrl}
+        communityId={community.id}
+        onBack={onBack}
+        onSelectGame={(game) => {
+          void handleGameSelect(game);
+        }}
+      />
+
+      {pendingPicker && (
+        <LiveMatchesPickerModal
+          gameTitle={pendingPicker.game.title}
+          liveMatches={pendingPicker.liveMatches}
+          getTeamName={getTeamNameInPicker}
+          onSelectMatch={handlePickLiveMatch}
+          onCancel={() => setPendingPicker(null)}
+        />
+      )}
+    </>
   );
 };

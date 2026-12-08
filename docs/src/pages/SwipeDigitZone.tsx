@@ -45,12 +45,9 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (startXRef.current === null || !digitRef.current) return;
+    if (startXRef.current === null || firedRef.current) return;
     const dx = e.clientX - startXRef.current;
-    const clamped = Math.max(-28, Math.min(28, dx * 0.5));
-    digitRef.current.style.transform = `translateX(${clamped}px)`;
-
-    if (!firedRef.current && Math.abs(dx) >= SWIPE_THRESHOLD) {
+    if (Math.abs(dx) >= SWIPE_THRESHOLD) {
       firedRef.current = true;
       onSwipeDelta(dx > 0 ? 1 : -1);
     }
@@ -62,9 +59,6 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
     startXRef.current = null;
     firedRef.current = false;
-    if (digitRef.current) {
-      digitRef.current.style.transform = "";
-    }
   };
 
   return (
@@ -76,7 +70,6 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
-      style={{ touchAction: "none", cursor: "ew-resize" }}
       className="py-3 px-2 user-select-none"
     >
       <div ref={digitRef} className="fw-bold display-4 lh-1">

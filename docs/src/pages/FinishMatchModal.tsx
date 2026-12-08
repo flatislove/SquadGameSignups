@@ -107,7 +107,11 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                 disabled={isSubmitting}
                 onClick={onConfirm}
               >
-                {isSubmitting ? "Сохранение..." : "Подтвердить"}
+                {isSubmitting
+                  ? "Отправка..."
+                  : errorMessage
+                    ? "Повторить отправку"
+                    : "Подтвердить"}
               </button>
             </div>
           </div>

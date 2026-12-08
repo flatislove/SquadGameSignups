@@ -77,7 +77,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
       <div className="mt-auto">
         <button
           type="button"
-          className="btn btn-outline-secondary text-light w-100 py-2 mb-2"
+          className="btn btn-outline-secondary btn-sm text-light w-100 py-1 mb-2"
           onClick={onUndoAction}
           disabled={isUndoing}
         >

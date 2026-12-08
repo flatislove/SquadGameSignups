@@ -53,6 +53,7 @@ export function useMatchTrackerController({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isUndoing, setIsUndoing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!errorMessage) return;
@@ -61,6 +62,14 @@ export function useMatchTrackerController({
     }, 3000);
     return () => window.clearTimeout(timer);
   }, [errorMessage]);
+
+  useEffect(() => {
+    if (!statusMessage) return;
+    const timer = window.setTimeout(() => {
+      setStatusMessage(null);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [statusMessage]);
 
   const sync = useLiveMatchSync({
     gameId,
@@ -281,13 +290,16 @@ export function useMatchTrackerController({
         return;
       }
 
+      if (!wsState.activeMatchId || !isUuid(wsState.activeMatchId)) {
+        setErrorMessage("В текущем матче нет действий (actions) для отмены.");
+        return;
+      }
+
       const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
       wsState.setWorkspace(ws);
-      const matchActions = wsState.activeMatchId
-        ? (ws.action_logs ?? []).filter(
-            (entry) => entry.match_id === wsState.activeMatchId
-          )
-        : (ws.action_logs ?? []);
+      const matchActions = (ws.action_logs ?? []).filter(
+        (entry) => entry.match_id === wsState.activeMatchId
+      );
       const latestAction = matchActions[0];
 
       if (!latestAction) {
@@ -317,13 +329,11 @@ export function useMatchTrackerController({
         )
       );
 
-      if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
-        await sync.ensureLiveMatchId({
-          nextLeft,
-          nextRight,
-          knownMatchId: wsState.activeMatchId,
-        });
-      }
+      await sync.ensureLiveMatchId({
+        nextLeft,
+        nextRight,
+        knownMatchId: wsState.activeMatchId,
+      });
     } catch (err) {
       setErrorMessage(
         err instanceof Error
@@ -385,6 +395,7 @@ export function useMatchTrackerController({
       return;
     }
 
+    const finishedMatchOrder = wsState.matchNumber;
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
@@ -397,7 +408,7 @@ export function useMatchTrackerController({
               : undefined,
           team_a_id: wsState.leftTeamId,
           team_b_id: wsState.rightTeamId,
-          match_order: wsState.matchNumber,
+          match_order: finishedMatchOrder,
           set_number: 1,
           team_a_score: parsedLeft,
           team_b_score: parsedRight,
@@ -414,8 +425,11 @@ export function useMatchTrackerController({
       wsState.setLogs([]);
       sync.setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
       sync.setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
+      setStatusMessage(
+        `Матч №${finishedMatchOrder} завершён (${parsedLeft}:${parsedRight})`
+      );
     } catch {
-      setErrorMessage("Не удалось завершить матч.");
+      setErrorMessage("Не удалось завершить матч. Попробуйте снова.");
     } finally {
       setIsSubmitting(false);
     }
@@ -445,6 +459,7 @@ export function useMatchTrackerController({
     isUndoing,
     isSyncingLiveMatch: sync.isSyncingLiveMatch,
     errorMessage,
+    statusMessage,
     setActivePlayer,
     setSubMode,
     setFinalScoreLeft,

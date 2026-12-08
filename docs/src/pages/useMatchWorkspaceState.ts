@@ -86,9 +86,6 @@ export function useMatchWorkspaceState({
   useEffect(() => {
     let cancelled = false;
     const loadWorkspaceIfNeeded = async () => {
-      if (initialTeams && initialTeams.length > 0 && initialPlayers) {
-        return;
-      }
       try {
         const base = apiBaseUrl.replace(/\/+$/, "");
         const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
@@ -110,6 +107,12 @@ export function useMatchWorkspaceState({
           setMatchNumber(openMatch.match_order);
           setScoreLeft(openMatch.team_a_score);
           setScoreRight(openMatch.team_b_score);
+          if (openMatch.team_a_id && isUuid(openMatch.team_a_id)) {
+            setLeftTeamId(openMatch.team_a_id);
+          }
+          if (openMatch.team_b_id && isUuid(openMatch.team_b_id)) {
+            setRightTeamId(openMatch.team_b_id);
+          }
           setLogs(
             mapWorkspaceLogsForMatch(
               ws,
@@ -133,7 +136,7 @@ export function useMatchWorkspaceState({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, gameId, initialPlayers, initialTeams]);
+  }, [apiBaseUrl, gameId]);
 
   const teams = useMemo<MatchTeam[]>(() => {
     if (initialTeams && initialTeams.length > 0) return initialTeams;
@@ -169,8 +172,10 @@ export function useMatchWorkspaceState({
       setPlayers(initialPlayers);
     } else if (fetchedPlayers.length > 0) {
       setPlayers(fetchedPlayers);
+    } else if (workspace && workspace.teams.length > 0) {
+      setPlayers(buildPlayersFromWorkspace(workspace));
     }
-  }, [fetchedPlayers, initialPlayers]);
+  }, [fetchedPlayers, initialPlayers, workspace]);
 
   useEffect(() => {
     if (teams.length === 0) {
@@ -190,6 +195,12 @@ export function useMatchWorkspaceState({
     () => workspace?.actions ?? []
   );
   const [actionsLoading, setActionsLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (workspace?.actions?.length) {
+      setActions((prev) => (prev.length > 0 ? prev : workspace.actions));
+    }
+  }, [workspace?.actions]);
 
   const effectiveToken = token?.trim() || getSessionToken() || undefined;
 

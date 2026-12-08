@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import type { MatchTeam } from "./matchPage.types";
 
 export interface ScoreAnimState {
@@ -35,11 +35,12 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   anim,
   onSwipeDelta,
 }) => {
-  const startYRef = React.useRef<number | null>(null);
-  const triggeredRef = React.useRef<boolean>(false);
-  const threshold = 20;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const startYRef = useRef<number | null>(null);
+  const triggeredRef = useRef<boolean>(false);
+  const threshold = 16;
 
-  const processDeltaY = (dy: number) => {
+  const tryStep = (dy: number) => {
     if (startYRef.current === null || triggeredRef.current) return;
     if (dy <= -threshold) {
       triggeredRef.current = true;
@@ -50,31 +51,59 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
   };
 
-  const resetGesture = () => {
-    startYRef.current = null;
-    triggeredRef.current = false;
-  };
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length > 0) {
+        startYRef.current = e.touches[0].clientY;
+        triggeredRef.current = false;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (startYRef.current === null || e.touches.length === 0) return;
+      const dy = e.touches[0].clientY - startYRef.current;
+      if (Math.abs(dy) >= 6 && e.cancelable) {
+        e.preventDefault();
+      }
+      tryStep(dy);
+    };
+
+    const onTouchEnd = () => {
+      startYRef.current = null;
+      triggeredRef.current = false;
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  });
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") return;
     startYRef.current = e.clientY;
     triggeredRef.current = false;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (startYRef.current === null) return;
-    processDeltaY(e.clientY - startYRef.current);
+    if (e.pointerType === "touch" || startYRef.current === null) return;
+    tryStep(e.clientY - startYRef.current);
   };
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length > 0) {
-      startYRef.current = e.touches[0].clientY;
-      triggeredRef.current = false;
-    }
-  };
-
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (startYRef.current === null || e.touches.length === 0) return;
-    processDeltaY(e.touches[0].clientY - startYRef.current);
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") return;
+    startYRef.current = null;
+    triggeredRef.current = false;
   };
 
   const animClass =
@@ -86,23 +115,19 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 
   return (
     <div
+      ref={boxRef}
       role="button"
       tabIndex={0}
       aria-label={`${label}: ${value}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={resetGesture}
-      onPointerCancel={resetGesture}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={resetGesture}
-      onTouchCancel={resetGesture}
-      className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex flex-column justify-content-center"
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+      className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
     >
-      <div className="small text-secondary text-truncate lh-1 mb-1">{label}</div>
       <div
         key={`${side}-${anim.tick}`}
-        className={`fw-bold fs-2 lh-1 ${animClass}`}
+        className={`fw-bold fs-1 lh-1 ${animClass}`}
       >
         {value}
       </div>
@@ -135,7 +160,7 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
             onSwipeDelta={onSwipeDelta}
           />
         </div>
-        <div className="col-auto px-1 fw-bold fs-5 text-secondary">:</div>
+        <div className="col-auto px-1 fw-bold fs-4 text-secondary">:</div>
         <div className="col">
           <SwipeDigitZone
             side="right"

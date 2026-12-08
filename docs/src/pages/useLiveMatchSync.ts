@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { saveMatchResult } from "../features/match-tracker/match-tracker.api";
 import { isUuid, type MatchTeam } from "./matchPage.types";
 import type { ScoreAnimState } from "./MatchScoreboardSection";
@@ -48,6 +48,21 @@ export function useLiveMatchSync({
 
   const isSyncingLiveMatch = liveSyncCount > 0;
   const syncQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
+  const latestMatchIdRef = useRef<string | null>(activeMatchId);
+  const scoreLeftRef = useRef<number>(scoreLeft);
+  const scoreRightRef = useRef<number>(scoreRight);
+
+  useEffect(() => {
+    latestMatchIdRef.current = activeMatchId;
+  }, [activeMatchId]);
+
+  useEffect(() => {
+    scoreLeftRef.current = scoreLeft;
+  }, [scoreLeft]);
+
+  useEffect(() => {
+    scoreRightRef.current = scoreRight;
+  }, [scoreRight]);
 
   const resolvePairTeamIds = useCallback(
     (overrideLeft?: string, overrideRight?: string): [string, string] | null => {
@@ -85,11 +100,11 @@ export function useLiveMatchSync({
         params.overrideLeftTeamId,
         params.overrideRightTeamId
       );
-      if (!pair) return params.knownMatchId ?? activeMatchId;
+      if (!pair) return params.knownMatchId ?? latestMatchIdRef.current;
 
       const [teamAId, teamBId] = pair;
       const runTask = async (): Promise<string | null> => {
-        const targetId = params.knownMatchId ?? activeMatchId;
+        const targetId = params.knownMatchId ?? latestMatchIdRef.current;
         setLiveSyncCount((c) => c + 1);
         try {
           const saved = await saveMatchResult(
@@ -106,10 +121,16 @@ export function useLiveMatchSync({
             },
             { apiBaseUrl }
           );
-          if (saved?.id && saved.id !== activeMatchId) {
+          const resolvedId = saved?.id ?? targetId ?? null;
+          if (resolvedId) {
+            latestMatchIdRef.current = resolvedId;
+          }
+          if (saved?.id && saved.id !== latestMatchIdRef.current) {
+            setActiveMatchId(saved.id);
+          } else if (saved?.id) {
             setActiveMatchId(saved.id);
           }
-          return saved?.id ?? targetId ?? null;
+          return resolvedId;
         } finally {
           setLiveSyncCount((c) => Math.max(0, c - 1));
         }
@@ -119,101 +140,83 @@ export function useLiveMatchSync({
       syncQueueRef.current = chained.catch(() => null);
       return chained;
     },
-    [
-      activeMatchId,
-      apiBaseUrl,
-      gameId,
-      matchNumber,
-      resolvePairTeamIds,
-      setActiveMatchId,
-    ]
+    [apiBaseUrl, gameId, matchNumber, resolvePairTeamIds, setActiveMatchId]
   );
 
   const handleChangeLeftTeam = useCallback(
     (nextLeftTeamId: string) => {
       setLeftTeamId(nextLeftTeamId);
-      if (activeMatchId && isUuid(activeMatchId)) {
+      const currentId = latestMatchIdRef.current;
+      if (currentId && isUuid(currentId)) {
         void ensureLiveMatchId({
-          nextLeft: scoreLeft,
-          nextRight: scoreRight,
+          nextLeft: scoreLeftRef.current,
+          nextRight: scoreRightRef.current,
           overrideLeftTeamId: nextLeftTeamId,
-          knownMatchId: activeMatchId,
+          knownMatchId: currentId,
         });
       }
     },
-    [activeMatchId, ensureLiveMatchId, scoreLeft, scoreRight, setLeftTeamId]
+    [ensureLiveMatchId, setLeftTeamId]
   );
 
   const handleChangeRightTeam = useCallback(
     (nextRightTeamId: string) => {
       setRightTeamId(nextRightTeamId);
-      if (activeMatchId && isUuid(activeMatchId)) {
+      const currentId = latestMatchIdRef.current;
+      if (currentId && isUuid(currentId)) {
         void ensureLiveMatchId({
-          nextLeft: scoreLeft,
-          nextRight: scoreRight,
+          nextLeft: scoreLeftRef.current,
+          nextRight: scoreRightRef.current,
           overrideRightTeamId: nextRightTeamId,
-          knownMatchId: activeMatchId,
+          knownMatchId: currentId,
         });
       }
     },
-    [activeMatchId, ensureLiveMatchId, scoreLeft, scoreRight, setRightTeamId]
+    [ensureLiveMatchId, setRightTeamId]
   );
 
   const handleSwipeSide = useCallback(
     (side: "left" | "right", delta: number) => {
       setErrorMessage(null);
       if (side === "left") {
-        setScoreLeft((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimLeft((a) => ({
-              dir: next > prev ? "up" : "down",
-              tick: a.tick + 1,
-            }));
-            void ensureLiveMatchId({
-              nextLeft: next,
-              nextRight: scoreRight,
-            }).catch((err) => {
-              setErrorMessage(
-                err instanceof Error
-                  ? err.message
-                  : "Не удалось обновить лайв-матч"
-              );
-            });
-          }
-          return next;
+        const prev = scoreLeftRef.current;
+        const next = Math.max(0, prev + delta);
+        if (next === prev) return;
+        scoreLeftRef.current = next;
+        setScoreLeft(next);
+        setAnimLeft((a) => ({
+          dir: next > prev ? "up" : "down",
+          tick: a.tick + 1,
+        }));
+        void ensureLiveMatchId({
+          nextLeft: next,
+          nextRight: scoreRightRef.current,
+        }).catch((err) => {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Не удалось обновить лайв-матч"
+          );
         });
       } else {
-        setScoreRight((prev) => {
-          const next = Math.max(0, prev + delta);
-          if (next !== prev) {
-            setAnimRight((a) => ({
-              dir: next > prev ? "up" : "down",
-              tick: a.tick + 1,
-            }));
-            void ensureLiveMatchId({
-              nextLeft: scoreLeft,
-              nextRight: next,
-            }).catch((err) => {
-              setErrorMessage(
-                err instanceof Error
-                  ? err.message
-                  : "Не удалось обновить лайв-матч"
-              );
-            });
-          }
-          return next;
+        const prev = scoreRightRef.current;
+        const next = Math.max(0, prev + delta);
+        if (next === prev) return;
+        scoreRightRef.current = next;
+        setScoreRight(next);
+        setAnimRight((a) => ({
+          dir: next > prev ? "up" : "down",
+          tick: a.tick + 1,
+        }));
+        void ensureLiveMatchId({
+          nextLeft: scoreLeftRef.current,
+          nextRight: next,
+        }).catch((err) => {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Не удалось обновить лайв-матч"
+          );
         });
       }
     },
-    [
-      ensureLiveMatchId,
-      scoreLeft,
-      scoreRight,
-      setErrorMessage,
-      setScoreLeft,
-      setScoreRight,
-    ]
+    [ensureLiveMatchId, setErrorMessage, setScoreLeft, setScoreRight]
   );
 
   return {

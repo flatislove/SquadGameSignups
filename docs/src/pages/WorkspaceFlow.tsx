@@ -1,14 +1,22 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSignupSession } from "../app/providers";
-import type { CommunityRole, UserCommunity } from "../features/communities/communities.api";
-import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
 import { setSelectedCommunityId, setSessionToken } from "../features/auth/session-store";
-import { MenuPage, type MenuSection } from "./MenuPage";
-import { GamesListPage } from "./GamesListPage";
-import { GameMatchPage } from "./GameMatchPage";
+import type { CommunityRole, UserCommunity } from "../features/communities/communities.api";
+import {
+  fetchMatchWorkspace,
+  type GameSummaryItem,
+  type MatchWorkspaceResponse,
+} from "../features/match-tracker/match-tracker.api";
 import { GameLineupsPage } from "./GameLineupsPage";
-import { ReportsPage } from "./ReportsPage";
+import { GameMatchPage } from "./GameMatchPage";
+import { GamesListPage } from "./GamesListPage";
+import {
+  LiveMatchesPickerModal,
+  type LiveWorkspaceMatch,
+} from "./LiveMatchesPickerModal";
 import { ManagementPage } from "./ManagementPage";
+import { MenuPage, type MenuSection } from "./MenuPage";
+import { ReportsPage } from "./ReportsPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
@@ -23,8 +31,25 @@ interface WorkspaceFlowProps {
   onExitToLogin: () => void;
 }
 
+interface PendingLiveSelection {
+  game: GameSummaryItem;
+  workspace: MatchWorkspaceResponse;
+  liveMatches: LiveWorkspaceMatch[];
+}
+
 function hasAdminRights(role: CommunityRole): boolean {
   return role === "creator" || role === "administrator";
+}
+
+function focusWorkspaceOnMatch(
+  ws: MatchWorkspaceResponse,
+  chosenMatchId: string
+): MatchWorkspaceResponse {
+  const ordered = [
+    ...ws.matches.filter((m) => m.id === chosenMatchId),
+    ...ws.matches.filter((m) => m.id !== chosenMatchId),
+  ];
+  return { ...ws, matches: ordered };
 }
 
 export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
@@ -38,8 +63,16 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
 
   const [view, setView] = useState<ActiveView>("menu");
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
-  const [selectedMatchGame, setSelectedMatchGame] = useState<GameSummaryItem | null>(null);
+  const [selectedMatchGame, setSelectedMatchGame] =
+    useState<GameSummaryItem | null>(null);
   const [matchSubView, setMatchSubView] = useState<MatchSubView>("match");
+  const [workspaceByGame, setWorkspaceByGame] = useState<
+    Record<string, MatchWorkspaceResponse>
+  >({});
+  const [pendingPicker, setPendingPicker] = useState<PendingLiveSelection | null>(
+    null
+  );
+
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
   const isCommunityAdmin = hasAdminRights(community.role);
@@ -56,10 +89,80 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     setSelectedGameId(null);
     setSelectedMatchGame(null);
     setMatchSubView("match");
+    setPendingPicker(null);
   }, [communityId]);
+
+  const loadWorkspaceForGame = useCallback(
+    async (gameId: string) => {
+      try {
+        const ws = await fetchMatchWorkspace(gameId, {
+          apiBaseUrl: resolvedApiBaseUrl,
+          initDataRaw: session.initDataRaw,
+        });
+        setWorkspaceByGame((prev) => ({ ...prev, [gameId]: ws }));
+      } catch {
+        // Если workspace пока недоступен, оставляем локальные данные
+      }
+    },
+    [resolvedApiBaseUrl, session.initDataRaw]
+  );
+
+  const handleSelectGameForMatch = useCallback(
+    async (game: GameSummaryItem) => {
+      try {
+        const ws = await fetchMatchWorkspace(game.id, {
+          apiBaseUrl: resolvedApiBaseUrl,
+          initDataRaw: session.initDataRaw,
+        });
+        setWorkspaceByGame((prev) => ({ ...prev, [game.id]: ws }));
+        const liveMatches = (ws.matches ?? []).filter(
+          (m) => m.match_status !== "finished"
+        );
+        if (liveMatches.length > 1) {
+          setPendingPicker({ game, workspace: ws, liveMatches });
+          return;
+        }
+      } catch {
+        // Fallback при ошибке загрузки workspace
+      }
+      setSelectedMatchGame(game);
+      setMatchSubView("match");
+    },
+    [resolvedApiBaseUrl, session.initDataRaw]
+  );
+
+  const handlePickLiveMatch = useCallback(
+    (chosenMatch: LiveWorkspaceMatch) => {
+      if (!pendingPicker) return;
+      const focusedWs = focusWorkspaceOnMatch(
+        pendingPicker.workspace,
+        chosenMatch.id
+      );
+      setWorkspaceByGame((prev) => ({
+        ...prev,
+        [pendingPicker.game.id]: focusedWs,
+      }));
+      setSelectedMatchGame(pendingPicker.game);
+      setPendingPicker(null);
+      setMatchSubView("match");
+    },
+    [pendingPicker]
+  );
+
+  const getTeamNameInPicker = useCallback(
+    (teamId: string) => {
+      if (!pendingPicker) return teamId;
+      return (
+        pendingPicker.workspace.teams.find((t) => t.id === teamId)?.name ??
+        teamId
+      );
+    },
+    [pendingPicker]
+  );
 
   const handleSelectSection = (nextSection: MenuSection) => {
     setSelectedCommunityId(communityId);
+    setPendingPicker(null);
     if (nextSection === "signup") {
       setSelectedGameId(null);
     }
@@ -87,7 +190,11 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
             gameId={selectedMatchGame.id}
             communityId={communityId}
             apiBaseUrl={resolvedApiBaseUrl}
-            onBack={() => setMatchSubView("match")}
+            token={resolvedToken}
+            onBack={() => {
+              void loadWorkspaceForGame(selectedMatchGame.id);
+              setMatchSubView("match");
+            }}
           />
         );
       }
@@ -98,6 +205,8 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
             gameId={selectedMatchGame.id}
             communityId={communityId}
             apiBaseUrl={resolvedApiBaseUrl}
+            token={resolvedToken}
+            initialWorkspace={workspaceByGame[selectedMatchGame.id]}
             onOpenLineups={() => setMatchSubView("lineups")}
             onBack={() => {
               setSelectedMatchGame(null);
@@ -108,15 +217,26 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       }
 
       return (
-        <GamesListPage
-          apiBaseUrl={resolvedApiBaseUrl}
-          communityId={communityId}
-          onBack={() => setView("menu")}
-          onSelectGame={(game) => {
-            setSelectedMatchGame(game);
-            setMatchSubView("match");
-          }}
-        />
+        <>
+          <GamesListPage
+            apiBaseUrl={resolvedApiBaseUrl}
+            communityId={communityId}
+            onBack={() => setView("menu")}
+            onSelectGame={(game) => {
+              void handleSelectGameForMatch(game);
+            }}
+          />
+
+          {pendingPicker && (
+            <LiveMatchesPickerModal
+              gameTitle={pendingPicker.game.title}
+              liveMatches={pendingPicker.liveMatches}
+              getTeamName={getTeamNameInPicker}
+              onSelectMatch={handlePickLiveMatch}
+              onCancel={() => setPendingPicker(null)}
+            />
+          )}
+        </>
       );
     }
     if (view === "signup") {

@@ -48,10 +48,7 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                 Нет записавшихся игроков для выбора.
               </div>
             ) : (
-              <div
-                className="d-grid gap-2 mb-3 overflow-auto"
-                style={{ maxHeight: 280 }}
-              >
+              <div className="d-grid gap-2 mb-3 overflow-auto">
                 {signedUpPlayers.map((player) => {
                   const checked = selectedIds.includes(player.id);
                   return (

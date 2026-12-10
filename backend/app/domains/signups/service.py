@@ -68,7 +68,7 @@ class SignupsService:
             raise ForbiddenError("Недостаточно прав для выполнения действия")
 
     async def _resolve_and_sync_player(
-        *,
+        self, *,
         community_id: UUID,
         chat_id: int,
         user_id: UUID,

@@ -7,9 +7,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import AppError, NotFoundError
+from backend.app.core.errors import AppError, ConflictError, NotFoundError
 from backend.app.core.time import utc_now
-from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameStatus
 from backend.app.domains.games.presets import (
@@ -23,6 +22,9 @@ from backend.app.domains.games.schemas import (
     GameUpdateRequest,
     SetResultRequest,
 )
+from backend.app.domains.signups.schemas import SignupParticipant
+from backend.app.domains.signups.service import SignupsService
+from backend.app.domains.trueskill.repository import TrueSkillRepository
 from backend.app.domains.trueskill.schemas import RatingPlayer, SetMatchOutcome, TeamBalanceResult
 from backend.app.domains.trueskill.service import TrueSkillBalancer
 
@@ -43,11 +45,12 @@ def _normalize_time_window(
 
 
 class GamesService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
+        self.bot = bot
         self.repo = GamesRepository(session)
-        self.communities_repo = CommunitiesRepository(session)
-        self.communities_service = CommunitiesService(session)
+        self.communities_service = CommunitiesService(session, bot=bot)
+        self.ratings_repo = TrueSkillRepository(session)
         self.balancer = TrueSkillBalancer()
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
@@ -59,6 +62,21 @@ class GamesService:
         if game is None:
             raise NotFoundError("Game not found")
         return game
+
+    async def get_game(self, game_id: uuid.UUID, tg_user_id: int) -> GameResponse:
+        game = await self.get_game_or_404(game_id)
+        await self.communities_service.ensure_member(game.community_id, tg_user_id)
+        return await self.to_game_response(game)
+
+    async def list_game_signups(
+        self,
+        game_id: uuid.UUID,
+        tg_user_id: int,
+    ) -> list[SignupParticipant]:
+        game = await self.get_game_or_404(game_id)
+        await self.communities_service.ensure_member(game.community_id, tg_user_id)
+        signups_service = SignupsService(self.session, bot=self.bot)
+        return await signups_service.list_game_signups(game_id)
 
     async def to_game_response(
         self,
@@ -191,12 +209,15 @@ class GamesService:
             game.venue_id = payload.venue_id
         if getattr(payload, "game_date", None) is not None:
             game.game_date = payload.game_date
-        if getattr(payload, "start_time", None) is not None:
-            game.start_time = payload.start_time
-        if getattr(payload, "end_time", None) is not None:
-            game.end_time = payload.end_time
-        if game.end_time <= game.start_time:
-            raise AppError("INVALID_TIME_RANGE", "end_time must be after start_time")
+
+        new_start = payload.start_time if payload.start_time is not None else game.start_time
+        new_end = payload.end_time if payload.end_time is not None else game.end_time
+        if payload.start_time is not None or payload.end_time is not None:
+            if new_end <= new_start:
+                raise AppError("INVALID_TIME_RANGE", "end_time must be after start_time")
+            game.start_time = new_start
+            game.end_time = new_end
+
         if payload.status is not None:
             game.status = (
                 payload.status.value
@@ -213,16 +234,20 @@ class GamesService:
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         signups = await self.repo.list_signups(game_id)
-        if len(signups) < 3:
+        player_ids = list(dict.fromkeys(s.player_id for s in signups))
+        if len(player_ids) < 3:
             raise AppError("INVALID_STATE", "At least 3 players are required to form 3 teams")
 
+        ratings = await self.ratings_repo.get_or_create_many(game.community_id, player_ids)
         rating_players = [
-            RatingPlayer(user_id=s.player_id, mu=25.0, sigma=8.333)
-            for s in signups
+            RatingPlayer(
+                user_id=pid,
+                mu=ratings[pid].mu,
+                sigma=ratings[pid].sigma,
+            )
+            for pid in player_ids
         ]
-        balanced = self.balancer.balance_three_teams(rating_players)
-        await self.session.commit()
-        return balanced
+        return self.balancer.balance_three_teams(rating_players)
 
     async def record_set_result(
         self,
@@ -233,16 +258,28 @@ class GamesService:
         game = await self.get_game_or_404(game_id, for_update=True)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
+        if game.status == GameStatus.CLOSED.value:
+            raise ConflictError("Game is already closed and results have been recorded")
+
+        if not payload.team_a_user_ids or not payload.team_b_user_ids:
+            raise AppError("INVALID_LINEUP", "Both teams must have at least one player")
+        if set(payload.team_a_user_ids) & set(payload.team_b_user_ids):
+            raise AppError("INVALID_LINEUP", "Player cannot belong to both teams in the same set")
         if payload.score_a == payload.score_b:
             raise AppError("INVALID_SCORE", "Set cannot end in a tie")
 
         all_uids = list(dict.fromkeys(payload.team_a_user_ids + payload.team_b_user_ids))
+        ratings = await self.ratings_repo.get_or_create_many(game.community_id, all_uids)
         players_by_id = {
-            uid: RatingPlayer(user_id=uid, mu=25.0, sigma=8.333)
+            uid: RatingPlayer(
+                user_id=uid,
+                mu=ratings[uid].mu,
+                sigma=ratings[uid].sigma,
+            )
             for uid in all_uids
         }
 
-        self.balancer.update_after_set(
+        updated_map = self.balancer.update_after_set(
             players_by_id=players_by_id,
             outcome=SetMatchOutcome(
                 team_a_user_ids=payload.team_a_user_ids,
@@ -251,6 +288,15 @@ class GamesService:
                 score_b=payload.score_b,
             ),
         )
+
+        now = utc_now()
+        for uid, updated in updated_map.items():
+            rating_row = ratings[uid]
+            rating_row.mu = updated.mu
+            rating_row.sigma = updated.sigma
+            rating_row.games_played += 1
+            rating_row.last_match_at = now
+        await self.ratings_repo.save_many(list(ratings.values()))
 
         game.status = GameStatus.CLOSED.value
         await self.session.commit()

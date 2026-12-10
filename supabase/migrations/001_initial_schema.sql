@@ -150,7 +150,7 @@ CREATE INDEX IF NOT EXISTS ix_community_game_presets_community_id
     ON public.community_game_presets (community_id);
 
 -- ============================================================================
--- 4. PLAYERS, GROUP DEPOSITS & SIGNUP BANS
+-- 4. PLAYERS, GROUP DEPOSITS, SIGNUP BANS & TRUESKILL RATINGS
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.players (
@@ -252,6 +252,31 @@ CREATE TRIGGER trg_player_signup_bans_updated_at
 CREATE INDEX IF NOT EXISTS ix_player_signup_bans_player_active
     ON public.player_signup_bans (player_id)
     WHERE is_active = true;
+
+CREATE TABLE IF NOT EXISTS public.player_ratings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
+    mu double precision NOT NULL DEFAULT 25.0,
+    sigma double precision NOT NULL DEFAULT 8.333 CHECK (sigma > 0),
+    games_played integer NOT NULL DEFAULT 0 CHECK (games_played >= 0),
+    last_match_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_player_ratings_community_player UNIQUE (community_id, player_id)
+);
+
+DROP TRIGGER IF EXISTS trg_player_ratings_updated_at ON public.player_ratings;
+CREATE TRIGGER trg_player_ratings_updated_at
+    BEFORE UPDATE ON public.player_ratings
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+CREATE INDEX IF NOT EXISTS ix_player_ratings_community_id
+    ON public.player_ratings (community_id);
+
+CREATE INDEX IF NOT EXISTS ix_player_ratings_player_id
+    ON public.player_ratings (player_id);
 
 -- ============================================================================
 -- 5. GAMES, ANNOUNCEMENTS & SIGNUPS
@@ -554,6 +579,7 @@ DECLARE
         'players',
         'player_group_deposits',
         'player_signup_bans',
+        'player_ratings',
         'games',
         'announcements',
         'game_signups',

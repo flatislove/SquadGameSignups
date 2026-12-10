@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, time
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.time import utc_now
 from backend.app.domains.games.models import Game, GameSignup, GameStatus
+from backend.app.domains.players.models import Player
 
 _UNSET = object()
 
@@ -67,7 +69,7 @@ class GamesRepository:
                 setattr(game, key, value)
                 changed = True
         if changed and hasattr(game, "updated_at"):
-            setattr(game, "updated_at", datetime.now(timezone.utc))
+            setattr(game, "updated_at", utc_now())
         await self.session.flush()
         return game
 
@@ -104,3 +106,17 @@ class GamesRepository:
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def get_players_by_ids(
+        self,
+        community_id: uuid.UUID,
+        player_ids: list[uuid.UUID],
+    ) -> dict[uuid.UUID, Player]:
+        if not player_ids:
+            return {}
+        stmt = select(Player).where(
+            Player.community_id == community_id,
+            Player.id.in_(player_ids),
+        )
+        result = await self.session.execute(stmt)
+        return {player.id: player for player in result.scalars().all()}

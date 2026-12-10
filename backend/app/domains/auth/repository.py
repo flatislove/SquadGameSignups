@@ -1,38 +1,18 @@
 from __future__ import annotations
 
-from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.auth.models import User
+from backend.app.domains.communities.models import CommunityRole
+from backend.app.domains.communities.telegram_roles import (
+    TelegramGroupRole,
+    normalize_telegram_role,
+)
 from backend.app.domains.players.models import Player
-
-TelegramGroupRole = Literal["creator", "administrator", "member"]
-
-
-def _normalize_role(role: str | None) -> TelegramGroupRole | None:
-    if role == "creator":
-        return "creator"
-    if role == "administrator":
-        return "administrator"
-    if role == "member":
-        return "member"
-    return None
-
-
-def _build_player_display_name(
-    *,
-    first_name: str | None,
-    username: str | None,
-    tg_user_id: int,
-) -> str:
-    if first_name and first_name.strip():
-        return first_name.strip()
-    if username and username.strip():
-        return username.strip()
-    return f"Player {tg_user_id}"
+from backend.app.domains.signups.models import CommunityReadModel
 
 
 class AuthRepository:
@@ -46,6 +26,17 @@ class AuthRepository:
 
     async def get_by_id(self, user_id: UUID) -> User | None:
         stmt = select(User).where(User.id == user_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_active_community_by_id(
+        self,
+        community_id: UUID,
+    ) -> CommunityReadModel | None:
+        stmt = select(CommunityReadModel).where(
+            CommunityReadModel.id == community_id,
+            CommunityReadModel.is_active.is_(True),
+        )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -76,9 +67,9 @@ class AuthRepository:
         self,
         *,
         community_id: UUID,
-        user: User,
+        user_id: UUID,
         tg_user_id: int,
-        first_name: str | None,
+        display_name: str,
         username: str | None,
         role: TelegramGroupRole | str | None = None,
     ) -> Player:
@@ -87,40 +78,37 @@ class AuthRepository:
             .where(
                 Player.community_id == community_id,
                 or_(
-                    Player.user_id == user.id,
+                    Player.user_id == user_id,
                     Player.telegram_id == tg_user_id,
                 ),
             )
-            .order_by((Player.user_id == user.id).desc())
+            .order_by((Player.user_id == user_id).desc())
         )
         result = await self.session.execute(stmt)
         player = result.scalars().first()
 
-        display_name = _build_player_display_name(
-            first_name=first_name,
-            username=username,
-            tg_user_id=tg_user_id,
-        )
-        normalized_role = _normalize_role(role)
+        normalized = normalize_telegram_role(role)
+        resolved_role = CommunityRole(normalized or "member")
 
         if player is None:
             player = Player(
+                id=uuid4(),
                 community_id=community_id,
-                user_id=user.id,
+                user_id=user_id,
                 telegram_id=tg_user_id,
                 telegram_username=username,
                 name=display_name,
-                role=normalized_role or "member",
+                role=resolved_role,
                 is_active=True,
             )
             self.session.add(player)
         else:
-            player.user_id = user.id
+            player.user_id = user_id
             player.telegram_id = tg_user_id
             player.telegram_username = username
             player.is_active = True
-            if normalized_role is not None and player.role != normalized_role:
-                player.role = normalized_role
+            if normalized is not None and player.role != resolved_role:
+                player.role = resolved_role
             if not player.name or not player.name.strip():
                 player.name = display_name
 

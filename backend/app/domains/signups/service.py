@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -9,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.auth.models import User
 from backend.app.domains.auth.repository import AuthRepository
+from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.communities.telegram_roles import (
     TelegramGroupRole,
-    is_admin_telegram_role,
     normalize_telegram_role,
     resolve_telegram_group_role,
 )
@@ -35,6 +36,7 @@ class SignupsService:
         self.bot = bot
         self.repo = SignupsRepository(session)
         self.auth_repo = AuthRepository(session)
+        self.communities_service = CommunitiesService(session, bot=bot)
 
     @staticmethod
     def _extract_preset_fields(
@@ -52,23 +54,16 @@ class SignupsService:
     async def _require_community_admin(
         self,
         *,
-        chat_id: int,
+        community_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> None:
-        resolved_role = (
-            await resolve_telegram_group_role(
-                self.bot,
-                chat_id=chat_id,
-                tg_user_id=actor_tg_user_id,
-            )
-            if actor_tg_user_id is not None
-            else None
-        )
-        if not is_admin_telegram_role(resolved_role):
+        if actor_tg_user_id is None:
             raise ForbiddenError("Недостаточно прав для выполнения действия")
+        await self.communities_service.ensure_manager(community_id, actor_tg_user_id)
 
     async def _resolve_and_sync_player(
-        self, *,
+        self,
+        *,
         community_id: UUID,
         chat_id: int,
         user_id: UUID,
@@ -106,19 +101,45 @@ class SignupsService:
         self,
         *,
         community_id: UUID | None = None,
+        tg_user_id: int | None = None,
     ) -> list[SignupGroupGame]:
-        target_ids = (
-            [community_id]
-            if community_id is not None
-            else await self.repo.get_active_community_ids()
-        )
-        return await self.repo.list_available_games(target_ids)
+        if community_id is not None:
+            if tg_user_id is not None:
+                await self.communities_service.ensure_member(community_id, tg_user_id)
+            return await self.repo.list_available_games([community_id])
 
-    async def list_game_signups(self, game_id: UUID) -> list[SignupParticipant]:
+        active_ids = await self.repo.get_active_community_ids()
+        if not active_ids:
+            return []
+
+        if tg_user_id is None:
+            return await self.repo.list_available_games(active_ids)
+
+        async def _is_member(cid: UUID) -> UUID | None:
+            try:
+                await self.communities_service.ensure_member(cid, tg_user_id)
+                return cid
+            except ForbiddenError:
+                return None
+
+        checked = await asyncio.gather(*(_is_member(cid) for cid in active_ids))
+        accessible_ids = [cid for cid in checked if cid is not None]
+        if not accessible_ids:
+            return []
+        return await self.repo.list_available_games(accessible_ids)
+
+    async def list_game_signups(
+        self,
+        game_id: UUID,
+        *,
+        tg_user_id: int | None = None,
+    ) -> list[SignupParticipant]:
         loaded = await self.repo.get_game_context(game_id)
         if not loaded:
             raise NotFoundError("Игра не найдена")
         game, _, _ = loaded
+        if tg_user_id is not None:
+            await self.communities_service.ensure_member(game.community_id, tg_user_id)
         return await self.repo.list_game_signups(game.id)
 
     async def get_game_details(
@@ -135,6 +156,8 @@ class SignupsService:
             raise NotFoundError("Игра не найдена")
 
         game, community, venue = loaded
+        await self.communities_service.ensure_member(community.id, tg_user_id)
+
         resolved_role = await resolve_telegram_group_role(
             self.bot,
             chat_id=community.chat_id,
@@ -201,6 +224,8 @@ class SignupsService:
             raise NotFoundError("Игра не найдена")
 
         game, community, _ = loaded
+        await self.communities_service.ensure_member(community.id, tg_user_id)
+
         if game.status != "open":
             raise ConflictError("Запись на эту игру закрыта")
 
@@ -251,6 +276,8 @@ class SignupsService:
             raise NotFoundError("Игра не найдена")
 
         game, community, _ = loaded
+        await self.communities_service.ensure_member(community.id, tg_user_id)
+
         if game.status in _CLOSED_GAME_STATUSES:
             raise ConflictError(
                 "Изменение записи для завершённой или отменённой игры недоступно"
@@ -281,7 +308,7 @@ class SignupsService:
 
         game, community, _ = loaded
         await self._require_community_admin(
-            chat_id=community.chat_id,
+            community_id=community.id,
             actor_tg_user_id=actor_tg_user_id,
         )
 
@@ -317,7 +344,7 @@ class SignupsService:
 
         game, community, _ = loaded
         await self._require_community_admin(
-            chat_id=community.chat_id,
+            community_id=community.id,
             actor_tg_user_id=actor_tg_user_id,
         )
 
@@ -335,13 +362,13 @@ class SignupsService:
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> None:
-        loaded = await self.repo.get_game_context(game_id)
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
         if not loaded:
             raise NotFoundError("Игра не найдена")
 
         game, community, _ = loaded
         await self._require_community_admin(
-            chat_id=community.chat_id,
+            community_id=community.id,
             actor_tg_user_id=actor_tg_user_id,
         )
 

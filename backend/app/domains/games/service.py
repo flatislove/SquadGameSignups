@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +26,12 @@ from backend.app.domains.games.schemas import (
 from backend.app.domains.signups.schemas import SignupParticipant
 from backend.app.domains.signups.service import SignupsService
 from backend.app.domains.trueskill.repository import TrueSkillRepository
-from backend.app.domains.trueskill.schemas import RatingPlayer, SetMatchOutcome, TeamBalanceResult
+from backend.app.domains.trueskill.schemas import (
+    RatingPlayer,
+    SetMatchOutcome,
+    TeamBalanceResult,
+    UpdatedRating,
+)
 from backend.app.domains.trueskill.service import TrueSkillBalancer
 
 
@@ -42,6 +48,15 @@ def _normalize_time_window(
         end_dt = datetime.combine(game_date, resolved_start) + timedelta(hours=2)
         resolved_end = time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
     return resolved_start, resolved_end
+
+
+def _to_updated_rating(updated: Any) -> UpdatedRating:
+    if isinstance(updated, UpdatedRating):
+        return updated
+    return UpdatedRating(
+        mu=float(updated.mu),
+        sigma=float(updated.sigma),
+    )
 
 
 class GamesService:
@@ -76,7 +91,7 @@ class GamesService:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
         signups_service = SignupsService(self.session, bot=self.bot)
-        return await signups_service.list_game_signups(game_id)
+        return await signups_service.list_game_signups(game_id, tg_user_id=tg_user_id)
 
     async def to_game_response(
         self,
@@ -238,12 +253,12 @@ class GamesService:
         if len(player_ids) < 3:
             raise AppError("INVALID_STATE", "At least 3 players are required to form 3 teams")
 
-        ratings = await self.ratings_repo.get_or_create_many(game.community_id, player_ids)
+        defaults = await self.ratings_repo.ensure_defaults(game.community_id, player_ids)
         rating_players = [
             RatingPlayer(
                 user_id=pid,
-                mu=ratings[pid].mu,
-                sigma=ratings[pid].sigma,
+                mu=defaults[pid][0],
+                sigma=defaults[pid][1],
             )
             for pid in player_ids
         ]
@@ -269,17 +284,24 @@ class GamesService:
             raise AppError("INVALID_SCORE", "Set cannot end in a tie")
 
         all_uids = list(dict.fromkeys(payload.team_a_user_ids + payload.team_b_user_ids))
-        ratings = await self.ratings_repo.get_or_create_many(game.community_id, all_uids)
+        players_in_community = await self.repo.get_players_by_ids(game.community_id, all_uids)
+        if len(players_in_community) != len(all_uids):
+            raise AppError(
+                "INVALID_LINEUP",
+                "All lineup players must belong to the game's community",
+            )
+
+        defaults = await self.ratings_repo.ensure_defaults(game.community_id, all_uids)
         players_by_id = {
             uid: RatingPlayer(
                 user_id=uid,
-                mu=ratings[uid].mu,
-                sigma=ratings[uid].sigma,
+                mu=defaults[uid][0],
+                sigma=defaults[uid][1],
             )
             for uid in all_uids
         }
 
-        updated_map = self.balancer.update_after_set(
+        updated_raw = self.balancer.update_after_set(
             players_by_id=players_by_id,
             outcome=SetMatchOutcome(
                 team_a_user_ids=payload.team_a_user_ids,
@@ -289,15 +311,16 @@ class GamesService:
             ),
         )
 
-        now = utc_now()
-        for uid, updated in updated_map.items():
-            rating_row = ratings[uid]
-            rating_row.mu = updated.mu
-            rating_row.sigma = updated.sigma
-            rating_row.games_played += 1
-            rating_row.last_match_at = now
-        await self.ratings_repo.save_many(list(ratings.values()))
+        updates_by_player_id: dict[UUID, UpdatedRating] = {
+            uid: _to_updated_rating(updated)
+            for uid, updated in updated_raw.items()
+        }
 
+        await self.ratings_repo.upsert_ratings(
+            game.community_id,
+            updates_by_player_id,
+            matched_at=utc_now(),
+        )
         game.status = GameStatus.CLOSED.value
         await self.session.commit()
         await self.session.refresh(game)

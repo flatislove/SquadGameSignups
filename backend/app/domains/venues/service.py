@@ -5,12 +5,8 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
+from backend.app.core.errors import AppError, ConflictError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.communities.telegram_roles import (
-    is_admin_telegram_role,
-    normalize_telegram_role,
-)
 from backend.app.domains.venues.repository import VenuesRepository
 from backend.app.domains.venues.schemas import VenueCreateRequest, VenueUpdateRequest
 
@@ -21,27 +17,15 @@ class VenuesService:
         self._repo = VenuesRepository(session)
         self._communities = CommunitiesService(session)
 
-    async def _require_read_access(self, tg_user_id: int, community_id: UUID) -> None:
-        await self._communities.get_accessible_community_or_404(community_id, tg_user_id)
-
-    async def _require_manage_access(self, tg_user_id: int, community_id: UUID) -> None:
-        community = await self._communities.get_accessible_community_or_404(
-            community_id,
-            tg_user_id,
-        )
-        role = getattr(community, "role", None)
-        if not is_admin_telegram_role(normalize_telegram_role(role)):
-            raise ForbiddenError("Insufficient permissions to manage venues")
-
     @staticmethod
     def _normalize_map_link(map_link: str | None) -> str | None:
-        if not map_link:
+        if map_link is None:
             return None
         cleaned = map_link.strip()
         return cleaned or None
 
     async def list_venues(self, tg_user_id: int, community_id: UUID):
-        await self._require_read_access(tg_user_id, community_id)
+        await self._communities.ensure_member(community_id, tg_user_id)
         return await self._repo.list_by_community(community_id)
 
     async def create_venue(
@@ -50,7 +34,7 @@ class VenuesService:
         community_id: UUID,
         payload: VenueCreateRequest,
     ):
-        await self._require_manage_access(tg_user_id, community_id)
+        await self._communities.ensure_manager(community_id, tg_user_id)
         clean_name = payload.name.strip()
         if not clean_name:
             raise AppError(
@@ -66,6 +50,7 @@ class VenuesService:
                 map_link=clean_map_link,
             )
             await self._session.commit()
+            await self._session.refresh(venue)
             return venue
         except IntegrityError as exc:
             await self._session.rollback()
@@ -78,25 +63,36 @@ class VenuesService:
         venue_id: UUID,
         payload: VenueUpdateRequest,
     ):
-        await self._require_manage_access(tg_user_id, community_id)
+        await self._communities.ensure_manager(community_id, tg_user_id)
         venue = await self._repo.get_by_id_in_community(community_id, venue_id)
         if venue is None:
             raise NotFoundError("Venue not found")
-        clean_name = payload.name.strip()
-        if not clean_name:
-            raise AppError(
-                "INVALID_VENUE_NAME",
-                "Venue name must not be empty",
-                status_code=422,
-            )
-        clean_map_link = self._normalize_map_link(payload.map_link)
+
+        target_name = venue.name
+        if payload.name is not None:
+            clean_name = payload.name.strip()
+            if not clean_name:
+                raise AppError(
+                    "INVALID_VENUE_NAME",
+                    "Venue name must not be empty",
+                    status_code=422,
+                )
+            target_name = clean_name
+
+        target_map_link = (
+            self._normalize_map_link(payload.map_link)
+            if "map_link" in payload.model_fields_set
+            else venue.map_link
+        )
+
         try:
             updated = await self._repo.update(
                 venue=venue,
-                name=clean_name,
-                map_link=clean_map_link,
+                name=target_name,
+                map_link=target_map_link,
             )
             await self._session.commit()
+            await self._session.refresh(updated)
             return updated
         except IntegrityError as exc:
             await self._session.rollback()
@@ -108,7 +104,7 @@ class VenuesService:
         community_id: UUID,
         venue_id: UUID,
     ) -> None:
-        await self._require_manage_access(tg_user_id, community_id)
+        await self._communities.ensure_manager(community_id, tg_user_id)
         venue = await self._repo.get_by_id_in_community(community_id, venue_id)
         if venue is None:
             raise NotFoundError("Venue not found")

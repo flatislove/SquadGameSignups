@@ -62,14 +62,16 @@ async def get_current_user(
 
 @router.get("/games", response_model=list[SignupGroupGame])
 async def list_signup_games(
+    request: Request,
     community_id: UUID | None = Query(default=None),
-    _: CurrentUser = Depends(get_current_user),
-    request: Request = None,  # type: ignore[assignment]
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[SignupGroupGame]:
-    bot = _get_bot_from_request(request) if request is not None else None
-    service = SignupsService(session, bot=bot)
-    return await service.get_available_games(community_id=community_id)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    return await service.get_available_games(
+        community_id=community_id,
+        tg_user_id=current_user.telegram_id,
+    )
 
 
 @router.get("/{game_id}", response_model=SignupGamePagePayload)

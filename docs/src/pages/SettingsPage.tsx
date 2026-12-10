@@ -13,11 +13,26 @@ interface SettingsPageProps {
   onBack: () => void;
 }
 
+function canManageCommunity(role: UserCommunity["role"]): boolean {
+  return role === "creator" || role === "administrator";
+}
+
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   community,
   onBack,
 }) => {
   const [section, setSection] = useState<SettingsSection | null>(null);
+  const isManager = canManageCommunity(community.role);
+
+  if (!isManager) {
+    return (
+      <SubScreen title="Настройки" onBack={onBack}>
+        <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
+          Раздел «Настройки» доступен только организаторам и администраторам сообщества.
+        </div>
+      </SubScreen>
+    );
+  }
 
   if (section === "participants") {
     return (
@@ -69,7 +84,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         >
           Площадки
         </button>
-                <button
+        <button
           type="button"
           className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
           onClick={() => setSection("activities")}

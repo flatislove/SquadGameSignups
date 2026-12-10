@@ -162,6 +162,12 @@ class Game(Base):
         server_default=_utc_now_expr(),
         nullable=False,
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
+        nullable=False,
+    )
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

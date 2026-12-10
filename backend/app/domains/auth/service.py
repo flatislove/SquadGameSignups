@@ -147,4 +147,10 @@ class AuthService:
             role=role,
         )
         await self.session.commit()
-        return UserProfileResponse.model_validate(user)
+        return UserProfileResponse(
+            id=user.id,
+            tg_user_id=user.tg_user_id,
+            username=user.username,
+            first_name=user.first_name,
+            role=str(role) if role is not None else None,
+        )

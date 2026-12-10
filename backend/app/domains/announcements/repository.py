@@ -46,7 +46,7 @@ class AnnouncementsRepository:
         target_chat_id: int | None = None,
     ) -> int:
         if target_chat_id is not None:
-            return target_chat_id
+            return int(target_chat_id)
 
         if community_id is not None:
             stmt = select(Community.chat_id).where(Community.id == community_id)
@@ -61,7 +61,7 @@ class AnnouncementsRepository:
         chat_id = result.scalar_one_or_none()
         if chat_id is None:
             raise ValueError("target_chat_id is required to create an announcement")
-        return chat_id
+        return int(chat_id)
 
     async def create_announcement(
         self,
@@ -89,13 +89,19 @@ class AnnouncementsRepository:
         normalized_publish_mode = (
             "immediate" if publish_mode == "now" else publish_mode
         )
+        normalized_published_messages = (
+            published_messages
+            if published_messages is not None
+            else ([] if hasattr(Announcement, "published_messages") else None)
+        )
 
         fields: dict[str, object] = {
             "game_id": game_id,
+            "community_id": community_id,
             "target_chat_id": resolved_target_chat_id,
             "status": status,
             "publish_mode": normalized_publish_mode,
-            "published_messages": published_messages if published_messages is not None else [],
+            "published_messages": normalized_published_messages,
             "created_by_user_id": resolved_author_id,
         }
 

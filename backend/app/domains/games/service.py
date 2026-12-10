@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
 from backend.app.core.time import utc_now
+from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameStatus
 from backend.app.domains.games.presets import (
@@ -66,6 +67,7 @@ class GamesService:
         self.bot = bot
         self.repo = GamesRepository(session)
         self.venues_repo = VenuesRepository(session)
+        self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session, bot=bot)
         self.ratings_repo = TrueSkillRepository(session)
         self.balancer = TrueSkillBalancer()
@@ -80,6 +82,10 @@ class GamesService:
         venue = await self.venues_repo.get_by_id_in_community(community_id, venue_id)
         if venue is None:
             raise NotFoundError("Venue not found in community")
+
+    async def _resolve_actor_user_id(self, tg_user_id: int) -> uuid.UUID | None:
+        user = await self.auth_repo.get_by_tg_user_id(tg_user_id)
+        return getattr(user, "id", None) if user is not None else None
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
         game = (
@@ -252,11 +258,23 @@ class GamesService:
             updates["end_time"] = new_end
 
         if payload.status is not None:
-            updates["status"] = (
+            next_status = (
                 payload.status.value
                 if isinstance(payload.status, GameStatus)
                 else str(payload.status)
             )
+            updates["status"] = next_status
+            if next_status == GameStatus.CLOSED.value:
+                now_ts = utc_now()
+                updates["closed_at"] = game.closed_at or now_ts
+                if game.finished_at is None:
+                    updates["finished_at"] = now_ts
+                actor_id = await self._resolve_actor_user_id(tg_user_id)
+                if actor_id is not None:
+                    updates["closed_by_user_id"] = actor_id
+            elif game.status == GameStatus.CLOSED.value:
+                updates["closed_at"] = None
+                updates["closed_by_user_id"] = None
 
         if updates:
             await self.repo.update_game(game, **updates)
@@ -337,12 +355,23 @@ class GamesService:
             for uid, updated in updated_raw.items()
         }
 
+        now_ts = utc_now()
         await self.ratings_repo.upsert_ratings(
             game.community_id,
             updates_by_player_id,
-            matched_at=utc_now(),
+            matched_at=now_ts,
         )
-        await self.repo.update_game(game, status=GameStatus.CLOSED.value)
+        actor_id = await self._resolve_actor_user_id(tg_user_id)
+        close_updates: dict[str, Any] = {
+            "status": GameStatus.CLOSED.value,
+            "closed_at": now_ts,
+        }
+        if game.finished_at is None:
+            close_updates["finished_at"] = now_ts
+        if actor_id is not None:
+            close_updates["closed_by_user_id"] = actor_id
+
+        await self.repo.update_game(game, **close_updates)
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)

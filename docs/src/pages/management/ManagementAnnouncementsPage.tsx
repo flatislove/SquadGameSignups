@@ -93,6 +93,42 @@ function getDefaultGameDate(): string {
   return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
 }
 
+function normalizeTimeValue(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  return raw.slice(0, 5);
+}
+
+function readNonEmptyString(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
+function readPositiveNumberString(raw: unknown): string | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? String(raw) : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(",", ".");
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? trimmed : null;
+  }
+  return null;
+}
+
+function readSlotsString(raw: unknown): string | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw > 0 ? String(raw) : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const parsed = Number(trimmed);
+    return Number.isInteger(parsed) && parsed > 0 ? trimmed : null;
+  }
+  return null;
+}
+
 export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPageProps> = ({
   community,
   token,
@@ -125,8 +161,9 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
   useEffect(() => {
     let active = true;
 
-    const loadVenues = async () => {
+    const loadVenuesAndPreset = async () => {
       setVenuesError(null);
+      const authToken = resolveAuthToken(token);
 
       if (venues && venues.length > 0) {
         const activeList = venues.filter((v) => v.is_active !== false);
@@ -135,36 +172,71 @@ export const ManagementAnnouncementsPage: React.FC<ManagementAnnouncementsPagePr
         setVenueId((prev) =>
           listToUse.some((v) => v.id === prev) ? prev : (listToUse[0]?.id ?? ""),
         );
-        return;
-      }
-
-      const authToken = resolveAuthToken(token);
-      if (!authToken) {
+      } else if (!authToken) {
         setVenuesError("Не найден токен авторизации для загрузки площадок.");
-        return;
+      } else {
+        setLoadingVenues(true);
+        try {
+          const fetched = await fetchVenues(communityId, authToken);
+          if (!active) return;
+          const activeList = fetched.filter((v) => v.is_active !== false);
+          const listToUse = activeList.length > 0 ? activeList : fetched;
+          setVenueOptions(listToUse);
+          setVenueId((prev) =>
+            listToUse.some((v) => v.id === prev) ? prev : (listToUse[0]?.id ?? ""),
+          );
+        } catch (err) {
+          if (!active) return;
+          setVenuesError(
+            err instanceof Error ? err.message : "Не удалось загрузить площадки.",
+          );
+        } finally {
+          if (active) setLoadingVenues(false);
+        }
       }
 
-      setLoadingVenues(true);
+      if (!communityId) return;
       try {
-        const fetched = await fetchVenues(communityId, authToken);
+        const res = await fetch(`/api/communities/${communityId}/presets/default`, {
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        });
+        if (!res.ok || !active) return;
+        const preset = (await res.json()) as Record<string, unknown>;
         if (!active) return;
-        const activeList = fetched.filter((v) => v.is_active !== false);
-        const listToUse = activeList.length > 0 ? activeList : fetched;
-        setVenueOptions(listToUse);
-        setVenueId((prev) =>
-          listToUse.some((v) => v.id === prev) ? prev : (listToUse[0]?.id ?? ""),
-        );
-      } catch (err) {
-        if (!active) return;
-        setVenuesError(
-          err instanceof Error ? err.message : "Не удалось загрузить площадки.",
-        );
-      } finally {
-        if (active) setLoadingVenues(false);
+
+        setStartTime((prev) => normalizeTimeValue(preset.default_start_time, prev));
+        setEndTime((prev) => normalizeTimeValue(preset.default_end_time, prev));
+
+        const nextSlots = readSlotsString(preset.default_player_limit);
+        if (nextSlots !== null) {
+          setSlotsCount(nextSlots);
+        }
+
+        const nextPrice = readPositiveNumberString(preset.default_entry_fee);
+        if (nextPrice !== null) {
+          setPriceInput((prev) => prev || nextPrice);
+        }
+
+        const nextOrganizer = readNonEmptyString(preset.organizer_name);
+        if (nextOrganizer !== null) {
+          setOrganizer((prev) => prev || nextOrganizer);
+        }
+
+        const nextPayment = readNonEmptyString(preset.payment_details);
+        if (nextPayment !== null) {
+          setPaymentDetails((prev) => prev || nextPayment);
+        }
+
+        const nextVenueId = readNonEmptyString(preset.default_venue_id);
+        if (nextVenueId !== null) {
+          setVenueId((prev) => prev || nextVenueId);
+        }
+      } catch {
+        // Ignore preset fetch failure and keep defaults
       }
     };
 
-    void loadVenues();
+    void loadVenuesAndPreset();
     return () => {
       active = false;
     };

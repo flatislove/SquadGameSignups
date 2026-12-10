@@ -8,6 +8,7 @@ export interface AnnouncementCreateRequest {
   title: string;
   body: string;
   game_id?: string | null;
+  preset_id?: string | null;
   venue_id?: string | null;
   game_date?: string | null;
   start_time?: string | null;
@@ -18,6 +19,7 @@ export interface AnnouncementCreateRequest {
   payment_details?: string | null;
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
+  target_chat_id?: number | null;
   target_chat_ids?: number[];
 }
 
@@ -25,7 +27,9 @@ export interface AnnouncementResponse {
   id: string;
   community_id: string;
   game_id?: string | null;
+  target_chat_id?: number | null;
   author_user_id?: string | null;
+  created_by_user_id?: string | null;
   title?: string | null;
   body?: string | null;
   venue_id?: string | null;

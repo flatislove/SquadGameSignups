@@ -22,6 +22,10 @@ interface ManagementPageProps {
   onBack: () => void;
 }
 
+function canManageCommunity(role: UserCommunity["role"]): boolean {
+  return role === "creator" || role === "administrator";
+}
+
 function resolveAuthToken(explicitToken?: string): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
@@ -62,6 +66,17 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const resolvedToken = resolveAuthToken(token);
   const communityId = String(community.id);
+  const isManager = canManageCommunity(community.role);
+
+  if (!isManager) {
+    return (
+      <SubScreen title="Управление" onBack={onBack}>
+        <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
+          Раздел «Управление» доступен только организаторам и администраторам сообщества.
+        </div>
+      </SubScreen>
+    );
+  }
 
   const openSection = (nextSection: ManagementSection) => {
     if (nextSection === "signup") {

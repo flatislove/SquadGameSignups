@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import uuid
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -41,6 +40,18 @@ def _resolve_game_window(
         end_time = time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
 
     return game_date, start_time, end_time
+
+
+def _parse_optional_decimal(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else None
+    try:
+        parsed = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
 
 
 def _build_announcement_text(
@@ -96,13 +107,14 @@ def _build_announcement_text(
 
 
 class AnnouncementsService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
+        self.bot = bot
         self.repo = AnnouncementsRepository(session)
         self.games_repo = GamesRepository(session)
         self.venues_repo = VenuesRepository(session)
         self.auth_repo = AuthRepository(session)
-        self.communities_service = CommunitiesService(session)
+        self.communities_service = CommunitiesService(session, bot=bot)
         self.notifications_service = NotificationsService(session)
 
     async def _get_venue_info(
@@ -190,11 +202,12 @@ class AnnouncementsService:
         if author is None:
             raise UnauthorizedError("Authenticated user not found")
 
+        requested_preset_id = getattr(payload, "preset_id", None)
         preset = await resolve_community_preset(
             self.session,
             payload.community_id,
-            getattr(payload, "preset_id", None),
-            raise_if_missing=True,
+            requested_preset_id,
+            raise_if_missing=requested_preset_id is not None,
         )
 
         game = await self._resolve_game(
@@ -208,7 +221,7 @@ class AnnouncementsService:
                 self.session,
                 payload.community_id,
                 game.preset_id,
-                raise_if_missing=True,
+                raise_if_missing=False,
             )
 
         target_chat_id = payload.target_chat_id
@@ -245,25 +258,28 @@ class AnnouncementsService:
             payload.community_id,
             game.venue_id,
         )
+        payload_slots = getattr(payload, "slots_count", None)
         player_limit = (
-            int(preset["default_player_limit"])
-            if preset is not None and preset.get("default_player_limit") is not None
-            else None
+            int(payload_slots)
+            if payload_slots is not None
+            else (
+                int(preset["default_player_limit"])
+                if preset is not None and preset.get("default_player_limit") is not None
+                else None
+            )
         )
-        entry_fee = (
-            Decimal(str(preset["default_entry_fee"]))
-            if preset is not None and preset.get("default_entry_fee") is not None
-            else None
-        )
+
+        entry_fee = _parse_optional_decimal(getattr(payload, "price", None))
+        if entry_fee is None and preset is not None:
+            entry_fee = _parse_optional_decimal(preset.get("default_entry_fee"))
+
         organizer_name = (
-            str(preset.get("organizer_name") or "")
-            if preset is not None
-            else None
+            getattr(payload, "organizer", None)
+            or (str(preset.get("organizer_name") or "") if preset is not None else None)
         )
         payment_details = (
-            str(preset.get("payment_details") or "")
-            if preset is not None
-            else None
+            getattr(payload, "payment_details", None)
+            or (str(preset.get("payment_details") or "") if preset is not None else None)
         )
 
         community_title = (

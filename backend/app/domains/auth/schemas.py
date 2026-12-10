@@ -25,6 +25,7 @@ class UserProfileResponse(BaseModel):
     tg_user_id: int
     username: str | None = None
     first_name: str
+    role: str | None = None
 
 
 class SessionResponse(BaseModel):

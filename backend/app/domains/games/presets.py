@@ -11,14 +11,27 @@ from backend.app.core.errors import NotFoundError
 _PRESET_COLUMNS = """
     id,
     community_id,
+    name,
     default_player_limit,
     default_entry_fee,
     default_start_time,
     default_end_time,
     default_venue_id,
+    game_day_weekday,
     organizer_name,
-    payment_details
+    payment_details,
+    settings,
+    is_default
 """
+
+
+def _normalize_preset_row(row: Any) -> dict[str, Any]:
+    item = dict(row)
+    settings_raw = item.get("settings")
+    settings = dict(settings_raw) if isinstance(settings_raw, dict) else {}
+    item["settings"] = settings
+    item["use_scoreboard"] = bool(settings.get("use_scoreboard", False))
+    return item
 
 
 async def resolve_community_preset(
@@ -43,7 +56,7 @@ async def resolve_community_preset(
             )
         ).mappings().first()
         if row is not None:
-            return dict(row)
+            return _normalize_preset_row(row)
         if raise_if_missing:
             raise NotFoundError("Game preset not found")
 
@@ -61,7 +74,7 @@ async def resolve_community_preset(
             {"community_id": community_id},
         )
     ).mappings().first()
-    return dict(row) if row is not None else None
+    return _normalize_preset_row(row) if row is not None else None
 
 
 async def load_presets_by_community(
@@ -77,7 +90,6 @@ async def load_presets_by_community(
                 f"""
                 SELECT
                     {_PRESET_COLUMNS},
-                    is_default,
                     created_at
                 FROM public.community_game_presets
                 WHERE community_id = ANY(:community_ids)
@@ -91,7 +103,7 @@ async def load_presets_by_community(
     by_id: dict[UUID, dict[str, Any]] = {}
     default_by_community: dict[UUID, dict[str, Any]] = {}
     for row in rows:
-        item = dict(row)
+        item = _normalize_preset_row(row)
         raw_id = item["id"]
         raw_comm_id = item["community_id"]
         preset_uuid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))

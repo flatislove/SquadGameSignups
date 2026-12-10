@@ -10,11 +10,17 @@ interface MenuPageProps {
   onSelectSection: (section: MenuSection) => void;
 }
 
+function canManageCommunity(role: UserCommunity["role"]): boolean {
+  return role === "creator" || role === "administrator";
+}
+
 export const MenuPage: React.FC<MenuPageProps> = ({
   community,
   onBack,
   onSelectSection,
 }) => {
+  const isManager = canManageCommunity(community.role);
+
   return (
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
       <div data-bs-theme="dark" className="d-grid gap-2">
@@ -39,20 +45,24 @@ export const MenuPage: React.FC<MenuPageProps> = ({
         >
           Отчёты
         </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => onSelectSection("management")}
-        >
-          Управление
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => onSelectSection("settings")}
-        >
-          Настройки
-        </button>
+        {isManager && (
+          <>
+            <button
+              type="button"
+              className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
+              onClick={() => onSelectSection("management")}
+            >
+              Управление
+            </button>
+            <button
+              type="button"
+              className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
+              onClick={() => onSelectSection("settings")}
+            >
+              Настройки
+            </button>
+          </>
+        )}
       </div>
     </SubScreen>
   );

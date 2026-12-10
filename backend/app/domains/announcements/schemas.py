@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -20,16 +21,30 @@ class AnnouncementCreateRequest(BaseModel):
     game_date: date | None = None
     start_time: time | None = None
     end_time: time | None = None
+    slots_count: int | None = Field(default=None, ge=1, le=100)
+    price: Decimal | None = Field(default=None, ge=0)
+    organizer: str | None = Field(default=None, max_length=120)
+    payment_details: str | None = Field(default=None, max_length=256)
     body: str | None = Field(default=None, max_length=2000)
     target_chat_id: int | None = None
+    target_chat_ids: list[int] | None = None
     publish_mode: PublishMode = "immediate"
     publish_at: datetime | None = None
 
     @model_validator(mode="after")
     def validate_schedule_and_time(self) -> AnnouncementCreateRequest:
+        if self.target_chat_id is None and self.target_chat_ids:
+            for chat_id in self.target_chat_ids:
+                if chat_id:
+                    self.target_chat_id = chat_id
+                    break
         if self.publish_mode == "scheduled" and self.publish_at is None:
             raise ValueError("publish_at is required when publish_mode is 'scheduled'")
-        if self.start_time is not None and self.end_time is not None and self.end_time <= self.start_time:
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.end_time <= self.start_time
+        ):
             raise ValueError("end_time must be after start_time")
         return self
 

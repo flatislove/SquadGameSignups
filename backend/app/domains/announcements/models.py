@@ -111,3 +111,15 @@ class Announcement(Base):
     @author_user_id.setter
     def author_user_id(self, value: UUID | None) -> None:
         self.created_by_user_id = value
+
+    @property
+    def normalized_status(self) -> str:
+        return self.status.value if isinstance(self.status, enum.Enum) else str(self.status)
+
+    @property
+    def normalized_publish_mode(self) -> str:
+        return (
+            self.publish_mode.value
+            if isinstance(self.publish_mode, enum.Enum)
+            else str(self.publish_mode)
+        )

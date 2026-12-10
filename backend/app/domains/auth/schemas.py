@@ -11,6 +11,13 @@ class TelegramAuthRequest(BaseModel):
     init_data: str = Field(..., min_length=1, alias="initData")
 
 
+class ApplyCommunityRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    community_id: UUID = Field(..., alias="communityId")
+    init_data: str | None = Field(default=None, alias="initData")
+
+
 class UserProfileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

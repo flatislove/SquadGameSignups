@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-from uuid import UUID, uuid4
-
 from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import extract_bearer_token, get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.auth.schemas import (
+    ApplyCommunityRequest,
     SessionResponse,
     TelegramAuthRequest,
     UserProfileResponse,
@@ -17,11 +14,6 @@ from backend.app.domains.auth.schemas import (
 from backend.app.domains.auth.service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-class ApplyCommunityRequest(BaseModel):
-    community_id: UUID
-    init_data: str | None = None
 
 
 @router.post("/telegram", response_model=SessionResponse)
@@ -34,17 +26,7 @@ async def auth_me(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> UserProfileResponse:
-    repo = AuthRepository(session)
-    user = await repo.get_by_tg_user_id(tg_user_id)
-    if user is not None:
-        return UserProfileResponse.model_validate(user)
-
-    return UserProfileResponse(
-        id=uuid4(),
-        tg_user_id=tg_user_id,
-        username=None,
-        first_name="Player",
-    )
+    return await AuthService(session=session).get_me(tg_user_id)
 
 
 @router.post("/apply", response_model=UserProfileResponse)

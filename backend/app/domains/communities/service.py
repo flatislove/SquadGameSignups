@@ -4,7 +4,6 @@ import asyncio
 from uuid import UUID
 
 from aiogram import Bot
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +18,6 @@ from backend.app.domains.communities.schemas import (
     TelegramGroupUpsertIn,
 )
 from backend.app.domains.communities.telegram_roles import resolve_community_role
-from backend.app.domains.players.models import Player
 
 
 class CommunitiesService:
@@ -33,21 +31,6 @@ class CommunitiesService:
         if community is None:
             raise NotFoundError("Community not found")
         return community
-
-    async def _sync_player_role_if_exists(
-        self,
-        community_id: UUID,
-        tg_user_id: int,
-        role: CommunityRole,
-    ) -> None:
-        stmt = select(Player).where(
-            Player.community_id == community_id,
-            Player.telegram_id == tg_user_id,
-        )
-        player = (await self.session.execute(stmt)).scalars().first()
-        if player is not None and player.role != role.value:
-            player.role = role.value
-            await self.session.flush()
 
     async def ensure_member(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
         community = await self.get_community_or_404(community_id)
@@ -71,7 +54,7 @@ class CommunitiesService:
         if role is None:
             raise ForbiddenError("User is not a member of this community")
 
-        await self._sync_player_role_if_exists(community.id, tg_user_id, role)
+        await self.repo.sync_player_role_if_exists(community.id, tg_user_id, role)
         return role
 
     async def ensure_manager(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
@@ -131,7 +114,7 @@ class CommunitiesService:
             if entry is None:
                 continue
             comm, role = entry
-            await self._sync_player_role_if_exists(comm.id, tg_user_id, role)
+            await self.repo.sync_player_role_if_exists(comm.id, tg_user_id, role)
             items.append(
                 AccessibleCommunityResponse(
                     id=comm.id,
@@ -181,11 +164,11 @@ class CommunitiesService:
         community = await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
-        if data.title is not None:
-            community.title = data.title.strip()
-        if data.is_active is not None:
-            community.is_active = data.is_active
-
+        community = await self.repo.update_community(
+            community,
+            title=data.title.strip() if data.title is not None else None,
+            is_active=data.is_active,
+        )
         await self.session.commit()
         await self.session.refresh(community)
         return community

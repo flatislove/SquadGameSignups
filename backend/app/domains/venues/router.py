@@ -5,8 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.communities.router import get_current_tg_user_id
 from backend.app.domains.venues.schemas import (
     VenueCreateRequest,
     VenueResponse,

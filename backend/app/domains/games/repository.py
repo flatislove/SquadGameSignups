@@ -20,6 +20,11 @@ class GamesRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_id_for_update(self, game_id: uuid.UUID) -> Game | None:
+        stmt = select(Game).where(Game.id == game_id).with_for_update()
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def list_by_community(self, community_id: uuid.UUID) -> list[Game]:
         stmt = (
             select(Game)

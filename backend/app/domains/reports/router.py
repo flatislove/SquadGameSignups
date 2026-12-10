@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, NotFoundError
@@ -31,36 +30,6 @@ def _parse_uuid(value: str, field_name: str) -> uuid.UUID:
         ) from exc
 
 
-async def _resolve_community_player_id(
-    session: AsyncSession,
-    community_id: uuid.UUID,
-    tg_user_id: int,
-) -> str:
-    row = (
-        await session.execute(
-            text(
-                """
-                SELECT p.id::text AS id
-                FROM public.players p
-                LEFT JOIN public.users u ON u.id = p.user_id
-                WHERE p.community_id = CAST(:community_id AS uuid)
-                  AND COALESCE(p.is_active, true) = true
-                  AND (
-                    p.telegram_id = :tg_user_id
-                    OR u.telegram_id = :tg_user_id
-                  )
-                LIMIT 1
-                """
-            ),
-            {
-                "community_id": str(community_id),
-                "tg_user_id": tg_user_id,
-            },
-        )
-    ).mappings().first()
-    return str(row["id"]) if row and row.get("id") else ""
-
-
 @router.get("", response_model=ReportsOverviewOut)
 async def get_community_reports(
     community_id: str,
@@ -70,12 +39,12 @@ async def get_community_reports(
     valid_community_id = _parse_uuid(community_id, "community_id")
     await CommunitiesService(session).ensure_member(valid_community_id, tg_user_id)
 
-    user_player_id = await _resolve_community_player_id(
-        session=session,
-        community_id=valid_community_id,
+    repo = ReportsRepository(session)
+    user_player_id = await repo.resolve_community_player_id(
+        community_id=str(valid_community_id),
         tg_user_id=tg_user_id,
     )
-    service = ReportsService(ReportsRepository(session))
+    service = ReportsService(repo)
     return await service.build_overview(
         community_id=str(valid_community_id),
         user_player_id=user_player_id,

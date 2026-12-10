@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID
@@ -5,6 +7,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, computed_field
 
 from backend.app.domains.communities.models import CommunityRole
+
+
+class AdminAddPlayerSignupRequest(BaseModel):
+    player_id: UUID
 
 
 class SignupGroupGame(BaseModel):

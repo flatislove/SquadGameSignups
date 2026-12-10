@@ -5,7 +5,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.communities.models import Community
+from backend.app.domains.communities.models import Community, CommunityRole
+from backend.app.domains.players.models import Player
 
 
 class CommunitiesRepository:
@@ -51,6 +52,20 @@ class CommunitiesRepository:
         await self.session.flush()
         return community
 
+    async def update_community(
+        self,
+        community: Community,
+        *,
+        title: str | None = None,
+        is_active: bool | None = None,
+    ) -> Community:
+        if title is not None:
+            community.title = title
+        if is_active is not None:
+            community.is_active = is_active
+        await self.session.flush()
+        return community
+
     async def update_telegram_chat(
         self,
         community: Community,
@@ -64,3 +79,18 @@ class CommunitiesRepository:
         community.is_active = is_active
         await self.session.flush()
         return community
+
+    async def sync_player_role_if_exists(
+        self,
+        community_id: UUID,
+        tg_user_id: int,
+        role: CommunityRole,
+    ) -> None:
+        stmt = select(Player).where(
+            Player.community_id == community_id,
+            Player.telegram_id == tg_user_id,
+        )
+        player = (await self.session.execute(stmt)).scalars().first()
+        if player is not None and player.role != role.value:
+            player.role = role.value
+            await self.session.flush()

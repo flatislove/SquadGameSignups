@@ -5,15 +5,15 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.signups.models import UserReadModel
-from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
+from backend.app.domains.signups.schemas import (
+    AdminAddPlayerSignupRequest,
+    SignupGamePagePayload,
+    SignupGroupGame,
+)
 from backend.app.domains.signups.service import SignupsService
 
 router = APIRouter(prefix="/signups", tags=["signups"])
@@ -25,10 +25,6 @@ class CurrentUser:
     telegram_id: int
     username: str | None
     display_name: str
-
-
-class AdminAddPlayerSignupRequest(BaseModel):
-    player_id: UUID
 
 
 def _format_display_name(
@@ -51,22 +47,7 @@ async def get_current_user(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CurrentUser:
-    stmt = select(UserReadModel).where(UserReadModel.telegram_id == tg_user_id)
-    user = (await session.execute(stmt)).scalar_one_or_none()
-    if user is None:
-        user = UserReadModel(
-            telegram_id=tg_user_id,
-            username=None,
-            first_name=None,
-        )
-        session.add(user)
-        try:
-            await session.commit()
-            await session.refresh(user)
-        except IntegrityError:
-            await session.rollback()
-            user = (await session.execute(stmt)).scalar_one()
-
+    user = await SignupsService(session).get_or_create_current_user(tg_user_id)
     return CurrentUser(
         id=user.id,
         telegram_id=user.telegram_id,

@@ -8,13 +8,11 @@ from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.telegram_roles import (
     TelegramGroupRole,
     is_admin_telegram_role,
+    normalize_telegram_role,
     resolve_telegram_group_role,
 )
 from backend.app.domains.games.presets import resolve_community_preset
-from backend.app.domains.signups.repository import (
-    SignupsRepository,
-    normalize_telegram_role,
-)
+from backend.app.domains.signups.repository import SignupsRepository
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
 
 _DEFAULT_PLAYER_LIMIT = 18
@@ -309,5 +307,5 @@ class SignupsService:
         if not signup:
             raise NotFoundError("Запись участника не найдена")
 
-        signup.payment_status = "approved"
+        await self.repo.mark_signup_paid(signup)
         await self.session.commit()

@@ -7,7 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.communities.telegram_roles import normalize_telegram_role
+from backend.app.domains.communities.telegram_roles import (
+    is_admin_telegram_role,
+    normalize_telegram_role,
+)
 from backend.app.domains.venues.repository import VenuesRepository
 from backend.app.domains.venues.schemas import VenueCreateRequest, VenueUpdateRequest
 
@@ -27,7 +30,7 @@ class VenuesService:
             tg_user_id,
         )
         role = getattr(community, "role", None)
-        if normalize_telegram_role(role) not in ("creator", "administrator"):
+        if not is_admin_telegram_role(normalize_telegram_role(role)):
             raise ForbiddenError("Insufficient permissions to manage venues")
 
     @staticmethod

@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.communities.telegram_roles import (
@@ -27,6 +30,26 @@ _DEFAULT_ENTRY_FEE = Decimal("0.00")
 class SignupsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def get_or_create_user_by_telegram_id(self, tg_user_id: int) -> UserReadModel:
+        stmt = select(UserReadModel).where(UserReadModel.telegram_id == tg_user_id)
+        user = (await self.session.execute(stmt)).scalar_one_or_none()
+        if user is not None:
+            return user
+
+        user = UserReadModel(
+            telegram_id=tg_user_id,
+            username=None,
+            first_name=None,
+        )
+        self.session.add(user)
+        try:
+            await self.session.commit()
+            await self.session.refresh(user)
+        except IntegrityError:
+            await self.session.rollback()
+            user = (await self.session.execute(stmt)).scalar_one()
+        return user
 
     async def get_active_community_ids(self) -> list[UUID]:
         stmt = select(CommunityReadModel.id).where(CommunityReadModel.is_active.is_(True))
@@ -284,6 +307,12 @@ class SignupsRepository:
             updated_at=now,
         )
         self.session.add(signup)
+        await self.session.flush()
+        return signup
+
+    async def mark_signup_paid(self, signup: GameSignupModel) -> GameSignupModel:
+        signup.payment_status = "approved"
+        signup.updated_at = datetime.now(timezone.utc)
         await self.session.flush()
         return signup
 

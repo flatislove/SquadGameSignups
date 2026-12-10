@@ -5,7 +5,6 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, NotFoundError
@@ -13,7 +12,10 @@ from backend.app.core.time import utc_now
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameStatus
-from backend.app.domains.games.presets import resolve_community_preset
+from backend.app.domains.games.presets import (
+    load_presets_by_community,
+    resolve_community_preset,
+)
 from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.games.schemas import (
     GameCreateRequest,
@@ -49,11 +51,11 @@ class GamesService:
         self.balancer = TrueSkillBalancer()
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
-        if for_update:
-            stmt = select(Game).where(Game.id == game_id).with_for_update()
-            game = (await self.session.execute(stmt)).scalar_one_or_none()
-        else:
-            game = await self.repo.get_by_id(game_id)
+        game = (
+            await self.repo.get_by_id_for_update(game_id)
+            if for_update
+            else await self.repo.get_by_id(game_id)
+        )
         if game is None:
             raise NotFoundError("Game not found")
         return game
@@ -146,6 +148,7 @@ class GamesService:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         games = await self.repo.list_by_community(community_id)
         counts = await self.repo.count_signups_by_games([g.id for g in games])
+        presets_by_id = await load_presets_by_community(self.session, community_id)
         default_preset = await resolve_community_preset(
             self.session,
             community_id,
@@ -156,7 +159,11 @@ class GamesService:
             await self.to_game_response(
                 g,
                 signups_count=counts.get(g.id, 0),
-                preset=default_preset if g.preset_id is None else None,
+                preset=(
+                    presets_by_id.get(g.preset_id)
+                    if g.preset_id is not None
+                    else default_preset
+                ),
             )
             for g in games
         ]

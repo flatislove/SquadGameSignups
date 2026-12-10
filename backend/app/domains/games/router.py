@@ -5,8 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.router import get_current_tg_user_id
 from backend.app.domains.games.schemas import (
     GameCreateRequest,
     GameResponse,
@@ -14,6 +14,8 @@ from backend.app.domains.games.schemas import (
     SetResultRequest,
 )
 from backend.app.domains.games.service import GamesService
+from backend.app.domains.signups.schemas import SignupParticipant
+from backend.app.domains.signups.service import SignupsService
 from backend.app.domains.trueskill.schemas import TeamBalanceResult
 
 router = APIRouter(prefix="/games", tags=["games"])
@@ -39,6 +41,20 @@ async def get_game(
     game = await service.get_game_or_404(game_id)
     await service.communities_service.ensure_member(game.community_id, tg_user_id)
     return await service.to_game_response(game)
+
+
+@router.get("/{game_id}/signups", response_model=list[SignupParticipant])
+async def list_game_signups(
+    game_id: uuid.UUID,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[SignupParticipant]:
+    games_service = GamesService(session)
+    game = await games_service.get_game_or_404(game_id)
+    await games_service.communities_service.ensure_member(game.community_id, tg_user_id)
+
+    signups_service = SignupsService(session)
+    return await signups_service.repo.list_game_signups(game_id)
 
 
 @router.patch("/{game_id}", response_model=GameResponse)

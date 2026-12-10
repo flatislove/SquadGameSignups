@@ -6,7 +6,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-TelegramGroupRole = Literal["creator", "administrator", "member"]
+from backend.app.domains.communities.telegram_roles import TelegramRole
+
+TelegramGroupRole = TelegramRole | Literal["creator", "administrator", "member"]
 PlayerGender = Literal["male", "female", "unknown"]
 
 

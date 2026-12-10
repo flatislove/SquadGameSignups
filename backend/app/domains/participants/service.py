@@ -6,18 +6,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
-from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.communities.service import CommunitiesService
+from backend.app.domains.communities.telegram_roles import normalize_telegram_role
 from backend.app.domains.participants.repository import ParticipantsRepository
 from backend.app.domains.participants.schemas import (
     ParticipantCreateRequest,
     ParticipantUpdateRequest,
 )
-
-_MANAGEMENT_ROLES = {
-    CommunityRole.CREATOR,
-    CommunityRole.ADMINISTRATOR,
-}
 
 
 class ParticipantsService:
@@ -35,7 +30,7 @@ class ParticipantsService:
             tg_user_id,
         )
         role = getattr(community, "role", None)
-        if role is not None and role not in _MANAGEMENT_ROLES:
+        if role is not None and normalize_telegram_role(role) not in ("creator", "administrator"):
             raise ForbiddenError("Insufficient permissions to manage participants")
 
     async def list_participants(self, tg_user_id: int, community_id: UUID):
@@ -63,7 +58,9 @@ class ParticipantsService:
             return item
         except IntegrityError as exc:
             await self._session.rollback()
-            raise ConflictError("Participant with this Telegram ID already exists in community") from exc
+            raise ConflictError(
+                "Participant with this Telegram ID already exists in community"
+            ) from exc
 
     async def update_participant(
         self,
@@ -90,7 +87,9 @@ class ParticipantsService:
             return updated
         except IntegrityError as exc:
             await self._session.rollback()
-            raise ConflictError("Participant with this Telegram ID already exists in community") from exc
+            raise ConflictError(
+                "Participant with this Telegram ID already exists in community"
+            ) from exc
 
     async def delete_participant(
         self,
@@ -107,4 +106,6 @@ class ParticipantsService:
             await self._session.commit()
         except IntegrityError as exc:
             await self._session.rollback()
-            raise ConflictError("Cannot delete participant due to existing references") from exc
+            raise ConflictError(
+                "Cannot delete participant due to existing references"
+            ) from exc

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.db.session import get_db_session
 from backend.app.domains.auth.router import get_current_tg_user_id
 from backend.app.domains.communities.service import CommunitiesService
@@ -23,7 +24,11 @@ def _parse_uuid(value: str, field_name: str) -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Некорректный {field_name}") from exc
+        raise AppError(
+            "INVALID_UUID",
+            f"Некорректный {field_name}",
+            status_code=422,
+        ) from exc
 
 
 async def _resolve_community_player_id(
@@ -94,7 +99,7 @@ async def get_game_report_details(
         game_id=str(valid_game_id),
     )
     if not game:
-        raise HTTPException(status_code=404, detail="Игра не найдена")
+        raise NotFoundError("Игра не найдена")
 
     return await service.build_game_details(
         community_id=str(valid_community_id),

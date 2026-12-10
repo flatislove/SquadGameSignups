@@ -6,9 +6,27 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domains.games.presets import (
+    load_presets_by_community,
+    resolve_community_preset,
+)
+
 
 class GamesWorkspaceRepoMixin:
     _session: AsyncSession
+
+    @staticmethod
+    def _extract_preset_fields(
+        preset: dict[str, Any] | None,
+    ) -> tuple[int, float, str, str]:
+        raw_limit = preset.get("default_player_limit") if preset else None
+        raw_fee = preset.get("default_entry_fee") if preset else None
+        organizer_name = str((preset.get("organizer_name") if preset else None) or "")
+        payment_details = str((preset.get("payment_details") if preset else None) or "")
+
+        player_limit = int(raw_limit) if raw_limit is not None else 18
+        entry_fee = float(raw_fee) if raw_fee is not None else 0.0
+        return player_limit, entry_fee, organizer_name, payment_details
 
     async def list_community_games(self, community_id: UUID) -> list[dict[str, Any]]:
         rows = (
@@ -23,33 +41,11 @@ class GamesWorkspaceRepoMixin:
                         g.game_date,
                         g.start_time,
                         g.end_time,
-                        COALESCE(p.default_player_limit, 18)::int AS player_limit,
-                        COALESCE(p.default_entry_fee, 0)::numeric(12, 2) AS entry_fee,
-                        COALESCE(p.organizer_name, '') AS organizer_name,
-                        COALESCE(p.payment_details, '') AS payment_details,
                         g.status::text AS status,
                         COUNT(*) FILTER (WHERE gs.signup_status = 'confirmed')::int AS confirmed_count,
                         COUNT(*) FILTER (WHERE gs.signup_status = 'reserve')::int AS reserve_count,
                         a.status::text AS announcement_status
                     FROM public.games g
-                    LEFT JOIN LATERAL (
-                        SELECT
-                            cgp.default_player_limit,
-                            cgp.default_entry_fee,
-                            cgp.organizer_name,
-                            cgp.payment_details
-                        FROM public.community_game_presets cgp
-                        WHERE cgp.community_id = g.community_id
-                          AND (
-                              (g.preset_id IS NOT NULL AND cgp.id = g.preset_id)
-                              OR g.preset_id IS NULL
-                          )
-                        ORDER BY
-                            (g.preset_id IS NOT NULL AND cgp.id = g.preset_id) DESC,
-                            cgp.is_default DESC,
-                            cgp.created_at ASC
-                        LIMIT 1
-                    ) p ON TRUE
                     LEFT JOIN public.game_signups gs
                         ON gs.game_id = g.id AND gs.community_id = g.community_id
                     LEFT JOIN public.announcements a
@@ -58,10 +54,6 @@ class GamesWorkspaceRepoMixin:
                       AND g.status IN ('scheduled', 'open', 'live', 'closed')
                     GROUP BY
                         g.id,
-                        p.default_player_limit,
-                        p.default_entry_fee,
-                        p.organizer_name,
-                        p.payment_details,
                         a.status
                     ORDER BY g.game_date DESC, g.start_time DESC, g.created_at DESC
                     """
@@ -69,7 +61,33 @@ class GamesWorkspaceRepoMixin:
                 {"community_id": str(community_id)},
             )
         ).mappings().all()
-        return [dict(r) for r in rows]
+
+        presets_by_id, default_presets_by_community = await load_presets_by_community(
+            self._session,
+            [community_id],
+        )
+
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            preset = (
+                presets_by_id.get(item["preset_id"])
+                if item.get("preset_id") is not None
+                else None
+            )
+            if preset is None:
+                preset = default_presets_by_community.get(community_id)
+
+            player_limit, entry_fee, organizer_name, payment_details = self._extract_preset_fields(
+                preset
+            )
+            item["player_limit"] = player_limit
+            item["entry_fee"] = entry_fee
+            item["organizer_name"] = organizer_name
+            item["payment_details"] = payment_details
+            items.append(item)
+
+        return items
 
     async def get_game_with_community_settings(self, game_id: UUID) -> dict[str, Any] | None:
         row = (
@@ -84,38 +102,43 @@ class GamesWorkspaceRepoMixin:
                         g.game_date,
                         g.start_time,
                         g.end_time,
-                        COALESCE(p.default_player_limit, 18)::int AS player_limit,
-                        COALESCE(p.default_entry_fee, 0)::numeric(12, 2) AS entry_fee,
-                        COALESCE(p.organizer_name, '') AS organizer_name,
-                        COALESCE(p.payment_details, '') AS payment_details,
                         g.status::text AS status,
                         '{}'::jsonb AS settings
                     FROM public.games g
-                    LEFT JOIN LATERAL (
-                        SELECT
-                            cgp.default_player_limit,
-                            cgp.default_entry_fee,
-                            cgp.organizer_name,
-                            cgp.payment_details
-                        FROM public.community_game_presets cgp
-                        WHERE cgp.community_id = g.community_id
-                          AND (
-                              (g.preset_id IS NOT NULL AND cgp.id = g.preset_id)
-                              OR g.preset_id IS NULL
-                          )
-                        ORDER BY
-                            (g.preset_id IS NOT NULL AND cgp.id = g.preset_id) DESC,
-                            cgp.is_default DESC,
-                            cgp.created_at ASC
-                        LIMIT 1
-                    ) p ON TRUE
                     WHERE g.id = :game_id
                     """
                 ),
                 {"game_id": str(game_id)},
             )
         ).mappings().first()
-        return dict(row) if row else None
+        if not row:
+            return None
+
+        item = dict(row)
+        community_id = (
+            item["community_id"]
+            if isinstance(item["community_id"], UUID)
+            else UUID(str(item["community_id"]))
+        )
+        preset_id = (
+            item["preset_id"]
+            if isinstance(item["preset_id"], UUID) or item["preset_id"] is None
+            else UUID(str(item["preset_id"]))
+        )
+        preset = await resolve_community_preset(
+            self._session,
+            community_id,
+            preset_id,
+            raise_if_missing=False,
+        )
+        player_limit, entry_fee, organizer_name, payment_details = self._extract_preset_fields(
+            preset
+        )
+        item["player_limit"] = player_limit
+        item["entry_fee"] = entry_fee
+        item["organizer_name"] = organizer_name
+        item["payment_details"] = payment_details
+        return item
 
     async def get_scoreboard_info(self, game_id: UUID, community_id: UUID) -> dict[str, Any] | None:
         row = (

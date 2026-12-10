@@ -5,16 +5,11 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
-from backend.app.domains.communities.models import CommunityRole
+from backend.app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
+from backend.app.domains.communities.telegram_roles import normalize_telegram_role
 from backend.app.domains.venues.repository import VenuesRepository
 from backend.app.domains.venues.schemas import VenueCreateRequest, VenueUpdateRequest
-
-_MANAGEMENT_ROLES = {
-    CommunityRole.CREATOR,
-    CommunityRole.ADMINISTRATOR,
-}
 
 
 class VenuesService:
@@ -32,7 +27,7 @@ class VenuesService:
             tg_user_id,
         )
         role = getattr(community, "role", None)
-        if role not in _MANAGEMENT_ROLES:
+        if normalize_telegram_role(role) not in ("creator", "administrator"):
             raise ForbiddenError("Insufficient permissions to manage venues")
 
     @staticmethod
@@ -55,7 +50,11 @@ class VenuesService:
         await self._require_manage_access(tg_user_id, community_id)
         clean_name = payload.name.strip()
         if not clean_name:
-            raise ValueError("Venue name must not be empty")
+            raise AppError(
+                "INVALID_VENUE_NAME",
+                "Venue name must not be empty",
+                status_code=422,
+            )
         clean_map_link = self._normalize_map_link(payload.map_link)
         try:
             venue = await self._repo.create(
@@ -82,7 +81,11 @@ class VenuesService:
             raise NotFoundError("Venue not found")
         clean_name = payload.name.strip()
         if not clean_name:
-            raise ValueError("Venue name must not be empty")
+            raise AppError(
+                "INVALID_VENUE_NAME",
+                "Venue name must not be empty",
+                status_code=422,
+            )
         clean_map_link = self._normalize_map_link(payload.map_link)
         try:
             updated = await self._repo.update(

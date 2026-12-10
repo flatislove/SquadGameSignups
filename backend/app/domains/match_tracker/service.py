@@ -4,11 +4,10 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import NotFoundError
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.match_tracker.repository import MatchTrackerRepository
 from backend.app.domains.match_tracker.schemas import (
@@ -28,10 +27,11 @@ from backend.app.domains.match_tracker.schemas import (
 )
 
 
-def _bad_request(detail: str) -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=detail,
+def _bad_request(detail: str) -> AppError:
+    return AppError(
+        "BAD_REQUEST",
+        detail,
+        status_code=400,
     )
 
 

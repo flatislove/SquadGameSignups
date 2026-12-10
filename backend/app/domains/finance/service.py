@@ -27,7 +27,10 @@ ALLOWED_CONTENT_TYPES = {
     "image/webp",
 }
 
-AMOUNT_PATTERN = re.compile(r"(?<!\d)(\d{2,7}(?:[.,]\d{1,2})?)\s*(?:₸|kzt|тг|тенге)?", re.IGNORECASE)
+AMOUNT_PATTERN = re.compile(
+    r"(?<!\d)(\d{2,7}(?:[.,]\d{1,2})?)\s*(?:₸|kzt|тг|тенге)?",
+    re.IGNORECASE,
+)
 
 
 class FinanceService:
@@ -89,12 +92,18 @@ class FinanceService:
         return max(candidates) if candidates else None
 
     @staticmethod
-    def _match_recipient(text_blob: str, expected_recipient: str | None) -> tuple[str | None, bool]:
+    def _match_recipient(
+        text_blob: str,
+        expected_recipient: str | None,
+    ) -> tuple[str | None, bool]:
         if not expected_recipient:
             return None, True
 
         normalized_text = " ".join(text_blob.lower().split())
-        tokens = [tok.lower() for tok in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]{3,}", expected_recipient)]
+        tokens = [
+            tok.lower()
+            for tok in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]{3,}", expected_recipient)
+        ]
         if not tokens:
             return expected_recipient, True
 
@@ -138,7 +147,11 @@ class FinanceService:
         expected_recipient = (
             game.payment_recipient.strip()
             if game.payment_recipient and game.payment_recipient.strip()
-            else (community_recipient.strip() if isinstance(community_recipient, str) and community_recipient.strip() else None)
+            else (
+                community_recipient.strip()
+                if isinstance(community_recipient, str) and community_recipient.strip()
+                else None
+            )
         )
 
         if normalized_ct == "application/pdf":
@@ -146,7 +159,10 @@ class FinanceService:
         else:
             extracted_text = await self._ocr_image(raw_bytes, normalized_ct)
 
-        detected_recipient, recipient_ok = self._match_recipient(extracted_text, expected_recipient)
+        detected_recipient, recipient_ok = self._match_recipient(
+            extracted_text,
+            expected_recipient,
+        )
         amount = self._parse_amount(extracted_text)
 
         if recipient_ok:
@@ -175,7 +191,11 @@ class FinanceService:
         await self.session.refresh(receipt)
         return receipt
 
-    async def list_game_receipts(self, game_id: uuid.UUID, tg_user_id: int) -> list[PaymentReceipt]:
+    async def list_game_receipts(
+        self,
+        game_id: uuid.UUID,
+        tg_user_id: int,
+    ) -> list[PaymentReceipt]:
         game = await self.games_service.get_game_or_404(game_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
         return await self.repo.list_by_game(game_id)

@@ -6,20 +6,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.domains.communities.telegram_roles import normalize_telegram_role
 from backend.app.domains.players.models import Player
 
 TelegramGroupRole = Literal["creator", "administrator", "member"]
 PlayerGender = Literal["male", "female", "unknown"]
-
-
-def _normalize_role(role: str | None) -> TelegramGroupRole | None:
-    if role == "creator":
-        return "creator"
-    if role == "administrator":
-        return "administrator"
-    if role == "member":
-        return "member"
-    return None
 
 
 def _normalize_gender(gender: str | None) -> PlayerGender:
@@ -67,7 +58,7 @@ class PlayersRepository:
         user_id: UUID | None = None,
         is_active: bool = True,
     ) -> Player:
-        normalized_role = _normalize_role(role) or "member"
+        normalized_role = normalize_telegram_role(role) or "member"
         normalized_gender = _normalize_gender(gender)
         player = Player(
             id=uuid4(),
@@ -108,7 +99,7 @@ class PlayersRepository:
         )
         result = await self.session.execute(stmt)
         player = result.scalars().first()
-        normalized_role = _normalize_role(role)
+        normalized_role = normalize_telegram_role(role)
 
         if player is None:
             return await self.create(

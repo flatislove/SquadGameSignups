@@ -1,12 +1,15 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.communities.models import CommunityRole
+from backend.app.domains.communities.telegram_roles import (
+    TelegramGroupRole,
+    normalize_telegram_role,
+)
+from backend.app.domains.games.presets import load_presets_by_community
 from backend.app.domains.signups.models import (
     CommunityReadModel,
     GameReadModel,
@@ -17,19 +20,8 @@ from backend.app.domains.signups.models import (
 )
 from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipant
 
-TelegramGroupRole = Literal["creator", "administrator", "member"]
-
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
-
-
-def normalize_telegram_role(status: str | CommunityRole | None) -> TelegramGroupRole:
-    value = status.value if isinstance(status, CommunityRole) else status
-    if value in ("creator", "owner"):
-        return "creator"
-    if value in ("administrator", "admin"):
-        return "administrator"
-    return "member"
 
 
 class SignupsRepository:
@@ -64,7 +56,7 @@ class SignupsRepository:
         display_name: str,
         role: TelegramGroupRole | str | None = None,
     ) -> PlayerReadModel:
-        normalized_role = normalize_telegram_role(role)
+        normalized_role = normalize_telegram_role(role) or "member"
         now = datetime.now(timezone.utc)
 
         stmt = select(PlayerReadModel).where(
@@ -107,48 +99,6 @@ class SignupsRepository:
         await self.session.flush()
         return player
 
-    async def _load_presets_by_community(
-        self,
-        community_ids: list[UUID],
-    ) -> tuple[dict[UUID, dict[str, object]], dict[UUID, dict[str, object]]]:
-        if not community_ids:
-            return {}, {}
-
-        rows = (
-            await self.session.execute(
-                text(
-                    """
-                    SELECT
-                        id,
-                        community_id,
-                        default_player_limit,
-                        default_entry_fee,
-                        organizer_name,
-                        payment_details,
-                        is_default,
-                        created_at
-                    FROM public.community_game_presets
-                    WHERE community_id = ANY(:community_ids)
-                    ORDER BY is_default DESC, created_at ASC
-                    """
-                ),
-                {"community_ids": community_ids},
-            )
-        ).mappings().all()
-
-        by_id: dict[UUID, dict[str, object]] = {}
-        default_by_community: dict[UUID, dict[str, object]] = {}
-        for row in rows:
-            item = dict(row)
-            raw_id = item["id"]
-            raw_comm_id = item["community_id"]
-            preset_uuid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
-            comm_uuid = raw_comm_id if isinstance(raw_comm_id, UUID) else UUID(str(raw_comm_id))
-            by_id[preset_uuid] = item
-            if comm_uuid not in default_by_community:
-                default_by_community[comm_uuid] = item
-        return by_id, default_by_community
-
     async def list_available_games(self, community_ids: list[UUID]) -> list[SignupGroupGame]:
         if not community_ids:
             return []
@@ -188,8 +138,9 @@ class SignupsRepository:
         )
 
         rows = (await self.session.execute(stmt)).mappings().all()
-        presets_by_id, default_presets_by_community = await self._load_presets_by_community(
-            community_ids
+        presets_by_id, default_presets_by_community = await load_presets_by_community(
+            self.session,
+            community_ids,
         )
 
         items: list[SignupGroupGame] = []

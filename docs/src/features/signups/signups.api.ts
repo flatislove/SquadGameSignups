@@ -1,4 +1,5 @@
 import { getSelectedCommunityId, getSessionToken } from "../auth/session-store";
+import { apiRequest } from "../../shared/api/http-client";
 
 export type TelegramGroupRole = "creator" | "administrator" | "member";
 
@@ -48,12 +49,16 @@ export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
   return payload.signups.some((entry) => entry.tg_user_id === payload.current_tg_user_id);
 }
 
-function resolveApiBaseUrl(apiBaseUrl?: string): string {
-  return (apiBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
+function resolvePath(path: string, apiBaseUrl?: string): string {
+  const customBase = apiBaseUrl?.trim().replace(/\/+$/, "");
+  return customBase ? `${customBase}${path}` : path;
 }
 
-function buildUrl(
-  baseUrl: string,
+function resolveToken(explicitToken?: string): string | null {
+  return (explicitToken && explicitToken.trim()) || getSessionToken();
+}
+
+function buildQueryPath(
   path: string,
   params?: Record<string, string | null | undefined>
 ): string {
@@ -66,19 +71,7 @@ function buildUrl(
     }
   }
   const qs = query.toString();
-  return qs ? `${baseUrl}${path}?${qs}` : `${baseUrl}${path}`;
-}
-
-function getAuthHeaders(explicitToken?: string, includeJson = true): HeadersInit {
-  const token = (explicitToken && explicitToken.trim()) || getSessionToken();
-  const headers: Record<string, string> = {};
-  if (includeJson) {
-    headers["Content-Type"] = "application/json";
-  }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
+  return qs ? `${path}?${qs}` : path;
 }
 
 export async function getAvailableSignupGames(
@@ -86,19 +79,15 @@ export async function getAvailableSignupGames(
   communityId?: string | null,
   token?: string
 ): Promise<SignupGroupGame[]> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
   const activeCommunityId = communityId !== undefined ? communityId : getSelectedCommunityId();
-  const url = buildUrl(baseUrl, "/signups/games", {
+  const path = buildQueryPath("/signups/games", {
     community_id: activeCommunityId,
   });
 
-  const response = await fetch(url, {
-    headers: getAuthHeaders(token, false),
+  return apiRequest<SignupGroupGame[]>(resolvePath(path, apiBaseUrl), {
+    method: "GET",
+    token: resolveToken(token),
   });
-  if (!response.ok) {
-    throw new Error("Не удалось загрузить игры группы, доступные для записи");
-  }
-  return response.json();
 }
 
 export async function getSignupGameDetails(
@@ -106,14 +95,10 @@ export async function getSignupGameDetails(
   apiBaseUrl?: string,
   token?: string
 ): Promise<SignupGamePagePayload> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}`, {
-    headers: getAuthHeaders(token, false),
+  return apiRequest<SignupGamePagePayload>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
+    method: "GET",
+    token: resolveToken(token),
   });
-  if (!response.ok) {
-    throw new Error("Не удалось загрузить данные выбранной игры");
-  }
-  return response.json();
 }
 
 export async function getCommunityPlayers(
@@ -121,15 +106,14 @@ export async function getCommunityPlayers(
   apiBaseUrl?: string,
   token?: string
 ): Promise<CommunityPlayerOption[]> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/communities/${communityId}/players`, {
-    headers: getAuthHeaders(token, false),
-  });
-  if (!response.ok) {
-    throw new Error("Не удалось загрузить список игроков сообщества");
-  }
+  const json = await apiRequest<unknown>(
+    resolvePath(`/communities/${communityId}/players`, apiBaseUrl),
+    {
+      method: "GET",
+      token: resolveToken(token),
+    }
+  );
 
-  const json: unknown = await response.json();
   const rawItems = Array.isArray(json)
     ? json
     : Array.isArray((json as { items?: unknown })?.items)
@@ -165,15 +149,10 @@ export async function postGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}`, {
+  return apiRequest<void>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
     method: "POST",
-    headers: getAuthHeaders(token),
+    token: resolveToken(token),
   });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || "Ошибка при записи на игру");
-  }
 }
 
 export async function deleteGameSignup(
@@ -181,15 +160,10 @@ export async function deleteGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}`, {
+  return apiRequest<void>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
     method: "DELETE",
-    headers: getAuthHeaders(token, false),
+    token: resolveToken(token),
   });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || "Ошибка при отмене записи");
-  }
 }
 
 export async function postAdminAddSignupEntry(
@@ -198,16 +172,11 @@ export async function postAdminAddSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}/entries`, {
+  return apiRequest<void>(resolvePath(`/signups/${gameId}/entries`, apiBaseUrl), {
     method: "POST",
-    headers: getAuthHeaders(token),
-    body: JSON.stringify({ player_id: playerId }),
+    token: resolveToken(token),
+    body: { player_id: playerId },
   });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || "Не удалось добавить игрока на игру");
-  }
 }
 
 export async function deleteAdminSignupEntry(
@@ -216,15 +185,13 @@ export async function deleteAdminSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}/entries/${signupId}`, {
-    method: "DELETE",
-    headers: getAuthHeaders(token, false),
-  });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || "Не удалось удалить игрока из списка");
-  }
+  return apiRequest<void>(
+    resolvePath(`/signups/${gameId}/entries/${signupId}`, apiBaseUrl),
+    {
+      method: "DELETE",
+      token: resolveToken(token),
+    }
+  );
 }
 
 export async function postMarkSignupPaid(
@@ -233,13 +200,11 @@ export async function postMarkSignupPaid(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-  const response = await fetch(`${baseUrl}/signups/${gameId}/entries/${signupId}/pay`, {
-    method: "POST",
-    headers: getAuthHeaders(token),
-  });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.detail || "Не удалось отметить оплату");
-  }
+  return apiRequest<void>(
+    resolvePath(`/signups/${gameId}/entries/${signupId}/pay`, apiBaseUrl),
+    {
+      method: "POST",
+      token: resolveToken(token),
+    }
+  );
 }

@@ -4,14 +4,13 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import UnauthorizedError
-from backend.app.core.security import verify_session_token
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
 from backend.app.domains.signups.models import UserReadModel
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
@@ -32,21 +31,6 @@ class AdminAddPlayerSignupRequest(BaseModel):
     player_id: UUID
 
 
-def _extract_bearer_token(authorization: str | None) -> str:
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header",
-        )
-    parts = authorization.strip().split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header format",
-        )
-    return parts[1].strip()
-
-
 def _format_display_name(
     first_name: str | None,
     username: str | None,
@@ -64,18 +48,9 @@ def _get_bot_from_request(request: Request) -> Any | None:
 
 
 async def get_current_user(
-    authorization: str | None = Header(default=None),
+    tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CurrentUser:
-    token = _extract_bearer_token(authorization)
-    try:
-        tg_user_id = verify_session_token(token)
-    except UnauthorizedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc) or "Invalid session token",
-        ) from exc
-
     stmt = select(UserReadModel).where(UserReadModel.telegram_id == tg_user_id)
     user = (await session.execute(stmt)).scalar_one_or_none()
     if user is None:

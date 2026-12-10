@@ -17,6 +17,7 @@ from backend.app.domains.announcements.schemas import AnnouncementCreateRequest
 from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameStatus
+from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.notifications.service import NotificationsService
 
 
@@ -128,63 +129,6 @@ class AnnouncementsService:
         map_link = (row.map_link or "").strip() or None
         return name, map_link
 
-    async def _resolve_preset(
-        self,
-        community_id: UUID,
-        preset_id: UUID | None = None,
-    ) -> dict[str, Any] | None:
-        if preset_id is not None:
-            row = (
-                await self.session.execute(
-                    text(
-                        """
-                        SELECT
-                            id,
-                            community_id,
-                            default_player_limit,
-                            default_entry_fee,
-                            default_start_time,
-                            default_end_time,
-                            default_venue_id,
-                            organizer_name,
-                            payment_details
-                        FROM public.community_game_presets
-                        WHERE id = :preset_id AND community_id = :community_id
-                        LIMIT 1
-                        """
-                    ),
-                    {"preset_id": preset_id, "community_id": community_id},
-                )
-            ).mappings().first()
-            if row is None:
-                raise NotFoundError("Game preset not found")
-            return dict(row)
-
-        row = (
-            await self.session.execute(
-                text(
-                    """
-                    SELECT
-                        id,
-                        community_id,
-                        default_player_limit,
-                        default_entry_fee,
-                        default_start_time,
-                        default_end_time,
-                        default_venue_id,
-                        organizer_name,
-                        payment_details
-                    FROM public.community_game_presets
-                    WHERE community_id = :community_id
-                    ORDER BY is_default DESC, created_at ASC
-                    LIMIT 1
-                    """
-                ),
-                {"community_id": community_id},
-            )
-        ).mappings().first()
-        return dict(row) if row is not None else None
-
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         items = await self.repo.list_by_community(community_id)
@@ -251,9 +195,11 @@ class AnnouncementsService:
         if author is None:
             raise UnauthorizedError("Authenticated user not found")
 
-        preset = await self._resolve_preset(
+        preset = await resolve_community_preset(
+            self.session,
             payload.community_id,
             getattr(payload, "preset_id", None),
+            raise_if_missing=True,
         )
 
         game = await self._resolve_game(
@@ -263,7 +209,12 @@ class AnnouncementsService:
         )
 
         if preset is None and getattr(game, "preset_id", None) is not None:
-            preset = await self._resolve_preset(payload.community_id, game.preset_id)
+            preset = await resolve_community_preset(
+                self.session,
+                payload.community_id,
+                game.preset_id,
+                raise_if_missing=True,
+            )
 
         target_chat_id = payload.target_chat_id
         if target_chat_id is None:

@@ -4,7 +4,6 @@ import asyncio
 from uuid import UUID
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,21 +18,8 @@ from backend.app.domains.communities.schemas import (
     CommunityUpdateRequest,
     TelegramGroupUpsertIn,
 )
+from backend.app.domains.communities.telegram_roles import resolve_community_role
 from backend.app.domains.players.models import Player
-
-
-def _map_member_role(member: object) -> CommunityRole | None:
-    status = getattr(member, "status", None)
-    if status == "creator":
-        return CommunityRole.CREATOR
-    if status == "administrator":
-        return CommunityRole.ADMINISTRATOR
-    if status == "member":
-        return CommunityRole.MEMBER
-    if status == "restricted":
-        is_member = getattr(member, "is_member", True)
-        return CommunityRole.MEMBER if is_member is not False else None
-    return None
 
 
 class CommunitiesService:
@@ -47,21 +33,6 @@ class CommunitiesService:
         if community is None:
             raise NotFoundError("Community not found")
         return community
-
-    async def _resolve_member_role(
-        self,
-        bot_client: Bot,
-        community: Community,
-        tg_user_id: int,
-    ) -> CommunityRole | None:
-        try:
-            member = await bot_client.get_chat_member(
-                chat_id=community.chat_id,
-                user_id=tg_user_id,
-            )
-        except (TelegramForbiddenError, TelegramBadRequest):
-            return None
-        return _map_member_role(member)
 
     async def _sync_player_role_if_exists(
         self,
@@ -84,10 +55,18 @@ class CommunitiesService:
             raise ForbiddenError("Community is inactive")
 
         if self.bot is not None:
-            role = await self._resolve_member_role(self.bot, community, tg_user_id)
+            role = await resolve_community_role(
+                self.bot,
+                chat_id=community.chat_id,
+                tg_user_id=tg_user_id,
+            )
         else:
             async with Bot(token=settings.bot_token) as bot_client:
-                role = await self._resolve_member_role(bot_client, community, tg_user_id)
+                role = await resolve_community_role(
+                    bot_client,
+                    chat_id=community.chat_id,
+                    tg_user_id=tg_user_id,
+                )
 
         if role is None:
             raise ForbiddenError("User is not a member of this community")
@@ -132,7 +111,11 @@ class CommunitiesService:
             comm: Community,
         ) -> tuple[Community, CommunityRole] | None:
             async with semaphore:
-                role = await self._resolve_member_role(bot_client, comm, tg_user_id)
+                role = await resolve_community_role(
+                    bot_client,
+                    chat_id=comm.chat_id,
+                    tg_user_id=tg_user_id,
+                )
                 if role is None:
                     return None
                 return (comm, role)

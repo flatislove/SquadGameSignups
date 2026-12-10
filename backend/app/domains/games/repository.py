@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.domains.games.models import Game, GameSignup, GameStatus, SignupStatus
+from backend.app.domains.games.models import Game, GameSignup, GameStatus
 
 _UNSET = object()
 
@@ -69,7 +69,7 @@ class GamesRepository:
     async def count_signups(self, game_id: uuid.UUID) -> int:
         stmt = select(func.count(GameSignup.id)).where(
             GameSignup.game_id == game_id,
-            GameSignup.signup_status != SignupStatus.CANCELLED.value,
+            GameSignup.signup_status != "cancelled",
         )
         result = await self.session.execute(stmt)
         return int(result.scalar_one() or 0)
@@ -81,66 +81,21 @@ class GamesRepository:
             select(GameSignup.game_id, func.count(GameSignup.id))
             .where(
                 GameSignup.game_id.in_(game_ids),
-                GameSignup.signup_status != SignupStatus.CANCELLED.value,
+                GameSignup.signup_status != "cancelled",
             )
             .group_by(GameSignup.game_id)
         )
         result = await self.session.execute(stmt)
         return {game_id: int(cnt) for game_id, cnt in result.all()}
 
-    async def get_signup(
-        self,
-        game_id: uuid.UUID,
-        player_id: uuid.UUID,
-        *,
-        include_cancelled: bool = False,
-    ) -> GameSignup | None:
-        conditions = [
-            GameSignup.game_id == game_id,
-            GameSignup.player_id == player_id,
-        ]
-        if not include_cancelled:
-            conditions.append(GameSignup.signup_status != SignupStatus.CANCELLED.value)
-        stmt = select(GameSignup).where(*conditions)
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
     async def list_signups(self, game_id: uuid.UUID) -> list[GameSignup]:
         stmt = (
             select(GameSignup)
             .where(
                 GameSignup.game_id == game_id,
-                GameSignup.signup_status != SignupStatus.CANCELLED.value,
+                GameSignup.signup_status != "cancelled",
             )
             .order_by(GameSignup.created_at.asc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-
-    async def add_signup(
-        self,
-        game_id: uuid.UUID,
-        community_id: uuid.UUID,
-        player_id: uuid.UUID,
-        signup_status: str = SignupStatus.CONFIRMED.value,
-    ) -> GameSignup:
-        existing = await self.get_signup(game_id, player_id, include_cancelled=True)
-        if existing is not None:
-            existing.community_id = community_id
-            existing.signup_status = signup_status
-            await self.session.flush()
-            return existing
-
-        signup = GameSignup(
-            game_id=game_id,
-            community_id=community_id,
-            player_id=player_id,
-            signup_status=signup_status,
-        )
-        self.session.add(signup)
-        await self.session.flush()
-        return signup
-
-    async def delete_signup(self, signup: GameSignup) -> None:
-        signup.signup_status = SignupStatus.CANCELLED.value
-        await self.session.flush()

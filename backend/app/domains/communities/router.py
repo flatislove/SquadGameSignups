@@ -3,12 +3,11 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import UnauthorizedError
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.schemas import (
     AccessibleCommunityResponse,
     CommunityCreateRequest,
@@ -20,24 +19,8 @@ from backend.app.domains.communities.service import CommunitiesService
 router = APIRouter(prefix="/communities", tags=["communities"])
 
 
-def _extract_bearer_token(authorization: str | None) -> str:
-    if not authorization:
-        raise UnauthorizedError("Missing Authorization header")
-    parts = authorization.strip().split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
-        raise UnauthorizedError("Invalid Authorization header format")
-    return parts[1].strip()
-
-
 def _get_bot(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
-
-
-async def get_current_tg_user_id(
-    authorization: str | None = Header(default=None),
-) -> int:
-    token = _extract_bearer_token(authorization)
-    return await AuthService().get_current_tg_user_id(token)
 
 
 @router.get("", response_model=list[AccessibleCommunityResponse])

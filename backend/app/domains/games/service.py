@@ -5,15 +5,15 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import AppError, ConflictError, NotFoundError
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.core.time import utc_now
-from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.games.models import Game, GameSignup, GameStatus, SignupStatus
+from backend.app.domains.games.models import Game, GameStatus
+from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.games.schemas import (
     GameCreateRequest,
@@ -46,7 +46,6 @@ class GamesService:
         self.repo = GamesRepository(session)
         self.communities_repo = CommunitiesRepository(session)
         self.communities_service = CommunitiesService(session)
-        self.auth_service = AuthService(session)
         self.balancer = TrueSkillBalancer()
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
@@ -58,110 +57,6 @@ class GamesService:
         if game is None:
             raise NotFoundError("Game not found")
         return game
-
-    async def _resolve_preset(
-        self,
-        community_id: uuid.UUID,
-        preset_id: uuid.UUID | None,
-    ) -> dict[str, Any] | None:
-        if preset_id is not None:
-            row = (
-                await self.session.execute(
-                    text(
-                        """
-                        SELECT
-                            id,
-                            community_id,
-                            default_player_limit,
-                            default_entry_fee,
-                            default_start_time,
-                            default_end_time,
-                            default_venue_id,
-                            organizer_name,
-                            payment_details
-                        FROM public.community_game_presets
-                        WHERE id = :preset_id AND community_id = :community_id
-                        LIMIT 1
-                        """
-                    ),
-                    {"preset_id": preset_id, "community_id": community_id},
-                )
-            ).mappings().first()
-            if row is None:
-                raise NotFoundError("Game preset not found")
-            return dict(row)
-
-        row = (
-            await self.session.execute(
-                text(
-                    """
-                    SELECT
-                        id,
-                        community_id,
-                        default_player_limit,
-                        default_entry_fee,
-                        default_start_time,
-                        default_end_time,
-                        default_venue_id,
-                        organizer_name,
-                        payment_details
-                    FROM public.community_game_presets
-                    WHERE community_id = :community_id
-                    ORDER BY is_default DESC, created_at ASC
-                    LIMIT 1
-                    """
-                ),
-                {"community_id": community_id},
-            )
-        ).mappings().first()
-        return dict(row) if row is not None else None
-
-    async def _resolve_player_id(
-        self,
-        community_id: uuid.UUID,
-        user_id: uuid.UUID,
-        display_name: str,
-        tg_user_id: int,
-        username: str | None,
-    ) -> uuid.UUID:
-        existing_row = (
-            await self.session.execute(
-                text(
-                    """
-                    SELECT id FROM public.players
-                    WHERE community_id = :community_id AND user_id = :user_id
-                    LIMIT 1
-                    """
-                ),
-                {"community_id": community_id, "user_id": user_id},
-            )
-        ).first()
-        if existing_row is not None:
-            return existing_row.id
-
-        created = (
-            await self.session.execute(
-                text(
-                    """
-                    INSERT INTO public.players (
-                        community_id, user_id, telegram_id, telegram_username, name, is_active
-                    )
-                    VALUES (
-                        :community_id, :user_id, :telegram_id, :telegram_username, :name, true
-                    )
-                    RETURNING id
-                    """
-                ),
-                {
-                    "community_id": community_id,
-                    "user_id": user_id,
-                    "telegram_id": tg_user_id,
-                    "telegram_username": username,
-                    "name": display_name,
-                },
-            )
-        ).one()
-        return created.id
 
     async def to_game_response(
         self,
@@ -177,7 +72,12 @@ class GamesService:
         )
         resolved_preset = preset
         if resolved_preset is None and game.preset_id is not None:
-            resolved_preset = await self._resolve_preset(game.community_id, game.preset_id)
+            resolved_preset = await resolve_community_preset(
+                self.session,
+                game.community_id,
+                game.preset_id,
+                raise_if_missing=True,
+            )
 
         data = GameResponse.model_validate(game)
         data.signups_count = resolved_count
@@ -194,7 +94,12 @@ class GamesService:
         await self.communities_service.get_community_or_404(payload.community_id)
         await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
 
-        preset = await self._resolve_preset(payload.community_id, getattr(payload, "preset_id", None))
+        preset = await resolve_community_preset(
+            self.session,
+            payload.community_id,
+            getattr(payload, "preset_id", None),
+            raise_if_missing=True,
+        )
 
         game_date = getattr(payload, "game_date", None) or (
             payload.starts_at.date()
@@ -241,7 +146,12 @@ class GamesService:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         games = await self.repo.list_by_community(community_id)
         counts = await self.repo.count_signups_by_games([g.id for g in games])
-        default_preset = await self._resolve_preset(community_id, None)
+        default_preset = await resolve_community_preset(
+            self.session,
+            community_id,
+            None,
+            raise_if_missing=True,
+        )
         return [
             await self.to_game_response(
                 g,
@@ -261,7 +171,12 @@ class GamesService:
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         if getattr(payload, "preset_id", None) is not None:
-            preset = await self._resolve_preset(game.community_id, payload.preset_id)
+            preset = await resolve_community_preset(
+                self.session,
+                game.community_id,
+                payload.preset_id,
+                raise_if_missing=True,
+            )
             game.preset_id = preset["id"] if preset is not None else None
         if payload.title is not None:
             game.title = payload.title.strip()
@@ -285,79 +200,6 @@ class GamesService:
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)
-
-    async def signup(self, game_id: uuid.UUID, tg_user_id: int) -> GameSignup:
-        game = await self.get_game_or_404(game_id, for_update=True)
-        await self.communities_service.ensure_member(game.community_id, tg_user_id)
-        user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
-
-        display_name = (
-            getattr(user, "first_name", None)
-            or getattr(user, "username", None)
-            or f"Player {tg_user_id}"
-        )
-        player_id = await self._resolve_player_id(
-            community_id=game.community_id,
-            user_id=user.id,
-            display_name=display_name,
-            tg_user_id=tg_user_id,
-            username=getattr(user, "username", None),
-        )
-
-        if game.status != GameStatus.OPEN.value:
-            raise ConflictError("Signups are closed for this game")
-
-        existing = await self.repo.get_signup(game_id, player_id, include_cancelled=False)
-        if existing is not None:
-            return existing
-
-        preset = await self._resolve_preset(game.community_id, game.preset_id)
-        player_limit = (
-            int(preset["default_player_limit"])
-            if preset is not None and preset.get("default_player_limit") is not None
-            else 18
-        )
-
-        confirmed_count = await self.repo.count_signups(game_id)
-        if confirmed_count >= player_limit:
-            raise ConflictError(f"Game capacity ({player_limit}) reached")
-
-        game_signup = await self.repo.add_signup(
-            game_id=game_id,
-            community_id=game.community_id,
-            player_id=player_id,
-            signup_status=SignupStatus.CONFIRMED.value,
-        )
-        await self.session.commit()
-        await self.session.refresh(game_signup)
-        return game_signup
-
-    async def cancel_signup(self, game_id: uuid.UUID, tg_user_id: int) -> None:
-        game = await self.get_game_or_404(game_id, for_update=True)
-        await self.communities_service.ensure_member(game.community_id, tg_user_id)
-        if game.status != GameStatus.OPEN.value:
-            raise ConflictError("Cannot cancel signup after game starts or closes")
-
-        user = await self.auth_service.get_or_create_by_tg_user_id(tg_user_id)
-        display_name = (
-            getattr(user, "first_name", None)
-            or getattr(user, "username", None)
-            or f"Player {tg_user_id}"
-        )
-        player_id = await self._resolve_player_id(
-            community_id=game.community_id,
-            user_id=user.id,
-            display_name=display_name,
-            tg_user_id=tg_user_id,
-            username=getattr(user, "username", None),
-        )
-
-        game_signup = await self.repo.get_signup(game_id, player_id, include_cancelled=False)
-        if game_signup is None:
-            raise NotFoundError("Signup not found")
-
-        await self.repo.delete_signup(game_signup)
-        await self.session.commit()
 
     async def balance_teams(self, game_id: uuid.UUID, tg_user_id: int) -> TeamBalanceResult:
         game = await self.get_game_or_404(game_id)

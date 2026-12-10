@@ -5,8 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.router import get_current_tg_user_id
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.community_actions.schemas import (
     CommunityActionCreate,
@@ -24,9 +24,7 @@ async def _ensure_community_access(
     tg_user_id: int,
 ) -> None:
     communities_service = CommunitiesService(session)
-    ensure_member = getattr(communities_service, "ensure_member", None)
-    if callable(ensure_member):
-        await ensure_member(community_id, tg_user_id)
+    await communities_service.ensure_member(community_id, tg_user_id)
 
 
 @router.get(
@@ -35,6 +33,20 @@ async def _ensure_community_access(
 )
 async def list_community_actions(
     community_id: UUID = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[CommunityActionResponse]:
+    await _ensure_community_access(session, community_id, tg_user_id)
+    service = CommunityActionsService(session)
+    return await service.list_actions(community_id)
+
+
+@router.get(
+    "/communities/{community_id}/actions",
+    response_model=list[CommunityActionResponse],
+)
+async def list_community_actions_by_community(
+    community_id: UUID,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[CommunityActionResponse]:
@@ -69,7 +81,11 @@ async def update_community_action(
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityActionResponse:
     service = CommunityActionsService(session)
-    return await service.update_action(action_id, payload)
+    return await service.update_action(
+        action_id,
+        payload,
+        actor_tg_user_id=tg_user_id,
+    )
 
 
 @router.delete(
@@ -82,4 +98,7 @@ async def delete_community_action(
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
     service = CommunityActionsService(session)
-    await service.delete_action(action_id)
+    await service.delete_action(
+        action_id,
+        actor_tg_user_id=tg_user_id,
+    )

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Set
+from uuid import UUID
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +11,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 class ReportsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def resolve_community_player_id(
+        self,
+        community_id: str | UUID,
+        tg_user_id: int,
+    ) -> Optional[str]:
+        sql = text("""
+            SELECT p.id
+            FROM public.players p
+            LEFT JOIN public.users u ON u.id = p.user_id
+            WHERE p.community_id = CAST(:community_id AS uuid)
+              AND (
+                  p.telegram_id = :tg_user_id
+                  OR u.tg_user_id = :tg_user_id
+              )
+            ORDER BY p.is_active DESC, p.created_at ASC
+            LIMIT 1
+        """)
+        row = (
+            await self._session.execute(
+                sql,
+                {
+                    "community_id": str(community_id),
+                    "tg_user_id": tg_user_id,
+                },
+            )
+        ).first()
+        return str(row[0]) if row and row[0] is not None else None
 
     async def list_community_games(self, community_id: str) -> List[Dict[str, Any]]:
         sql = text("""

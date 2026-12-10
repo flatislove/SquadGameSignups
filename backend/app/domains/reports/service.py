@@ -15,6 +15,11 @@ from .schemas import (
 
 
 class ReportsRepositoryProtocol(Protocol):
+    async def resolve_community_player_id(
+        self,
+        community_id: str,
+        tg_user_id: int,
+    ) -> Optional[str]: ...
     async def list_community_games(self, community_id: str) -> List[Dict[str, Any]]: ...
     async def list_community_matches(self, community_id: str) -> List[Dict[str, Any]]: ...
     async def get_signup_player_ids_by_game(self, community_id: str) -> Dict[str, Set[str]]: ...
@@ -47,13 +52,23 @@ class ReportsService:
             return str(match.get("team_b_id") or "")
         return None
 
+    async def resolve_community_player_id(
+        self,
+        community_id: str,
+        tg_user_id: int,
+    ) -> Optional[str]:
+        return await self._repo.resolve_community_player_id(
+            community_id=community_id,
+            tg_user_id=tg_user_id,
+        )
+
     async def get_game(self, community_id: str, game_id: str) -> Optional[Dict[str, Any]]:
         return await self._repo.get_game(community_id=community_id, game_id=game_id)
 
     async def build_overview(
         self,
         community_id: str,
-        user_player_id: str,
+        user_player_id: Optional[str] = None,
     ) -> ReportsOverviewOut:
         games = await self._repo.list_community_games(community_id)
         matches = await self._repo.list_community_matches(community_id)

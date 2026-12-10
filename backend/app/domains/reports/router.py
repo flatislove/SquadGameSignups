@@ -5,9 +5,9 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.core.errors import AppError, NotFoundError
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.router import get_current_tg_user_id
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.reports.repository import ReportsRepository
 from backend.app.domains.reports.schemas import GameReportDetailsOut, ReportsOverviewOut
@@ -30,6 +30,10 @@ def _parse_uuid(value: str, field_name: str) -> uuid.UUID:
         ) from exc
 
 
+def _build_reports_service(session: AsyncSession) -> ReportsService:
+    return ReportsService(ReportsRepository(session))
+
+
 @router.get("", response_model=ReportsOverviewOut)
 async def get_community_reports(
     community_id: str,
@@ -39,12 +43,11 @@ async def get_community_reports(
     valid_community_id = _parse_uuid(community_id, "community_id")
     await CommunitiesService(session).ensure_member(valid_community_id, tg_user_id)
 
-    repo = ReportsRepository(session)
-    user_player_id = await repo.resolve_community_player_id(
+    service = _build_reports_service(session)
+    user_player_id = await service.resolve_community_player_id(
         community_id=str(valid_community_id),
         tg_user_id=tg_user_id,
     )
-    service = ReportsService(repo)
     return await service.build_overview(
         community_id=str(valid_community_id),
         user_player_id=user_player_id,
@@ -62,7 +65,7 @@ async def get_game_report_details(
     valid_game_id = _parse_uuid(game_id, "game_id")
     await CommunitiesService(session).ensure_member(valid_community_id, tg_user_id)
 
-    service = ReportsService(ReportsRepository(session))
+    service = _build_reports_service(session)
     game = await service.get_game(
         community_id=str(valid_community_id),
         game_id=str(valid_game_id),

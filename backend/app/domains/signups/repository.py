@@ -42,14 +42,14 @@ class SignupsRepository:
             username=None,
             first_name=None,
         )
-        self.session.add(user)
         try:
-            await self.session.commit()
-            await self.session.refresh(user)
+            async with self.session.begin_nested():
+                self.session.add(user)
+                await self.session.flush()
+            return user
         except IntegrityError:
-            await self.session.rollback()
             user = (await self.session.execute(stmt)).scalar_one()
-        return user
+            return user
 
     async def get_active_community_ids(self) -> list[UUID]:
         stmt = select(CommunityReadModel.id).where(CommunityReadModel.is_active.is_(True))

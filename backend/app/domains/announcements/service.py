@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, NotFoundError, UnauthorizedError
@@ -18,7 +17,9 @@ from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import Game, GameStatus
 from backend.app.domains.games.presets import resolve_community_preset
+from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.notifications.service import NotificationsService
+from backend.app.domains.venues.repository import VenuesRepository
 
 
 def _resolve_game_window(
@@ -98,35 +99,26 @@ class AnnouncementsService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.repo = AnnouncementsRepository(session)
+        self.games_repo = GamesRepository(session)
+        self.venues_repo = VenuesRepository(session)
         self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session)
         self.notifications_service = NotificationsService(session)
 
     async def _get_venue_info(
         self,
+        community_id: UUID,
         venue_id: UUID | None,
     ) -> tuple[str | None, str | None]:
         if venue_id is None:
             return None, None
 
-        row = (
-            await self.session.execute(
-                text(
-                    """
-                    SELECT name, map_link
-                    FROM public.venues
-                    WHERE id = :venue_id
-                    LIMIT 1
-                    """
-                ),
-                {"venue_id": venue_id},
-            )
-        ).first()
-        if row is None:
+        venue = await self.venues_repo.get_by_id_in_community(community_id, venue_id)
+        if venue is None:
             return None, None
 
-        name = (row.name or "").strip() or None
-        map_link = (row.map_link or "").strip() or None
+        name = (getattr(venue, "name", None) or "").strip() or None
+        map_link = (getattr(venue, "map_link", None) or "").strip() or None
         return name, map_link
 
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
@@ -144,13 +136,15 @@ class AnnouncementsService:
         preset: dict[str, Any] | None = None,
     ) -> Game:
         if payload.game_id is not None:
-            game = (
-                await self.session.execute(select(Game).where(Game.id == payload.game_id))
-            ).scalar_one_or_none()
+            game = await self.games_repo.get_by_id(payload.game_id)
             if game is None:
                 raise NotFoundError("Game not found")
             if game.community_id != payload.community_id:
                 raise ConflictError("Game belongs to another community")
+            if hasattr(self.repo, "get_by_game_id"):
+                existing = await self.repo.get_by_game_id(game.id)
+                if existing is not None:
+                    raise ConflictError("Announcement for this game already exists")
             return game
 
         game_date, start_time, end_time = _resolve_game_window(
@@ -161,6 +155,11 @@ class AnnouncementsService:
         venue_id = getattr(payload, "venue_id", None) or (
             preset.get("default_venue_id") if preset else None
         )
+        if venue_id is not None:
+            venue = await self.venues_repo.get_by_id_in_community(payload.community_id, venue_id)
+            if venue is None:
+                raise NotFoundError("Venue not found in community")
+
         preset_id = preset["id"] if preset is not None else getattr(payload, "preset_id", None)
         clean_title = (
             getattr(payload, "title", None)
@@ -168,20 +167,16 @@ class AnnouncementsService:
             or "Game"
         ).strip()
 
-        game = Game(
-            id=uuid.uuid4(),
+        return await self.games_repo.create_game(
             community_id=payload.community_id,
-            venue_id=venue_id,
             preset_id=preset_id,
+            venue_id=venue_id,
             title=clean_title,
             game_date=game_date,
             start_time=start_time,
             end_time=end_time,
             status=GameStatus.OPEN.value,
         )
-        self.session.add(game)
-        await self.session.flush()
-        return game
 
     async def create_announcement(
         self,
@@ -227,10 +222,14 @@ class AnnouncementsService:
             "immediate" if payload.publish_mode == "now" else payload.publish_mode
         )
         publish_at = getattr(payload, "publish_at", None)
+        now_dt = utc_now()
         should_enqueue_now = normalized_mode != "scheduled" or (
             publish_at is not None
-            and publish_at
-            <= datetime.now(publish_at.tzinfo if publish_at.tzinfo else timezone.utc)
+            and publish_at <= (
+                now_dt.astimezone(publish_at.tzinfo)
+                if publish_at.tzinfo is not None
+                else now_dt.replace(tzinfo=None)
+            )
         )
 
         announcement = await self.repo.create_announcement(
@@ -242,7 +241,10 @@ class AnnouncementsService:
             publish_mode=normalized_mode,
         )
 
-        venue_name, venue_map_link = await self._get_venue_info(game.venue_id)
+        venue_name, venue_map_link = await self._get_venue_info(
+            payload.community_id,
+            game.venue_id,
+        )
         player_limit = (
             int(preset["default_player_limit"])
             if preset is not None and preset.get("default_player_limit") is not None

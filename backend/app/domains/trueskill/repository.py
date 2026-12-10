@@ -20,6 +20,8 @@ class TrueSkillRepository:
         self,
         community_id: uuid.UUID,
         player_ids: list[uuid.UUID],
+        *,
+        for_update: bool = False,
     ) -> dict[uuid.UUID, PlayerRating]:
         if not player_ids:
             return {}
@@ -28,6 +30,8 @@ class TrueSkillRepository:
             PlayerRating.community_id == community_id,
             PlayerRating.player_id.in_(unique_ids),
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await self.session.execute(stmt)
         return {row.player_id: row for row in result.scalars().all()}
 
@@ -44,6 +48,7 @@ class TrueSkillRepository:
         existing = await self.get_by_community_and_players(
             community_id,
             list(updates_by_player_id.keys()),
+            for_update=True,
         )
         now_ts = matched_at or utc_now()
         saved: dict[uuid.UUID, PlayerRating] = {}

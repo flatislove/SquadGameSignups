@@ -33,6 +33,7 @@ from backend.app.domains.trueskill.schemas import (
     UpdatedRating,
 )
 from backend.app.domains.trueskill.service import TrueSkillBalancer
+from backend.app.domains.venues.repository import VenuesRepository
 
 
 def _normalize_time_window(
@@ -64,9 +65,21 @@ class GamesService:
         self.session = session
         self.bot = bot
         self.repo = GamesRepository(session)
+        self.venues_repo = VenuesRepository(session)
         self.communities_service = CommunitiesService(session, bot=bot)
         self.ratings_repo = TrueSkillRepository(session)
         self.balancer = TrueSkillBalancer()
+
+    async def _validate_venue_in_community(
+        self,
+        community_id: uuid.UUID,
+        venue_id: uuid.UUID | None,
+    ) -> None:
+        if venue_id is None:
+            return
+        venue = await self.venues_repo.get_by_id_in_community(community_id, venue_id)
+        if venue is None:
+            raise NotFoundError("Venue not found in community")
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
         game = (
@@ -157,6 +170,8 @@ class GamesService:
         venue_id = getattr(payload, "venue_id", None) or (
             preset.get("default_venue_id") if preset else None
         )
+        await self._validate_venue_in_community(payload.community_id, venue_id)
+
         preset_id = preset["id"] if preset is not None else getattr(payload, "preset_id", None)
 
         game = await self.repo.create_game(
@@ -210,6 +225,8 @@ class GamesService:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
+        updates: dict[str, Any] = {}
+
         if getattr(payload, "preset_id", None) is not None:
             preset = await resolve_community_preset(
                 self.session,
@@ -217,28 +234,32 @@ class GamesService:
                 payload.preset_id,
                 raise_if_missing=True,
             )
-            game.preset_id = preset["id"] if preset is not None else None
+            updates["preset_id"] = preset["id"] if preset is not None else None
         if payload.title is not None:
-            game.title = payload.title.strip()
+            updates["title"] = payload.title.strip()
         if getattr(payload, "venue_id", None) is not None:
-            game.venue_id = payload.venue_id
+            await self._validate_venue_in_community(game.community_id, payload.venue_id)
+            updates["venue_id"] = payload.venue_id
         if getattr(payload, "game_date", None) is not None:
-            game.game_date = payload.game_date
+            updates["game_date"] = payload.game_date
 
         new_start = payload.start_time if payload.start_time is not None else game.start_time
         new_end = payload.end_time if payload.end_time is not None else game.end_time
         if payload.start_time is not None or payload.end_time is not None:
             if new_end <= new_start:
                 raise AppError("INVALID_TIME_RANGE", "end_time must be after start_time")
-            game.start_time = new_start
-            game.end_time = new_end
+            updates["start_time"] = new_start
+            updates["end_time"] = new_end
 
         if payload.status is not None:
-            game.status = (
+            updates["status"] = (
                 payload.status.value
                 if isinstance(payload.status, GameStatus)
                 else str(payload.status)
             )
+
+        if updates:
+            await self.repo.update_game(game, **updates)
 
         await self.session.commit()
         await self.session.refresh(game)
@@ -321,7 +342,7 @@ class GamesService:
             updates_by_player_id,
             matched_at=utc_now(),
         )
-        game.status = GameStatus.CLOSED.value
+        await self.repo.update_game(game, status=GameStatus.CLOSED.value)
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)

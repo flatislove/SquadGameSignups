@@ -18,7 +18,11 @@ from backend.app.domains.communities.telegram_roles import (
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.repository import SignupsRepository
-from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
+from backend.app.domains.signups.schemas import (
+    SignupGamePagePayload,
+    SignupGroupGame,
+    SignupParticipant,
+)
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
@@ -64,7 +68,6 @@ class SignupsService:
             raise ForbiddenError("Недостаточно прав для выполнения действия")
 
     async def _resolve_and_sync_player(
-        self,
         *,
         community_id: UUID,
         chat_id: int,
@@ -110,6 +113,13 @@ class SignupsService:
             else await self.repo.get_active_community_ids()
         )
         return await self.repo.list_available_games(target_ids)
+
+    async def list_game_signups(self, game_id: UUID) -> list[SignupParticipant]:
+        loaded = await self.repo.get_game_context(game_id)
+        if not loaded:
+            raise NotFoundError("Игра не найдена")
+        game, _, _ = loaded
+        return await self.repo.list_game_signups(game.id)
 
     async def get_game_details(
         self,

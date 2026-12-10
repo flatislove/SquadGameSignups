@@ -54,7 +54,7 @@ async def list_game_signups(
     await games_service.communities_service.ensure_member(game.community_id, tg_user_id)
 
     signups_service = SignupsService(session)
-    return await signups_service.repo.list_game_signups(game_id)
+    return await signups_service.list_game_signups(game_id)
 
 
 @router.patch("/{game_id}", response_model=GameResponse)

@@ -6,6 +6,10 @@ import {
   fetchCommunityGames,
   type GameSummaryItem,
 } from '../features/match-tracker/match-tracker.api';
+import {
+  formatGameStatus,
+  isClosedGameStatus,
+} from '../shared/game-status';
 
 interface GamesListPageProps {
   apiBaseUrl?: string;
@@ -15,12 +19,6 @@ interface GamesListPageProps {
 }
 
 type StatusFilter = 'all' | 'active' | 'closed';
-
-const CLOSED_STATUSES = new Set(['closed', 'cancelled']);
-
-function isClosedGame(status: string): boolean {
-  return CLOSED_STATUSES.has((status || '').toLowerCase());
-}
 
 function formatTimeRange(startTime: string, endTime: string): string {
   const start = startTime ? startTime.slice(0, 5) : '--:--';
@@ -51,7 +49,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     const active: GameSummaryItem[] = [];
     const closed: GameSummaryItem[] = [];
     for (const item of games) {
-      if (isClosedGame(item.status)) {
+      if (isClosedGameStatus(item.status)) {
         closed.push(item);
       } else {
         active.push(item);
@@ -80,7 +78,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
 
   const renderGameCard = (g: GameSummaryItem) => {
     const isOpening = openingGameId === g.id;
-    const closed = isClosedGame(g.status);
+    const closed = isClosedGameStatus(g.status);
     return (
       <button
         key={g.id}
@@ -113,7 +111,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
               />
             ) : (
               <span className={`badge ${closed ? 'text-bg-dark border border-secondary' : 'text-bg-secondary'}`}>
-                {g.status}
+                {formatGameStatus(g.status)}
               </span>
             )}
             {g.announcement_status && (

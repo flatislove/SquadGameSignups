@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useSignupSession } from "../app/providers";
 import { setSelectedCommunityId, setSessionToken } from "../features/auth/session-store";
-import type { CommunityRole, UserCommunity } from "../features/communities/communities.api";
+import type { UserCommunity } from "../features/communities/communities.api";
 import {
   fetchMatchWorkspace,
   type GameSummaryItem,
   type MatchWorkspaceResponse,
 } from "../features/match-tracker/match-tracker.api";
+import { isManagerRole } from "../shared/community-role";
 import { GameLineupsPage } from "./live_match/GameLineupsPage";
 import { GameMatchPage } from "./live_match/GameMatchPage";
 import { GamesListPage } from "./GamesListPage";
@@ -35,10 +36,6 @@ interface PendingLiveSelection {
   game: GameSummaryItem;
   workspace: MatchWorkspaceResponse;
   liveMatches: LiveWorkspaceMatch[];
-}
-
-function hasAdminRights(role: CommunityRole): boolean {
-  return role === "creator" || role === "administrator";
 }
 
 function focusWorkspaceOnMatch(
@@ -75,7 +72,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
 
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
-  const isCommunityAdmin = hasAdminRights(community.role);
+  const isCommunityAdmin = isManagerRole(community.role);
 
   useEffect(() => {
     if (token && token.trim()) {
@@ -89,6 +86,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     setSelectedGameId(null);
     setSelectedMatchGame(null);
     setMatchSubView("match");
+    setWorkspaceByGame({});
     setPendingPicker(null);
   }, [communityId]);
 

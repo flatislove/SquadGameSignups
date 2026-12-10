@@ -1,7 +1,12 @@
 import { getSelectedCommunityId, getSessionToken } from "../auth/session-store";
 import { apiRequest } from "../../shared/api/http-client";
+import {
+  isManagerRole,
+  type CommunityRole,
+} from "../../shared/community-role";
 
-export type TelegramGroupRole = "creator" | "administrator" | "member";
+export type TelegramGroupRole = CommunityRole;
+export { isManagerRole };
 
 export interface SignupGroupGame {
   id: string;
@@ -39,10 +44,6 @@ export interface CommunityPlayerOption {
   id: string;
   name: string;
   username?: string | null;
-}
-
-export function isManagerRole(role?: TelegramGroupRole | null): boolean {
-  return role === "creator" || role === "administrator";
 }
 
 export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {

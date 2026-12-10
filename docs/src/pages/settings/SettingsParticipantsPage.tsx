@@ -11,6 +11,12 @@ import {
   type TelegramGroupRole,
 } from '../../features/participants/participants.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
+import {
+  COMMUNITY_ROLES,
+  COMMUNITY_ROLE_LABELS,
+  formatCommunityRole,
+  normalizeCommunityRole,
+} from '../../shared/community-role';
 import { SubScreen } from '../../components/SubScreen';
 
 interface SettingsParticipantsPageProps {
@@ -20,37 +26,35 @@ interface SettingsParticipantsPageProps {
 
 export type ParticipantGender = 'male' | 'female' | 'unknown';
 
-const ROLE_OPTIONS: { value: TelegramGroupRole; label: string }[] = [
-  { value: 'member', label: 'Участник (member)' },
-  { value: 'administrator', label: 'Администратор (administrator)' },
-  { value: 'creator', label: 'Создатель (creator)' },
-];
+const ROLE_OPTIONS: { value: TelegramGroupRole; label: string }[] =
+  COMMUNITY_ROLES.map((roleValue) => ({
+    value: roleValue,
+    label: COMMUNITY_ROLE_LABELS[roleValue],
+  }));
 
 const GENDER_OPTIONS: { value: ParticipantGender; label: string }[] = [
-  { value: 'unknown', label: 'Не указан (unknown)' },
-  { value: 'male', label: 'Мужской (male)' },
-  { value: 'female', label: 'Женский (female)' },
+  { value: 'unknown', label: 'Не указан' },
+  { value: 'male', label: 'Мужской' },
+  { value: 'female', label: 'Женский' },
 ];
 
-function formatRole(role?: TelegramGroupRole | null): string {
-  switch (role) {
-    case 'creator':
-      return 'creator';
-    case 'administrator':
-      return 'administrator';
-    default:
-      return 'member';
-  }
+function formatRole(role?: TelegramGroupRole | string | null): string {
+  return formatCommunityRole(role);
 }
 
 function formatGender(gender?: ParticipantGender | string | null): string {
   switch (gender) {
     case 'male':
-      return 'male';
+      return 'Мужской';
     case 'female':
-      return 'female';
+      return 'Женский';
+    case 'unknown':
+    case undefined:
+    case null:
+    case '':
+      return 'Не указан';
     default:
-      return 'unknown';
+      return String(gender);
   }
 }
 
@@ -252,7 +256,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setActionError(null);
     setEditingId(item.id);
     setEditName(item.name);
-    setEditRole(item.role ?? 'member');
+    setEditRole(normalizeCommunityRole(item.role) ?? 'member');
     setEditGender(normalizeGender((item as Participant & { gender?: string | null }).gender));
     setEditTelegramUsername(item.telegram_username ?? '');
     setEditTelegramId(item.telegram_id != null ? String(item.telegram_id) : '');

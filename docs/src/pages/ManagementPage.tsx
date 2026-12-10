@@ -4,6 +4,7 @@ import {
   createAnnouncement,
   type AnnouncementCreateRequest,
 } from "../features/announcements/announcements.api";
+import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
 import {
@@ -20,10 +21,6 @@ interface ManagementPageProps {
   community: UserCommunity;
   token?: string;
   onBack: () => void;
-}
-
-function canManageCommunity(role: UserCommunity["role"]): boolean {
-  return role === "creator" || role === "administrator";
 }
 
 function resolveAuthToken(explicitToken?: string): string {
@@ -66,7 +63,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const resolvedToken = resolveAuthToken(token);
   const communityId = String(community.id);
-  const isManager = canManageCommunity(community.role);
+  const isManager = isManagerRole(community.role);
 
   if (!isManager) {
     return (
@@ -148,6 +145,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
               communityId={communityId}
               gameId={selectedGameId}
               token={resolvedToken}
+              isAdmin={isManager}
               onBack={() => setSelectedGameId(null)}
             />
           </div>

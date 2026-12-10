@@ -1,5 +1,6 @@
 import React from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
+import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 
 export type MenuSection = "game" | "signup" | "reports" | "management" | "settings";
@@ -10,16 +11,12 @@ interface MenuPageProps {
   onSelectSection: (section: MenuSection) => void;
 }
 
-function canManageCommunity(role: UserCommunity["role"]): boolean {
-  return role === "creator" || role === "administrator";
-}
-
 export const MenuPage: React.FC<MenuPageProps> = ({
   community,
   onBack,
   onSelectSection,
 }) => {
-  const isManager = canManageCommunity(community.role);
+  const isManager = isManagerRole(community.role);
 
   return (
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>

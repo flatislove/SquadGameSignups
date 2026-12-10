@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
+import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
 import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
@@ -13,16 +14,12 @@ interface SettingsPageProps {
   onBack: () => void;
 }
 
-function canManageCommunity(role: UserCommunity["role"]): boolean {
-  return role === "creator" || role === "administrator";
-}
-
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   community,
   onBack,
 }) => {
   const [section, setSection] = useState<SettingsSection | null>(null);
-  const isManager = canManageCommunity(community.role);
+  const isManager = isManagerRole(community.role);
 
   if (!isManager) {
     return (

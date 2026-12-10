@@ -50,12 +50,12 @@ async def get_current_user(
     user = await SignupsService(session).get_or_create_current_user(tg_user_id)
     return CurrentUser(
         id=user.id,
-        telegram_id=user.telegram_id,
+        telegram_id=user.tg_user_id,
         username=user.username,
         display_name=_format_display_name(
             user.first_name,
             user.username,
-            user.telegram_id,
+            user.tg_user_id,
         ),
     )
 
@@ -64,9 +64,11 @@ async def get_current_user(
 async def list_signup_games(
     community_id: UUID | None = Query(default=None),
     _: CurrentUser = Depends(get_current_user),
+    request: Request = None,  # type: ignore[assignment]
     session: AsyncSession = Depends(get_db_session),
 ) -> list[SignupGroupGame]:
-    service = SignupsService(session)
+    bot = _get_bot_from_request(request) if request is not None else None
+    service = SignupsService(session, bot=bot)
     return await service.get_available_games(community_id=community_id)
 
 

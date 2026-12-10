@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -5,6 +7,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from backend.app.domains.auth.models import User
+from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.communities.telegram_roles import (
     TelegramGroupRole,
     is_admin_telegram_role,
@@ -12,6 +16,7 @@ from backend.app.domains.communities.telegram_roles import (
     resolve_telegram_group_role,
 )
 from backend.app.domains.games.presets import resolve_community_preset
+from backend.app.domains.players.models import Player
 from backend.app.domains.signups.repository import SignupsRepository
 from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGroupGame
 
@@ -25,6 +30,7 @@ class SignupsService:
         self.session = session
         self.bot = bot
         self.repo = SignupsRepository(session)
+        self.auth_repo = AuthRepository(session)
 
     @staticmethod
     def _extract_preset_fields(
@@ -56,6 +62,42 @@ class SignupsService:
         )
         if not is_admin_telegram_role(resolved_role):
             raise ForbiddenError("Недостаточно прав для выполнения действия")
+
+    async def _resolve_and_sync_player(
+        self,
+        *,
+        community_id: UUID,
+        chat_id: int,
+        user_id: UUID,
+        tg_user_id: int,
+        telegram_username: str | None,
+        display_name: str,
+    ) -> Player:
+        role = await resolve_telegram_group_role(
+            self.bot,
+            chat_id=chat_id,
+            tg_user_id=tg_user_id,
+        )
+        return await self.repo.get_or_create_player(
+            community_id=community_id,
+            user_id=user_id,
+            telegram_id=tg_user_id,
+            telegram_username=telegram_username,
+            display_name=display_name,
+            role=role,
+        )
+
+    async def get_or_create_current_user(self, tg_user_id: int) -> User:
+        user = await self.auth_repo.get_by_tg_user_id(tg_user_id)
+        if user is not None:
+            return user
+        created = await self.auth_repo.upsert_from_telegram(
+            tg_user_id=tg_user_id,
+            first_name="Player",
+            username=None,
+        )
+        await self.session.commit()
+        return created
 
     async def get_available_games(
         self,
@@ -152,19 +194,13 @@ class SignupsService:
         if game.status != "open":
             raise ConflictError("Запись на эту игру закрыта")
 
-        role = await resolve_telegram_group_role(
-            self.bot,
-            chat_id=community.chat_id,
-            tg_user_id=tg_user_id,
-        )
-
-        player = await self.repo.get_or_create_player(
+        player = await self._resolve_and_sync_player(
             community_id=community.id,
+            chat_id=community.chat_id,
             user_id=user_id,
-            telegram_id=tg_user_id,
+            tg_user_id=tg_user_id,
             telegram_username=telegram_username,
             display_name=display_name,
-            role=role,
         )
 
         existing = await self.repo.get_active_signup_by_player(game.id, player.id)
@@ -210,19 +246,13 @@ class SignupsService:
                 "Изменение записи для завершённой или отменённой игры недоступно"
             )
 
-        role = await resolve_telegram_group_role(
-            self.bot,
-            chat_id=community.chat_id,
-            tg_user_id=tg_user_id,
-        )
-
-        player = await self.repo.get_or_create_player(
+        player = await self._resolve_and_sync_player(
             community_id=community.id,
+            chat_id=community.chat_id,
             user_id=user_id,
-            telegram_id=tg_user_id,
+            tg_user_id=tg_user_id,
             telegram_username=telegram_username,
             display_name=display_name,
-            role=role,
         )
 
         await self.repo.cancel_signup(game.id, player.id)
@@ -265,7 +295,8 @@ class SignupsService:
         await self.session.commit()
 
     async def remove_signup_entry(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
@@ -288,7 +319,8 @@ class SignupsService:
         await self.session.commit()
 
     async def mark_signup_paid(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,

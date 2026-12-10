@@ -13,13 +13,51 @@ export interface ApiRequestOptions {
   signal?: AbortSignal;
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+const DEFAULT_API_BASE_URL = 'https://volleyballrender.onrender.com';
+
+function normalizeUrlScheme(value: string): string {
+  return value.trim().replace(/^(https?)\/\//i, '$1://');
+}
+
+function resolveApiBaseUrl(rawBase: unknown): string {
+  const normalized = normalizeUrlScheme(
+    typeof rawBase === 'string' && rawBase.trim().length > 0
+      ? rawBase
+      : DEFAULT_API_BASE_URL,
+  );
+
+  const originMatches = [...normalized.matchAll(/https?:\/\/[^/\s?#]+/gi)];
+  if (originMatches.length > 0) {
+    return originMatches[originMatches.length - 1][0].replace(/\/+$/, '');
+  }
+
+  return normalized.replace(/\/+$/, '');
+}
+
+function buildRequestUrl(baseUrl: string, rawPath: string): string {
+  const normalizedPath = normalizeUrlScheme(rawPath);
+  if (/^https?:\/\//i.test(normalizedPath)) {
+    return normalizedPath;
+  }
+  const cleanPath = normalizedPath.replace(/^\/+/, '');
+  return `${baseUrl}/${cleanPath}`;
+}
+
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 export function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function parseJsonSafe<T>(response: Response): Promise<T | undefined> {
+  const rawText = await response.text();
+  if (!rawText.trim()) {
+    return undefined;
+  }
+  return JSON.parse(rawText) as T;
 }
 
 export async function apiRequest<T>(
@@ -42,9 +80,11 @@ export async function apiRequest<T>(
     headers.set('Idempotency-Key', idempotencyKey);
   }
 
+  const url = buildRequestUrl(API_BASE_URL, path);
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    response = await fetch(url, {
       method,
       headers,
       body:
@@ -55,7 +95,10 @@ export async function apiRequest<T>(
             : JSON.stringify(body),
       signal,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
     throw {
       title: 'Ошибка сети',
       status: 0,
@@ -69,14 +112,16 @@ export async function apiRequest<T>(
       status: response.status,
     };
     try {
-      const parsed = (await response.json()) as Partial<ProblemDetails> & {
-        message?: string;
-      };
-      problem = {
-        title: parsed.title ?? problem.title,
-        status: parsed.status ?? response.status,
-        detail: parsed.detail ?? parsed.message,
-      };
+      const parsed = await parseJsonSafe<
+        Partial<ProblemDetails> & { message?: string }
+      >(response);
+      if (parsed) {
+        problem = {
+          title: parsed.title ?? problem.title,
+          status: parsed.status ?? response.status,
+          detail: parsed.detail ?? parsed.message,
+        };
+      }
     } catch {
     }
     throw problem;
@@ -86,5 +131,6 @@ export async function apiRequest<T>(
     return undefined as T;
   }
 
-  return (await response.json()) as T;
+  const data = await parseJsonSafe<T>(response);
+  return data as T;
 }

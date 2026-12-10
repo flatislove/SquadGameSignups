@@ -266,6 +266,7 @@ class SignupsRepository:
                     "tg_user_id"
                 ),
                 PlayerReadModel.name.label("player_name"),
+                GameSignupModel.signup_status,
                 GameSignupModel.payment_status,
                 GameSignupModel.created_at,
             )
@@ -286,6 +287,8 @@ class SignupsRepository:
                 player_id=row["player_id"],
                 tg_user_id=int(row["tg_user_id"] or 0),
                 player_name=row["player_name"],
+                signup_status=row["signup_status"],
+                payment_status=row["payment_status"],
                 is_paid=row["payment_status"] == PaymentStatus.APPROVED.value,
                 created_at=row["created_at"],
             )
@@ -349,6 +352,40 @@ class SignupsRepository:
         signup.updated_at = utc_now()
         await self.session.flush()
         return signup
+
+    async def update_signup_status(
+        self,
+        game_id: UUID,
+        signup_id: UUID,
+        signup_status: str,
+    ) -> int:
+        stmt = (
+            update(GameSignupModel)
+            .where(
+                GameSignupModel.id == signup_id,
+                GameSignupModel.game_id == game_id,
+            )
+            .values(signup_status=signup_status, updated_at=utc_now())
+        )
+        result = await self.session.execute(stmt)
+        return result.rowcount or 0
+
+    async def update_payment_status(
+        self,
+        game_id: UUID,
+        signup_id: UUID,
+        payment_status: str,
+    ) -> int:
+        stmt = (
+            update(GameSignupModel)
+            .where(
+                GameSignupModel.id == signup_id,
+                GameSignupModel.game_id == game_id,
+            )
+            .values(payment_status=payment_status, updated_at=utc_now())
+        )
+        result = await self.session.execute(stmt)
+        return result.rowcount or 0
 
     async def cancel_signup(self, game_id: UUID, player_id: UUID) -> int:
         stmt = (

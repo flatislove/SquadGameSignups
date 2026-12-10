@@ -6,10 +6,13 @@ import {
   deleteGameSignup,
   getCommunityPlayers,
   getSignupGameDetails,
+  patchPaymentStatus,
+  patchSignupStatus,
   postAdminAddSignupEntry,
   postGameSignup,
-  postMarkSignupPaid,
+  type PaymentStatus,
   type SignupParticipant,
+  type SignupStatus,
 } from "../../features/signups/signups.api";
 
 interface SignupGameDetailsProps {
@@ -35,6 +38,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const [playerSearch, setPlayerSearch] = useState("");
   const [adminError, setAdminError] = useState<string | null>(null);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
+  const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
 
   const effectiveCommunityId =
     (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
@@ -93,14 +97,41 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     },
   });
 
-  const payMutation = useMutation({
-    mutationFn: (signupId: string) => postMarkSignupPaid(gameId, signupId, apiBaseUrl, token),
+  const statusMutation = useMutation({
+    mutationFn: async ({
+      signupId,
+      signupStatus,
+    }: {
+      signupId: string;
+      signupStatus: SignupStatus;
+    }) => {
+      await patchSignupStatus(gameId, signupId, signupStatus, apiBaseUrl, token);
+    },
     onSuccess: async () => {
       setAdminError(null);
       await refreshState();
     },
     onError: (err) => {
-      setAdminError((err as Error)?.message || "Не удалось обновить оплату");
+      setAdminError((err as Error)?.message || "Ошибка изменения статуса записи");
+    },
+  });
+
+  const paymentMutation = useMutation({
+    mutationFn: async ({
+      signupId,
+      paymentStatus,
+    }: {
+      signupId: string;
+      paymentStatus: PaymentStatus;
+    }) => {
+      await patchPaymentStatus(gameId, signupId, paymentStatus, apiBaseUrl, token);
+    },
+    onSuccess: async () => {
+      setAdminError(null);
+      await refreshState();
+    },
+    onError: (err) => {
+      setAdminError((err as Error)?.message || "Ошибка изменения статуса оплаты");
     },
   });
 
@@ -115,11 +146,31 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     },
   });
 
-  const signupsList = detailQuery.data?.signups ?? [];
+  const allSignups = detailQuery.data?.signups ?? [];
   const communityPlayers = playersQuery.data ?? [];
 
+  const confirmedList = useMemo(
+    () =>
+      [...allSignups]
+        .filter((s) => s.signup_status === "confirmed")
+        .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    [allSignups]
+  );
+  const reserveList = useMemo(
+    () =>
+      [...allSignups]
+        .filter((s) => s.signup_status === "reserve")
+        .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    [allSignups]
+  );
+  const isUserSignedUp = allSignups.some(
+    (item) => item.tg_user_id === current_tg_user_id && item.signup_status !== "cancelled"
+  );
+  const userSignupStatus = allSignups.find((item) => item.tg_user_id === current_tg_user_id)
+    ?.signup_status ?? null;
+
   const availablePlayers = useMemo(() => {
-    const signedUpPlayerIds = new Set(signupsList.map((entry) => String(entry.player_id)));
+    const signedUpPlayerIds = new Set(allSignups.map((entry) => String(entry.player_id)));
     const q = playerSearch.trim().toLowerCase();
     return communityPlayers.filter((player) => {
       if (signedUpPlayerIds.has(player.id)) return false;
@@ -128,7 +179,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       const userMatch = player.username ? player.username.toLowerCase().includes(q) : false;
       return nameMatch || userMatch;
     });
-  }, [communityPlayers, signupsList, playerSearch]);
+  }, [communityPlayers, allSignups, playerSearch]);
 
   const togglePlayerSelection = (playerId: string) => {
     setSelectedPlayerIds((prev) =>
@@ -142,14 +193,35 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     await addPlayersMutation.mutateAsync(selectedPlayerIds);
   };
 
-  const handleAdminTogglePaid = async (participant: SignupParticipant) => {
+  const handleAdminToggleStatus = async (participant: SignupParticipant) => {
     if (!canManage) return;
     setAdminError(null);
     setBusyEntryId(participant.id);
     try {
-      await payMutation.mutateAsync(participant.id);
+      await statusMutation.mutateAsync({
+        signupId: participant.id,
+        signupStatus:
+          participant.signup_status === "confirmed" ? "reserve" : "confirmed",
+      });
     } finally {
       setBusyEntryId(null);
+    }
+  };
+
+  const handleAdminChangePayment = async (
+    participant: SignupParticipant,
+    nextStatus: PaymentStatus
+  ) => {
+    if (!canManage) return;
+    setAdminError(null);
+    setBusyPaymentId(participant.id);
+    try {
+      await paymentMutation.mutateAsync({
+        signupId: participant.id,
+        paymentStatus: nextStatus,
+      });
+    } finally {
+      setBusyPaymentId(null);
     }
   };
 
@@ -188,14 +260,41 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     );
   }
 
-  const { game, signups, current_tg_user_id } = detailQuery.data;
-  const mainList = signups.slice(0, game.player_limit);
-  const reserveList = signups.slice(game.player_limit);
-  const isUserSignedUp = signups.some((item) => item.tg_user_id === current_tg_user_id);
+  const { game, current_tg_user_id } = detailQuery.data;
   const actionError =
     adminError ||
     (signupMutation.error as Error | null)?.message ||
-    (cancelMutation.error as Error | null)?.message;
+    (cancelMutation.error as Error | null)?.message ||
+    (statusMutation.error as Error | null)?.message ||
+    (paymentMutation.error as Error | null)?.message;
+
+  const formatPaymentLabel = (status: PaymentStatus): string => {
+    switch (status) {
+      case "approved":
+        return "Оплачено";
+      case "pending":
+        return "В обработке";
+      case "rejected":
+        return "Отклонено";
+      case "unpaid":
+      default:
+        return "Не оплачено";
+    }
+  };
+
+  const paymentBadgeVariant = (status: PaymentStatus): string => {
+    switch (status) {
+      case "approved":
+        return "text-bg-success";
+      case "pending":
+        return "text-bg-warning text-dark";
+      case "rejected":
+        return "text-bg-danger";
+      case "unpaid":
+      default:
+        return "text-bg-secondary";
+    }
+  };
 
   const renderParticipantRow = (
     participant: SignupParticipant,
@@ -206,6 +305,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       ? "bg-warning text-dark border border-warning fw-semibold"
       : "bg-body-secondary border border-secondary-subtle text-body";
     const isRowBusy = busyEntryId === participant.id;
+    const isPaymentBusy = busyPaymentId === participant.id;
 
     return (
       <div
@@ -220,35 +320,70 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
         <div className="d-flex align-items-center gap-1 flex-shrink-0">
           {canManage ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-light border py-0 px-2"
-              title={participant.is_paid ? "Оплачено" : "Отметить оплату"}
-              aria-label={participant.is_paid ? "Оплачено" : "Отметить оплату"}
-              disabled={participant.is_paid || isRowBusy || payMutation.isPending}
-              onClick={() => handleAdminTogglePaid(participant)}
-            >
-              {participant.is_paid ? "💳" : "🪙"}
-            </button>
-          ) : (
-            participant.is_paid && (
-              <span className="badge text-bg-success" title="Оплачено">
-                💳
-              </span>
-            )
-          )}
+            <>
+              <button
+                type="button"
+                className={`btn btn-sm ${participant.signup_status === "confirmed" ? "btn-outline-success" : "btn-outline-primary"} border py-0 px-2`}
+                title={
+                  participant.signup_status === "confirmed"
+                    ? "Переместить в резерв"
+                    : "Переместить в основу"
+                }
+                aria-label={
+                  participant.signup_status === "confirmed"
+                    ? "Переместить в резерв"
+                    : "Переместить в основу"
+                }
+                disabled={isRowBusy || statusMutation.isPending}
+                onClick={() => handleAdminToggleStatus(participant)}
+              >
+                {participant.signup_status === "confirmed" ? "📋" : "⭐"}
+              </button>
 
-          {canManage && (
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-danger py-0 px-2"
-              title="Удалить игрока из списка"
-              aria-label="Удалить игрока из списка"
-              disabled={isRowBusy || removeEntryMutation.isPending}
-              onClick={() => handleAdminRemoveParticipant(participant)}
-            >
-              ×
-            </button>
+              <div className="dropdown d-inline-block">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary dropdown-toggle split-border-right py-0"
+                  aria-label={formatPaymentLabel(participant.payment_status)}
+                  disabled={isPaymentBusy || paymentMutation.isPending}
+                >
+                  <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
+                    {formatPaymentLabel(participant.payment_status)}
+                  </span>
+                </button>
+                <ul className="dropdown-menu dropdown-menu-end p-2">
+                  {["unpaid", "pending", "approved", "rejected"].map((status) => (
+                    <li key={status}>
+                      <button
+                        type="button"
+                        className="dropdown-item py-1"
+                        disabled={status === participant.payment_status || isPaymentBusy}
+                        onClick={() =>
+                          handleAdminChangePayment(participant, status as PaymentStatus)
+                        }
+                      >
+                        {formatPaymentLabel(status as PaymentStatus)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-danger py-0 px-2"
+                title="Удалить игрока из списка"
+                aria-label="Удалить игрока из списка"
+                disabled={isRowBusy || removeEntryMutation.isPending}
+                onClick={() => handleAdminRemoveParticipant(participant)}
+              >
+                ×
+              </button>
+            </>
+          ) : (
+            <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
+              {formatPaymentLabel(participant.payment_status)}
+            </span>
           )}
         </div>
       </div>
@@ -307,6 +442,16 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Статус текущего пользователя (пользовательский режим) */}
+      {!canManage && userSignupStatus && (
+        <div className="small text-body-secondary mb-1">
+          Ваш статус:{" "}
+          <span className={`badge ${userSignupStatus === "confirmed" ? "text-bg-success" : userSignupStatus === "reserve" ? "text-bg-info text-dark" : "text-bg-secondary"}`}>
+            {userSignupStatus === "confirmed" ? "В основе" : userSignupStatus === "reserve" ? "В резерве" : userSignupStatus}
+          </span>
+        </div>
+      )}
 
       {/* Кнопка Записаться / Отменить запись с подтверждением */}
       <div className="mb-3">
@@ -441,15 +586,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         <div className="card-body p-3">
           <div className="d-flex justify-content-between align-items-center mb-2">
             <div className="fw-bold small">
-              Записаны ({mainList.length}/{game.player_limit})
+              Записаны ({confirmedList.length}/{game.player_limit})
             </div>
           </div>
 
-          {mainList.length === 0 ? (
+          {confirmedList.length === 0 ? (
             <div className="small text-body-secondary py-1">Пока никто не записан.</div>
           ) : (
             <div className="d-flex flex-column gap-1">
-              {mainList.map((participant, idx) => renderParticipantRow(participant, idx, false))}
+              {confirmedList.map((participant, idx) => renderParticipantRow(participant, idx, false))}
             </div>
           )}
 
@@ -460,7 +605,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             ) : (
               <div className="d-flex flex-column gap-1">
                 {reserveList.map((participant, idx) =>
-                  renderParticipantRow(participant, game.player_limit + idx, true)
+                  renderParticipantRow(participant, confirmedList.length + idx, true)
                 )}
               </div>
             )}

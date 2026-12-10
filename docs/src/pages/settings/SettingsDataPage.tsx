@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../../features/communities/communities.api";
+import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
 
@@ -61,6 +62,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   onBack,
 }) => {
   const communityId = String(community.id || getSelectedCommunityId() || "");
+  const isManager = isManagerRole(community.role);
   const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
   const [presetId, setPresetId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -192,6 +194,12 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           </div>
         )}
 
+        {!isManager && (
+          <div className="alert alert-warning py-2 px-3 small mb-3">
+            Редактирование предустановок доступно только организатору и администратору сообщества.
+          </div>
+        )}
+
         {error && (
           <div className="alert alert-danger py-2 px-3 small">
             {error}
@@ -212,6 +220,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 <input
                   type="text"
                   className="form-control form-control-sm"
+                  disabled={!isManager}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
@@ -225,6 +234,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                     min={1}
                     max={100}
                     className="form-control form-control-sm"
+                    disabled={!isManager}
                     value={form.default_player_limit}
                     onChange={(e) => setForm({ ...form, default_player_limit: e.target.value })}
                   />
@@ -236,6 +246,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                     min={0}
                     step="0.01"
                     className="form-control form-control-sm"
+                    disabled={!isManager}
                     value={form.default_entry_fee}
                     onChange={(e) => setForm({ ...form, default_entry_fee: e.target.value })}
                   />
@@ -248,6 +259,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   <input
                     type="time"
                     className="form-control form-control-sm"
+                    disabled={!isManager}
                     value={form.default_start_time}
                     onChange={(e) => setForm({ ...form, default_start_time: e.target.value })}
                   />
@@ -257,6 +269,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   <input
                     type="time"
                     className="form-control form-control-sm"
+                    disabled={!isManager}
                     value={form.default_end_time}
                     onChange={(e) => setForm({ ...form, default_end_time: e.target.value })}
                   />
@@ -271,6 +284,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   max={6}
                   placeholder="Не задан"
                   className="form-control form-control-sm"
+                  disabled={!isManager}
                   value={form.game_day_weekday}
                   onChange={(e) => setForm({ ...form, game_day_weekday: e.target.value })}
                 />
@@ -281,6 +295,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 <input
                   type="text"
                   className="form-control form-control-sm"
+                  disabled={!isManager}
                   value={form.organizer_name}
                   onChange={(e) => setForm({ ...form, organizer_name: e.target.value })}
                 />
@@ -291,6 +306,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 <input
                   type="text"
                   className="form-control form-control-sm"
+                  disabled={!isManager}
                   value={form.payment_details}
                   onChange={(e) => setForm({ ...form, payment_details: e.target.value })}
                 />
@@ -301,6 +317,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   id="preset-use-scoreboard"
                   type="checkbox"
                   className="form-check-input"
+                  disabled={!isManager}
                   checked={form.use_scoreboard}
                   onChange={(e) => setForm({ ...form, use_scoreboard: e.target.checked })}
                 />
@@ -313,7 +330,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || !isManager}
             className="btn btn-info text-dark fw-semibold py-2"
           >
             {saving ? "Сохранение..." : "Сохранить пресет"}

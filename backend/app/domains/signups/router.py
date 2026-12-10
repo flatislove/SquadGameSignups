@@ -9,10 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
+from backend.app.domains.games.models import PaymentStatus
 from backend.app.domains.signups.schemas import (
     AdminAddPlayerSignupRequest,
+    PaymentStatusChangeRequest,
     SignupGamePagePayload,
     SignupGroupGame,
+    SignupStatusChangeRequest,
 )
 from backend.app.domains.signups.service import SignupsService
 

@@ -23,12 +23,17 @@ export interface SignupGroupGame {
   signups_count: number;
 }
 
+export type SignupStatus = 'confirmed' | 'reserve' | 'cancelled';
+export type PaymentStatus = 'unpaid' | 'pending' | 'approved' | 'rejected';
+
 export interface SignupParticipant {
   id: string;
   player_id: string;
   tg_user_id: number;
   player_name: string;
   role?: TelegramGroupRole;
+  signup_status: SignupStatus;
+  payment_status: PaymentStatus;
   is_paid: boolean;
   created_at: string;
 }
@@ -206,6 +211,40 @@ export async function postMarkSignupPaid(
     {
       method: "POST",
       token: resolveToken(token),
+    }
+  );
+}
+
+export async function patchSignupStatus(
+  gameId: string,
+  signupId: string,
+  signupStatus: SignupStatus,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<void> {
+  return apiRequest<void>(
+    resolvePath(`/signups/${gameId}/entries/${signupId}/status`, apiBaseUrl),
+    {
+      method: "PATCH",
+      token: resolveToken(token),
+      body: { signup_status: signupStatus },
+    }
+  );
+}
+
+export async function patchPaymentStatus(
+  gameId: string,
+  signupId: string,
+  paymentStatus: PaymentStatus,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<void> {
+  return apiRequest<void>(
+    resolvePath(`/signups/${gameId}/entries/${signupId}/payment`, apiBaseUrl),
+    {
+      method: "PATCH",
+      token: resolveToken(token),
+      body: { payment_status: paymentStatus },
     }
   );
 }

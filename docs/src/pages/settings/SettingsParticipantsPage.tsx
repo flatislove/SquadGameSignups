@@ -100,10 +100,12 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<TelegramGroupRole>('member');
   const [editGender, setEditGender] = useState<ParticipantGender>('unknown');
+  const [editIsActive, setEditIsActive] = useState<boolean>(true);
   const [editTelegramUsername, setEditTelegramUsername] = useState('');
   const [editTelegramId, setEditTelegramId] = useState('');
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   const participantsQuery = useQuery<Participant[], ProblemDetails>({
@@ -147,6 +149,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       name: string;
       role: TelegramGroupRole;
       gender: ParticipantGender;
+      is_active: boolean;
       telegram_username: string | null;
       telegram_id: number | null;
     }
@@ -205,10 +208,37 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     onSettled: () => setDeletingId(null),
   });
 
+  const toggleActiveMutation = useMutation<
+    Participant,
+    ProblemDetails,
+    { participantId: string; is_active: boolean }
+  >({
+    mutationFn: ({ participantId, is_active }) =>
+      updateParticipant(community.id, participantId, { is_active }, token!),
+    onSuccess: async (_, variables) => {
+      setActionError(null);
+      setTogglingId(null);
+      queryClient.setQueryData<Participant[]>(queryKey, (old) =>
+        old
+          ?.map((p) =>
+            p.id === variables.participantId
+              ? { ...p, is_active: variables.is_active }
+              : p
+          )
+          ?.filter(Boolean) ?? []
+      );
+    },
+    onError: (err) => {
+      setTogglingId(null);
+      setActionError(err);
+    },
+  });
+
   const isMutating =
     createMutation.isPending ||
     updateMutation.isPending ||
-    deleteMutation.isPending;
+    deleteMutation.isPending ||
+    toggleActiveMutation.isPending;
 
   const parsedAddTgId = telegramId.trim() ? parseTelegramId(telegramId) : null;
   const hasInvalidAddTgId =
@@ -260,6 +290,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setEditGender(normalizeGender((item as Participant & { gender?: string | null }).gender));
     setEditTelegramUsername(item.telegram_username ?? '');
     setEditTelegramId(item.telegram_id != null ? String(item.telegram_id) : '');
+    setEditIsActive(item.is_active ?? true);
   };
 
   const cancelEdit = () => {
@@ -268,6 +299,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setEditName('');
     setEditRole('member');
     setEditGender('unknown');
+    setEditIsActive(true);
     setEditTelegramUsername('');
     setEditTelegramId('');
   };
@@ -299,6 +331,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       name: trimmedName,
       role: editRole,
       gender: editGender,
+      is_active: editIsActive,
       telegram_username: normalizeUsername(editTelegramUsername),
       telegram_id: parsedEditTgId,
     });
@@ -310,6 +343,18 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     }
     setActionError(null);
     deleteMutation.mutate(participantId);
+  };
+
+  const handleToggleActive = (item: Participant) => {
+    if (!token) {
+      return;
+    }
+    setActionError(null);
+    setTogglingId(item.id);
+    toggleActiveMutation.mutate({
+      participantId: item.id,
+      is_active: !item.is_active,
+    });
   };
 
   const participants = participantsQuery.data ?? [];
@@ -540,6 +585,16 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           disabled={isMutating}
                           onChange={(e) => setEditTelegramId(e.target.value)}
                         />
+                        <div className="form-check mb-2">
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            checked={editIsActive}
+                            onChange={(e) => setEditIsActive(e.target.checked)}
+                            disabled={isMutating}
+                          />
+                          <label className="form-check-label small">Активный участник</label>
+                        </div>
                         <div className="d-flex gap-2">
                           <button
                             type="button"
@@ -570,6 +625,23 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           </div>
                         </div>
                         <div className="d-flex gap-2">
+                          <span
+                            className={`badge ${item.is_active ? "bg-success" : "bg-secondary"}`}
+                          >
+                            {item.is_active ? "Активен" : "Неактивен"}
+                          </span>
+                          <button
+                            type="button"
+                            className={`btn btn-outline-${item.is_active ? "danger" : "success"} btn-sm`}
+                            disabled={isMutating || togglingId === item.id}
+                            onClick={() => handleToggleActive(item)}
+                          >
+                            {togglingId === item.id
+                              ? "…"
+                              : item.is_active
+                              ? "Заблокировать"
+                              : "Активировать"}
+                          </button>
                           <button
                             type="button"
                             className="btn btn-outline-info btn-sm"

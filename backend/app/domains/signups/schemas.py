@@ -4,9 +4,10 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator, field_validator
 
 from backend.app.domains.communities.models import CommunityRole
+from backend.app.domains.games.models import PaymentStatus, SignupStatus
 
 
 def _ensure_finite_decimal(value: Decimal, field_name: str) -> None:
@@ -16,6 +17,14 @@ def _ensure_finite_decimal(value: Decimal, field_name: str) -> None:
 
 class AdminAddPlayerSignupRequest(BaseModel):
     player_id: UUID
+
+
+class SignupStatusChangeRequest(BaseModel):
+    signup_status: SignupStatus
+
+
+class PaymentStatusChangeRequest(BaseModel):
+    payment_status: PaymentStatus
 
 
 class SignupGroupGame(BaseModel):
@@ -49,8 +58,24 @@ class SignupParticipant(BaseModel):
     player_id: UUID
     tg_user_id: int = Field(..., ge=0)
     player_name: str = Field(..., min_length=1, max_length=255)
+    signup_status: SignupStatus | str = SignupStatus.CONFIRMED.value
+    payment_status: PaymentStatus | str = PaymentStatus.UNPAID.value
     is_paid: bool = False
     created_at: datetime
+
+    @field_validator("signup_status", mode="before")
+    @classmethod
+    def _coerce_signup_status(cls, value: object) -> object:
+        if value is None:
+            return SignupStatus.CONFIRMED.value
+        return str(value).strip().lower()
+
+    @field_validator("payment_status", mode="before")
+    @classmethod
+    def _coerce_payment_status(cls, value: object) -> object:
+        if value is None:
+            return PaymentStatus.UNPAID.value
+        return str(value).strip().lower()
 
 
 class SignupGamePagePayload(BaseModel):

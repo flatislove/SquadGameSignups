@@ -34,6 +34,19 @@ function normalizeTimeValue(raw: unknown, fallback: string): string {
   return raw.slice(0, 5);
 }
 
+// День недели 0 = воскресенье (совместимо с JS Date.getDay() / PostgreSQL EXTRACT(DOW))
+function nextWeekdayDate(weekday: number): string {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const shift = ((weekday - today.getDay()) % 7 + 7) % 7;
+  const result = new Date(today);
+  result.setDate(result.getDate() + shift);
+  const year = result.getFullYear();
+  const month = String(result.getMonth() + 1).padStart(2, "0");
+  const day = String(result.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function resolveAuthToken(): string {
   for (const storage of [window.sessionStorage, window.localStorage]) {
     for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
@@ -100,6 +113,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
               : `Игра ${prev.game_date}`),
           start_time: normalizeTimeValue(preset.default_start_time, prev.start_time),
           end_time: normalizeTimeValue(preset.default_end_time, prev.end_time),
+          game_date:
+            typeof preset.game_day_weekday === "number"
+              ? nextWeekdayDate(preset.game_day_weekday)
+              : prev.game_date,
           venue_id:
             typeof preset.default_venue_id === "string"
               ? preset.default_venue_id

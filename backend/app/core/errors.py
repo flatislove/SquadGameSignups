@@ -26,6 +26,15 @@ class AppError(Exception):
         self.details = details
 
 
+class BadRequestError(AppError):
+    def __init__(
+        self,
+        message: str = "Bad request",
+        details: dict[str, Any] | list[Any] | None = None,
+    ) -> None:
+        super().__init__("BAD_REQUEST", message, status.HTTP_400_BAD_REQUEST, details)
+
+
 class UnauthorizedError(AppError):
     def __init__(
         self,

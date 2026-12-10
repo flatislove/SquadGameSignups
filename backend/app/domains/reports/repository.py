@@ -20,12 +20,8 @@ class ReportsRepository:
         sql = text("""
             SELECT p.id
             FROM public.players p
-            LEFT JOIN public.users u ON u.id = p.user_id
             WHERE p.community_id = CAST(:community_id AS uuid)
-              AND (
-                  p.telegram_id = :tg_user_id
-                  OR u.tg_user_id = :tg_user_id
-              )
+              AND p.telegram_id = :tg_user_id
             ORDER BY p.is_active DESC, p.created_at ASC
             LIMIT 1
         """)

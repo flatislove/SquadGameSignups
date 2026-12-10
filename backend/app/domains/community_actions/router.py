@@ -30,20 +30,6 @@ async def _ensure_community_access(
 
 
 @router.get(
-    "/communities/{community_id}/actions",
-    response_model=list[CommunityActionResponse],
-)
-async def list_community_actions_by_path(
-    community_id: UUID,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> list[CommunityActionResponse]:
-    await _ensure_community_access(session, community_id, tg_user_id)
-    service = CommunityActionsService(session)
-    return await service.list_actions(community_id)
-
-
-@router.get(
     "/community-actions",
     response_model=list[CommunityActionResponse],
 )

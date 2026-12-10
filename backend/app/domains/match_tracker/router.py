@@ -104,23 +104,6 @@ async def record_game_action(
 
 
 @router.delete(
-    "/games/{game_id}/matches/{match_id}/actions/last",
-    response_model=ActionLogItem,
-)
-async def undo_last_match_action(
-    game_id: UUID,
-    match_id: UUID,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> ActionLogItem:
-    return await MatchTrackerService(session).undo_last_match_action(
-        tg_user_id,
-        game_id,
-        match_id,
-    )
-
-
-@router.delete(
     "/games/{game_id}/actions/{action_log_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )

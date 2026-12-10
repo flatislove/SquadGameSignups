@@ -40,6 +40,14 @@ export interface CommunityPlayerOption {
   username?: string | null;
 }
 
+export function isManagerRole(role?: TelegramGroupRole | null): boolean {
+  return role === "creator" || role === "administrator";
+}
+
+export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
+  return payload.signups.some((entry) => entry.tg_user_id === payload.current_tg_user_id);
+}
+
 function resolveApiBaseUrl(apiBaseUrl?: string): string {
   return (apiBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 }

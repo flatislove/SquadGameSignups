@@ -30,16 +30,6 @@ async def create_game(
     return await service.create_game(tg_user_id, payload)
 
 
-@router.get("/community/{community_id}", response_model=list[GameResponse])
-async def list_community_games(
-    community_id: uuid.UUID,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> list[GameResponse]:
-    service = GamesService(session)
-    return await service.list_community_games(community_id, tg_user_id)
-
-
 @router.get("/{game_id}", response_model=GameResponse)
 async def get_game(
     game_id: uuid.UUID,
@@ -74,27 +64,6 @@ async def update_game(
 ) -> GameResponse:
     service = GamesService(session)
     return await service.update_game(game_id, tg_user_id, payload)
-
-
-@router.post("/{game_id}/signup", response_model=GameSignupResponse, status_code=status.HTTP_201_CREATED)
-async def signup_for_game(
-    game_id: uuid.UUID,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> GameSignupResponse:
-    service = GamesService(session)
-    signup = await service.signup(game_id, tg_user_id)
-    return GameSignupResponse.model_validate(signup)
-
-
-@router.delete("/{game_id}/signup", status_code=status.HTTP_204_NO_CONTENT)
-async def cancel_game_signup(
-    game_id: uuid.UUID,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> None:
-    service = GamesService(session)
-    await service.cancel_signup(game_id, tg_user_id)
 
 
 @router.post("/{game_id}/balance", response_model=TeamBalanceResult)

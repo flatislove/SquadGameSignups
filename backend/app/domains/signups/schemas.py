@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 CommunityRole = Literal["creator", "administrator", "member"]
 
@@ -39,3 +39,8 @@ class SignupGamePagePayload(BaseModel):
     signups: list[SignupParticipant]
     current_tg_user_id: int
     current_player_role: CommunityRole | None = None
+
+    @computed_field
+    @property
+    def is_manager(self) -> bool:
+        return self.current_player_role in ("creator", "administrator")

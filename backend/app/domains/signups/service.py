@@ -15,6 +15,7 @@ from backend.app.domains.signups.schemas import SignupGamePagePayload, SignupGro
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+_CLOSED_GAME_STATUSES = frozenset({"closed", "cancelled"})
 
 
 def _is_admin_role(role: TelegramGroupRole | str | None) -> bool:
@@ -284,6 +285,12 @@ class SignupsService:
             )
 
         game, community, _ = loaded
+        if game.status in _CLOSED_GAME_STATUSES:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Изменение записи для завершённой или отменённой игры недоступно",
+            )
+
         role = await _resolve_telegram_group_role(
             self.bot,
             chat_id=community.chat_id,

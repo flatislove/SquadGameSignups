@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
+from backend.app.domains.venues.models import Venue
 from backend.app.domains.venues.repository import VenuesRepository
 from backend.app.domains.venues.schemas import VenueCreateRequest, VenueUpdateRequest
 
@@ -24,7 +25,13 @@ class VenuesService:
         cleaned = map_link.strip()
         return cleaned or None
 
-    async def list_venues(self, tg_user_id: int, community_id: UUID):
+    async def _get_venue_or_404(self, community_id: UUID, venue_id: UUID) -> Venue:
+        venue = await self._repo.get_by_id_in_community(community_id, venue_id)
+        if venue is None:
+            raise NotFoundError("Venue not found")
+        return venue
+
+    async def list_venues(self, tg_user_id: int, community_id: UUID) -> list[Venue]:
         await self._communities.ensure_member(community_id, tg_user_id)
         return await self._repo.list_by_community(community_id)
 
@@ -33,7 +40,8 @@ class VenuesService:
         tg_user_id: int,
         community_id: UUID,
         payload: VenueCreateRequest,
-    ):
+    ) -> Venue:
+        await self._communities.get_community_or_404(community_id)
         await self._communities.ensure_manager(community_id, tg_user_id)
         clean_name = payload.name.strip()
         if not clean_name:
@@ -62,14 +70,18 @@ class VenuesService:
         community_id: UUID,
         venue_id: UUID,
         payload: VenueUpdateRequest,
-    ):
+    ) -> Venue:
         await self._communities.ensure_manager(community_id, tg_user_id)
-        venue = await self._repo.get_by_id_in_community(community_id, venue_id)
-        if venue is None:
-            raise NotFoundError("Venue not found")
+        venue = await self._get_venue_or_404(community_id, venue_id)
 
         target_name = venue.name
-        if payload.name is not None:
+        if "name" in payload.model_fields_set:
+            if payload.name is None:
+                raise AppError(
+                    "INVALID_VENUE_NAME",
+                    "Venue name must not be empty",
+                    status_code=422,
+                )
             clean_name = payload.name.strip()
             if not clean_name:
                 raise AppError(
@@ -84,6 +96,9 @@ class VenuesService:
             if "map_link" in payload.model_fields_set
             else venue.map_link
         )
+
+        if target_name == venue.name and target_map_link == venue.map_link:
+            return venue
 
         try:
             updated = await self._repo.update(
@@ -105,8 +120,10 @@ class VenuesService:
         venue_id: UUID,
     ) -> None:
         await self._communities.ensure_manager(community_id, tg_user_id)
-        venue = await self._repo.get_by_id_in_community(community_id, venue_id)
-        if venue is None:
-            raise NotFoundError("Venue not found")
-        await self._repo.delete(venue)
-        await self._session.commit()
+        venue = await self._get_venue_or_404(community_id, venue_id)
+        try:
+            await self._repo.delete(venue)
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            raise ConflictError("Venue cannot be deleted because it is referenced") from exc

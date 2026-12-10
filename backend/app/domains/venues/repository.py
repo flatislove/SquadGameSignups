@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.time import utc_now
 from backend.app.domains.venues.models import Venue
 
 
@@ -45,8 +46,8 @@ class VenuesRepository:
     ) -> Venue:
         venue = Venue(
             community_id=community_id,
-            name=name,
-            map_link=map_link,
+            name=name.strip(),
+            map_link=map_link.strip() if map_link is not None else None,
             is_active=True,
         )
         self._session.add(venue)
@@ -60,12 +61,16 @@ class VenuesRepository:
         name: str,
         map_link: str | None,
     ) -> Venue:
-        venue.name = name
-        venue.map_link = map_link
+        venue.name = name.strip()
+        venue.map_link = map_link.strip() if map_link is not None else None
+        if hasattr(venue, "updated_at"):
+            venue.updated_at = utc_now()
         await self._session.flush()
         await self._session.refresh(venue)
         return venue
 
     async def delete(self, venue: Venue) -> None:
         venue.is_active = False
+        if hasattr(venue, "updated_at"):
+            venue.updated_at = utc_now()
         await self._session.flush()

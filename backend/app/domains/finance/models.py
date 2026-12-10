@@ -6,14 +6,16 @@ from datetime import datetime
 
 from sqlalchemy import (
     DateTime,
-    Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,12 +28,27 @@ class ReceiptStatus(str, enum.Enum):
     REJECTED = "rejected"
 
 
+receipt_status_enum = PG_ENUM(
+    ReceiptStatus.PENDING.value,
+    ReceiptStatus.VERIFIED.value,
+    ReceiptStatus.REJECTED.value,
+    name="receipt_status",
+    schema="public",
+    create_type=False,
+)
+
+
 def _utc_now_expr():
     return text("timezone('utc'::text, now())")
 
 
 class PaymentReceipt(Base):
     __tablename__ = "payment_receipts"
+    __table_args__ = (
+        UniqueConstraint("game_id", "file_sha256", name="uq_payment_receipts_game_sha256"),
+        Index("ix_payment_receipts_game_status_created", "game_id", "status", "created_at"),
+        {"extend_existing": True},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -62,14 +79,18 @@ class PaymentReceipt(Base):
     amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    status: Mapped[ReceiptStatus] = mapped_column(
-        Enum(ReceiptStatus, name="receipt_status"),
-        default=ReceiptStatus.PENDING,
+    status: Mapped[str] = mapped_column(
+        receipt_status_enum,
+        default=ReceiptStatus.PENDING.value,
+        server_default=text(f"'{ReceiptStatus.PENDING.value}'"),
+        index=True,
         nullable=False,
     )
     rejection_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
-    receipt_local_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    receipt_local_time: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),

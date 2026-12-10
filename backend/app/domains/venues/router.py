@@ -28,7 +28,7 @@ async def list_venues(
 ) -> list[VenueResponse]:
     service = VenuesService(session)
     venues = await service.list_venues(tg_user_id=tg_user_id, community_id=community_id)
-    return [VenueResponse.model_validate(v) for v in venues]
+    return [VenueResponse.model_validate(venue) for venue in venues]
 
 
 @router.post("", response_model=VenueResponse, status_code=status.HTTP_201_CREATED)

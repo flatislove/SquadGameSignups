@@ -4,9 +4,14 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from backend.app.domains.communities.models import CommunityRole
+
+
+def _ensure_finite_decimal(value: Decimal, field_name: str) -> None:
+    if not value.is_finite():
+        raise ValueError(f"{field_name} must be a finite number")
 
 
 class AdminAddPlayerSignupRequest(BaseModel):
@@ -14,7 +19,7 @@ class AdminAddPlayerSignupRequest(BaseModel):
 
 
 class SignupGroupGame(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
     id: UUID
     title: str
@@ -23,32 +28,50 @@ class SignupGroupGame(BaseModel):
     game_date: date
     start_time: time
     end_time: time
-    entry_fee: Decimal
-    organizer_name: str
-    payment_details: str
-    player_limit: int
-    signups_count: int
+    entry_fee: Decimal = Field(default=Decimal("0.00"), ge=0)
+    organizer_name: str = ""
+    payment_details: str = ""
+    player_limit: int = Field(default=18, ge=1, le=100)
+    signups_count: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_values(self) -> SignupGroupGame:
+        _ensure_finite_decimal(self.entry_fee, "entry_fee")
+        if self.end_time <= self.start_time:
+            raise ValueError("end_time must be after start_time")
+        return self
 
 
 class SignupParticipant(BaseModel):
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
+
     id: UUID
     player_id: UUID
-    tg_user_id: int
-    player_name: str
-    is_paid: bool
+    tg_user_id: int = Field(..., ge=0)
+    player_name: str = Field(..., min_length=1, max_length=255)
+    is_paid: bool = False
     created_at: datetime
 
 
 class SignupGamePagePayload(BaseModel):
     game: SignupGroupGame
-    signups: list[SignupParticipant]
-    current_tg_user_id: int
-    current_player_role: CommunityRole | None = None
+    signups: list[SignupParticipant] = Field(default_factory=list)
+    current_tg_user_id: int = Field(..., ge=0)
+    current_player_role: CommunityRole | str | None = None
 
     @computed_field
     @property
     def is_manager(self) -> bool:
-        return self.current_player_role in (
-            CommunityRole.CREATOR,
-            CommunityRole.ADMINISTRATOR,
+        role_value = (
+            self.current_player_role.value
+            if isinstance(self.current_player_role, CommunityRole)
+            else str(self.current_player_role or "").strip().lower()
         )
+        return role_value in {
+            CommunityRole.CREATOR.value,
+            CommunityRole.ADMINISTRATOR.value,
+            "creator",
+            "administrator",
+            "admin",
+            "owner",
+        }

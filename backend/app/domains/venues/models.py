@@ -10,8 +10,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from backend.app.db.session import Base
 
 
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
 class Venue(Base):
     __tablename__ = "venues"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -36,11 +41,17 @@ class Venue(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
-        server_default="true",
+        server_default=text("true"),
         default=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=text("timezone('utc'::text, now())"),
+        server_default=_utc_now_expr(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
         nullable=False,
     )

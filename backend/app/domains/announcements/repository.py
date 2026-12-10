@@ -1,16 +1,35 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.time import utc_now
 from backend.app.domains.announcements.models import Announcement
 from backend.app.domains.communities.models import Community
 from backend.app.domains.games.models import Game
 
+logger = logging.getLogger(__name__)
+
 PublishMode = Literal["immediate", "now", "scheduled"]
+
+
+def _normalize_publish_mode(publish_mode: PublishMode | str | None) -> str:
+    if publish_mode is None:
+        return "immediate"
+    cleaned = str(publish_mode).strip().lower()
+    if cleaned == "now":
+        return "immediate"
+    return cleaned or "immediate"
+
+
+def _normalize_status(status: str | None, *, publish_mode: str) -> str:
+    if status is not None and status.strip():
+        return status.strip().lower()
+    return "scheduled" if publish_mode == "scheduled" else "published"
 
 
 class AnnouncementsRepository:
@@ -23,7 +42,7 @@ class AnnouncementsRepository:
             .select_from(Announcement)
             .join(Game, Game.id == Announcement.game_id)
             .where(Game.community_id == community_id)
-            .order_by(Announcement.created_at.desc())
+            .order_by(Announcement.created_at.desc(), Announcement.id.desc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -78,6 +97,7 @@ class AnnouncementsRepository:
         if game_id is None:
             raise ValueError("game_id is required to create an announcement")
 
+        now = utc_now()
         resolved_target_chat_id = await self._resolve_target_chat_id(
             game_id=game_id,
             community_id=community_id,
@@ -86,9 +106,8 @@ class AnnouncementsRepository:
         resolved_author_id = (
             created_by_user_id if created_by_user_id is not None else author_user_id
         )
-        normalized_publish_mode = (
-            "immediate" if publish_mode == "now" else publish_mode
-        )
+        normalized_publish_mode = _normalize_publish_mode(publish_mode)
+        normalized_status = _normalize_status(status, publish_mode=normalized_publish_mode)
         normalized_published_messages = (
             published_messages
             if published_messages is not None
@@ -96,13 +115,16 @@ class AnnouncementsRepository:
         )
 
         fields: dict[str, object] = {
+            "id": uuid4(),
             "game_id": game_id,
             "community_id": community_id,
             "target_chat_id": resolved_target_chat_id,
-            "status": status,
+            "status": normalized_status,
             "publish_mode": normalized_publish_mode,
             "published_messages": normalized_published_messages,
             "created_by_user_id": resolved_author_id,
+            "created_at": now,
+            "updated_at": now,
         }
 
         model_kwargs = {

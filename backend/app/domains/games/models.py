@@ -48,31 +48,31 @@ class PaymentStatus(str, enum.Enum):
 
 
 game_status_enum = PG_ENUM(
-    "draft",
-    "scheduled",
-    "open",
-    "live",
-    "closed",
-    "cancelled",
+    GameStatus.DRAFT.value,
+    GameStatus.SCHEDULED.value,
+    GameStatus.OPEN.value,
+    GameStatus.LIVE.value,
+    GameStatus.CLOSED.value,
+    GameStatus.CANCELLED.value,
     name="game_status",
     schema="public",
     create_type=False,
 )
 
 signup_status_enum = PG_ENUM(
-    "confirmed",
-    "reserve",
-    "cancelled",
+    SignupStatus.CONFIRMED.value,
+    SignupStatus.RESERVE.value,
+    SignupStatus.CANCELLED.value,
     name="signup_status",
     schema="public",
     create_type=False,
 )
 
 payment_status_enum = PG_ENUM(
-    "unpaid",
-    "pending",
-    "approved",
-    "rejected",
+    PaymentStatus.UNPAID.value,
+    PaymentStatus.PENDING.value,
+    PaymentStatus.APPROVED.value,
+    PaymentStatus.REJECTED.value,
     name="payment_status",
     schema="public",
     create_type=False,
@@ -131,14 +131,14 @@ class Game(Base):
         ForeignKey("venues.id", ondelete="SET NULL"),
         nullable=True,
     )
-    title: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    title: Mapped[str] = mapped_column(Text, default="", server_default=text("''"), nullable=False)
     game_date: Mapped[date] = mapped_column(Date, nullable=False)
     start_time: Mapped[time] = mapped_column(Time(timezone=False), nullable=False)
     end_time: Mapped[time] = mapped_column(Time(timezone=False), nullable=False)
     status: Mapped[str] = mapped_column(
         game_status_enum,
         default=GameStatus.OPEN.value,
-        server_default=GameStatus.OPEN.value,
+        server_default=text("'open'"),
         nullable=False,
     )
     publish_at: Mapped[datetime | None] = mapped_column(
@@ -154,7 +154,7 @@ class Game(Base):
     is_editing_closed: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
-        server_default="false",
+        server_default=text("false"),
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -226,13 +226,13 @@ class GameSignup(Base):
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,
         default=SignupStatus.CONFIRMED.value,
-        server_default=SignupStatus.CONFIRMED.value,
+        server_default=text("'confirmed'"),
         nullable=False,
     )
     payment_status: Mapped[str] = mapped_column(
         payment_status_enum,
         default=PaymentStatus.UNPAID.value,
-        server_default=PaymentStatus.UNPAID.value,
+        server_default=text("'unpaid'"),
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(

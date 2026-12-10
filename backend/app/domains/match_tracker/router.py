@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.auth.router import get_current_tg_user_id
 from backend.app.domains.match_tracker.schemas import (
     ActionLogItem,
     CreateSubstitutionRequest,
@@ -24,16 +25,22 @@ from backend.app.domains.match_tracker.service import MatchTrackerService
 router = APIRouter(tags=["match-tracker"])
 
 
+def _get_bot(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
+
+
 @router.get(
     "/communities/{community_id}/games",
     response_model=list[GameSummaryItem],
 )
 async def list_games_for_community(
     community_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameSummaryItem]:
-    return await MatchTrackerService(session).list_community_games(tg_user_id, community_id)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.list_community_games(tg_user_id, community_id)
 
 
 @router.get(
@@ -42,10 +49,12 @@ async def list_games_for_community(
 )
 async def get_match_workspace(
     game_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> MatchWorkspaceResponse:
-    return await MatchTrackerService(session).get_workspace(tg_user_id, game_id)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.get_workspace(tg_user_id, game_id)
 
 
 @router.put(
@@ -55,10 +64,12 @@ async def get_match_workspace(
 async def update_game_rosters(
     game_id: UUID,
     payload: UpdateRostersRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameTeamItem]:
-    return await MatchTrackerService(session).update_rosters(tg_user_id, game_id, payload)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.update_rosters(tg_user_id, game_id, payload)
 
 
 @router.post(
@@ -69,10 +80,12 @@ async def update_game_rosters(
 async def upsert_match_result(
     game_id: UUID,
     payload: UpsertMatchResultRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> GameMatchItem:
-    return await MatchTrackerService(session).upsert_match_result(tg_user_id, game_id, payload)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.upsert_match_result(tg_user_id, game_id, payload)
 
 
 @router.post(
@@ -83,10 +96,12 @@ async def upsert_match_result(
 async def create_match_substitution(
     game_id: UUID,
     payload: CreateSubstitutionRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> SubstitutionItem:
-    return await MatchTrackerService(session).create_substitution(tg_user_id, game_id, payload)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.create_substitution(tg_user_id, game_id, payload)
 
 
 @router.post(
@@ -97,10 +112,12 @@ async def create_match_substitution(
 async def record_game_action(
     game_id: UUID,
     payload: RecordActionRequest,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> ActionLogItem:
-    return await MatchTrackerService(session).record_action(tg_user_id, game_id, payload)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.record_action(tg_user_id, game_id, payload)
 
 
 @router.delete(
@@ -110,7 +127,9 @@ async def record_game_action(
 async def undo_game_action(
     game_id: UUID,
     action_log_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    await MatchTrackerService(session).undo_action(tg_user_id, game_id, action_log_id)
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    await service.undo_action(tg_user_id, game_id, action_log_id)

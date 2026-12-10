@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -15,15 +17,29 @@ from backend.app.domains.community_actions.schemas import (
 )
 from backend.app.domains.community_actions.service import CommunityActionsService
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["community-actions"])
+
+
+def _get_bot(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
+
+
+def _build_actions_service(
+    session: AsyncSession,
+    bot: Any | None = None,
+) -> CommunityActionsService:
+    return CommunityActionsService(session, bot=bot)
 
 
 async def _ensure_community_access(
     session: AsyncSession,
     community_id: UUID,
     tg_user_id: int,
+    bot: Any | None = None,
 ) -> None:
-    communities_service = CommunitiesService(session)
+    communities_service = CommunitiesService(session, bot=bot)
     await communities_service.ensure_member(community_id, tg_user_id)
 
 
@@ -32,12 +48,14 @@ async def _ensure_community_access(
     response_model=list[CommunityActionResponse],
 )
 async def list_community_actions(
+    request: Request,
     community_id: UUID = Query(...),
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[CommunityActionResponse]:
-    await _ensure_community_access(session, community_id, tg_user_id)
-    service = CommunityActionsService(session)
+    bot = _get_bot(request)
+    await _ensure_community_access(session, community_id, tg_user_id, bot=bot)
+    service = _build_actions_service(session, bot=bot)
     return await service.list_actions(community_id)
 
 
@@ -47,11 +65,13 @@ async def list_community_actions(
 )
 async def list_community_actions_by_community(
     community_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[CommunityActionResponse]:
-    await _ensure_community_access(session, community_id, tg_user_id)
-    service = CommunityActionsService(session)
+    bot = _get_bot(request)
+    await _ensure_community_access(session, community_id, tg_user_id, bot=bot)
+    service = _build_actions_service(session, bot=bot)
     return await service.list_actions(community_id)
 
 
@@ -62,11 +82,13 @@ async def list_community_actions_by_community(
 )
 async def create_community_action(
     payload: CommunityActionCreate,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityActionResponse:
-    await _ensure_community_access(session, payload.community_id, tg_user_id)
-    service = CommunityActionsService(session)
+    bot = _get_bot(request)
+    await _ensure_community_access(session, payload.community_id, tg_user_id, bot=bot)
+    service = _build_actions_service(session, bot=bot)
     return await service.create_action(payload)
 
 
@@ -77,10 +99,11 @@ async def create_community_action(
 async def update_community_action(
     action_id: UUID,
     payload: CommunityActionUpdate,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CommunityActionResponse:
-    service = CommunityActionsService(session)
+    service = _build_actions_service(session, bot=_get_bot(request))
     return await service.update_action(
         action_id,
         payload,
@@ -94,10 +117,11 @@ async def update_community_action(
 )
 async def delete_community_action(
     action_id: UUID,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    service = CommunityActionsService(session)
+    service = _build_actions_service(session, bot=_get_bot(request))
     await service.delete_action(
         action_id,
         actor_tg_user_id=tg_user_id,

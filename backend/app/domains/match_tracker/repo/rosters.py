@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 
 class RostersRepoMixin:
@@ -20,6 +23,10 @@ class RostersRepoMixin:
         return row is not None
 
     async def insert_game_team_if_absent(self, game_id: UUID, name: str) -> None:
+        clean_name = name.strip()
+        if not clean_name:
+            return
+
         existing = (
             await self._session.execute(
                 text(
@@ -31,10 +38,10 @@ class RostersRepoMixin:
                     LIMIT 1
                     """
                 ),
-                {"game_id": str(game_id), "name": name},
+                {"game_id": str(game_id), "name": clean_name},
             )
         ).first()
-        if existing:
+        if existing is not None:
             return
 
         await self._session.execute(
@@ -42,9 +49,10 @@ class RostersRepoMixin:
                 """
                 INSERT INTO public.game_teams (game_id, name)
                 VALUES (:game_id, :name)
+                ON CONFLICT DO NOTHING
                 """
             ),
-            {"game_id": str(game_id), "name": name},
+            {"game_id": str(game_id), "name": clean_name},
         )
 
     async def list_game_teams(self, game_id: UUID) -> list[dict[str, Any]]:
@@ -55,7 +63,7 @@ class RostersRepoMixin:
                     SELECT id, game_id, name
                     FROM public.game_teams
                     WHERE game_id = :game_id
-                    ORDER BY created_at ASC, name ASC
+                    ORDER BY created_at ASC, name ASC, id ASC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -71,7 +79,7 @@ class RostersRepoMixin:
                     SELECT team_id, player_id
                     FROM public.game_lineups
                     WHERE game_id = :game_id
-                    ORDER BY created_at ASC
+                    ORDER BY created_at ASC, id ASC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -85,6 +93,7 @@ class RostersRepoMixin:
         team_id: UUID,
         name: str,
     ) -> dict[str, Any] | None:
+        clean_name = name.strip()
         row = (
             await self._session.execute(
                 text(
@@ -98,13 +107,14 @@ class RostersRepoMixin:
                 {
                     "team_id": str(team_id),
                     "game_id": str(game_id),
-                    "name": name,
+                    "name": clean_name,
                 },
             )
         ).mappings().first()
-        return dict(row) if row else None
+        return dict(row) if row is not None else None
 
     async def upsert_game_team_by_name(self, game_id: UUID, name: str) -> dict[str, Any]:
+        clean_name = name.strip()
         existing = (
             await self._session.execute(
                 text(
@@ -116,10 +126,10 @@ class RostersRepoMixin:
                     LIMIT 1
                     """
                 ),
-                {"game_id": str(game_id), "name": name},
+                {"game_id": str(game_id), "name": clean_name},
             )
         ).mappings().first()
-        if existing:
+        if existing is not None:
             return dict(existing)
 
         row = (
@@ -131,14 +141,38 @@ class RostersRepoMixin:
                     RETURNING id, game_id, name
                     """
                 ),
-                {"game_id": str(game_id), "name": name},
+                {"game_id": str(game_id), "name": clean_name},
             )
         ).mappings().first()
-        return dict(row)
+        if row is not None:
+            return dict(row)
+
+        refetched = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT id, game_id, name
+                    FROM public.game_teams
+                    WHERE game_id = :game_id AND name = :name
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 1
+                    """
+                ),
+                {"game_id": str(game_id), "name": clean_name},
+            )
+        ).mappings().first()
+        if refetched is None:
+            raise RuntimeError(f"Failed to upsert game team '{clean_name}' for game_id={game_id}")
+        return dict(refetched)
 
     async def delete_team_lineups(self, game_id: UUID, team_id: UUID) -> None:
         await self._session.execute(
-            text("DELETE FROM public.game_lineups WHERE game_id = :game_id AND team_id = :team_id"),
+            text(
+                """
+                DELETE FROM public.game_lineups
+                WHERE game_id = :game_id AND team_id = :team_id
+                """
+            ),
             {"game_id": str(game_id), "team_id": str(team_id)},
         )
 

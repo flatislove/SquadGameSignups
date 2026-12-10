@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 import uuid
 
@@ -11,10 +12,13 @@ from backend.app.domains.trueskill.schemas import (
     UpdatedRating,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_MU = 25.0
 DEFAULT_SIGMA = 8.333
 BETA = DEFAULT_SIGMA / 2.0
 TAU = DEFAULT_SIGMA / 100.0
+MIN_SIGMA = 0.5
 _EXACT_SEARCH_MAX_PLAYERS = 12
 
 
@@ -39,7 +43,23 @@ def _w_win(diff: float, draw_margin: float) -> float:
 
 
 def _unique_ids(user_ids: list[uuid.UUID]) -> list[uuid.UUID]:
-    return list(dict.fromkeys(user_ids))
+    seen: set[uuid.UUID] = set()
+    result: list[uuid.UUID] = []
+    for uid in user_ids:
+        if uid not in seen:
+            seen.add(uid)
+            result.append(uid)
+    return result
+
+
+def _deduplicate_players(players: list[RatingPlayer]) -> list[RatingPlayer]:
+    seen: set[uuid.UUID] = set()
+    unique: list[RatingPlayer] = []
+    for player in players:
+        if player.user_id not in seen:
+            seen.add(player.user_id)
+            unique.append(player)
+    return unique
 
 
 class TrueSkillBalancer:
@@ -50,14 +70,18 @@ class TrueSkillBalancer:
         beta: float = BETA,
         tau: float = TAU,
     ) -> None:
-        self.beta = beta
-        self.tau = tau
+        if beta <= 0.0:
+            raise ValueError("beta must be positive")
+        if tau < 0.0:
+            raise ValueError("tau must be non-negative")
+        self.beta = float(beta)
+        self.tau = float(tau)
 
     @staticmethod
     def _team_strength(players: list[RatingPlayer]) -> float:
         if not players:
             return 0.0
-        return sum(p.mu for p in players) / len(players)
+        return sum(float(p.mu) for p in players) / len(players)
 
     def _snake_draft(self, ordered: list[RatingPlayer]) -> TeamBalanceResult:
         buckets: list[list[RatingPlayer]] = [[], [], []]
@@ -78,11 +102,12 @@ class TrueSkillBalancer:
 
     def balance_three_teams(self, players: list[RatingPlayer]) -> TeamBalanceResult:
         """Делит список игроков на 3 сбалансированные команды по TrueSkill (mu и sigma)."""
-        if not players:
+        unique_players = _deduplicate_players(players)
+        if not unique_players:
             return TeamBalanceResult(teams=[], team_ratings=[], rating_spread=0.0)
 
         ordered = sorted(
-            players,
+            unique_players,
             key=lambda p: (p.conservative_rating, p.mu, str(p.user_id)),
             reverse=True,
         )
@@ -143,6 +168,15 @@ class TrueSkillBalancer:
         unique_a = _unique_ids(outcome.team_a_user_ids)
         unique_b = _unique_ids(outcome.team_b_user_ids)
 
+        overlap = set(unique_a) & set(unique_b)
+        if overlap:
+            logger.warning(
+                "Overlapping players between team A and team B ignored: %s",
+                sorted(str(uid) for uid in overlap),
+            )
+            unique_a = [uid for uid in unique_a if uid not in overlap]
+            unique_b = [uid for uid in unique_b if uid not in overlap]
+
         team_a = [players_by_id[uid] for uid in unique_a if uid in players_by_id]
         team_b = [players_by_id[uid] for uid in unique_b if uid in players_by_id]
         if not team_a or not team_b or outcome.score_a == outcome.score_b:
@@ -155,14 +189,16 @@ class TrueSkillBalancer:
         w_sigmas = [math.sqrt(p.sigma * p.sigma + self.tau * self.tau) for p in winners]
         l_sigmas = [math.sqrt(p.sigma * p.sigma + self.tau * self.tau) for p in losers]
 
-        w_mu_sum = sum(p.mu for p in winners)
-        l_mu_sum = sum(p.mu for p in losers)
+        w_mu_sum = sum(float(p.mu) for p in winners)
+        l_mu_sum = sum(float(p.mu) for p in losers)
 
         c_sq = (
             sum(s * s for s in w_sigmas)
             + sum(s * s for s in l_sigmas)
             + (len(winners) + len(losers)) * (self.beta * self.beta)
         )
+        if c_sq <= 1e-24:
+            return {}
         c = math.sqrt(c_sq)
         if c <= 1e-12:
             return {}
@@ -178,10 +214,10 @@ class TrueSkillBalancer:
         for player, sig_tau in zip(winners, w_sigmas):
             delta_mu = (sig_tau * sig_tau / c) * v
             new_sigma = max(
-                0.5,
+                MIN_SIGMA,
                 sig_tau * math.sqrt(max(0.05, 1.0 - (sig_tau * sig_tau / c_sq) * w)),
             )
-            new_mu = round(player.mu + delta_mu, 4)
+            new_mu = round(float(player.mu) + delta_mu, 4)
             updated[player.user_id] = UpdatedRating(
                 user_id=player.user_id,
                 mu=new_mu,
@@ -192,10 +228,10 @@ class TrueSkillBalancer:
         for player, sig_tau in zip(losers, l_sigmas):
             delta_mu = -(sig_tau * sig_tau / c) * v
             new_sigma = max(
-                0.5,
+                MIN_SIGMA,
                 sig_tau * math.sqrt(max(0.05, 1.0 - (sig_tau * sig_tau / c_sq) * w)),
             )
-            new_mu = round(player.mu + delta_mu, 4)
+            new_mu = round(float(player.mu) + delta_mu, 4)
             updated[player.user_id] = UpdatedRating(
                 user_id=player.user_id,
                 mu=new_mu,

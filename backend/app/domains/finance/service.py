@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import re
+from typing import Any
 import uuid
 
 import httpx
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
@@ -18,6 +22,8 @@ from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.finance.models import PaymentReceipt, ReceiptStatus
 from backend.app.domains.finance.repository import FinanceRepository
 from backend.app.domains.games.service import GamesService
+
+logger = logging.getLogger(__name__)
 
 MAX_RECEIPT_FILE_BYTES = 10 * 1024 * 1024
 ALLOWED_CONTENT_TYPES = {
@@ -33,25 +39,46 @@ AMOUNT_PATTERN = re.compile(
 )
 
 
+def _normalize_filename(file_name: str | None) -> str:
+    if not file_name:
+        return "receipt"
+    base_name = file_name.replace("\\", "/").split("/")[-1].strip()
+    cleaned = " ".join(base_name.split())
+    return cleaned[:255] if cleaned else "receipt"
+
+
 class FinanceService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
+        self.bot = bot
         self.repo = FinanceRepository(session)
-        self.games_service = GamesService(session)
-        self.communities_service = CommunitiesService(session)
+        self.games_service = GamesService(session, bot=bot)
+        self.communities_service = CommunitiesService(session, bot=bot)
         self.auth_service = AuthService(session)
 
     async def _extract_pdf_text(self, raw_bytes: bytes) -> str:
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        pages_text = [(page.extract_text() or "").strip() for page in reader.pages]
-        return "\n".join(t for t in pages_text if t)
+        try:
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            pages_text = [(page.extract_text() or "").strip() for page in reader.pages]
+            return "\n".join(t for t in pages_text if t)
+        except (PdfReadError, ValueError, OSError) as exc:
+            logger.warning("Failed to parse PDF receipt: %s", exc)
+            return ""
 
     async def _ocr_image(self, raw_bytes: bytes, content_type: str) -> str:
         if not settings.ocr_space_api_key:
             return ""
 
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            img.verify()
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                img.verify()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            logger.warning("Invalid image bytes for OCR: %s", exc)
+            raise AppError(
+                "INVALID_IMAGE",
+                "Uploaded image file is corrupted or invalid",
+                status_code=422,
+            ) from exc
 
         ext = "jpg"
         if content_type == "image/png":
@@ -59,26 +86,35 @@ class FinanceService:
         elif content_type == "image/webp":
             ext = "webp"
 
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(
-                "https://api.ocr.space/parse/image",
-                data={
-                    "apikey": settings.ocr_space_api_key,
-                    "language": "rus",
-                    "isOverlayRequired": "false",
-                },
-                files={"file": (f"receipt.{ext}", raw_bytes, content_type)},
-            )
-            response.raise_for_status()
-            payload = response.json()
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                response = await client.post(
+                    "https://api.ocr.space/parse/image",
+                    data={
+                        "apikey": settings.ocr_space_api_key,
+                        "language": "rus",
+                        "isOverlayRequired": "false",
+                    },
+                    files={"file": (f"receipt.{ext}", raw_bytes, content_type)},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except httpx.HTTPError as exc:
+            logger.warning("OCR request failed: %s", exc, exc_info=True)
+            return ""
+
+        if not isinstance(payload, dict) or payload.get("IsErroredOnProcessing"):
+            return ""
 
         parsed_results = payload.get("ParsedResults") or []
-        if not parsed_results:
+        if not parsed_results or not isinstance(parsed_results[0], dict):
             return ""
         return str(parsed_results[0].get("ParsedText") or "").strip()
 
     @staticmethod
     def _parse_amount(text_blob: str) -> float | None:
+        if not text_blob:
+            return None
         matches = AMOUNT_PATTERN.findall(text_blob)
         candidates: list[float] = []
         for raw_num in matches:
@@ -88,7 +124,7 @@ class FinanceService:
             except ValueError:
                 continue
             if 50.0 <= val <= 5_000_000.0:
-                candidates.append(val)
+                candidates.append(round(val, 2))
         return max(candidates) if candidates else None
 
     @staticmethod
@@ -127,17 +163,23 @@ class FinanceService:
 
         file_size = len(raw_bytes)
         if file_size == 0:
-            raise AppError("EMPTY_FILE", "Uploaded receipt file is empty")
+            raise AppError("EMPTY_FILE", "Uploaded receipt file is empty", status_code=422)
         if file_size > MAX_RECEIPT_FILE_BYTES:
             raise AppError(
                 "FILE_TOO_LARGE",
                 f"Receipt file exceeds maximum size of {MAX_RECEIPT_FILE_BYTES // (1024 * 1024)} MB",
+                status_code=413,
             )
 
         normalized_ct = (content_type or "").lower().split(";", 1)[0].strip()
         if normalized_ct not in ALLOWED_CONTENT_TYPES:
-            raise AppError("UNSUPPORTED_MEDIA_TYPE", "Unsupported receipt file format")
+            raise AppError(
+                "UNSUPPORTED_MEDIA_TYPE",
+                "Unsupported receipt file format",
+                status_code=415,
+            )
 
+        safe_file_name = _normalize_filename(file_name)
         file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
         existing = await self.repo.get_by_game_and_sha256(game_id, file_sha256)
         if existing is not None:
@@ -172,21 +214,34 @@ class FinanceService:
             status_val = ReceiptStatus.REJECTED
             rejection_reason = "Recipient mismatch in receipt"
 
-        receipt = await self.repo.create_receipt(
-            game_id=game_id,
-            user_id=user.id,
-            file_name=file_name or "receipt",
-            content_type=normalized_ct,
-            file_size_bytes=file_size,
-            file_sha256=file_sha256,
-            expected_recipient=expected_recipient,
-            detected_recipient=detected_recipient,
-            amount=amount,
-            extracted_text=extracted_text or None,
-            status=status_val,
-            rejection_reason=rejection_reason,
-            receipt_local_time=to_receipt_tz(utc_now()),
-        )
+        try:
+            async with self.session.begin_nested():
+                receipt = await self.repo.create_receipt(
+                    game_id=game_id,
+                    user_id=user.id,
+                    file_name=safe_file_name,
+                    content_type=normalized_ct,
+                    file_size_bytes=file_size,
+                    file_sha256=file_sha256,
+                    expected_recipient=expected_recipient,
+                    detected_recipient=detected_recipient,
+                    amount=amount,
+                    extracted_text=extracted_text or None,
+                    status=status_val,
+                    rejection_reason=rejection_reason,
+                    receipt_local_time=to_receipt_tz(utc_now()),
+                )
+        except IntegrityError:
+            logger.debug(
+                "Duplicate receipt sha256=%s for game_id=%s hit unique constraint; reloading",
+                file_sha256,
+                game_id,
+            )
+            existing_after_race = await self.repo.get_by_game_and_sha256(game_id, file_sha256)
+            if existing_after_race is not None:
+                return existing_after_race
+            raise
+
         await self.session.commit()
         await self.session.refresh(receipt)
         return receipt

@@ -52,7 +52,7 @@ class GamesRepository:
             community_id=community_id,
             preset_id=preset_id,
             venue_id=venue_id,
-            title=title,
+            title=title.strip(),
             game_date=game_date,
             start_time=start_time,
             end_time=end_time,
@@ -114,9 +114,10 @@ class GamesRepository:
     ) -> dict[uuid.UUID, Player]:
         if not player_ids:
             return {}
+        unique_ids = list(dict.fromkeys(player_ids))
         stmt = select(Player).where(
             Player.community_id == community_id,
-            Player.id.in_(player_ids),
+            Player.id.in_(unique_ids),
         )
         result = await self.session.execute(stmt)
         return {player.id: player for player in result.scalars().all()}

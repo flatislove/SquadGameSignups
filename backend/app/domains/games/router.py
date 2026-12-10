@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from decimal import Decimal
 from typing import Any
@@ -97,6 +98,33 @@ def _to_preset_response(raw: dict[str, Any]) -> PresetResponse:
     )
 
 
+def _build_preset_params(
+    *,
+    community_id: uuid.UUID,
+    payload: PresetUpsertRequest,
+    preset_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    merged_settings = dict(payload.settings or {})
+    merged_settings["use_scoreboard"] = bool(payload.use_scoreboard)
+    params: dict[str, Any] = {
+        "community_id": community_id,
+        "name": payload.name.strip(),
+        "default_player_limit": payload.default_player_limit,
+        "default_entry_fee": payload.default_entry_fee,
+        "default_start_time": payload.default_start_time.strip(),
+        "default_end_time": payload.default_end_time.strip(),
+        "default_venue_id": payload.default_venue_id,
+        "game_day_weekday": payload.game_day_weekday,
+        "organizer_name": payload.organizer_name.strip(),
+        "payment_details": payload.payment_details.strip(),
+        "settings": json.dumps(merged_settings),
+        "is_default": bool(payload.is_default),
+    }
+    if preset_id is not None:
+        params["preset_id"] = preset_id
+    return params
+
+
 @router.get("/communities/{community_id}/presets/default", response_model=PresetResponse)
 async def get_default_community_preset(
     community_id: uuid.UUID,
@@ -124,9 +152,6 @@ async def upsert_default_community_preset(
     await communities_service.get_community_or_404(community_id)
     await communities_service.ensure_manager(community_id, tg_user_id)
 
-    merged_settings = dict(payload.settings or {})
-    merged_settings["use_scoreboard"] = bool(payload.use_scoreboard)
-
     existing = await resolve_community_preset(session, community_id, None, raise_if_missing=False)
     if existing is not None:
         preset_id = existing["id"]
@@ -152,26 +177,14 @@ async def upsert_default_community_preset(
                     RETURNING {_PRESET_COLUMNS}
                     """
                 ),
-                {
-                    "preset_id": preset_id,
-                    "community_id": community_id,
-                    "name": payload.name.strip(),
-                    "default_player_limit": payload.default_player_limit,
-                    "default_entry_fee": payload.default_entry_fee,
-                    "default_start_time": payload.default_start_time,
-                    "default_end_time": payload.default_end_time,
-                    "default_venue_id": payload.default_venue_id,
-                    "game_day_weekday": payload.game_day_weekday,
-                    "organizer_name": payload.organizer_name.strip(),
-                    "payment_details": payload.payment_details.strip(),
-                    "settings": __import__("json").dumps(merged_settings),
-                    "is_default": bool(payload.is_default),
-                },
+                _build_preset_params(
+                    community_id=community_id,
+                    payload=payload,
+                    preset_id=preset_id,
+                ),
             )
         ).mappings().first()
     else:
-        import json as _json
-
         row = (
             await session.execute(
                 text(
@@ -207,22 +220,15 @@ async def upsert_default_community_preset(
                     RETURNING {_PRESET_COLUMNS}
                     """
                 ),
-                {
-                    "community_id": community_id,
-                    "name": payload.name.strip(),
-                    "default_player_limit": payload.default_player_limit,
-                    "default_entry_fee": payload.default_entry_fee,
-                    "default_start_time": payload.default_start_time,
-                    "default_end_time": payload.default_end_time,
-                    "default_venue_id": payload.default_venue_id,
-                    "game_day_weekday": payload.game_day_weekday,
-                    "organizer_name": payload.organizer_name.strip(),
-                    "payment_details": payload.payment_details.strip(),
-                    "settings": _json.dumps(merged_settings),
-                    "is_default": bool(payload.is_default),
-                },
+                _build_preset_params(
+                    community_id=community_id,
+                    payload=payload,
+                ),
             )
         ).mappings().first()
+
+    if row is None:
+        raise NotFoundError("Failed to persist default preset")
 
     await session.commit()
     return _to_preset_response(dict(row))

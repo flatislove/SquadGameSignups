@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -25,10 +26,33 @@ _PRESET_COLUMNS = """
 """
 
 
+def _as_uuid(value: Any) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _parse_settings(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except (ValueError, TypeError):
+            return {}
+    return {}
+
+
 def _normalize_preset_row(row: Any) -> dict[str, Any]:
     item = dict(row)
-    settings_raw = item.get("settings")
-    settings = dict(settings_raw) if isinstance(settings_raw, dict) else {}
+    if "id" in item and item["id"] is not None:
+        item["id"] = _as_uuid(item["id"])
+    if "community_id" in item and item["community_id"] is not None:
+        item["community_id"] = _as_uuid(item["community_id"])
+    if "default_venue_id" in item and item["default_venue_id"] is not None:
+        item["default_venue_id"] = _as_uuid(item["default_venue_id"])
+
+    settings = _parse_settings(item.get("settings"))
     item["settings"] = settings
     item["use_scoreboard"] = bool(settings.get("use_scoreboard", False))
     return item
@@ -59,6 +83,7 @@ async def resolve_community_preset(
             return _normalize_preset_row(row)
         if raise_if_missing:
             raise NotFoundError("Game preset not found")
+        return None
 
     row = (
         await session.execute(
@@ -74,7 +99,11 @@ async def resolve_community_preset(
             {"community_id": community_id},
         )
     ).mappings().first()
-    return _normalize_preset_row(row) if row is not None else None
+    if row is not None:
+        return _normalize_preset_row(row)
+    if raise_if_missing:
+        raise NotFoundError("Default game preset not found")
+    return None
 
 
 async def load_presets_by_community(
@@ -84,6 +113,7 @@ async def load_presets_by_community(
     if not community_ids:
         return {}, {}
 
+    unique_community_ids = list(dict.fromkeys(community_ids))
     rows = (
         await session.execute(
             text(
@@ -96,7 +126,7 @@ async def load_presets_by_community(
                 ORDER BY is_default DESC, created_at ASC
                 """
             ),
-            {"community_ids": community_ids},
+            {"community_ids": unique_community_ids},
         )
     ).mappings().all()
 
@@ -104,10 +134,8 @@ async def load_presets_by_community(
     default_by_community: dict[UUID, dict[str, Any]] = {}
     for row in rows:
         item = _normalize_preset_row(row)
-        raw_id = item["id"]
-        raw_comm_id = item["community_id"]
-        preset_uuid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
-        comm_uuid = raw_comm_id if isinstance(raw_comm_id, UUID) else UUID(str(raw_comm_id))
+        preset_uuid: UUID = item["id"]
+        comm_uuid: UUID = item["community_id"]
         by_id[preset_uuid] = item
         if comm_uuid not in default_by_community:
             default_by_community[comm_uuid] = item

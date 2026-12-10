@@ -19,7 +19,7 @@ from backend.app.domains.signups.service import SignupsService
 router = APIRouter(prefix="/signups", tags=["signups"])
 
 
-@dataclass
+@dataclass(frozen=True)
 class CurrentUser:
     id: UUID
     telegram_id: int
@@ -32,10 +32,12 @@ def _format_display_name(
     username: str | None,
     telegram_id: int,
 ) -> str:
-    if first_name and first_name.strip():
-        return first_name.strip()
-    if username and username.strip():
-        return username.strip()
+    clean_first = (first_name or "").strip()
+    if clean_first:
+        return clean_first
+    clean_username = (username or "").strip()
+    if clean_username:
+        return clean_username
     return f"tg_{telegram_id}"
 
 

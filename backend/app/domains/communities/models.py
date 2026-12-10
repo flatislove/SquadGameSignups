@@ -29,6 +29,7 @@ def _utc_now_expr():
 
 class Community(Base):
     __tablename__ = "communities"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -37,9 +38,19 @@ class Community(Base):
         server_default=text("gen_random_uuid()"),
     )
     chat_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
-    chat_type: Mapped[str] = mapped_column(String(32), default="group", nullable=False)
+    chat_type: Mapped[str] = mapped_column(
+        String(32),
+        default="group",
+        server_default=text("'group'"),
+        nullable=False,
+    )
     title: Mapped[str] = mapped_column(String(128), nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=_utc_now_expr(),

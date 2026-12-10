@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from typing import Any
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -21,8 +22,8 @@ router = APIRouter(
 
 def _parse_uuid(value: str, field_name: str) -> uuid.UUID:
     try:
-        return uuid.UUID(value)
-    except ValueError as exc:
+        return uuid.UUID(value.strip())
+    except (ValueError, AttributeError) as exc:
         raise AppError(
             "INVALID_UUID",
             f"Некорректный {field_name}",
@@ -30,20 +31,26 @@ def _parse_uuid(value: str, field_name: str) -> uuid.UUID:
         ) from exc
 
 
-def _build_reports_service(session: AsyncSession) -> ReportsService:
-    return ReportsService(ReportsRepository(session))
+def _get_bot(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
+
+
+def _build_reports_service(session: AsyncSession, bot: Any | None = None) -> ReportsService:
+    return ReportsService(ReportsRepository(session), bot=bot)
 
 
 @router.get("", response_model=ReportsOverviewOut)
 async def get_community_reports(
     community_id: str,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReportsOverviewOut:
     valid_community_id = _parse_uuid(community_id, "community_id")
-    await CommunitiesService(session).ensure_member(valid_community_id, tg_user_id)
+    bot = _get_bot(request)
+    await CommunitiesService(session, bot=bot).ensure_member(valid_community_id, tg_user_id)
 
-    service = _build_reports_service(session)
+    service = _build_reports_service(session, bot=bot)
     user_player_id = await service.resolve_community_player_id(
         community_id=str(valid_community_id),
         tg_user_id=tg_user_id,
@@ -58,14 +65,16 @@ async def get_community_reports(
 async def get_game_report_details(
     community_id: str,
     game_id: str,
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> GameReportDetailsOut:
     valid_community_id = _parse_uuid(community_id, "community_id")
     valid_game_id = _parse_uuid(game_id, "game_id")
-    await CommunitiesService(session).ensure_member(valid_community_id, tg_user_id)
+    bot = _get_bot(request)
+    await CommunitiesService(session, bot=bot).ensure_member(valid_community_id, tg_user_id)
 
-    service = _build_reports_service(session)
+    service = _build_reports_service(session, bot=bot)
     game = await service.get_game(
         community_id=str(valid_community_id),
         game_id=str(valid_game_id),

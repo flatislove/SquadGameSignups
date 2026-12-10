@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import logging
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import AppError, NotFoundError
+from backend.app.core.errors import BadRequestError, ConflictError, NotFoundError
+from backend.app.core.time import utc_now
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.match_tracker.repository import MatchTrackerRepository
 from backend.app.domains.match_tracker.schemas import (
@@ -26,19 +27,15 @@ from backend.app.domains.match_tracker.schemas import (
     UpsertMatchResultRequest,
 )
 
-
-def _bad_request(detail: str) -> AppError:
-    return AppError(
-        "BAD_REQUEST",
-        detail,
-        status_code=400,
-    )
+logger = logging.getLogger(__name__)
 
 
 class MatchTrackerService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
+        self._session = session
+        self._bot = bot
         self._repo = MatchTrackerRepository(session)
-        self._communities = CommunitiesService(session)
+        self._communities = CommunitiesService(session, bot=bot)
 
     async def list_community_games(
         self,
@@ -80,11 +77,11 @@ class MatchTrackerService:
         team_rows = await self._repo.list_game_teams(game_id)
         team_ids = [r["id"] for r in team_rows]
         if active_team_id not in team_ids:
-            raise _bad_request("Team does not belong to this game")
+            raise BadRequestError("Team does not belong to this game")
 
         team_b_id = next((tid for tid in team_ids if tid != active_team_id), None)
         if team_b_id is None:
-            raise _bad_request("At least two teams are required in the game to create a match")
+            raise BadRequestError("At least two teams are required in the game to create a match")
 
         return await self._repo.create_live_match(
             game_id=game_id,
@@ -161,46 +158,53 @@ class MatchTrackerService:
         result_teams: list[GameTeamItem] = []
 
         try:
-            for t_in in payload.teams:
-                clean_name = t_in.name.strip()
-                if not clean_name:
-                    raise _bad_request("Team name must not be empty")
-                if clean_name in seen_names:
-                    raise _bad_request(f"Duplicate team name '{clean_name}' in game")
-                seen_names.add(clean_name)
+            async with self._session.begin_nested():
+                for t_in in payload.teams:
+                    clean_name = t_in.name.strip()
+                    if not clean_name:
+                        raise BadRequestError("Team name must not be empty")
+                    if clean_name in seen_names:
+                        raise BadRequestError(f"Duplicate team name '{clean_name}' in game")
+                    seen_names.add(clean_name)
 
-                if t_in.id is not None:
-                    row = await self._repo.update_game_team_name(game_id, t_in.id, clean_name)
-                    if not row:
+                    if t_in.id is not None:
+                        row = await self._repo.update_game_team_name(game_id, t_in.id, clean_name)
+                        if not row:
+                            row = await self._repo.upsert_game_team_by_name(game_id, clean_name)
+                        team_id: UUID = row["id"]
+                    else:
                         row = await self._repo.upsert_game_team_by_name(game_id, clean_name)
-                    team_id: UUID = row["id"]
-                else:
-                    row = await self._repo.upsert_game_team_by_name(game_id, clean_name)
-                    team_id = row["id"]
+                        team_id = row["id"]
 
-                await self._repo.delete_team_lineups(game_id, team_id)
+                    await self._repo.delete_team_lineups(game_id, team_id)
 
-                assigned_for_team: list[UUID] = []
-                for pid in t_in.player_ids:
-                    if pid in seen_players:
-                        continue
-                    seen_players.add(pid)
-                    assigned_for_team.append(pid)
-                    await self._repo.upsert_game_lineup(game_id, team_id, pid)
+                    assigned_for_team: list[UUID] = []
+                    for pid in t_in.player_ids:
+                        if pid in seen_players:
+                            continue
+                        seen_players.add(pid)
+                        assigned_for_team.append(pid)
+                        await self._repo.upsert_game_lineup(game_id, team_id, pid)
 
-                result_teams.append(
-                    GameTeamItem(
-                        id=team_id,
-                        game_id=game_id,
-                        name=clean_name,
-                        player_ids=assigned_for_team,
+                    result_teams.append(
+                        GameTeamItem(
+                            id=team_id,
+                            game_id=game_id,
+                            name=clean_name,
+                            player_ids=assigned_for_team,
+                        )
                     )
-                )
 
-            await self._repo.commit()
+            await self._session.commit()
         except IntegrityError as exc:
-            await self._repo.rollback()
-            raise _bad_request("Team name or lineup assignment conflicts with game rules") from exc
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError updating rosters for game_id=%s by tg_user_id=%s",
+                game_id,
+                tg_user_id,
+                exc_info=True,
+            )
+            raise ConflictError("Team name or lineup assignment conflicts with game rules") from exc
 
         return result_teams
 
@@ -212,39 +216,49 @@ class MatchTrackerService:
     ) -> GameMatchItem:
         await self._get_game_and_check_access(tg_user_id, game_id)
         if payload.team_a_id == payload.team_b_id:
-            raise _bad_request("Teams must be different")
+            raise BadRequestError("Teams must be different")
 
-        finished_at = (
-            datetime.now(timezone.utc) if payload.match_status == "finished" else None
-        )
+        finished_at = utc_now() if payload.match_status == "finished" else None
 
-        if payload.match_id is not None:
-            row = await self._repo.update_game_match(
-                game_id=game_id,
-                match_id=payload.match_id,
-                team_a_id=payload.team_a_id,
-                team_b_id=payload.team_b_id,
-                match_order=payload.match_order,
-                team_a_score=payload.team_a_score,
-                team_b_score=payload.team_b_score,
-                match_status=payload.match_status,
-                finished_at=finished_at,
+        try:
+            async with self._session.begin_nested():
+                if payload.match_id is not None:
+                    row = await self._repo.update_game_match(
+                        game_id=game_id,
+                        match_id=payload.match_id,
+                        team_a_id=payload.team_a_id,
+                        team_b_id=payload.team_b_id,
+                        match_order=payload.match_order,
+                        team_a_score=payload.team_a_score,
+                        team_b_score=payload.team_b_score,
+                        match_status=payload.match_status,
+                        finished_at=finished_at,
+                    )
+                    if not row:
+                        raise NotFoundError("Match not found")
+                else:
+                    row = await self._repo.insert_game_match(
+                        game_id=game_id,
+                        team_a_id=payload.team_a_id,
+                        team_b_id=payload.team_b_id,
+                        match_order=payload.match_order,
+                        team_a_score=payload.team_a_score,
+                        team_b_score=payload.team_b_score,
+                        match_status=payload.match_status,
+                        finished_at=finished_at,
+                    )
+
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError upserting match result for game_id=%s by tg_user_id=%s",
+                game_id,
+                tg_user_id,
+                exc_info=True,
             )
-            if not row:
-                raise NotFoundError("Match not found")
-        else:
-            row = await self._repo.insert_game_match(
-                game_id=game_id,
-                team_a_id=payload.team_a_id,
-                team_b_id=payload.team_b_id,
-                match_order=payload.match_order,
-                team_a_score=payload.team_a_score,
-                team_b_score=payload.team_b_score,
-                match_status=payload.match_status,
-                finished_at=finished_at,
-            )
+            raise ConflictError("Invalid match reference or conflicting match state") from exc
 
-        await self._repo.commit()
         return GameMatchItem(**row)
 
     async def create_substitution(
@@ -255,34 +269,42 @@ class MatchTrackerService:
     ) -> SubstitutionItem:
         await self._get_game_and_check_access(tg_user_id, game_id)
         if payload.outgoing_player_id == payload.incoming_player_id:
-            raise _bad_request("Outgoing and incoming players must differ")
+            raise BadRequestError("Outgoing and incoming players must differ")
 
         credit_id = payload.credit_player_id or payload.outgoing_player_id
         if credit_id not in (payload.outgoing_player_id, payload.incoming_player_id):
-            raise _bad_request("credit_player_id must match outgoing or incoming player")
-
-        match_id = payload.match_id
-        if match_id is None:
-            match_id = await self._get_or_create_live_match_id(
-                game_id=game_id,
-                match_order=payload.match_order,
-                active_team_id=payload.team_id,
-            )
+            raise BadRequestError("credit_player_id must match outgoing or incoming player")
 
         try:
-            row = await self._repo.insert_substitution(
-                game_id=game_id,
-                match_id=match_id,
-                team_id=payload.team_id,
-                outgoing_player_id=payload.outgoing_player_id,
-                incoming_player_id=payload.incoming_player_id,
-                played_full_set=payload.played_full_set,
-                credit_player_id=credit_id,
-            )
-            await self._repo.commit()
+            async with self._session.begin_nested():
+                match_id = payload.match_id
+                if match_id is None:
+                    match_id = await self._get_or_create_live_match_id(
+                        game_id=game_id,
+                        match_order=payload.match_order,
+                        active_team_id=payload.team_id,
+                    )
+
+                row = await self._repo.insert_substitution(
+                    game_id=game_id,
+                    match_id=match_id,
+                    team_id=payload.team_id,
+                    outgoing_player_id=payload.outgoing_player_id,
+                    incoming_player_id=payload.incoming_player_id,
+                    played_full_set=payload.played_full_set,
+                    credit_player_id=credit_id,
+                )
+
+            await self._session.commit()
         except IntegrityError as exc:
-            await self._repo.rollback()
-            raise _bad_request("Invalid match, team, or player reference for substitution") from exc
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError creating substitution for game_id=%s by tg_user_id=%s",
+                game_id,
+                tg_user_id,
+                exc_info=True,
+            )
+            raise BadRequestError("Invalid match, team, or player reference for substitution") from exc
 
         return SubstitutionItem(**row)
 
@@ -299,26 +321,38 @@ class MatchTrackerService:
         if not action_row:
             raise NotFoundError("Action not found in game community")
 
-        if payload.match_id is not None and payload.increment_score_team_id is not None:
-            await self._repo.increment_match_score_for_team(
-                game_id=game_id,
-                match_id=payload.match_id,
-                team_id=payload.increment_score_team_id,
+        try:
+            async with self._session.begin_nested():
+                if payload.match_id is not None and payload.increment_score_team_id is not None:
+                    await self._repo.increment_match_score_for_team(
+                        game_id=game_id,
+                        match_id=payload.match_id,
+                        team_id=payload.increment_score_team_id,
+                    )
+
+                log_row = await self._repo.insert_action_log(
+                    game_id=game_id,
+                    match_id=payload.match_id,
+                    action_id=payload.action_id,
+                    player_id=payload.player_id,
+                    details=payload.details,
+                )
+
+            player_name: str | None = None
+            if payload.player_id is not None:
+                player_name = await self._repo.get_player_name(payload.player_id)
+
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError recording action for game_id=%s by tg_user_id=%s",
+                game_id,
+                tg_user_id,
+                exc_info=True,
             )
+            raise BadRequestError("Invalid match or player reference for action log") from exc
 
-        log_row = await self._repo.insert_action_log(
-            game_id=game_id,
-            match_id=payload.match_id,
-            action_id=payload.action_id,
-            player_id=payload.player_id,
-            details=payload.details,
-        )
-
-        player_name: str | None = None
-        if payload.player_id is not None:
-            player_name = await self._repo.get_player_name(payload.player_id)
-
-        await self._repo.commit()
         return ActionLogItem(
             id=log_row["id"],
             game_id=log_row["game_id"],
@@ -341,16 +375,28 @@ class MatchTrackerService:
         game = await self._get_game_and_check_access(tg_user_id, game_id)
         community_id: UUID = game["community_id"]
 
-        deleted_row = await self._repo.delete_latest_action_log_for_match(game_id, match_id)
-        if not deleted_row:
-            raise NotFoundError("No action log entry to undo")
+        try:
+            async with self._session.begin_nested():
+                deleted_row = await self._repo.delete_latest_action_log_for_match(game_id, match_id)
+                if not deleted_row:
+                    raise NotFoundError("No action log entry to undo")
 
-        action_row = await self._repo.get_community_action(deleted_row["action_id"], community_id)
-        player_name: str | None = None
-        if deleted_row["player_id"] is not None:
-            player_name = await self._repo.get_player_name(deleted_row["player_id"])
+            action_row = await self._repo.get_community_action(deleted_row["action_id"], community_id)
+            player_name: str | None = None
+            if deleted_row["player_id"] is not None:
+                player_name = await self._repo.get_player_name(deleted_row["player_id"])
 
-        await self._repo.commit()
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError undoing last action for game_id=%s by tg_user_id=%s",
+                game_id,
+                tg_user_id,
+                exc_info=True,
+            )
+            raise ConflictError("Could not undo action due to conflicting state") from exc
+
         return ActionLogItem(
             id=deleted_row["id"],
             game_id=deleted_row["game_id"],
@@ -371,7 +417,19 @@ class MatchTrackerService:
         action_log_id: UUID,
     ) -> None:
         await self._get_game_and_check_access(tg_user_id, game_id)
-        deleted = await self._repo.delete_action_log(game_id, action_log_id)
-        if not deleted:
-            raise NotFoundError("Action log entry not found")
-        await self._repo.commit()
+
+        try:
+            async with self._session.begin_nested():
+                deleted = await self._repo.delete_action_log(game_id, action_log_id)
+                if not deleted:
+                    raise NotFoundError("Action log entry not found")
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            logger.warning(
+                "IntegrityError deleting action_log_id=%s in game_id=%s",
+                action_log_id,
+                game_id,
+                exc_info=True,
+            )
+            raise ConflictError("Could not delete action log entry") from exc

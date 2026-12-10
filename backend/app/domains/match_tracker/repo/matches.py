@@ -1,10 +1,23 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+_ALLOWED_MATCH_STATUSES = frozenset({"pending", "scheduled", "live", "finished"})
+
+
+def _normalize_match_status(value: str | None) -> str:
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in _ALLOWED_MATCH_STATUSES:
+            return cleaned
+    return "pending"
 
 
 class MatchesRepoMixin:
@@ -27,7 +40,7 @@ class MatchesRepoMixin:
                         finished_at
                     FROM public.game_matches
                     WHERE game_id = :game_id
-                    ORDER BY match_order ASC, created_at ASC
+                    ORDER BY match_order ASC, created_at ASC, id ASC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -48,18 +61,20 @@ class MatchesRepoMixin:
                     FROM public.game_matches
                     WHERE game_id = :game_id
                       AND match_order = :match_order
-                      AND match_status <> 'finished'
-                    ORDER BY created_at DESC
+                      AND match_status <> 'finished'::public.match_status
+                    ORDER BY created_at DESC, id DESC
                     LIMIT 1
                     """
                 ),
                 {
                     "game_id": str(game_id),
-                    "match_order": match_order,
+                    "match_order": int(match_order),
                 },
             )
         ).mappings().first()
-        return row["id"] if row else None
+        if row is None or row.get("id") is None:
+            return None
+        return UUID(str(row["id"]))
 
     async def create_live_match(
         self,
@@ -87,11 +102,13 @@ class MatchesRepoMixin:
                     "game_id": str(game_id),
                     "team_a_id": str(team_a_id),
                     "team_b_id": str(team_b_id),
-                    "match_order": match_order,
+                    "match_order": int(match_order),
                 },
             )
         ).mappings().first()
-        return row["id"]
+        if row is None or row.get("id") is None:
+            raise RuntimeError(f"Failed to create live match for game_id={game_id}")
+        return UUID(str(row["id"]))
 
     async def update_game_match(
         self,
@@ -105,6 +122,7 @@ class MatchesRepoMixin:
         match_status: str,
         finished_at: Any,
     ) -> dict[str, Any] | None:
+        clean_status = _normalize_match_status(match_status)
         row = (
             await self._session.execute(
                 text(
@@ -129,15 +147,15 @@ class MatchesRepoMixin:
                     "game_id": str(game_id),
                     "team_a_id": str(team_a_id),
                     "team_b_id": str(team_b_id),
-                    "match_order": match_order,
-                    "team_a_score": team_a_score,
-                    "team_b_score": team_b_score,
-                    "match_status": match_status,
+                    "match_order": int(match_order),
+                    "team_a_score": max(0, int(team_a_score)),
+                    "team_b_score": max(0, int(team_b_score)),
+                    "match_status": clean_status,
                     "finished_at": finished_at,
                 },
             )
         ).mappings().first()
-        return dict(row) if row else None
+        return dict(row) if row is not None else None
 
     async def insert_game_match(
         self,
@@ -150,6 +168,7 @@ class MatchesRepoMixin:
         match_status: str,
         finished_at: Any,
     ) -> dict[str, Any]:
+        clean_status = _normalize_match_status(match_status)
         row = (
             await self._session.execute(
                 text(
@@ -171,14 +190,16 @@ class MatchesRepoMixin:
                     "game_id": str(game_id),
                     "team_a_id": str(team_a_id),
                     "team_b_id": str(team_b_id),
-                    "match_order": match_order,
-                    "team_a_score": team_a_score,
-                    "team_b_score": team_b_score,
-                    "match_status": match_status,
+                    "match_order": int(match_order),
+                    "team_a_score": max(0, int(team_a_score)),
+                    "team_b_score": max(0, int(team_b_score)),
+                    "match_status": clean_status,
                     "finished_at": finished_at,
                 },
             )
         ).mappings().first()
+        if row is None:
+            raise RuntimeError(f"Failed to insert match for game_id={game_id}")
         return dict(row)
 
     async def increment_match_score_for_team(
@@ -194,15 +215,17 @@ class MatchesRepoMixin:
                     SELECT team_a_id, team_b_id
                     FROM public.game_matches
                     WHERE id = :match_id AND game_id = :game_id
+                    FOR UPDATE
                     """
                 ),
                 {"match_id": str(match_id), "game_id": str(game_id)},
             )
         ).mappings().first()
-        if not match_row:
+        if match_row is None:
             return
 
-        if UUID(str(match_row["team_a_id"])) == team_id:
+        target_team_id = str(team_id)
+        if str(match_row["team_a_id"]) == target_team_id:
             await self._session.execute(
                 text(
                     """
@@ -213,7 +236,7 @@ class MatchesRepoMixin:
                 ),
                 {"match_id": str(match_id), "game_id": str(game_id)},
             )
-        elif UUID(str(match_row["team_b_id"])) == team_id:
+        elif str(match_row["team_b_id"]) == target_team_id:
             await self._session.execute(
                 text(
                     """

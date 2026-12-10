@@ -25,6 +25,7 @@ def _utc_now_expr():
 
 class Participant(Base):
     __tablename__ = "players"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -50,30 +51,30 @@ class Participant(Base):
         nullable=True,
     )
     telegram_username: Mapped[str | None] = mapped_column(
-        String,
+        String(64),
         nullable=True,
     )
     name: Mapped[str] = mapped_column(
-        String,
+        String(160),
         nullable=False,
     )
     role: Mapped[str] = mapped_column(
         community_role_enum,
         nullable=False,
-        server_default=CommunityRole.MEMBER.value,
         default=CommunityRole.MEMBER.value,
+        server_default=text(f"'{CommunityRole.MEMBER.value}'"),
     )
     gender: Mapped[str] = mapped_column(
-        String,
+        String(16),
         nullable=False,
-        server_default="unknown",
         default="unknown",
+        server_default=text("'unknown'"),
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
-        server_default="true",
         default=True,
+        server_default=text("true"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -14,7 +14,8 @@ logger = logging.getLogger("squad.bot")
 
 
 def configure_bot_logging() -> None:
-    if not logging.getLogger().handlers:
+    root_logger = logging.getLogger()
+    if not root_logger.handlers:
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -22,9 +23,17 @@ def configure_bot_logging() -> None:
     logger.setLevel(logging.INFO)
 
 
+def _normalize_bot_token(token: str | None) -> str:
+    cleaned = (token or "").strip()
+    if not cleaned:
+        raise ValueError("Bot token is missing or empty")
+    return cleaned
+
+
 def create_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
+    token = _normalize_bot_token(settings.bot_token)
     bot = Bot(
-        token=settings.bot_token,
+        token=token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()

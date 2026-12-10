@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
+from typing import Any
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, NotFoundError
+from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.community_actions.repository import CommunityActionsRepository
 from backend.app.domains.community_actions.schemas import (
     CommunityActionCreate,
@@ -12,11 +16,21 @@ from backend.app.domains.community_actions.schemas import (
     CommunityActionUpdate,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def _normalize_title(value: str | None) -> str:
+    if not value:
+        return ""
+    return " ".join(value.strip().split())
+
 
 class CommunityActionsService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
+        self.bot = bot
         self.repo = CommunityActionsRepository(session)
+        self.communities_service = CommunitiesService(session, bot=bot)
 
     async def list_actions(self, community_id: UUID) -> list[CommunityActionResponse]:
         items = await self.repo.list_actions(community_id)
@@ -26,7 +40,7 @@ class CommunityActionsService:
         if not await self.repo.community_exists(payload.community_id):
             raise NotFoundError("Группа не найдена")
 
-        title = payload.title.strip()
+        title = _normalize_title(payload.title)
         if not title:
             raise AppError(
                 "INVALID_ACTION_TITLE",
@@ -34,26 +48,45 @@ class CommunityActionsService:
                 status_code=422,
             )
 
-        action = await self.repo.create_action(
-            community_id=payload.community_id,
-            title=title,
-            points=payload.points,
-        )
+        try:
+            async with self.session.begin_nested():
+                action = await self.repo.create_action(
+                    community_id=payload.community_id,
+                    title=title,
+                    points=payload.points,
+                )
+        except IntegrityError as exc:
+            logger.warning(
+                "Integrity error while creating community action in community_id=%s: %s",
+                payload.community_id,
+                exc,
+            )
+            raise AppError(
+                "ACTION_CONFLICT",
+                "Активность с такими параметрами уже существует",
+                status_code=409,
+            ) from exc
+
         await self.session.commit()
+        await self.session.refresh(action)
         return CommunityActionResponse.model_validate(action)
 
     async def update_action(
         self,
         action_id: UUID,
         payload: CommunityActionUpdate,
+        actor_tg_user_id: int | None = None,
     ) -> CommunityActionResponse:
         action = await self.repo.get_action(action_id)
         if not action:
             raise NotFoundError("Активность не найдена")
 
+        if actor_tg_user_id is not None:
+            await self.communities_service.ensure_member(action.community_id, actor_tg_user_id)
+
         title: str | None = None
         if payload.title is not None:
-            cleaned = payload.title.strip()
+            cleaned = _normalize_title(payload.title)
             if not cleaned:
                 raise AppError(
                     "INVALID_ACTION_TITLE",
@@ -62,18 +95,54 @@ class CommunityActionsService:
                 )
             title = cleaned
 
-        updated = await self.repo.update_action(
-            action,
-            title=title,
-            points=payload.points,
-        )
+        try:
+            async with self.session.begin_nested():
+                updated = await self.repo.update_action(
+                    action,
+                    title=title,
+                    points=payload.points,
+                )
+        except IntegrityError as exc:
+            logger.warning(
+                "Integrity error while updating community action_id=%s: %s",
+                action_id,
+                exc,
+            )
+            raise AppError(
+                "ACTION_CONFLICT",
+                "Не удалось обновить активность из-за конфликта данных",
+                status_code=409,
+            ) from exc
+
         await self.session.commit()
+        await self.session.refresh(updated)
         return CommunityActionResponse.model_validate(updated)
 
-    async def delete_action(self, action_id: UUID) -> None:
+    async def delete_action(
+        self,
+        action_id: UUID,
+        actor_tg_user_id: int | None = None,
+    ) -> None:
         action = await self.repo.get_action(action_id)
         if not action:
             raise NotFoundError("Активность не найдена")
 
-        await self.repo.delete_action(action)
+        if actor_tg_user_id is not None:
+            await self.communities_service.ensure_member(action.community_id, actor_tg_user_id)
+
+        try:
+            async with self.session.begin_nested():
+                await self.repo.delete_action(action)
+        except IntegrityError as exc:
+            logger.warning(
+                "Integrity error while deleting community action_id=%s: %s",
+                action_id,
+                exc,
+            )
+            raise AppError(
+                "ACTION_IN_USE",
+                "Нельзя удалить активность, так как она уже используется в логах",
+                status_code=409,
+            ) from exc
+
         await self.session.commit()

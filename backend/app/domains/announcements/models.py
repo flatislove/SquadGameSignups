@@ -67,29 +67,31 @@ class Announcement(Base):
     )
     target_chat_id: Mapped[int] = mapped_column(
         BigInteger,
+        index=True,
         nullable=False,
     )
     status: Mapped[str] = mapped_column(
         announcement_status_enum,
         nullable=False,
-        server_default=text("'draft'"),
         default=AnnouncementStatus.DRAFT.value,
+        server_default=text(f"'{AnnouncementStatus.DRAFT.value}'"),
     )
     publish_mode: Mapped[str] = mapped_column(
         announcement_publish_mode_enum,
         nullable=False,
-        server_default=text("'immediate'"),
         default=AnnouncementPublishMode.IMMEDIATE.value,
+        server_default=text(f"'{AnnouncementPublishMode.IMMEDIATE.value}'"),
     )
     published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,
-        server_default=text("'[]'::jsonb"),
         default=list,
+        server_default=text("'[]'::jsonb"),
     )
     created_by_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(

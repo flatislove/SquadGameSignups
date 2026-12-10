@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from aiogram import Bot
@@ -29,6 +30,19 @@ class CommunitiesService:
         self.repo = CommunitiesRepository(session)
         self.bot = bot
 
+    @asynccontextmanager
+    async def _bot_client(self):
+        if self.bot is not None:
+            yield self.bot
+            return
+        if not settings.bot_token:
+            raise ForbiddenError("Bot token is not configured for role verification")
+        bot_client = Bot(token=settings.bot_token)
+        try:
+            yield bot_client
+        finally:
+            await bot_client.session.close()
+
     async def get_community_or_404(self, community_id: UUID) -> Community:
         community = await self.repo.get_by_id(community_id)
         if community is None:
@@ -41,24 +55,18 @@ class CommunitiesService:
         chat_id: int,
         tg_user_id: int,
     ) -> CommunityRole | None:
-        if self.bot is not None:
-            return await resolve_community_role(
-                self.bot,
-                chat_id=chat_id,
-                tg_user_id=tg_user_id,
-            )
-
-        if not settings.bot_token:
-            raise ForbiddenError("Bot token is not configured for role verification")
-
-        async with Bot(token=settings.bot_token) as bot_client:
+        async with self._bot_client() as bot_client:
             return await resolve_community_role(
                 bot_client,
                 chat_id=chat_id,
                 tg_user_id=tg_user_id,
             )
 
-    async def ensure_member(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
+    async def _ensure_active_member_community(
+        self,
+        community_id: UUID,
+        tg_user_id: int,
+    ) -> tuple[Community, CommunityRole]:
         community = await self.get_community_or_404(community_id)
         if not community.is_active:
             raise ForbiddenError("Community is inactive")
@@ -71,6 +79,10 @@ class CommunitiesService:
             raise ForbiddenError("User is not a member of this community")
 
         await self.repo.sync_player_role_if_exists(community.id, tg_user_id, role)
+        return community, role
+
+    async def ensure_member(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
+        _, role = await self._ensure_active_member_community(community_id, tg_user_id)
         return role
 
     async def ensure_manager(self, community_id: UUID, tg_user_id: int) -> CommunityRole:
@@ -84,18 +96,7 @@ class CommunitiesService:
         community_id: UUID,
         tg_user_id: int,
     ) -> AccessibleCommunityResponse:
-        community = await self.get_community_or_404(community_id)
-        if not community.is_active:
-            raise ForbiddenError("Community is inactive")
-
-        role = await self._resolve_role_in_chat(
-            chat_id=community.chat_id,
-            tg_user_id=tg_user_id,
-        )
-        if role is None:
-            raise ForbiddenError("User is not a member of this community")
-
-        await self.repo.sync_player_role_if_exists(community.id, tg_user_id, role)
+        community, role = await self._ensure_active_member_community(community_id, tg_user_id)
         await self.session.commit()
 
         return AccessibleCommunityResponse(
@@ -140,13 +141,13 @@ class CommunitiesService:
                     return None
                 return (comm, role)
 
-        if self.bot is not None:
-            results = await asyncio.gather(*(_check_with_bot(self.bot, c) for c in communities))
-        else:
-            if not settings.bot_token:
-                return []
-            async with Bot(token=settings.bot_token) as bot_client:
-                results = await asyncio.gather(*(_check_with_bot(bot_client, c) for c in communities))
+        try:
+            async with self._bot_client() as bot_client:
+                results = await asyncio.gather(
+                    *(_check_with_bot(bot_client, c) for c in communities)
+                )
+        except ForbiddenError:
+            return []
 
         items: list[AccessibleCommunityResponse] = []
         for entry in results:
@@ -186,15 +187,14 @@ class CommunitiesService:
         if role not in {CommunityRole.CREATOR, CommunityRole.ADMINISTRATOR}:
             raise ForbiddenError("Only chat creator or administrator can register community")
 
-        cleaned_title = data.title.strip()
-        if not cleaned_title:
-            cleaned_title = f"Chat {data.chat_id}"
+        cleaned_title = data.title.strip() or f"Chat {data.chat_id}"
+        cleaned_chat_type = data.chat_type.strip()
 
         try:
             community = await self.repo.create_community(
                 chat_id=data.chat_id,
                 title=cleaned_title,
-                chat_type=data.chat_type.strip(),
+                chat_type=cleaned_chat_type,
             )
             await self.session.commit()
         except IntegrityError as exc:
@@ -210,43 +210,54 @@ class CommunitiesService:
         community_id: UUID,
         data: CommunityUpdateRequest,
     ) -> Community:
-        community = await self.get_community_or_404(community_id)
+        await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
+        community = await self.get_community_or_404(community_id)
 
         cleaned_title: str | None = None
-        if data.title is not None:
+        if "title" in data.model_fields_set and data.title is not None:
             stripped = data.title.strip()
             if stripped:
                 cleaned_title = stripped
 
-        community = await self.repo.update_community(
-            community,
-            title=cleaned_title,
-            is_active=data.is_active,
-        )
-        await self.session.commit()
+        try:
+            community = await self.repo.update_community(
+                community,
+                title=cleaned_title,
+                is_active=data.is_active,
+            )
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            raise ConflictError("Failed to update community") from exc
+
         await self.session.refresh(community)
         return community
 
     async def upsert_from_telegram_chat(self, data: TelegramGroupUpsertIn) -> Community:
         title = data.title.strip() or f"Chat {data.telegram_chat_id}"
+        chat_type = data.chat_type.strip()
 
-        community = await self.repo.get_by_chat_id(data.telegram_chat_id)
-        if community is None:
-            community = await self.repo.create_community(
-                chat_id=data.telegram_chat_id,
-                title=title,
-                chat_type=data.chat_type,
-                is_active=True,
-            )
-        else:
-            community = await self.repo.update_telegram_chat(
-                community,
-                title=title,
-                chat_type=data.chat_type,
-                is_active=True,
-            )
+        try:
+            community = await self.repo.get_by_chat_id(data.telegram_chat_id)
+            if community is None:
+                community = await self.repo.create_community(
+                    chat_id=data.telegram_chat_id,
+                    title=title,
+                    chat_type=chat_type,
+                    is_active=True,
+                )
+            else:
+                community = await self.repo.update_telegram_chat(
+                    community,
+                    title=title,
+                    chat_type=chat_type,
+                    is_active=True,
+                )
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            raise ConflictError("Failed to upsert community from Telegram chat") from exc
 
-        await self.session.commit()
         await self.session.refresh(community)
         return community

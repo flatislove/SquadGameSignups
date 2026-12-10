@@ -29,8 +29,7 @@ async def list_community_announcements(
     session: AsyncSession = Depends(get_db_session),
 ) -> list[AnnouncementResponse]:
     service = AnnouncementsService(session, bot=_get_bot(request))
-    items = await service.list_announcements(community_id, tg_user_id)
-    return [AnnouncementResponse.model_validate(item) for item in items]
+    return await service.list_announcements(community_id, tg_user_id)
 
 
 @router.post("", response_model=AnnouncementResponse, status_code=status.HTTP_201_CREATED)
@@ -41,5 +40,4 @@ async def create_announcement(
     session: AsyncSession = Depends(get_db_session),
 ) -> AnnouncementResponse:
     service = AnnouncementsService(session, bot=_get_bot(request))
-    item = await service.create_announcement(tg_user_id, payload)
-    return AnnouncementResponse.model_validate(item)
+    return await service.create_announcement(tg_user_id, payload)

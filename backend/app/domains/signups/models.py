@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import date, datetime, time
 from uuid import UUID, uuid4
 
@@ -15,6 +17,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
+from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.venues.models import Venue as VenueReadModel
 
 
@@ -23,31 +26,31 @@ def _utc_now_expr():
 
 
 signup_status_enum = PG_ENUM(
-    "confirmed",
-    "reserve",
-    "cancelled",
+    SignupStatus.CONFIRMED.value,
+    SignupStatus.RESERVE.value,
+    SignupStatus.CANCELLED.value,
     name="signup_status",
     schema="public",
     create_type=False,
 )
 
 payment_status_enum = PG_ENUM(
-    "unpaid",
-    "pending",
-    "approved",
-    "rejected",
+    PaymentStatus.UNPAID.value,
+    PaymentStatus.PENDING.value,
+    PaymentStatus.APPROVED.value,
+    PaymentStatus.REJECTED.value,
     name="payment_status",
     schema="public",
     create_type=False,
 )
 
 game_status_enum = PG_ENUM(
-    "draft",
-    "scheduled",
-    "open",
-    "live",
-    "closed",
-    "cancelled",
+    GameStatus.DRAFT.value,
+    GameStatus.SCHEDULED.value,
+    GameStatus.OPEN.value,
+    GameStatus.LIVE.value,
+    GameStatus.CLOSED.value,
+    GameStatus.CANCELLED.value,
     name="game_status",
     schema="public",
     create_type=False,
@@ -79,14 +82,14 @@ class GameSignupModel(Base):
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,
         nullable=False,
-        default="confirmed",
-        server_default="confirmed",
+        default=SignupStatus.CONFIRMED.value,
+        server_default=text("'confirmed'"),
     )
     payment_status: Mapped[str] = mapped_column(
         payment_status_enum,
         nullable=False,
-        default="unpaid",
-        server_default="unpaid",
+        default=PaymentStatus.UNPAID.value,
+        server_default=text("'unpaid'"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -97,7 +100,7 @@ class GameSignupModel(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=_utc_now_expr(),
-        server_onupdate=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
     )
 
 
@@ -121,6 +124,8 @@ class GameReadModel(Base):
     status: Mapped[str] = mapped_column(
         game_status_enum,
         nullable=False,
+        default=GameStatus.OPEN.value,
+        server_default=text("'open'"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -148,9 +153,14 @@ class PlayerReadModel(Base):
         community_role_enum,
         nullable=False,
         default="member",
-        server_default="member",
+        server_default=text("'member'"),
     )
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -160,7 +170,7 @@ class PlayerReadModel(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=_utc_now_expr(),
-        server_onupdate=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
     )
 
 
@@ -176,7 +186,12 @@ class CommunityReadModel(Base):
     )
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
 
 
 class UserReadModel(Base):
@@ -201,7 +216,7 @@ class UserReadModel(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=_utc_now_expr(),
-        server_onupdate=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
     )
 
 

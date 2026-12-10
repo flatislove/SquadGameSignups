@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.time import utc_now
 from backend.app.domains.communities.telegram_roles import (
     TelegramGroupRole,
     normalize_telegram_role,
 )
+from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.games.presets import load_presets_by_community
 from backend.app.domains.signups.models import (
     CommunityReadModel,
@@ -25,6 +27,28 @@ from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipa
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+
+
+def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
+    if value is None:
+        return default
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else default
+    try:
+        parsed = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return default
+    return parsed if parsed.is_finite() else default
+
+
+def _parse_int_or_default(value: Any, default: int) -> int:
+    if value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
 
 
 class SignupsRepository:
@@ -80,14 +104,16 @@ class SignupsRepository:
         role: TelegramGroupRole | str | None = None,
     ) -> PlayerReadModel:
         normalized_role = normalize_telegram_role(role) or "member"
-        now = datetime.now(timezone.utc)
+        clean_name = display_name.strip() or f"tg_{telegram_id}"
+        clean_username = telegram_username.strip() if telegram_username is not None else None
+        now = utc_now()
 
         stmt = select(PlayerReadModel).where(
             PlayerReadModel.community_id == community_id,
             PlayerReadModel.user_id == user_id,
         )
         player = (await self.session.execute(stmt)).scalar_one_or_none()
-        if player:
+        if player is not None:
             changed = False
             if role is not None and player.role != normalized_role:
                 player.role = normalized_role
@@ -95,8 +121,8 @@ class SignupsRepository:
             if telegram_id and player.telegram_id != telegram_id:
                 player.telegram_id = telegram_id
                 changed = True
-            if telegram_username is not None and player.telegram_username != telegram_username:
-                player.telegram_username = telegram_username
+            if telegram_username is not None and player.telegram_username != clean_username:
+                player.telegram_username = clean_username
                 changed = True
             if not player.is_active:
                 player.is_active = True
@@ -111,27 +137,35 @@ class SignupsRepository:
             community_id=community_id,
             user_id=user_id,
             telegram_id=telegram_id,
-            telegram_username=telegram_username,
-            name=display_name,
+            telegram_username=clean_username,
+            name=clean_name,
             role=normalized_role,
             is_active=True,
             created_at=now,
             updated_at=now,
         )
-        self.session.add(player)
-        await self.session.flush()
-        return player
+        try:
+            async with self.session.begin_nested():
+                self.session.add(player)
+                await self.session.flush()
+            return player
+        except IntegrityError:
+            existing = (await self.session.execute(stmt)).scalar_one_or_none()
+            if existing is not None:
+                return existing
+            raise
 
     async def list_available_games(self, community_ids: list[UUID]) -> list[SignupGroupGame]:
         if not community_ids:
             return []
 
+        unique_community_ids = list(dict.fromkeys(community_ids))
         active_count_subq = (
             select(
                 GameSignupModel.game_id,
                 func.count(GameSignupModel.id).label("signups_count"),
             )
-            .where(GameSignupModel.signup_status != "cancelled")
+            .where(GameSignupModel.signup_status != SignupStatus.CANCELLED.value)
             .group_by(GameSignupModel.game_id)
             .subquery()
         )
@@ -154,8 +188,8 @@ class SignupsRepository:
             .outerjoin(VenueReadModel, VenueReadModel.id == GameReadModel.venue_id)
             .outerjoin(active_count_subq, active_count_subq.c.game_id == GameReadModel.id)
             .where(
-                GameReadModel.community_id.in_(community_ids),
-                GameReadModel.status == "open",
+                GameReadModel.community_id.in_(unique_community_ids),
+                GameReadModel.status == GameStatus.OPEN.value,
             )
             .order_by(GameReadModel.game_date.asc(), GameReadModel.start_time.asc())
         )
@@ -163,7 +197,7 @@ class SignupsRepository:
         rows = (await self.session.execute(stmt)).mappings().all()
         presets_by_id, default_presets_by_community = await load_presets_by_community(
             self.session,
-            community_ids,
+            unique_community_ids,
         )
 
         items: list[SignupGroupGame] = []
@@ -176,11 +210,11 @@ class SignupsRepository:
 
             raw_fee = preset.get("default_entry_fee") if preset else None
             raw_limit = preset.get("default_player_limit") if preset else None
-            organizer_name = str((preset.get("organizer_name") if preset else None) or "")
-            payment_details = str((preset.get("payment_details") if preset else None) or "")
+            organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
+            payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
-            entry_fee = Decimal(str(raw_fee)) if raw_fee is not None else _DEFAULT_ENTRY_FEE
-            player_limit = int(raw_limit) if raw_limit is not None else _DEFAULT_PLAYER_LIMIT
+            entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
+            player_limit = _parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
 
             items.append(
                 SignupGroupGame.model_validate(
@@ -240,7 +274,7 @@ class SignupsRepository:
             .outerjoin(UserReadModel, UserReadModel.id == PlayerReadModel.user_id)
             .where(
                 GameSignupModel.game_id == game_id,
-                GameSignupModel.signup_status != "cancelled",
+                GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
             .order_by(GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
         )
@@ -252,7 +286,7 @@ class SignupsRepository:
                 player_id=row["player_id"],
                 tg_user_id=int(row["tg_user_id"] or 0),
                 player_name=row["player_name"],
-                is_paid=row["payment_status"] == "approved",
+                is_paid=row["payment_status"] == PaymentStatus.APPROVED.value,
                 created_at=row["created_at"],
             )
             for row in rows
@@ -261,7 +295,7 @@ class SignupsRepository:
     async def count_active_signups(self, game_id: UUID) -> int:
         stmt = select(func.count(GameSignupModel.id)).where(
             GameSignupModel.game_id == game_id,
-            GameSignupModel.signup_status != "cancelled",
+            GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
         )
         return int((await self.session.execute(stmt)).scalar_one() or 0)
 
@@ -273,7 +307,7 @@ class SignupsRepository:
         stmt = select(GameSignupModel).where(
             GameSignupModel.game_id == game_id,
             GameSignupModel.player_id == player_id,
-            GameSignupModel.signup_status != "cancelled",
+            GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
@@ -295,14 +329,14 @@ class SignupsRepository:
         community_id: UUID,
         player_id: UUID,
     ) -> GameSignupModel:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         signup = GameSignupModel(
             id=uuid4(),
             game_id=game_id,
             community_id=community_id,
             player_id=player_id,
-            signup_status="confirmed",
-            payment_status="unpaid",
+            signup_status=SignupStatus.CONFIRMED.value,
+            payment_status=PaymentStatus.UNPAID.value,
             created_at=now,
             updated_at=now,
         )
@@ -311,8 +345,8 @@ class SignupsRepository:
         return signup
 
     async def mark_signup_paid(self, signup: GameSignupModel) -> GameSignupModel:
-        signup.payment_status = "approved"
-        signup.updated_at = datetime.now(timezone.utc)
+        signup.payment_status = PaymentStatus.APPROVED.value
+        signup.updated_at = utc_now()
         await self.session.flush()
         return signup
 
@@ -322,11 +356,11 @@ class SignupsRepository:
             .where(
                 GameSignupModel.game_id == game_id,
                 GameSignupModel.player_id == player_id,
-                GameSignupModel.signup_status != "cancelled",
+                GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
             .values(
-                signup_status="cancelled",
-                updated_at=datetime.now(timezone.utc),
+                signup_status=SignupStatus.CANCELLED.value,
+                updated_at=utc_now(),
             )
         )
         result = await self.session.execute(stmt)

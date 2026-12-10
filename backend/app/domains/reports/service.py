@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import logging
 from typing import Any, Dict, List, Optional, Protocol, Set, Tuple
 
 from .schemas import (
@@ -12,6 +13,40 @@ from .schemas import (
     ReportsOverviewOut,
     TeamRosterMemberOut,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_username(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip().lstrip("@").strip()
+    return cleaned or None
+
+
+def _normalize_name(value: Any, fallback: str) -> str:
+    if value is None:
+        return fallback
+    cleaned = " ".join(str(value).strip().split())
+    return cleaned or fallback
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class ReportsRepositoryProtocol(Protocol):
@@ -36,20 +71,23 @@ class ReportsRepositoryProtocol(Protocol):
 
 
 class ReportsService:
-    def __init__(self, repo: ReportsRepositoryProtocol) -> None:
+    def __init__(self, repo: ReportsRepositoryProtocol, bot: Any | None = None) -> None:
         self._repo = repo
+        self._bot = bot
 
     @staticmethod
     def _winner_team_id(match: Dict[str, Any]) -> Optional[str]:
         status = str(match.get("match_status") or match.get("status") or "").strip().lower()
         if status != "finished":
             return None
-        score_a = int(match.get("team_a_score") or 0)
-        score_b = int(match.get("team_b_score") or 0)
+        score_a = _safe_int(match.get("team_a_score"), 0)
+        score_b = _safe_int(match.get("team_b_score"), 0)
         if score_a > score_b:
-            return str(match.get("team_a_id") or "")
+            team_a = str(match.get("team_a_id") or "").strip()
+            return team_a or None
         if score_b > score_a:
-            return str(match.get("team_b_id") or "")
+            team_b = str(match.get("team_b_id") or "").strip()
+            return team_b or None
         return None
 
     async def resolve_community_player_id(
@@ -58,43 +96,61 @@ class ReportsService:
         tg_user_id: int,
     ) -> Optional[str]:
         return await self._repo.resolve_community_player_id(
-            community_id=community_id,
+            community_id=community_id.strip(),
             tg_user_id=tg_user_id,
         )
 
     async def get_game(self, community_id: str, game_id: str) -> Optional[Dict[str, Any]]:
-        return await self._repo.get_game(community_id=community_id, game_id=game_id)
+        return await self._repo.get_game(
+            community_id=community_id.strip(),
+            game_id=game_id.strip(),
+        )
 
     async def build_overview(
         self,
         community_id: str,
         user_player_id: Optional[str] = None,
     ) -> ReportsOverviewOut:
-        games = await self._repo.list_community_games(community_id)
-        matches = await self._repo.list_community_matches(community_id)
-        signups_by_game = await self._repo.get_signup_player_ids_by_game(community_id)
-        teams_by_game = await self._repo.get_teams_by_game(community_id)
+        clean_community_id = community_id.strip()
+        clean_user_player_id = str(user_player_id).strip() if user_player_id else None
+
+        games = await self._repo.list_community_games(clean_community_id)
+        matches = await self._repo.list_community_matches(clean_community_id)
+        signups_by_game = await self._repo.get_signup_player_ids_by_game(clean_community_id)
+        teams_by_game = await self._repo.get_teams_by_game(clean_community_id)
 
         participated_game_ids: Set[str] = set()
         user_team_ids: Set[str] = set()
 
         for game in games:
-            gid = str(game.get("id") or "")
+            gid = str(game.get("id") or "").strip()
             if not gid:
                 continue
-            signed_ids = {str(pid) for pid in signups_by_game.get(gid, set())}
+            signed_ids = {
+                str(pid).strip()
+                for pid in (signups_by_game.get(gid) or set())
+                if str(pid).strip()
+            }
             in_team = False
-            for team in teams_by_game.get(gid, []):
-                team_player_ids = {str(pid) for pid in (team.get("player_ids") or [])}
-                if user_player_id and user_player_id in team_player_ids:
+            for team in teams_by_game.get(gid) or []:
+                team_player_ids = {
+                    str(pid).strip()
+                    for pid in (team.get("player_ids") or [])
+                    if str(pid).strip()
+                }
+                if clean_user_player_id and clean_user_player_id in team_player_ids:
                     in_team = True
-                    tid = str(team.get("id") or "")
+                    tid = str(team.get("id") or "").strip()
                     if tid:
                         user_team_ids.add(tid)
-            if user_player_id and (user_player_id in signed_ids or in_team):
+            if clean_user_player_id and (clean_user_player_id in signed_ids or in_team):
                 participated_game_ids.add(gid)
 
-        game_by_id = {str(g.get("id") or ""): g for g in games if g.get("id")}
+        game_by_id = {
+            str(g.get("id") or "").strip(): g
+            for g in games
+            if str(g.get("id") or "").strip()
+        }
         attended_dates: List[str] = []
         for gid in participated_game_ids:
             g_date = str(game_by_id.get(gid, {}).get("game_date") or "").strip()
@@ -104,14 +160,14 @@ class ReportsService:
         wins = 0
         decided_matches = 0
         for match in matches:
-            gid = str(match.get("game_id") or "")
+            gid = str(match.get("game_id") or "").strip()
             if gid not in participated_game_ids:
                 continue
             winner = self._winner_team_id(match)
             if not winner:
                 continue
-            team_a = str(match.get("team_a_id") or "")
-            team_b = str(match.get("team_b_id") or "")
+            team_a = str(match.get("team_a_id") or "").strip()
+            team_b = str(match.get("team_b_id") or "").strip()
             if team_a in user_team_ids or team_b in user_team_ids:
                 decided_matches += 1
                 if winner in user_team_ids:
@@ -123,18 +179,20 @@ class ReportsService:
 
         game_summaries: List[ReportGameSummaryOut] = []
         for g in games:
-            gid = str(g.get("id") or "")
+            gid = str(g.get("id") or "").strip()
             if not gid:
                 continue
-            g_date = str(g.get("game_date") or "")
+            g_date = str(g.get("game_date") or "").strip()
+            raw_status = g.get("status")
+            clean_status = str(raw_status).strip().lower() if raw_status is not None else None
             game_summaries.append(
                 ReportGameSummaryOut(
                     id=gid,
-                    title=str(g.get("title") or f"Игра {g_date}").strip(),
+                    title=_normalize_name(g.get("title"), f"Игра {g_date}".strip() or "Игра"),
                     game_date=g_date,
                     start_time=g.get("start_time"),
                     end_time=g.get("end_time"),
-                    status=g.get("status"),
+                    status=clean_status,
                     participated=gid in participated_game_ids,
                 )
             )
@@ -154,77 +212,82 @@ class ReportsService:
         game_id: str,
         game: Dict[str, Any],
     ) -> GameReportDetailsOut:
-        game_date = str(game.get("game_date") or "")
-        teams = await self._repo.get_game_teams_with_rosters(game_id)
-        action_logs = await self._repo.get_game_action_logs(game_id)
+        clean_community_id = community_id.strip()
+        clean_game_id = game_id.strip()
+        game_date = str(game.get("game_date") or "").strip()
+
+        teams = await self._repo.get_game_teams_with_rosters(clean_game_id)
+        action_logs = await self._repo.get_game_action_logs(clean_game_id)
         day_matches = await self._repo.get_matches_for_game_day(
-            community_id=community_id,
-            game_id=game_id,
+            community_id=clean_community_id,
+            game_id=clean_game_id,
             game_date=game_date,
         )
 
         team_map: Dict[str, Dict[str, Any]] = {
-            str(t["id"]): t for t in teams if t.get("id")
+            str(t["id"]).strip(): t
+            for t in teams
+            if t.get("id") and str(t["id"]).strip()
         }
         player_to_team: Dict[str, Tuple[str, str]] = {}
         player_meta: Dict[str, Tuple[str, Optional[str]]] = {}
 
         for team in teams:
-            tid = str(team.get("id") or "")
+            tid = str(team.get("id") or "").strip()
             if not tid:
                 continue
-            tname = str(team.get("name") or "Команда")
+            tname = _normalize_name(team.get("name"), "Команда")
             for member in team.get("roster") or []:
-                pid = str(member.get("id") or "")
+                pid = str(member.get("id") or "").strip()
                 if not pid:
                     continue
                 player_to_team[pid] = (tid, tname)
                 player_meta[pid] = (
-                    str(member.get("name") or "Игрок"),
-                    member.get("username"),
+                    _normalize_name(member.get("name"), "Игрок"),
+                    _normalize_username(member.get("username")),
                 )
 
         action_columns_set: Set[str] = set()
         player_breakdowns: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
-        player_points: Dict[str, int] = defaultdict(int)
+        player_points: Dict[str, float] = defaultdict(float)
 
         for log in action_logs:
-            pid = str(log.get("player_id") or "")
+            pid = str(log.get("player_id") or "").strip()
             if not pid:
                 continue
             details = log.get("details") if isinstance(log.get("details"), dict) else {}
-            action_title = str(
-                log.get("action_title")
-                or details.get("action_title")
-                or "Действие"
-            ).strip()
+            action_title = _normalize_name(
+                log.get("action_title") or details.get("action_title"),
+                "Действие",
+            )
             action_columns_set.add(action_title)
             player_breakdowns[pid][action_title] += 1
-            player_points[pid] += int(log.get("points") or 0)
+            player_points[pid] += _safe_float(log.get("points"), 0.0)
 
             if pid not in player_meta:
                 player_meta[pid] = (
-                    str(log.get("player_name") or pid[:8]),
-                    log.get("username"),
+                    _normalize_name(log.get("player_name"), pid[:8]),
+                    _normalize_username(log.get("username")),
                 )
             if pid not in player_to_team:
-                tid = str(log.get("team_id") or details.get("team_id") or "")
-                tname = str(
-                    details.get("team_name")
-                    or team_map.get(tid, {}).get("name")
-                    or "—"
+                tid = str(log.get("team_id") or details.get("team_id") or "").strip()
+                tname = _normalize_name(
+                    details.get("team_name") or team_map.get(tid, {}).get("name"),
+                    "—",
                 )
                 player_to_team[pid] = (tid, tname)
 
-        action_columns = sorted(action_columns_set)
+        action_columns = sorted(action_columns_set, key=str.lower)
         all_player_ids = list(dict.fromkeys([*player_meta.keys(), *player_breakdowns.keys()]))
 
         player_rows: List[PlayerMatchActionRowOut] = []
         for pid in all_player_ids:
             pname, username = player_meta.get(pid, ("Игрок", None))
             tid, tname = player_to_team.get(pid, ("", "—"))
-            breakdown = {col: int(player_breakdowns[pid].get(col, 0)) for col in action_columns}
+            breakdown = {col: _safe_int(player_breakdowns[pid].get(col), 0) for col in action_columns}
             total_actions = sum(breakdown.values())
+            raw_pts = player_points[pid]
+            formatted_pts: int | float = int(raw_pts) if raw_pts.is_integer() else round(raw_pts, 2)
             player_rows.append(
                 PlayerMatchActionRowOut(
                     player_id=pid,
@@ -234,11 +297,11 @@ class ReportsService:
                     team_name=tname,
                     action_breakdown=breakdown,
                     total_actions=total_actions,
-                    points=player_points[pid],
+                    points=formatted_pts,
                 )
             )
 
-        player_rows.sort(key=lambda r: (-r.total_actions, r.player_name.lower()))
+        player_rows.sort(key=lambda r: (-r.total_actions, -float(r.points), r.player_name.lower()))
 
         stats_by_team: Dict[str, Dict[str, int]] = defaultdict(
             lambda: {
@@ -255,10 +318,10 @@ class ReportsService:
             status = str(match.get("match_status") or match.get("status") or "").strip().lower()
             if status != "finished":
                 continue
-            a_id = str(match.get("team_a_id") or "")
-            b_id = str(match.get("team_b_id") or "")
-            a_score = int(match.get("team_a_score") or 0)
-            b_score = int(match.get("team_b_score") or 0)
+            a_id = str(match.get("team_a_id") or "").strip()
+            b_id = str(match.get("team_b_id") or "").strip()
+            a_score = _safe_int(match.get("team_a_score"), 0)
+            b_score = _safe_int(match.get("team_b_score"), 0)
 
             if a_id:
                 stats_by_team[a_id]["played"] += 1
@@ -296,17 +359,17 @@ class ReportsService:
             st = stats_by_team[tid]
             roster_members = [
                 TeamRosterMemberOut(
-                    id=str(m.get("id") or ""),
-                    name=str(m.get("name") or "Игрок"),
-                    username=m.get("username"),
+                    id=str(m.get("id") or "").strip(),
+                    name=_normalize_name(m.get("name"), "Игрок"),
+                    username=_normalize_username(m.get("username")),
                 )
                 for m in (t_info.get("roster") or [])
-                if m.get("id")
+                if m.get("id") and str(m.get("id")).strip()
             ]
             standings_unsorted.append(
                 {
                     "team_id": tid,
-                    "team_name": str(t_info.get("name") or "Команда"),
+                    "team_name": _normalize_name(t_info.get("name"), "Команда"),
                     "played": st["played"],
                     "wins": st["wins"],
                     "losses": st["losses"],
@@ -344,8 +407,11 @@ class ReportsService:
         ]
 
         return GameReportDetailsOut(
-            game_id=str(game.get("id") or game_id),
-            game_title=str(game.get("title") or f"Игра {game_date}").strip(),
+            game_id=str(game.get("id") or clean_game_id).strip(),
+            game_title=_normalize_name(
+                game.get("title"),
+                f"Игра {game_date}".strip() or "Игра",
+            ),
             game_date=game_date,
             action_columns=action_columns,
             player_rows=player_rows,

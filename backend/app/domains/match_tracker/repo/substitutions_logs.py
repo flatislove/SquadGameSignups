@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+
+def _serialize_details(details: dict[str, Any] | None) -> str:
+    if not details:
+        return "{}"
+    return json.dumps(details, ensure_ascii=False, default=str)
 
 
 class SubstitutionsLogsRepoMixin:
@@ -29,7 +38,7 @@ class SubstitutionsLogsRepoMixin:
                     FROM public.match_substitutions ms
                     JOIN public.game_matches gm ON gm.id = ms.match_id
                     WHERE gm.game_id = :game_id
-                    ORDER BY ms.created_at DESC
+                    ORDER BY ms.created_at DESC, ms.id DESC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -73,13 +82,16 @@ class SubstitutionsLogsRepoMixin:
                 },
             )
         ).mappings().first()
+        if row is None:
+            raise RuntimeError("Failed to insert substitution into public.match_substitutions")
         result = dict(row)
         result["game_id"] = game_id
-        result["played_full_set"] = played_full_set
+        result["played_full_set"] = bool(played_full_set)
         result["credit_player_id"] = credit_player_id
         return result
 
     async def list_game_action_logs(self, game_id: UUID, limit: int = 100) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 500))
         rows = (
             await self._session.execute(
                 text(
@@ -99,11 +111,11 @@ class SubstitutionsLogsRepoMixin:
                     JOIN public.community_actions ca ON ca.id = l.action_id
                     LEFT JOIN public.players p ON p.id = l.player_id
                     WHERE l.game_id = :game_id
-                    ORDER BY l.created_at DESC
+                    ORDER BY l.created_at DESC, l.id DESC
                     LIMIT :limit
                     """
                 ),
-                {"game_id": str(game_id), "limit": limit},
+                {"game_id": str(game_id), "limit": safe_limit},
             )
         ).mappings().all()
         return [dict(r) for r in rows]
@@ -114,7 +126,7 @@ class SubstitutionsLogsRepoMixin:
         match_id: UUID | None,
         action_id: UUID,
         player_id: UUID | None,
-        details: dict[str, Any],
+        details: dict[str, Any] | None,
     ) -> dict[str, Any]:
         row = (
             await self._session.execute(
@@ -127,13 +139,15 @@ class SubstitutionsLogsRepoMixin:
                 ),
                 {
                     "game_id": str(game_id),
-                    "match_id": str(match_id) if match_id else None,
+                    "match_id": str(match_id) if match_id is not None else None,
                     "action_id": str(action_id),
-                    "player_id": str(player_id) if player_id else None,
-                    "details": json.dumps(details),
+                    "player_id": str(player_id) if player_id is not None else None,
+                    "details": _serialize_details(details),
                 },
             )
         ).mappings().first()
+        if row is None:
+            raise RuntimeError("Failed to insert action log into public.game_action_logs")
         return dict(row)
 
     async def delete_action_log(self, game_id: UUID, action_log_id: UUID) -> bool:
@@ -161,38 +175,44 @@ class SubstitutionsLogsRepoMixin:
                 await self._session.execute(
                     text(
                         """
-                        DELETE FROM public.game_action_logs
-                        WHERE id = (
+                        WITH target AS (
                             SELECT id
                             FROM public.game_action_logs
                             WHERE game_id = :game_id AND match_id = :match_id
-                            ORDER BY created_at DESC
+                            ORDER BY created_at DESC, id DESC
                             LIMIT 1
+                            FOR UPDATE SKIP LOCKED
                         )
-                        RETURNING id, game_id, match_id, action_id, player_id, details, created_at
+                        DELETE FROM public.game_action_logs l
+                        USING target
+                        WHERE l.id = target.id
+                        RETURNING l.id, l.game_id, l.match_id, l.action_id, l.player_id, l.details, l.created_at
                         """
                     ),
                     {"game_id": str(game_id), "match_id": str(match_id)},
                 )
             ).mappings().first()
-            return dict(row) if row else None
+            return dict(row) if row is not None else None
 
         row = (
             await self._session.execute(
                 text(
                     """
-                    DELETE FROM public.game_action_logs
-                    WHERE id = (
+                    WITH target AS (
                         SELECT id
                         FROM public.game_action_logs
                         WHERE game_id = :game_id AND match_id IS NULL
-                        ORDER BY created_at DESC
+                        ORDER BY created_at DESC, id DESC
                         LIMIT 1
+                        FOR UPDATE SKIP LOCKED
                     )
-                    RETURNING id, game_id, match_id, action_id, player_id, details, created_at
+                    DELETE FROM public.game_action_logs l
+                    USING target
+                    WHERE l.id = target.id
+                    RETURNING l.id, l.game_id, l.match_id, l.action_id, l.player_id, l.details, l.created_at
                     """
                 ),
                 {"game_id": str(game_id)},
             )
         ).mappings().first()
-        return dict(row) if row else None
+        return dict(row) if row is not None else None

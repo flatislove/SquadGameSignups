@@ -29,7 +29,8 @@ async def list_community_players(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[PlayerResponse]:
-    return await PlayersService(session, bot=_get_bot(request)).list_players(
+    service = PlayersService(session, bot=_get_bot(request))
+    return await service.list_players(
         community_id,
         tg_user_id,
         include_inactive=include_inactive,
@@ -44,7 +45,8 @@ async def create_community_player(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> PlayerResponse:
-    return await PlayersService(session, bot=_get_bot(request)).create_player(
+    service = PlayersService(session, bot=_get_bot(request))
+    return await service.create_player(
         community_id,
         tg_user_id,
         payload,

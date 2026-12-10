@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -59,6 +59,18 @@ def _to_updated_rating(updated: Any) -> UpdatedRating:
         mu=float(updated.mu),
         sigma=float(updated.sigma),
     )
+
+
+def _parse_optional_decimal(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else None
+    try:
+        parsed = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
 
 
 class GamesService:
@@ -130,7 +142,7 @@ class GamesService:
                 self.session,
                 game.community_id,
                 game.preset_id,
-                raise_if_missing=True,
+                raise_if_missing=False,
             )
 
         data = GameResponse.model_validate(game)
@@ -138,8 +150,9 @@ class GamesService:
         if resolved_preset is not None:
             if resolved_preset.get("default_player_limit") is not None:
                 data.player_limit = int(resolved_preset["default_player_limit"])
-            if resolved_preset.get("default_entry_fee") is not None:
-                data.entry_fee = Decimal(str(resolved_preset["default_entry_fee"]))
+            parsed_fee = _parse_optional_decimal(resolved_preset.get("default_entry_fee"))
+            if parsed_fee is not None:
+                data.entry_fee = parsed_fee
             data.organizer_name = str(resolved_preset.get("organizer_name") or "")
             data.payment_details = str(resolved_preset.get("payment_details") or "")
         return data
@@ -148,11 +161,12 @@ class GamesService:
         await self.communities_service.get_community_or_404(payload.community_id)
         await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
 
+        requested_preset_id = getattr(payload, "preset_id", None)
         preset = await resolve_community_preset(
             self.session,
             payload.community_id,
-            getattr(payload, "preset_id", None),
-            raise_if_missing=True,
+            requested_preset_id,
+            raise_if_missing=requested_preset_id is not None,
         )
 
         game_date = getattr(payload, "game_date", None) or (
@@ -178,7 +192,7 @@ class GamesService:
         )
         await self._validate_venue_in_community(payload.community_id, venue_id)
 
-        preset_id = preset["id"] if preset is not None else getattr(payload, "preset_id", None)
+        preset_id = preset["id"] if preset is not None else requested_preset_id
 
         game = await self.repo.create_game(
             community_id=payload.community_id,
@@ -207,7 +221,7 @@ class GamesService:
             self.session,
             community_id,
             None,
-            raise_if_missing=True,
+            raise_if_missing=False,
         )
         return [
             await self.to_game_response(
@@ -233,11 +247,12 @@ class GamesService:
 
         updates: dict[str, Any] = {}
 
-        if getattr(payload, "preset_id", None) is not None:
+        requested_preset_id = getattr(payload, "preset_id", None)
+        if requested_preset_id is not None:
             preset = await resolve_community_preset(
                 self.session,
                 game.community_id,
-                payload.preset_id,
+                requested_preset_id,
                 raise_if_missing=True,
             )
             updates["preset_id"] = preset["id"] if preset is not None else None

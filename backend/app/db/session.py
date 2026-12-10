@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from collections.abc import AsyncGenerator
+from typing import Any
 
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -13,6 +15,8 @@ from sqlalchemy.orm import DeclarativeBase
 
 from backend.app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 
 class Base(DeclarativeBase):
     pass
@@ -20,37 +24,56 @@ class Base(DeclarativeBase):
 
 _DOMAIN_MODEL_MODULES: tuple[str, ...] = (
     "backend.app.domains.announcements.models",
+    "backend.app.domains.auth.models",
     "backend.app.domains.communities.models",
+    "backend.app.domains.community_actions.models",
+    "backend.app.domains.finance.models",
     "backend.app.domains.games.models",
+    "backend.app.domains.match_tracker.models",
     "backend.app.domains.notifications.models",
+    "backend.app.domains.participants.models",
     "backend.app.domains.players.models",
+    "backend.app.domains.reports.models",
+    "backend.app.domains.signups.models",
     "backend.app.domains.venues.models",
 )
 
 
-def register_models() -> None:
-    """Import existing domain model modules so Base.metadata has all mapped tables."""
+def _normalize_database_url(database_url: str | None) -> str:
+    raw = (database_url or settings.database_url or "").strip()
+    if not raw:
+        raise ValueError("Database URL must not be empty")
+    return raw
+
+
+def register_models() -> list[str]:
+    """Import domain model modules so Base.metadata has all mapped tables."""
+    loaded: list[str] = []
     for module_path in _DOMAIN_MODEL_MODULES:
         try:
             importlib.import_module(module_path)
+            loaded.append(module_path)
         except ModuleNotFoundError as exc:
-            if exc.name == module_path:
+            if exc.name == module_path or module_path.startswith(f"{exc.name}."):
+                logger.debug("Optional or unrefactored model module skipped: %s", module_path)
                 continue
             raise
+    return loaded
 
 
 def create_db_engine(database_url: str | None = None) -> AsyncEngine:
-    url = database_url or settings.database_url
+    url = _normalize_database_url(database_url)
+    connect_args: dict[str, Any] = {
+        "statement_cache_size": 0,
+    }
     return create_async_engine(
         url,
         pool_pre_ping=True,
-        pool_size=settings.db_pool_size,
-        max_overflow=settings.db_max_overflow,
-        pool_timeout=settings.db_pool_timeout,
-        pool_recycle=settings.db_pool_recycle,
-        connect_args={
-            "statement_cache_size": 0,
-        },
+        pool_size=int(settings.db_pool_size),
+        max_overflow=int(settings.db_max_overflow),
+        pool_timeout=float(settings.db_pool_timeout),
+        pool_recycle=int(settings.db_pool_recycle),
+        connect_args=connect_args,
     )
 
 

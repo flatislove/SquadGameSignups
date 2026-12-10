@@ -16,6 +16,7 @@ def _utc_now_expr():
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -31,7 +32,12 @@ class User(Base):
         nullable=False,
     )
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    first_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    first_name: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        default="Player",
+        server_default=text("'Player'"),
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

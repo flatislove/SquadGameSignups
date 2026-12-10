@@ -9,7 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validat
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 
 
+def _ensure_finite_decimal(value: Decimal | None, field_name: str) -> None:
+    if value is not None and not value.is_finite():
+        raise ValueError(f"{field_name} must be a finite number")
+
+
 class GameCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     community_id: uuid.UUID
     preset_id: uuid.UUID | None = None
     title: str = Field(..., min_length=1, max_length=160)
@@ -30,6 +37,11 @@ class GameCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> GameCreateRequest:
+        _ensure_finite_decimal(self.entry_fee, "entry_fee")
+
+        if not self.title:
+            raise ValueError("title must not be empty")
+
         if self.starts_at is not None:
             local_dt = (
                 self.starts_at.astimezone()
@@ -58,6 +70,8 @@ class GameCreateRequest(BaseModel):
 
 
 class GameUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     preset_id: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     venue_id: uuid.UUID | None = None
@@ -76,6 +90,11 @@ class GameUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> GameUpdateRequest:
+        _ensure_finite_decimal(self.entry_fee, "entry_fee")
+
+        if self.title is not None and not self.title:
+            raise ValueError("title must not be empty")
+
         if self.starts_at is not None:
             local_dt = (
                 self.starts_at.astimezone()

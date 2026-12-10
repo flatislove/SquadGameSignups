@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from backend.app.domains.communities.telegram_roles import (
     normalize_telegram_role,
     resolve_telegram_group_role,
 )
+from backend.app.domains.games.models import GameStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.repository import SignupsRepository
@@ -27,7 +28,32 @@ from backend.app.domains.signups.schemas import (
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
-_CLOSED_GAME_STATUSES = frozenset({"closed", "cancelled"})
+_CLOSED_GAME_STATUSES = frozenset({
+    GameStatus.CLOSED.value,
+    GameStatus.CANCELLED.value,
+})
+
+
+def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
+    if value is None:
+        return default
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else default
+    try:
+        parsed = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return default
+    return parsed if parsed.is_finite() else default
+
+
+def _parse_int_or_default(value: Any, default: int) -> int:
+    if value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
 
 
 class SignupsService:
@@ -44,11 +70,11 @@ class SignupsService:
     ) -> tuple[Decimal, int, str, str]:
         raw_fee = preset.get("default_entry_fee") if preset else None
         raw_limit = preset.get("default_player_limit") if preset else None
-        organizer_name = str((preset.get("organizer_name") if preset else None) or "")
-        payment_details = str((preset.get("payment_details") if preset else None) or "")
+        organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
+        payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
-        entry_fee = Decimal(str(raw_fee)) if raw_fee is not None else _DEFAULT_ENTRY_FEE
-        player_limit = int(raw_limit) if raw_limit is not None else _DEFAULT_PLAYER_LIMIT
+        entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
+        player_limit = _parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
         return entry_fee, player_limit, organizer_name, payment_details
 
     async def _require_community_admin(
@@ -166,12 +192,17 @@ class SignupsService:
         current_role: TelegramGroupRole | None = resolved_role
 
         if resolved_role is not None:
+            clean_name = (
+                (display_name or "").strip()
+                or (telegram_username or "").strip()
+                or f"tg_{tg_user_id}"
+            )
             player = await self.repo.get_or_create_player(
                 community_id=community.id,
                 user_id=user_id,
                 telegram_id=tg_user_id,
                 telegram_username=telegram_username,
-                display_name=display_name or telegram_username or f"tg_{tg_user_id}",
+                display_name=clean_name,
                 role=resolved_role,
             )
             current_role = normalize_telegram_role(player.role)
@@ -226,7 +257,7 @@ class SignupsService:
         game, community, _ = loaded
         await self.communities_service.ensure_member(community.id, tg_user_id)
 
-        if game.status != "open":
+        if game.status != GameStatus.OPEN.value:
             raise ConflictError("Запись на эту игру закрыта")
 
         player = await self._resolve_and_sync_player(
@@ -263,8 +294,7 @@ class SignupsService:
         await self.session.commit()
 
     async def cancel_signup(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -332,8 +362,7 @@ class SignupsService:
         await self.session.commit()
 
     async def remove_signup_entry(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
@@ -356,8 +385,7 @@ class SignupsService:
         await self.session.commit()
 
     async def mark_signup_paid(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,

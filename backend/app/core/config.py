@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _clean_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return " ".join(str(value).strip().strip('"').strip("'").split())
+
+
+def _normalize_url_no_trailing_slash(value: str) -> str:
+    return value.strip().rstrip("/")
 
 
 class Settings(BaseSettings):
@@ -36,15 +47,15 @@ class Settings(BaseSettings):
     timezone: str = Field(default="Asia/Almaty", alias="TIMEZONE")
     receipt_timezone: str = Field(default="Asia/Almaty", alias="RECEIPT_TIMEZONE")
 
-    db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")
-    db_max_overflow: int = Field(default=5, alias="DB_MAX_OVERFLOW")
-    db_pool_timeout: int = Field(default=30, alias="DB_POOL_TIMEOUT")
-    db_pool_recycle: int = Field(default=1800, alias="DB_POOL_RECYCLE")
+    db_pool_size: int = Field(default=5, ge=1, le=100, alias="DB_POOL_SIZE")
+    db_max_overflow: int = Field(default=5, ge=0, le=100, alias="DB_MAX_OVERFLOW")
+    db_pool_timeout: int = Field(default=30, ge=1, le=300, alias="DB_POOL_TIMEOUT")
+    db_pool_recycle: int = Field(default=1800, ge=60, le=86400, alias="DB_POOL_RECYCLE")
 
     @field_validator("database_url")
     @classmethod
-    def validate_and_normalize_database_url(cls, value: str) -> str:
-        raw = value.strip().strip('"').strip("'")
+    def validate_and_normalize_database_url(cls, value: Any) -> str:
+        raw = _clean_text(value)
         if not raw:
             raise ValueError("DATABASE_URL must not be empty")
 
@@ -53,7 +64,9 @@ class Settings(BaseSettings):
         elif raw.startswith("postgresql://"):
             raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
         elif not raw.startswith("postgresql+asyncpg://"):
-            raise ValueError("DATABASE_URL must use postgresql://, postgres://, or postgresql+asyncpg://")
+            raise ValueError(
+                "DATABASE_URL must use postgresql://, postgres://, or postgresql+asyncpg://"
+            )
 
         parts = urlsplit(raw)
         filtered_query = [
@@ -66,16 +79,31 @@ class Settings(BaseSettings):
 
     @field_validator("session_secret", "telegram_webhook_secret", "bot_token", "bot_username")
     @classmethod
-    def validate_non_empty(cls, value: str) -> str:
-        cleaned = value.strip()
+    def validate_non_empty(cls, value: Any) -> str:
+        cleaned = (str(value) if value is not None else "").strip()
         if not cleaned:
             raise ValueError("Required secret or bot setting must not be empty")
         return cleaned
 
+    @field_validator("bot_username")
+    @classmethod
+    def normalize_bot_username(cls, value: str) -> str:
+        return value.lstrip("@").strip()
+
+    @field_validator("webapp_url")
+    @classmethod
+    def normalize_webapp_url(cls, value: Any) -> str:
+        cleaned = _clean_text(value)
+        if not cleaned:
+            return "https://flatislove.github.io/SquadGameSignups/"
+        if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("WEBAPP_URL must start with http:// or https://")
+        return cleaned
+
     @field_validator("timezone", "receipt_timezone")
     @classmethod
-    def validate_iana_timezone(cls, value: str) -> str:
-        cleaned = value.strip()
+    def validate_iana_timezone(cls, value: Any) -> str:
+        cleaned = _clean_text(value)
         try:
             ZoneInfo(cleaned)
         except ZoneInfoNotFoundError as exc:
@@ -84,7 +112,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        origins = [item.strip().rstrip("/") for item in self.allowed_origins.split(",") if item.strip()]
+        seen: set[str] = set()
+        origins: list[str] = []
+        for item in self.allowed_origins.split(","):
+            normalized = _normalize_url_no_trailing_slash(item)
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                origins.append(normalized)
         return origins or ["https://flatislove.github.io"]
 
     @property

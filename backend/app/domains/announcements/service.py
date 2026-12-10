@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+import html
+import logging
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, NotFoundError, UnauthorizedError
@@ -19,6 +22,8 @@ from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.notifications.service import NotificationsService
 from backend.app.domains.venues.repository import VenuesRepository
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_game_window(
@@ -54,6 +59,18 @@ def _parse_optional_decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _is_due_now(publish_at: datetime | None, now_dt: datetime) -> bool:
+    if publish_at is None:
+        return False
+    aware_now = now_dt if now_dt.tzinfo is not None else now_dt.replace(tzinfo=timezone.utc)
+    aware_target = (
+        publish_at.astimezone(timezone.utc)
+        if publish_at.tzinfo is not None
+        else publish_at.replace(tzinfo=timezone.utc)
+    )
+    return aware_target <= aware_now
+
+
 def _build_announcement_text(
     *,
     community_title: str,
@@ -67,7 +84,9 @@ def _build_announcement_text(
     venue_map_link: str | None = None,
     body: str | None = None,
 ) -> str:
-    lines: list[str] = [f"<b>{community_title}: {title}</b>"]
+    safe_community = html.escape(community_title.strip())
+    safe_title = html.escape(title.strip())
+    lines: list[str] = [f"<b>{safe_community}: {safe_title}</b>"]
 
     details: list[str] = []
     if game.game_date is not None:
@@ -81,18 +100,20 @@ def _build_announcement_text(
     if player_limit:
         details.append(f"Слотов: {player_limit}")
     if venue_name:
-        venue_line = f"Площадка: {venue_name}"
+        venue_line = f"Площадка: {html.escape(venue_name)}"
         if venue_map_link:
-            venue_line += f" ({venue_map_link})"
+            venue_line += f" ({html.escape(venue_map_link)})"
         details.append(venue_line)
     if entry_fee is not None:
         details.append(f"Стоимость: {entry_fee:g}")
+
     clean_organizer = (organizer_name or "").strip()
     if clean_organizer:
-        details.append(f"Организатор: {clean_organizer}")
+        details.append(f"Организатор: {html.escape(clean_organizer)}")
+
     clean_payment_details = (payment_details or "").strip()
     if clean_payment_details:
-        details.append(f"Реквизиты: {clean_payment_details}")
+        details.append(f"Реквизиты: {html.escape(clean_payment_details)}")
 
     if details:
         lines.append("")
@@ -101,7 +122,7 @@ def _build_announcement_text(
     custom_body = (body or "").strip()
     if custom_body:
         lines.append("")
-        lines.append(custom_body)
+        lines.append(html.escape(custom_body))
 
     return "\n".join(lines)
 
@@ -210,20 +231,6 @@ class AnnouncementsService:
             raise_if_missing=requested_preset_id is not None,
         )
 
-        game = await self._resolve_game(
-            community=community,
-            payload=payload,
-            preset=preset,
-        )
-
-        if preset is None and getattr(game, "preset_id", None) is not None:
-            preset = await resolve_community_preset(
-                self.session,
-                payload.community_id,
-                game.preset_id,
-                raise_if_missing=False,
-            )
-
         target_chat_id = payload.target_chat_id
         if target_chat_id is None:
             fallback_chat_id = getattr(community, "chat_id", None)
@@ -236,79 +243,100 @@ class AnnouncementsService:
         )
         publish_at = getattr(payload, "publish_at", None)
         now_dt = utc_now()
-        should_enqueue_now = normalized_mode != "scheduled" or (
-            publish_at is not None
-            and publish_at <= (
-                now_dt.astimezone(publish_at.tzinfo)
-                if publish_at.tzinfo is not None
-                else now_dt.replace(tzinfo=None)
+        should_enqueue_now = normalized_mode != "scheduled" or _is_due_now(publish_at, now_dt)
+
+        try:
+            async with self.session.begin_nested():
+                game = await self._resolve_game(
+                    community=community,
+                    payload=payload,
+                    preset=preset,
+                )
+
+                if preset is None and getattr(game, "preset_id", None) is not None:
+                    preset = await resolve_community_preset(
+                        self.session,
+                        payload.community_id,
+                        game.preset_id,
+                        raise_if_missing=False,
+                    )
+
+                announcement = await self.repo.create_announcement(
+                    game_id=game.id,
+                    community_id=payload.community_id,
+                    target_chat_id=target_chat_id,
+                    created_by_user_id=author.id,
+                    status="published" if should_enqueue_now else "scheduled",
+                    publish_mode=normalized_mode,
+                )
+
+                venue_name, venue_map_link = await self._get_venue_info(
+                    payload.community_id,
+                    game.venue_id,
+                )
+                payload_slots = getattr(payload, "slots_count", None)
+                player_limit = (
+                    int(payload_slots)
+                    if payload_slots is not None
+                    else (
+                        int(preset["default_player_limit"])
+                        if preset is not None and preset.get("default_player_limit") is not None
+                        else None
+                    )
+                )
+
+                entry_fee = _parse_optional_decimal(getattr(payload, "price", None))
+                if entry_fee is None and preset is not None:
+                    entry_fee = _parse_optional_decimal(preset.get("default_entry_fee"))
+
+                organizer_name = (
+                    getattr(payload, "organizer", None)
+                    or (str(preset.get("organizer_name") or "") if preset is not None else None)
+                )
+                payment_details = (
+                    getattr(payload, "payment_details", None)
+                    or (str(preset.get("payment_details") or "") if preset is not None else None)
+                )
+
+                community_title = (
+                    getattr(community, "title", None)
+                    or getattr(community, "name", None)
+                    or "Group"
+                )
+                announcement_title = (game.title or community_title).strip()
+                announcement_text = _build_announcement_text(
+                    community_title=community_title,
+                    title=announcement_title,
+                    game=game,
+                    player_limit=player_limit,
+                    entry_fee=entry_fee,
+                    organizer_name=organizer_name,
+                    payment_details=payment_details,
+                    venue_name=venue_name,
+                    venue_map_link=venue_map_link,
+                    body=getattr(payload, "body", None),
+                )
+
+                if should_enqueue_now and hasattr(
+                    self.notifications_service, "enqueue_chat_notification"
+                ):
+                    await self.notifications_service.enqueue_chat_notification(
+                        chat_id=target_chat_id,
+                        message_text=announcement_text,
+                        idempotency_prefix=f"announcement:{announcement.id}",
+                    )
+
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            logger.warning(
+                "IntegrityError creating announcement in community_id=%s by tg_user_id=%s",
+                payload.community_id,
+                tg_user_id,
+                exc_info=True,
             )
-        )
+            raise ConflictError("Announcement or game already exists") from exc
 
-        announcement = await self.repo.create_announcement(
-            game_id=game.id,
-            community_id=payload.community_id,
-            target_chat_id=target_chat_id,
-            created_by_user_id=author.id,
-            status="published" if should_enqueue_now else "scheduled",
-            publish_mode=normalized_mode,
-        )
-
-        venue_name, venue_map_link = await self._get_venue_info(
-            payload.community_id,
-            game.venue_id,
-        )
-        payload_slots = getattr(payload, "slots_count", None)
-        player_limit = (
-            int(payload_slots)
-            if payload_slots is not None
-            else (
-                int(preset["default_player_limit"])
-                if preset is not None and preset.get("default_player_limit") is not None
-                else None
-            )
-        )
-
-        entry_fee = _parse_optional_decimal(getattr(payload, "price", None))
-        if entry_fee is None and preset is not None:
-            entry_fee = _parse_optional_decimal(preset.get("default_entry_fee"))
-
-        organizer_name = (
-            getattr(payload, "organizer", None)
-            or (str(preset.get("organizer_name") or "") if preset is not None else None)
-        )
-        payment_details = (
-            getattr(payload, "payment_details", None)
-            or (str(preset.get("payment_details") or "") if preset is not None else None)
-        )
-
-        community_title = (
-            getattr(community, "title", None)
-            or getattr(community, "name", None)
-            or "Group"
-        )
-        announcement_title = (game.title or community_title).strip()
-        announcement_text = _build_announcement_text(
-            community_title=community_title,
-            title=announcement_title,
-            game=game,
-            player_limit=player_limit,
-            entry_fee=entry_fee,
-            organizer_name=organizer_name,
-            payment_details=payment_details,
-            venue_name=venue_name,
-            venue_map_link=venue_map_link,
-            body=getattr(payload, "body", None),
-        )
-
-        if should_enqueue_now and hasattr(self.notifications_service, "enqueue_chat_notification"):
-            await self.notifications_service.enqueue_chat_notification(
-                chat_id=target_chat_id,
-                message_text=announcement_text,
-                idempotency_prefix=f"announcement:{announcement.id}",
-            )
-
-        await self.session.commit()
         await self.session.refresh(announcement)
         setattr(announcement, "community_id", payload.community_id)
         return announcement

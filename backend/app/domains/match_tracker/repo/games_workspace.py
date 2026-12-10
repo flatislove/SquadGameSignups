@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +13,16 @@ from backend.app.domains.games.presets import (
     resolve_community_preset,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def _parse_uuid(value: Any) -> UUID | None:
+    if value is None:
+        return None
+    if isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
 
 class GamesWorkspaceRepoMixin:
     _session: AsyncSession
@@ -18,14 +30,17 @@ class GamesWorkspaceRepoMixin:
     @staticmethod
     def _extract_preset_fields(
         preset: dict[str, Any] | None,
-    ) -> tuple[int, float, str, str]:
+    ) -> tuple[int, Decimal, str, str]:
         raw_limit = preset.get("default_player_limit") if preset else None
         raw_fee = preset.get("default_entry_fee") if preset else None
-        organizer_name = str((preset.get("organizer_name") if preset else None) or "")
-        payment_details = str((preset.get("payment_details") if preset else None) or "")
+        organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
+        payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
-        player_limit = int(raw_limit) if raw_limit is not None else 18
-        entry_fee = float(raw_fee) if raw_fee is not None else 0.0
+        player_limit = max(1, int(raw_limit)) if raw_limit is not None else 18
+        if raw_fee is not None:
+            entry_fee = Decimal(str(raw_fee).strip().replace(",", "."))
+        else:
+            entry_fee = Decimal("0.00")
         return player_limit, entry_fee, organizer_name, payment_details
 
     async def list_community_games(self, community_id: UUID) -> list[dict[str, Any]]:
@@ -54,8 +69,16 @@ class GamesWorkspaceRepoMixin:
                       AND g.status IN ('scheduled', 'open', 'live', 'closed')
                     GROUP BY
                         g.id,
+                        g.community_id,
+                        g.preset_id,
+                        g.title,
+                        g.game_date,
+                        g.start_time,
+                        g.end_time,
+                        g.status,
+                        g.created_at,
                         a.status
-                    ORDER BY g.game_date DESC, g.start_time DESC, g.created_at DESC
+                    ORDER BY g.game_date DESC, g.start_time DESC, g.created_at DESC, g.id DESC
                     """
                 ),
                 {"community_id": str(community_id)},
@@ -70,11 +93,8 @@ class GamesWorkspaceRepoMixin:
         items: list[dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            preset = (
-                presets_by_id.get(item["preset_id"])
-                if item.get("preset_id") is not None
-                else None
-            )
+            preset_id = _parse_uuid(item.get("preset_id"))
+            preset = presets_by_id.get(preset_id) if preset_id is not None else None
             if preset is None:
                 preset = default_presets_by_community.get(community_id)
 
@@ -111,20 +131,14 @@ class GamesWorkspaceRepoMixin:
                 {"game_id": str(game_id)},
             )
         ).mappings().first()
-        if not row:
+        if row is None:
             return None
 
         item = dict(row)
-        community_id = (
-            item["community_id"]
-            if isinstance(item["community_id"], UUID)
-            else UUID(str(item["community_id"]))
-        )
-        preset_id = (
-            item["preset_id"]
-            if isinstance(item["preset_id"], UUID) or item["preset_id"] is None
-            else UUID(str(item["preset_id"]))
-        )
+        community_id = _parse_uuid(item.get("community_id"))
+        if community_id is None:
+            return None
+        preset_id = _parse_uuid(item.get("preset_id"))
         preset = await resolve_community_preset(
             self._session,
             community_id,
@@ -149,14 +163,14 @@ class GamesWorkspaceRepoMixin:
                     FROM public.scoreboards
                     WHERE active_game_id = :game_id
                        OR community_id = :community_id
-                    ORDER BY (active_game_id = :game_id) DESC, updated_at DESC
+                    ORDER BY (active_game_id = :game_id) DESC, updated_at DESC, id DESC
                     LIMIT 1
                     """
                 ),
                 {"game_id": str(game_id), "community_id": str(community_id)},
             )
         ).mappings().first()
-        return dict(row) if row else None
+        return dict(row) if row is not None else None
 
     async def list_game_signups(self, game_id: UUID) -> list[dict[str, Any]]:
         rows = (
@@ -174,10 +188,11 @@ class GamesWorkspaceRepoMixin:
                     FROM public.game_signups gs
                     JOIN public.players p ON p.id = gs.player_id
                     WHERE gs.game_id = :game_id
-                      AND gs.signup_status <> 'cancelled'
+                      AND gs.signup_status <> 'cancelled'::game_signup_status
                     ORDER BY
-                        CASE gs.signup_status WHEN 'confirmed' THEN 0 ELSE 1 END,
-                        gs.created_at ASC
+                        CASE gs.signup_status::text WHEN 'confirmed' THEN 0 ELSE 1 END,
+                        gs.created_at ASC,
+                        gs.id ASC
                     """
                 ),
                 {"game_id": str(game_id)},
@@ -193,7 +208,7 @@ class GamesWorkspaceRepoMixin:
                     SELECT id, community_id, title, points
                     FROM public.community_actions
                     WHERE community_id = :community_id
-                    ORDER BY created_at ASC, title ASC
+                    ORDER BY created_at ASC, title ASC, id ASC
                     """
                 ),
                 {"community_id": str(community_id)},
@@ -218,7 +233,7 @@ class GamesWorkspaceRepoMixin:
                 {"action_id": str(action_id), "community_id": str(community_id)},
             )
         ).mappings().first()
-        return dict(row) if row else None
+        return dict(row) if row is not None else None
 
     async def get_player_name(self, player_id: UUID) -> str | None:
         row = (
@@ -227,4 +242,7 @@ class GamesWorkspaceRepoMixin:
                 {"player_id": str(player_id)},
             )
         ).mappings().first()
-        return row["name"] if row else None
+        if row is None:
+            return None
+        name = row.get("name")
+        return str(name) if name is not None else None

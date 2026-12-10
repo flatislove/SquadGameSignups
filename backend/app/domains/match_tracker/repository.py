@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.match_tracker.repo import (
@@ -8,6 +9,8 @@ from backend.app.domains.match_tracker.repo import (
     RostersRepoMixin,
     SubstitutionsLogsRepoMixin,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MatchTrackerRepository(
@@ -18,6 +21,9 @@ class MatchTrackerRepository(
 ):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def flush(self) -> None:
+        await self._session.flush()
 
     async def commit(self) -> None:
         await self._session.commit()

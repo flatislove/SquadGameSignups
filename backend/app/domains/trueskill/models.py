@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, UniqueConstraint, text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,7 @@ class PlayerRating(Base):
     __tablename__ = "player_ratings"
     __table_args__ = (
         UniqueConstraint("community_id", "player_id", name="uq_player_ratings_community_player"),
+        Index("ix_player_ratings_community_mu", "community_id", "mu"),
     )
 
     id: Mapped[UUID] = mapped_column(

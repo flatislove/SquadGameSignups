@@ -5,12 +5,30 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class _ReportBaseSchema(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
+
+
+def _normalize_username(value: object) -> object:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip().lstrip("@").strip()
+        return cleaned or None
+    return value
+
+
+def _normalize_optional_str(value: object) -> object:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    return value
 
 
 class PersonalReportStatsOut(_ReportBaseSchema):
-    games_count: int = Field(0, ge=0)
-    win_rate: float = Field(0.0, ge=0.0, le=100.0)
+    games_count: int = Field(default=0, ge=0)
+    win_rate: float = Field(default=0.0, ge=0.0, le=100.0)
     last_visit_date: Optional[str] = None
 
 
@@ -26,7 +44,7 @@ class ReportGameSummaryOut(_ReportBaseSchema):
 
 class ReportsOverviewOut(_ReportBaseSchema):
     personal_stats: PersonalReportStatsOut
-    games: List[ReportGameSummaryOut]
+    games: List[ReportGameSummaryOut] = Field(default_factory=list)
 
 
 class PlayerMatchActionRowOut(_ReportBaseSchema):
@@ -35,9 +53,9 @@ class PlayerMatchActionRowOut(_ReportBaseSchema):
     username: Optional[str] = None
     team_id: str
     team_name: str
-    action_breakdown: Dict[str, int]
-    total_actions: int = 0
-    points: int = 0
+    action_breakdown: Dict[str, int] = Field(default_factory=dict)
+    total_actions: int = Field(default=0, ge=0)
+    points: int | float = 0
 
 
 class TeamRosterMemberOut(_ReportBaseSchema):
@@ -49,13 +67,13 @@ class TeamRosterMemberOut(_ReportBaseSchema):
 class DayTeamStandingRowOut(_ReportBaseSchema):
     team_id: str
     team_name: str
-    rank: int
-    played: int = 0
-    wins: int = 0
-    losses: int = 0
-    points_for: int = 0
-    points_against: int = 0
-    points: int = 0
+    rank: int = Field(..., ge=1)
+    played: int = Field(default=0, ge=0)
+    wins: int = Field(default=0, ge=0)
+    losses: int = Field(default=0, ge=0)
+    points_for: int = Field(default=0, ge=0)
+    points_against: int = Field(default=0, ge=0)
+    points: int = Field(default=0, ge=0)
     roster: List[TeamRosterMemberOut] = Field(default_factory=list)
 
 
@@ -63,6 +81,6 @@ class GameReportDetailsOut(_ReportBaseSchema):
     game_id: str
     game_title: str
     game_date: str
-    action_columns: List[str]
-    player_rows: List[PlayerMatchActionRowOut]
-    standings: List[DayTeamStandingRowOut]
+    action_columns: List[str] = Field(default_factory=list)
+    player_rows: List[PlayerMatchActionRowOut] = Field(default_factory=list)
+    standings: List[DayTeamStandingRowOut] = Field(default_factory=list)

@@ -2,6 +2,8 @@ export interface ProblemDetails {
   title: string;
   status: number;
   detail?: string;
+  code?: string;
+  details?: unknown;
 }
 
 export interface ApiRequestOptions {
@@ -11,9 +13,23 @@ export interface ApiRequestOptions {
   initData?: string | null;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+interface BackendErrorEnvelope {
+  error?: {
+    code?: unknown;
+    message?: unknown;
+    details?: unknown;
+  };
+  title?: unknown;
+  status?: unknown;
+  detail?: unknown;
+  message?: unknown;
 }
 
 const DEFAULT_API_BASE_URL = 'https://volleyballrender.onrender.com';
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 
 function normalizeUrlScheme(value: string): string {
   return value.trim().replace(/^(https?)\/\//i, '$1://');
@@ -57,30 +73,133 @@ async function parseJsonSafe<T>(response: Response): Promise<T | undefined> {
   if (!rawText.trim()) {
     return undefined;
   }
-  return JSON.parse(rawText) as T;
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseErrorResponse(
+  parsed: BackendErrorEnvelope | undefined,
+  statusCode: number,
+): ProblemDetails {
+  const nestedError =
+    parsed && typeof parsed.error === 'object' && parsed.error !== null
+      ? parsed.error
+      : undefined;
+
+  const code =
+    typeof nestedError?.code === 'string' && nestedError.code.trim()
+      ? nestedError.code.trim()
+      : undefined;
+
+  const title =
+    typeof parsed?.title === 'string' && parsed.title.trim()
+      ? parsed.title.trim()
+      : code ?? 'Ошибка запроса';
+
+  const detail =
+    typeof nestedError?.message === 'string' && nestedError.message.trim()
+      ? nestedError.message.trim()
+      : typeof parsed?.detail === 'string' && parsed.detail.trim()
+        ? parsed.detail.trim()
+        : typeof parsed?.message === 'string' && parsed.message.trim()
+          ? parsed.message.trim()
+          : undefined;
+
+  const parsedStatus =
+    typeof parsed?.status === 'number' && Number.isFinite(parsed.status)
+      ? parsed.status
+      : statusCode;
+
+  return {
+    title,
+    status: parsedStatus,
+    detail,
+    code,
+    details: nestedError?.details,
+  };
+}
+
+function createCombinedSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; cleanup: () => void; timedOut: () => boolean } {
+  const controller = new AbortController();
+  let isTimeout = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timerId =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          isTimeout = true;
+          controller.abort(new DOMException('Request timeout', 'TimeoutError'));
+        }, timeoutMs)
+      : undefined;
+
+  const cleanup = () => {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  };
+
+  return {
+    signal: controller.signal,
+    cleanup,
+    timedOut: () => isTimeout,
+  };
 }
 
 export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<T> {
-  const { method = 'GET', body, token, initData, idempotencyKey, signal } = options;
-  const headers = new Headers();
+  const {
+    method = 'GET',
+    body,
+    token,
+    initData,
+    idempotencyKey,
+    signal,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  } = options;
 
-  if (body !== undefined && !(body instanceof FormData)) {
+  const headers = new Headers();
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+
+  if (body !== undefined && !isFormData) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+  if (token && token.trim()) {
+    headers.set('Authorization', `Bearer ${token.trim()}`);
   }
-  if (initData) {
-    headers.set('X-Telegram-Init-Data', initData);
+  if (initData && initData.trim()) {
+    headers.set('X-Telegram-Init-Data', initData.trim());
   }
-  if (method !== 'GET' && idempotencyKey) {
-    headers.set('Idempotency-Key', idempotencyKey);
+  if (method !== 'GET' && idempotencyKey && idempotencyKey.trim()) {
+    headers.set('Idempotency-Key', idempotencyKey.trim());
   }
 
   const url = buildRequestUrl(API_BASE_URL, path);
+  const { signal: effectiveSignal, cleanup, timedOut } = createCombinedSignal(
+    signal,
+    timeoutMs,
+  );
 
   let response: Response;
   try {
@@ -90,12 +209,20 @@ export async function apiRequest<T>(
       body:
         body === undefined
           ? undefined
-          : body instanceof FormData
+          : isFormData
             ? body
             : JSON.stringify(body),
-      signal,
+      signal: effectiveSignal,
     });
   } catch (error) {
+    cleanup();
+    if (timedOut()) {
+      throw {
+        title: 'Превышено время ожидания',
+        status: 408,
+        detail: 'Сервер не ответил вовремя. Попробуйте ещё раз.',
+      } satisfies ProblemDetails;
+    }
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
     }
@@ -106,25 +233,11 @@ export async function apiRequest<T>(
     } satisfies ProblemDetails;
   }
 
+  cleanup();
+
   if (!response.ok) {
-    let problem: ProblemDetails = {
-      title: 'Ошибка запроса',
-      status: response.status,
-    };
-    try {
-      const parsed = await parseJsonSafe<
-        Partial<ProblemDetails> & { message?: string }
-      >(response);
-      if (parsed) {
-        problem = {
-          title: parsed.title ?? problem.title,
-          status: parsed.status ?? response.status,
-          detail: parsed.detail ?? parsed.message,
-        };
-      }
-    } catch {
-    }
-    throw problem;
+    const parsed = await parseJsonSafe<BackendErrorEnvelope>(response);
+    throw parseErrorResponse(parsed, response.status);
   }
 
   if (response.status === 204) {

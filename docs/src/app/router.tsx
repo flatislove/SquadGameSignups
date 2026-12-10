@@ -17,7 +17,7 @@ interface RouterProps {
 
 function resolveCommunityId(
   explicitCommunityId?: string | null,
-  contextCommunityId?: string,
+  contextCommunityId?: string | null,
 ): string | null {
   if (explicitCommunityId !== undefined) {
     return explicitCommunityId;

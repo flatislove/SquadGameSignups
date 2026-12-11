@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+import uuid
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -16,6 +19,8 @@ from backend.app.domains.communities.telegram_roles import (
     normalize_telegram_role,
     resolve_telegram_group_role,
 )
+from backend.app.domains.finance.models import PlayerGroupDeposits
+from backend.app.domains.finance.service import FinanceService
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
@@ -396,6 +401,85 @@ class SignupsService:
             payment_status=PaymentStatus.APPROVED.value,
             actor_tg_user_id=actor_tg_user_id,
         )
+
+    async def refund_to_balance(
+        self,
+        *,
+        game_id: UUID,
+        signup_id: UUID,
+        actor_tg_user_id: int | None = None,
+    ) -> dict:
+        """Refund game payment to player balance."""
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
+        if not loaded:
+            raise NotFoundError("Игра не найдена")
+        game, community, _ = loaded
+
+        await self._require_community_admin(
+            community_id=community.id,
+            actor_tg_user_id=actor_tg_user_id,
+        )
+
+        signup = await self.repo.get_signup_by_id(game.id, signup_id)
+        if not signup:
+            raise NotFoundError("Запись участника не найдена")
+
+        preset = await resolve_community_preset(
+            self.session,
+            community.id,
+            game.preset_id,
+            raise_if_missing=False,
+        )
+        entry_fee, _, _, _ = self._extract_preset_fields(preset)
+        amount = float(entry_fee)
+        if amount <= 0:
+            raise ConflictError("Сумма взноса для возврата отсутствует")
+
+        finance_service = FinanceService(self.session, bot=self.bot)
+
+        async with self.session.begin_nested():
+            stmt = (
+                select(PlayerGroupDeposits)
+                .where(
+                    PlayerGroupDeposits.community_id == community.id,
+                    PlayerGroupDeposits.player_id == signup.player_id,
+                )
+                .with_for_update()
+            )
+            result = await self.session.execute(stmt)
+            deposit = result.scalar_one_or_none()
+            current_balance = float(deposit.balance or 0.0) if deposit else 0.0
+            new_balance = round(current_balance + amount, 2)
+
+            if deposit:
+                deposit.balance = new_balance
+                deposit.updated_at = datetime.now(timezone.utc)
+            else:
+                self.session.add(
+                    PlayerGroupDeposits(
+                        id=uuid.uuid4(),
+                        community_id=community.id,
+                        player_id=signup.player_id,
+                        balance=new_balance,
+                    )
+                )
+
+            txn_result = await finance_service.repo.create_deposit_transaction(
+                community_id=community.id,
+                player_id=signup.player_id,
+                amount=amount,
+                txn_type="refund",
+                game_id=game.id,
+                game_signup_id=signup_id,
+            )
+
+        await self.session.commit()
+
+        return {
+            "new_balance": new_balance,
+            "transaction": txn_result,
+            "refunded_amount": amount,
+        }
 
     async def change_signup_status(
         self, *,

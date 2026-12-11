@@ -176,3 +176,36 @@ async def mark_signup_paid(
         signup_id=signup_id,
         actor_tg_user_id=current_user.telegram_id,
     )
+
+@router.post("/{game_id}/entries/{signup_id}/pay-with-balance", response_model=dict)
+async def pay_signup_with_balance(
+    game_id: UUID,
+    signup_id: UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    result = await service.mark_signup_paid(
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_tg_user_id=tg_user_id,
+    )
+    return result
+
+@router.post("/{game_id}/entries/{signup_id}/refund", response_model=dict)
+async def refund_signup(
+    game_id: UUID,
+    signup_id: UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    result = await service.refund_to_balance(
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_tg_user_id=tg_user_id,
+    )
+    return result
+

@@ -23,8 +23,8 @@ export interface SignupGroupGame {
   signups_count: number;
 }
 
-export type SignupStatus = 'confirmed' | 'reserve' | 'cancelled';
-export type PaymentStatus = 'unpaid' | 'pending' | 'approved' | 'rejected';
+export type SignupStatus = "confirmed" | "reserve" | "cancelled";
+export type PaymentStatus = "unpaid" | "pending" | "approved" | "rejected";
 
 export interface SignupParticipant {
   id: string;
@@ -49,6 +49,25 @@ export interface CommunityPlayerOption {
   id: string;
   name: string;
   username?: string | null;
+}
+
+export type PlayerDepositType = "deposit" | "game_charge" | "refund" | "adjustment";
+
+export interface PlayerBalance {
+  balance: number;
+  currency?: string;
+}
+
+export interface PlayerTransaction {
+  id: string;
+  txn_type: PlayerDepositType;
+  amount: number;
+  game_id?: string | null;
+  game_signup_id?: string | null;
+  receipt_number?: string | null;
+  paid_at?: string | null;
+  notes?: string | null;
+  created_at?: string | null;
 }
 
 export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
@@ -247,4 +266,55 @@ export async function patchPaymentStatus(
       body: { payment_status: paymentStatus },
     }
   );
+}
+
+export async function postPlayerDeposit(
+  communityId: string,
+  playerId: string,
+  amount: number,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<{ new_balance: number; transaction: PlayerTransaction }> {
+  const path = buildQueryPath(`/finance/player/${playerId}/deposit`, {
+    community_id: communityId,
+    amount: String(amount),
+  });
+  return apiRequest<{ new_balance: number; transaction: PlayerTransaction }>(
+    resolvePath(path, apiBaseUrl),
+    {
+      method: "POST",
+      token: resolveToken(token),
+    }
+  );
+}
+
+export async function fetchPlayerBalance(
+  playerId: string,
+  communityId: string,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<PlayerBalance> {
+  const path = buildQueryPath(`/finance/player/${playerId}/balance`, {
+    community_id: communityId,
+  });
+  const raw = await apiRequest<number | PlayerBalance>(resolvePath(path, apiBaseUrl), {
+    method: "GET",
+    token: resolveToken(token),
+  });
+  return typeof raw === "number" ? { balance: raw } : raw;
+}
+
+export async function fetchPlayerTransactions(
+  playerId: string,
+  communityId: string,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<PlayerTransaction[]> {
+  const path = buildQueryPath(`/finance/player/${playerId}/transactions`, {
+    community_id: communityId,
+  });
+  return apiRequest<PlayerTransaction[]>(resolvePath(path, apiBaseUrl), {
+    method: "GET",
+    token: resolveToken(token),
+  });
 }

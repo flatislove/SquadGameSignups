@@ -4,14 +4,15 @@ import logging
 from typing import Any
 import uuid
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
-from backend.app.core.errors import AppError
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.db.session import get_db_session
 from backend.app.domains.finance.schemas import PaymentReceiptResponse
 from backend.app.domains.finance.service import MAX_RECEIPT_FILE_BYTES, FinanceService
+from backend.app.domains.players.repository import PlayersRepository
 
 logger = logging.getLogger(__name__)
 
@@ -76,3 +77,110 @@ async def list_game_receipts(
     service = _build_finance_service(session, bot=_get_bot(request))
     receipts = await service.list_game_receipts(game_id, tg_user_id)
     return [PaymentReceiptResponse.model_validate(r) for r in receipts]
+
+
+@router.get("/player/{player_id}/balance", response_model=float)
+async def get_player_balance(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> float:
+    repo = PlayersRepository(session)
+    player = await repo.get_by_id(player_id)
+    if not player:
+        raise NotFoundError("Player not found")
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.get_player_balance(community_id, player_id)
+
+
+@router.get("/player/{player_id}/transactions", response_model=list[dict])
+async def list_player_transactions(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[dict]:
+    repo = PlayersRepository(session)
+    player = await repo.get_by_id(player_id)
+    if not player:
+        raise NotFoundError("Player not found")
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.list_player_transactions(community_id, player_id)
+
+
+@router.post("/player/{player_id}/deposit", response_model=dict)
+async def player_deposit(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    amount: float = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.player_deposit(
+        community_id=community_id,
+        player_id=player_id,
+        amount=amount,
+        actor_tg_user_id=tg_user_id,
+    )
+
+
+@router.post("/player/{player_id}/game-charge", response_model=dict)
+async def game_charge(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    amount: float = Query(...),
+    game_id: uuid.UUID = Query(...),
+    signup_id: uuid.UUID | None = Query(default=None),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.game_charge(
+        community_id=community_id,
+        player_id=player_id,
+        amount=amount,
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_tg_user_id=tg_user_id,
+    )
+
+
+@router.post("/check-deposit", response_model=dict)
+async def process_check_deposit(
+    request: Request,
+    community_id: uuid.UUID = Form(...),
+    player_id: uuid.UUID = Form(...),
+    file: UploadFile = File(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    raw_bytes = await file.read(MAX_RECEIPT_FILE_BYTES + 1)
+    if len(raw_bytes) > MAX_RECEIPT_FILE_BYTES:
+        max_mb = max(1, MAX_RECEIPT_FILE_BYTES // (1024 * 1024))
+        raise AppError(
+            "FILE_TOO_LARGE",
+            f"Receipt file exceeds maximum size of {max_mb} MB",
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    if not raw_bytes:
+        raise AppError(
+            "EMPTY_FILE",
+            "Receipt file is empty",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.process_check_deposit(
+        community_id=community_id,
+        player_id=player_id,
+        receipt_file_bytes=raw_bytes,
+        receipt_file_name=(file.filename or "receipt"),
+        receipt_content_type=(file.content_type or "").strip().lower(),
+        actor_tg_user_id=tg_user_id,
+    )

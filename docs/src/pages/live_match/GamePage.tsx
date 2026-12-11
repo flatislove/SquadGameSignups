@@ -16,7 +16,7 @@ import {
   type LineupTeam,
   type MatchLineupPlayer,
   type MatchLineupTeam,
-} from "./GameLineupsPage";
+} from "../lineups/GameLineupsPage";
 import { GamesListPage } from "../GamesListPage";
 import { GameMatchPage } from "./GameMatchPage";
 import {

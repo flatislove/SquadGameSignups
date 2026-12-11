@@ -8,7 +8,7 @@ import {
   type MatchWorkspaceResponse,
 } from "../features/match-tracker/match-tracker.api";
 import { isManagerRole } from "../shared/community-role";
-import { GameLineupsPage } from "./live_match/GameLineupsPage";
+import { GameLineupsPage } from "./lineups/GameLineupsPage";
 import { GameMatchPage } from "./live_match/GameMatchPage";
 import { GamesListPage } from "./GamesListPage";
 import {

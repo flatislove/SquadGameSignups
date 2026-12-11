@@ -4,32 +4,28 @@ import {
   fetchMatchWorkspace,
   saveGameRosters,
 } from "../../features/match-tracker/match-tracker.api";
-import { LineupPlayerPickerModal } from "./LineupPlayerPickerModal";
 import { apiRequest } from "../../shared/api/http-client";
+import { LineupPlayerPickerModal } from "../live_match/LineupPlayerPickerModal";
+import { LineupParticipantsModal } from "./LineupParticipantsModal";
+import { LineupBalanceModal } from "./LineupBalanceModal";
+import {
+  DEFAULT_LINEUP_TEAMS,
+  buildFallbackBalanceVariants,
+  extractRows,
+  isUuid,
+  type BalanceVariant,
+  type LineupTeam,
+  type MatchLineupPlayer,
+  type MatchLineupTeam,
+  type SignupPlayer,
+} from "./lineups.utils";
 
-export interface SignupPlayer {
-  id: string;
-  name: string;
-  username?: string | null;
-}
-
-export interface LineupTeam {
-  id: string;
-  name: string;
-  playerIds: string[];
-}
-
-export interface MatchLineupTeam {
-  id: string;
-  name: string;
-}
-
-export interface MatchLineupPlayer {
-  id: string;
-  name: string;
-  username?: string | null;
-  teamId: string;
-}
+export type {
+  LineupTeam,
+  MatchLineupPlayer,
+  MatchLineupTeam,
+  SignupPlayer,
+} from "./lineups.utils";
 
 export interface GameLineupsPageProps {
   gameId: string;
@@ -43,84 +39,6 @@ export interface GameLineupsPageProps {
     matchPlayers: MatchLineupPlayer[];
   }) => void;
   onBack: () => void;
-}
-
-interface BalanceVariant {
-  teams: string[][];
-  team_ratings: number[];
-  rating_spread: number;
-}
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isUuid(value: string): boolean {
-  return UUID_RE.test(value);
-}
-
-const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
-  { id: "draft-team-1", name: "K1", playerIds: [] },
-  { id: "draft-team-2", name: "K2", playerIds: [] },
-];
-
-function extractRows(raw: unknown, keys: string[]): Record<string, unknown>[] {
-  if (Array.isArray(raw)) {
-    return raw.filter((item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === "object")
-    );
-  }
-  if (raw && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    for (const key of keys) {
-      if (Array.isArray(obj[key])) {
-        return (obj[key] as unknown[]).filter(
-          (item): item is Record<string, unknown> =>
-            Boolean(item && typeof item === "object")
-        );
-      }
-    }
-  }
-  return [];
-}
-
-function buildFallbackBalanceVariants(
-  playerIds: string[],
-  teamCount: number
-): BalanceVariant[] {
-  if (playerIds.length === 0 || teamCount < 2) return [];
-
-  const variants: BalanceVariant[] = [];
-  const seenSignatures = new Set<string>();
-
-  for (let shift = 0; shift < playerIds.length && variants.length < 5; shift++) {
-    const rotated = [
-      ...playerIds.slice(shift),
-      ...playerIds.slice(0, shift),
-    ];
-    const buckets: string[][] = Array.from({ length: teamCount }, () => []);
-    rotated.forEach((pid, index) => {
-      buckets[index % teamCount].push(pid);
-    });
-
-    const signature = buckets
-      .map((group) => [...group].sort().join(","))
-      .join("|");
-    if (seenSignatures.has(signature)) continue;
-    seenSignatures.add(signature);
-
-    const teamRatings = buckets.map(
-      (group) => Math.round(group.length * 250) / 10
-    );
-    const maxR = Math.max(...teamRatings);
-    const minR = Math.min(...teamRatings);
-    variants.push({
-      teams: buckets,
-      team_ratings: teamRatings,
-      rating_spread: Math.round((maxR - minR) * 10) / 10,
-    });
-  }
-
-  return variants;
 }
 
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
@@ -141,6 +59,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [isParticipantsModalOpen, setIsParticipantsModalOpen] =
+    useState<boolean>(false);
+  const [participantSearch, setParticipantSearch] = useState<string>("");
+  const [targetTeamForQuickAdd, setTargetTeamForQuickAdd] =
+    useState<string>("");
+
   const [balanceVariants, setBalanceVariants] = useState<BalanceVariant[]>([]);
   const [selectedBalanceVariant, setSelectedBalanceVariant] = useState<number>(0);
   const [isBalanceModalOpen, setIsBalanceModalOpen] = useState<boolean>(false);
@@ -153,12 +77,24 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const effectiveToken = token?.trim() || getSessionToken() || undefined;
 
   useEffect(() => {
-    if (!isBalanceModalOpen) return;
+    if (!targetTeamForQuickAdd && teams.length > 0) {
+      setTargetTeamForQuickAdd(teams[0].id);
+    } else if (
+      targetTeamForQuickAdd &&
+      !teams.some((t) => t.id === targetTeamForQuickAdd)
+    ) {
+      setTargetTeamForQuickAdd(teams[0]?.id ?? "");
+    }
+  }, [teams, targetTeamForQuickAdd]);
+
+  useEffect(() => {
+    if (!isBalanceModalOpen && !isParticipantsModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsBalanceModalOpen(false);
+        setIsParticipantsModalOpen(false);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -166,7 +102,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isBalanceModalOpen]);
+  }, [isBalanceModalOpen, isParticipantsModalOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -487,6 +423,20 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     await persistRosters(next);
   };
 
+  const handleQuickAssignPlayer = async (playerId: string, teamId: string) => {
+    if (!teamId) return;
+    const next = teams.map((t) => {
+      const withoutPlayer = t.playerIds.filter((id) => id !== playerId);
+      if (t.id === teamId) {
+        return { ...t, playerIds: [...withoutPlayer, playerId] };
+      }
+      return { ...t, playerIds: withoutPlayer };
+    });
+    setTeams(next);
+    notifyLineupsChange(next, signedUpPlayers);
+    await persistRosters(next);
+  };
+
   const removePlayerFromTeam = async (teamId: string, playerId: string) => {
     const next = teams.map((t) =>
       t.id === teamId
@@ -499,8 +449,23 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   };
 
   const playerMap = new Map(signedUpPlayers.map((p) => [p.id, p]));
+  const teamByPlayerId = new Map<string, string>();
+  for (const t of teams) {
+    for (const pid of t.playerIds) {
+      teamByPlayerId.set(pid, t.name);
+    }
+  }
+
+  const normalizedQuery = participantSearch.trim().toLowerCase();
+  const filteredParticipants = normalizedQuery
+    ? signedUpPlayers.filter(
+        (p) =>
+          p.name.toLowerCase().includes(normalizedQuery) ||
+          (p.username ?? "").toLowerCase().includes(normalizedQuery)
+      )
+    : signedUpPlayers;
+
   const activePickerTeam = teams.find((t) => t.id === pickerTeamId) ?? null;
-  const colClass = teams.length === 2 ? "col-6" : "col-12 col-sm-6";
 
   return (
     <div data-bs-theme="dark" className="container py-3 text-light">
@@ -512,10 +477,21 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         >
           ← К матчу
         </button>
-        <span className="badge text-bg-secondary">{communityId.slice(0, 8)}</span>
+        <span className="badge text-bg-secondary">
+          {signedUpPlayers.length} чел. · {teams.length} ком.
+        </span>
       </div>
 
-      <h1 className="h5 fw-bold mb-3">Составы</h1>
+      <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+        <h1 className="h5 fw-bold mb-0">Составы</h1>
+        <button
+          type="button"
+          className="btn btn-outline-light btn-sm"
+          onClick={() => setIsParticipantsModalOpen(true)}
+        >
+          Участники ({signedUpPlayers.length})
+        </button>
+      </div>
 
       {statusMessage && (
         <div className="alert alert-success py-2 small mb-3">{statusMessage}</div>
@@ -524,33 +500,6 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         <div className="alert alert-danger py-2 small mb-3">{errorMessage}</div>
       )}
 
-      {/* Список записавшихся на игру */}
-      <div className="card bg-dark text-light border border-secondary p-3 mb-3">
-        <div className="fw-semibold mb-2">
-          Записавшиеся на игру ({signedUpPlayers.length})
-        </div>
-        {signedUpPlayers.length === 0 ? (
-          <div className="small text-secondary">Список записавшихся пуст</div>
-        ) : (
-          <div className="d-grid gap-2">
-            {signedUpPlayers.map((player) => (
-              <div
-                key={player.id}
-                className="border border-secondary rounded px-3 py-2 d-flex justify-content-between align-items-center"
-              >
-                <div>
-                  <div className="fw-semibold">{player.name}</div>
-                  {player.username && (
-                    <div className="small text-secondary">{player.username}</div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Блок команд: автоделение, добавление команды, смена названия, выбор игроков */}
       <div className="card bg-dark text-light border border-secondary p-3 mb-3">
         <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
           <div className="fw-semibold">Команды</div>
@@ -659,6 +608,23 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         Вернуться к матчу
       </button>
 
+      {isParticipantsModalOpen && (
+        <LineupParticipantsModal
+          participants={filteredParticipants}
+          teams={teams}
+          teamByPlayerId={teamByPlayerId}
+          searchQuery={participantSearch}
+          targetTeamId={targetTeamForQuickAdd}
+          isSaving={isSaving}
+          onSearchChange={setParticipantSearch}
+          onTargetTeamChange={setTargetTeamForQuickAdd}
+          onQuickAssign={(playerId, teamId) =>
+            void handleQuickAssignPlayer(playerId, teamId)
+          }
+          onClose={() => setIsParticipantsModalOpen(false)}
+        />
+      )}
+
       {activePickerTeam && (
         <LineupPlayerPickerModal
           team={activePickerTeam}
@@ -670,117 +636,17 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         />
       )}
 
-      {/* Попап с вариантами автоделения по TrueSkill */}
       {isBalanceModalOpen && balanceVariants.length > 0 && (
-        <>
-          <div className="modal-backdrop show" />
-          <div
-            className="modal show d-block"
-            tabIndex={-1}
-            role="dialog"
-            onClick={() => setIsBalanceModalOpen(false)}
-          >
-            <div
-              className="modal-dialog modal-dialog-centered modal-lg"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="modal-content bg-dark text-light border-secondary">
-                <div className="modal-header border-secondary">
-                  <h5 className="modal-title">Варианты составов</h5>
-                  <button
-                    type="button"
-                    className="btn-close btn-close-white"
-                    aria-label="Закрыть"
-                    onClick={() => setIsBalanceModalOpen(false)}
-                  />
-                </div>
-                <div className="modal-body">
-                  {balanceVariants.map((variant, idx) => {
-                    const isSelected = selectedBalanceVariant === idx;
-                    return (
-                      <div
-                        key={idx}
-                        role="button"
-                        tabIndex={0}
-                        className={`p-3 mb-3 rounded border ${
-                          isSelected
-                            ? "border-info bg-body-tertiary"
-                            : "border-secondary"
-                        }`}
-                        onClick={() => void applyBalanceVariant(idx)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            void applyBalanceVariant(idx);
-                          }
-                        }}
-                      >
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                          <span className="fw-semibold">Вариант {idx + 1}</span>
-                          <span className="badge text-bg-info text-dark">
-                            Разброс: {variant.rating_spread.toFixed(1)}
-                          </span>
-                        </div>
-                        <div className="row">
-                          {variant.teams.map((group, tIdx) => {
-                            const teamLabel =
-                              teams[tIdx]?.name?.trim() ||
-                              `Команда ${tIdx + 1}`;
-                            const ratingLabel =
-                              variant.team_ratings[tIdx] !== undefined
-                                ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
-                                : "";
-                            return (
-                              <div key={tIdx} className={`${colClass} mb-2`}>
-                                <div className="small text-secondary mb-1">
-                                  {teamLabel}
-                                  {ratingLabel}
-                                </div>
-                                <div className="d-flex flex-wrap gap-1">
-                                  {group.map((pid) => {
-                                    const p = playerMap.get(pid);
-                                    return (
-                                      <span
-                                        key={pid}
-                                        className="badge bg-secondary"
-                                      >
-                                        {p ? p.name : pid}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="modal-footer border-secondary">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() =>
-                      void applyBalanceVariant(selectedBalanceVariant)
-                    }
-                    disabled={isBalancing || isSaving}
-                  >
-                    Применить выбранный вариант
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setIsBalanceModalOpen(false)}
-                    disabled={isBalancing || isSaving}
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </>
+        <LineupBalanceModal
+          variants={balanceVariants}
+          selectedVariantIndex={selectedBalanceVariant}
+          teams={teams}
+          playerMap={playerMap}
+          isBusy={isBalancing || isSaving}
+          onSelectVariant={setSelectedBalanceVariant}
+          onApplyVariant={(idx) => void applyBalanceVariant(idx)}
+          onClose={() => setIsBalanceModalOpen(false)}
+        />
       )}
     </div>
   );

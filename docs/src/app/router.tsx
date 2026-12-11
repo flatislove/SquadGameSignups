@@ -1,6 +1,6 @@
 import { HashRouter, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { useSignupSession } from "./providers";
-import { GameLineupsPage } from "../pages/live_match/GameLineupsPage";
+import { GameLineupsPage } from "../pages/lineups/GameLineupsPage";
 import { GameMatchPage } from "../pages/live_match/GameMatchPage";
 import { GamesListPage } from "../pages/GamesListPage";
 import { MenuLoginPage } from "../pages/MenuLoginPage";

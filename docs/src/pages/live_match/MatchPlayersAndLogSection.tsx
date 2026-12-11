@@ -91,7 +91,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
             {visibleLogs.map((entry, idx) => (
               <div
                 key={entry.id}
-                className={`d-flex justify-content-between align-items-center pb-1 ${
+                className={`d-flex align-items-center pb-1 ${
                   idx < visibleLogs.length - 1 ? "border-bottom border-secondary" : ""
                 }`}
               >
@@ -99,9 +99,6 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
                   <span className="text-secondary me-1">{entry.timestamp}</span>
                   <strong className="me-1">[{entry.teamName}]</strong>
                   <span>{entry.playerName}:</span> {entry.actionTitle}
-                </span>
-                <span className="badge text-bg-secondary ms-2">
-                  {entry.scoreSnapshot.left}:{entry.scoreSnapshot.right}
                 </span>
               </div>
             ))}

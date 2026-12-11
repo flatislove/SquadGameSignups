@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import type { LineupTeam, SignupPlayer } from "./GameLineupsPage";
+import type { LineupTeam, SignupPlayer } from "../lineups/GameLineupsPage";
 
 export interface LineupPlayerPickerModalProps {
   team: LineupTeam;

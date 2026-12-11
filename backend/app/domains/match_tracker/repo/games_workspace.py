@@ -66,7 +66,7 @@ class GamesWorkspaceRepoMixin:
                     LEFT JOIN public.announcements a
                         ON a.game_id = g.id
                     WHERE g.community_id = :community_id
-                      AND g.status IN ('scheduled', 'open', 'live', 'closed')
+                      AND g.status IN ('draft', 'scheduled', 'open', 'live', 'closed', 'cancelled')
                     GROUP BY
                         g.id,
                         g.community_id,

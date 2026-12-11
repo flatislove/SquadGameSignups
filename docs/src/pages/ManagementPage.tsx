@@ -7,6 +7,7 @@ import {
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
+import { ManagementGameDetailsPage } from "./management/ManagementGameDetailsPage";
 import {
   ManagementAnnouncementsPage,
   type CreateAnnouncementPayload,
@@ -15,7 +16,7 @@ import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
 
-type ManagementSection = "games" | "announcements" | "signup" | "settings";
+type ManagementSection = "games" | "announcements" | "signup" | "settings" | "gameDetails";
 
 interface ManagementPageProps {
   community: UserCommunity;
@@ -120,7 +121,26 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
 
   if (section === "games") {
     return (
-      <ManagementGamesPage community={community} onBack={() => setSection(null)} />
+      <ManagementGamesPage
+        community={community}
+        onBack={() => setSection(null)}
+        onSelectGame={(gameId) => {
+          setSelectedGameId(gameId);
+          setSection("gameDetails");
+        }}
+      />
+    );
+  }
+  if (section === "gameDetails" && selectedGameId) {
+    return (
+      <ManagementGameDetailsPage
+        community={community}
+        gameId={selectedGameId}
+        onBack={() => {
+          setSelectedGameId(null);
+          setSection("games");
+        }}
+      />
     );
   }
   if (section === "announcements") {

@@ -10,6 +10,17 @@ interface AnnouncementRemindersSectionProps {
   onRemoveReminder: (id: string) => void;
 }
 
+function formatReminderDate(value: string | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleString("ru-RU");
+}
+
 export const AnnouncementRemindersSection: React.FC<
   AnnouncementRemindersSectionProps
 > = ({
@@ -52,16 +63,13 @@ export const AnnouncementRemindersSection: React.FC<
               key={rem.id}
               className="d-flex justify-content-between align-items-center bg-body-tertiary rounded px-2 py-1 small"
             >
-              <span className="text-info">
-                {rem.remindAt
-                  ? new Date(rem.remindAt).toLocaleString("ru-RU")
-                  : "—"}
-              </span>
+              <span className="text-info">{formatReminderDate(rem.remindAt)}</span>
               <button
                 type="button"
                 className="btn btn-sm btn-link text-danger p-0 ms-2 text-decoration-none"
                 onClick={() => onRemoveReminder(rem.id)}
                 disabled={disabled}
+                aria-label="Удалить напоминание"
               >
                 ✕
               </button>

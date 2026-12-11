@@ -97,6 +97,7 @@ def _build_announcement_text(
     organizer_name: str | None = None,
     payment_details: str | None = None,
     venue_name: str | None = None,
+    venue_map_link: str | None = None,
     body: str | None = None,
 ) -> str:
     safe_community = html.escape(community_title.strip())
@@ -121,6 +122,8 @@ def _build_announcement_text(
         details.append(f"Слотов: {player_limit}")
     if venue_name:
         details.append(f"Площадка: {html.escape(venue_name)}")
+    if venue_map_link and venue_map_link.startswith(("http://", "https://")):
+        details.append(f"Карта: {html.escape(venue_map_link)}")
     if entry_fee is not None:
         details.append(f"Стоимость: {entry_fee:g}")
 
@@ -153,7 +156,7 @@ class AnnouncementsService:
         self.venues_repo = VenuesRepository(session)
         self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session, bot=bot)
-        self.notifications_service = NotificationsService(session)
+        self.notifications_service = NotificationsService(session, bot=bot)
 
     async def _enqueue_event(
         self,
@@ -387,7 +390,7 @@ class AnnouncementsService:
                     publish_mode=normalized_mode,
                 )
 
-                venue_name, _ = await self._get_venue_info(
+                venue_name, venue_map_link = await self._get_venue_info(
                     payload.community_id,
                     game.venue_id,
                 )
@@ -430,6 +433,7 @@ class AnnouncementsService:
                     organizer_name=organizer_name,
                     payment_details=payment_details,
                     venue_name=venue_name,
+                    venue_map_link=venue_map_link,
                     body=description_text,
                 )
 
@@ -505,6 +509,17 @@ class AnnouncementsService:
 
         if payload.title is not None and payload.title.strip() and hasattr(game, "title"):
             game.title = payload.title.strip()
+        if getattr(payload, "game_date", None) is not None and hasattr(game, "game_date"):
+            game.game_date = payload.game_date
+        if getattr(payload, "start_time", None) is not None and hasattr(game, "start_time"):
+            game.start_time = payload.start_time
+        if getattr(payload, "end_time", None) is not None and hasattr(game, "end_time"):
+            game.end_time = payload.end_time
+        if getattr(payload, "venue_id", None) is not None and hasattr(game, "venue_id"):
+            venue = await self.venues_repo.get_by_id_in_community(game.community_id, payload.venue_id)
+            if venue is None:
+                raise NotFoundError("Venue not found in community")
+            game.venue_id = payload.venue_id
         if publish_at is not None and hasattr(game, "publish_at"):
             game.publish_at = publish_at
 
@@ -517,7 +532,7 @@ class AnnouncementsService:
         description_text = _extract_description(payload)
         community = await self.communities_service.get_community_or_404(game.community_id)
         venue_id = getattr(payload, "venue_id", None) or game.venue_id
-        venue_name, _ = await self._get_venue_info(game.community_id, venue_id)
+        venue_name, venue_map_link = await self._get_venue_info(game.community_id, venue_id)
         announcement_title = ((payload.title or game.title or community.title) or "").strip()
         text_value = _build_announcement_text(
             community_title=community.title,
@@ -528,6 +543,7 @@ class AnnouncementsService:
             organizer_name=getattr(payload, "organizer", None),
             payment_details=getattr(payload, "payment_details", None),
             venue_name=venue_name,
+            venue_map_link=venue_map_link,
             body=description_text,
         )
         if mode == "scheduled" and not _is_due_now(publish_at, utc_now()):
@@ -614,7 +630,7 @@ class AnnouncementsService:
                     if game is None:
                         raise NotFoundError("Game not found")
                     community = await self.communities_service.get_community_or_404(game.community_id)
-                    venue_name, _ = await self._get_venue_info(game.community_id, game.venue_id)
+                    venue_name, venue_map_link = await self._get_venue_info(game.community_id, game.venue_id)
                     message = _build_announcement_text(
                         community_title=community.title,
                         title=str(payload.get("title") or game.title or community.title),
@@ -624,6 +640,7 @@ class AnnouncementsService:
                         organizer_name=payload.get("organizer_name"),
                         payment_details=payload.get("payment_details"),
                         venue_name=venue_name,
+                        venue_map_link=venue_map_link,
                         body=str(payload.get("body") or ""),
                     )
                     announcement.published_messages = await self._send_or_edit(announcement, message)

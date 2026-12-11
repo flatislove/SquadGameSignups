@@ -103,7 +103,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
       "game",
       async () => {
         const token = getSessionToken();
-        const url = buildApiUrl(baseApi, `/api/games/${gameId}`);
+        const url = buildApiUrl(baseApi, `/games/${gameId}`);
         const response = await fetch(url, {
           method: "PATCH",
           headers: {
@@ -140,11 +140,10 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
             team_a_id: match.team_a_id,
             team_b_id: match.team_b_id,
             match_order: match.match_order,
-            set_number: match.set_number,
             team_a_score: score.a,
             team_b_score: score.b,
             match_status: "finished",
-          },
+          } as Parameters<typeof saveMatchResult>[1],
           baseApi ? { apiBaseUrl: baseApi } : undefined
         ).then(() => undefined),
       "Счёт матча сохранён"

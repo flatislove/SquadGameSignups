@@ -19,13 +19,11 @@ export interface AnnouncementCreateRequest {
   game_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
-  weekday?: number | null;
   slots_count?: number;
   price?: number | string | null;
   organizer?: string | null;
   payment_details?: string | null;
   payment_reminders?: PaymentReminderPayload[];
-  open_signup?: boolean;
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
   target_chat_id?: number | null;
@@ -40,7 +38,6 @@ export interface AnnouncementUpdateRequest {
   game_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
-  weekday?: number | null;
   slots_count?: number;
   price?: number | string | null;
   organizer?: string | null;
@@ -65,7 +62,6 @@ export interface AnnouncementResponse {
   game_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
-  weekday?: number | null;
   slots_count?: number;
   price?: number | string | null;
   organizer?: string | null;
@@ -82,7 +78,7 @@ export interface AnnouncementResponse {
 
 function resolveAnnouncementsUrl(path: string, apiBaseUrl?: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  return buildApiUrl(apiBaseUrl, `/api${cleanPath}`);
+  return buildApiUrl(apiBaseUrl, cleanPath);
 }
 
 function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
@@ -118,17 +114,14 @@ export async function fetchCommunityAnnouncements(
   token: string,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse[]> {
+  const url = resolveAnnouncementsUrl(`/announcements/community/${communityId}`, apiBaseUrl);
   const raw = await (apiRequest as <T>(
-    url: string,
+    targetUrl: string,
     init: Record<string, unknown>,
-  ) => Promise<T>)(
-    resolveAnnouncementsUrl(`/announcements/community/${communityId}`, apiBaseUrl),
-    {
-      method: 'GET',
-      token,
-      ...(apiBaseUrl ? { apiBaseUrl } : {}),
-    },
-  );
+  ) => Promise<T>)(url, {
+    method: 'GET',
+    token,
+  });
   return normalizeAnnouncementsList(raw);
 }
 
@@ -137,18 +130,15 @@ export function createAnnouncement(
   token: string,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
+  const url = resolveAnnouncementsUrl('/announcements', apiBaseUrl);
   return (apiRequest as <T>(
-    url: string,
+    targetUrl: string,
     init: Record<string, unknown>,
-  ) => Promise<T>)(
-    resolveAnnouncementsUrl('/announcements', apiBaseUrl),
-    {
-      method: 'POST',
-      body: payload,
-      token,
-      ...(apiBaseUrl ? { apiBaseUrl } : {}),
-    },
-  );
+  ) => Promise<T>)(url, {
+    method: 'POST',
+    body: payload,
+    token,
+  });
 }
 
 export function updateAnnouncement(
@@ -157,16 +147,13 @@ export function updateAnnouncement(
   token: string,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
+  const url = resolveAnnouncementsUrl(`/announcements/${announcementId}`, apiBaseUrl);
   return (apiRequest as <T>(
-    url: string,
+    targetUrl: string,
     init: Record<string, unknown>,
-  ) => Promise<T>)(
-    resolveAnnouncementsUrl(`/announcements/${announcementId}`, apiBaseUrl),
-    {
-      method: 'PATCH',
-      body: payload,
-      token,
-      ...(apiBaseUrl ? { apiBaseUrl } : {}),
-    },
-  );
+  ) => Promise<T>)(url, {
+    method: 'PATCH',
+    body: payload,
+    token,
+  });
 }

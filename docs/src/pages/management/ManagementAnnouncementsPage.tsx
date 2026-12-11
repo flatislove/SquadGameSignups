@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { getSessionToken } from "../../features/auth/session-store";
@@ -8,7 +8,6 @@ import {
 } from "../../features/announcements/announcements.api";
 import {
   fetchCommunityPresets,
-  formatWeekdayLabel,
   type CommunityPresetItem,
 } from "../../features/announcements/announcement-presets";
 import { fetchVenues, type Venue } from "../../features/venues/venues.api";
@@ -77,6 +76,32 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     },
   });
 
+  const [publishOption, setPublishOption] = useState<"now" | "scheduled">(() =>
+    form.publishAt ? "scheduled" : "now"
+  );
+
+  useEffect(() => {
+    if (form.publishMode === "scheduled" || Boolean(form.publishAt)) {
+      setPublishOption("scheduled");
+    } else {
+      setPublishOption("now");
+    }
+  }, [form.editing, form.publishMode, form.publishAt]);
+
+  const handlePublishModeChange = (nextMode: "now" | "scheduled") => {
+    setPublishOption(nextMode);
+    if (typeof form.setPublishMode === "function") {
+      form.setPublishMode(nextMode);
+    }
+    if (nextMode === "now") {
+      form.setPublishAt("");
+    } else if (!form.publishAt) {
+      const now = new Date();
+      now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+      form.setPublishAt(now.toISOString().slice(0, 16));
+    }
+  };
+
   return (
     <SubScreen title="Анонсы" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
@@ -105,6 +130,17 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   Отмена
                 </button>
               )}
+            </div>
+
+            <div>
+              <label className="form-label small mb-1">Дата игры</label>
+              <input
+                type="date"
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                value={form.gameDate ?? ""}
+                onChange={(e) => form.setGameDate?.(e.target.value)}
+                disabled={form.busy}
+              />
             </div>
 
             {!form.editing && presets.length > 0 && (
@@ -173,13 +209,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="small text-body-secondary">
-              День недели (0–6):{" "}
-              <span className="text-info fw-semibold">
-                {formatWeekdayLabel(form.computedWeekday)}
-              </span>
-            </div>
-
             <div>
               <label className="form-label small mb-1">Организатор</label>
               <input
@@ -203,17 +232,49 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
             </div>
 
             <div>
-              <label className="form-label small mb-1">
-                Дата и время публикации
-              </label>
-              <input
-                type="datetime-local"
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                value={form.publishAt}
-                onChange={(e) => form.setPublishAt(e.target.value)}
-                disabled={form.busy}
-              />
+              <label className="form-label small mb-1">Публикация</label>
+              <div className="btn-group w-100" role="group">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    publishOption === "now"
+                      ? "btn-info text-dark fw-semibold"
+                      : "btn-outline-secondary"
+                  }`}
+                  onClick={() => handlePublishModeChange("now")}
+                  disabled={form.busy}
+                >
+                  Сейчас
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    publishOption === "scheduled"
+                      ? "btn-info text-dark fw-semibold"
+                      : "btn-outline-secondary"
+                  }`}
+                  onClick={() => handlePublishModeChange("scheduled")}
+                  disabled={form.busy}
+                >
+                  Запланировать
+                </button>
+              </div>
             </div>
+
+            {publishOption === "scheduled" && (
+              <div>
+                <label className="form-label small mb-1">
+                  День и время публикации
+                </label>
+                <input
+                  type="datetime-local"
+                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  value={form.publishAt}
+                  onChange={(e) => form.setPublishAt(e.target.value)}
+                  disabled={form.busy}
+                />
+              </div>
+            )}
 
             {venues.length > 0 && (
               <div>
@@ -231,25 +292,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                     </option>
                   ))}
                 </select>
-              </div>
-            )}
-
-            {!form.editing && (
-              <div className="form-check form-switch my-1">
-                <input
-                  id="announcement-open-signup"
-                  type="checkbox"
-                  className="form-check-input"
-                  checked={form.openSignup}
-                  onChange={(e) => form.setOpenSignup(e.target.checked)}
-                  disabled={form.busy}
-                />
-                <label
-                  htmlFor="announcement-open-signup"
-                  className="form-check-label small"
-                >
-                  Открыть запись на игру после публикации
-                </label>
               </div>
             )}
 

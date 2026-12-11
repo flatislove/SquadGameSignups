@@ -9,7 +9,6 @@ export interface CommunityPresetItem {
   isDefault: boolean;
   description?: string;
   targetChatId?: number | null;
-  openSignup?: boolean;
   publishAt?: string;
   venueId?: string;
   slotsCount?: number;
@@ -64,12 +63,12 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
       : item;
 
   const rawChat =
+    item.target_chat_id ??
+    item.chat_id ??
     settings.target_chat_id ??
     settings.targetChatId ??
     settings.chat_id ??
     settings.chatId ??
-    item.target_chat_id ??
-    item.chat_id ??
     null;
   const parsedChat =
     typeof rawChat === "number"
@@ -78,11 +77,17 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
         ? Number(rawChat.trim())
         : null;
 
-  const rawPublishAt = String(settings.publish_at ?? settings.publishAt ?? "").trim();
-  const rawOpenSignup =
-    settings.open_signup ?? settings.openSignup ?? item.open_signup ?? undefined;
+  const rawPublishAt = String(
+    item.publish_at ?? settings.publish_at ?? settings.publishAt ?? ""
+  ).trim();
 
-  const slotsRaw = settings.slots_count ?? settings.slotsCount ?? settings.limit ?? null;
+  const slotsRaw =
+    item.default_player_limit ??
+    settings.default_player_limit ??
+    settings.slots_count ??
+    settings.slotsCount ??
+    settings.limit ??
+    null;
   const parsedSlots =
     typeof slotsRaw === "number"
       ? slotsRaw
@@ -90,13 +95,40 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
         ? Number(slotsRaw.trim())
         : undefined;
 
-  const priceRaw = settings.price ?? settings.fee ?? null;
-  const startRaw = settings.start_time ?? settings.startTime ?? settings.start ?? "";
-  const endRaw = settings.end_time ?? settings.endTime ?? settings.end ?? "";
-  const organizerRaw = settings.organizer ?? "";
+  const priceRaw =
+    item.default_entry_fee ??
+    settings.default_entry_fee ??
+    settings.price ??
+    settings.fee ??
+    null;
+  const startRaw =
+    item.default_start_time ??
+    settings.default_start_time ??
+    settings.start_time ??
+    settings.startTime ??
+    settings.start ??
+    "";
+  const endRaw =
+    item.default_end_time ??
+    settings.default_end_time ??
+    settings.end_time ??
+    settings.endTime ??
+    settings.end ??
+    "";
+  const organizerRaw =
+    item.organizer_name ?? settings.organizer_name ?? settings.organizer ?? "";
   const paymentRaw =
-    settings.payment_details ?? settings.paymentDetails ?? settings.payment ?? "";
-  const venueRaw = settings.venue_id ?? settings.venueId ?? "";
+    item.payment_details ??
+    settings.payment_details ??
+    settings.paymentDetails ??
+    settings.payment ??
+    "";
+  const venueRaw =
+    item.default_venue_id ??
+    settings.default_venue_id ??
+    settings.venue_id ??
+    settings.venueId ??
+    "";
   const descRaw =
     settings.description ??
     settings.announcement_description ??
@@ -145,7 +177,6 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
       parsedChat !== null && Number.isSafeInteger(parsedChat) && parsedChat !== 0
         ? parsedChat
         : null,
-    openSignup: typeof rawOpenSignup === "boolean" ? rawOpenSignup : undefined,
     publishAt: rawPublishAt ? rawPublishAt.slice(0, 16) : undefined,
     venueId: typeof venueRaw === "string" ? venueRaw : undefined,
     slotsCount:
@@ -166,48 +197,43 @@ export async function fetchCommunityPresets(
   communityId: string,
   authToken: string
 ): Promise<CommunityPresetItem[]> {
+  const cleanBaseUrl = baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = {};
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
 
-  const candidatePaths = [
-    `/communities/${communityId}/presets`,
-    `/communities/${communityId}/game-presets`,
-    `/communities/${communityId}/settings`,
-  ];
+  const res = await fetch(`${cleanBaseUrl}/communities/${communityId}/presets/default`, {
+    headers,
+  });
+  if (res.status === 404) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new Error(`Не удалось загрузить пресеты (${res.status})`);
+  }
 
-  for (const path of candidatePaths) {
-    const res = await fetch(`${baseUrl}${path}`, { headers });
-    if (res.status === 404) {
-      continue;
-    }
-    if (!res.ok) {
-      throw new Error(`Не удалось загрузить пресеты (${res.status})`);
-    }
+  const json = await res.json();
+  const root = unwrapJsonObject(json);
+  const listCandidate = Array.isArray(json)
+    ? json
+    : Array.isArray(root.presets)
+      ? root.presets
+      : Array.isArray(root.items)
+        ? root.items
+        : Array.isArray(root.game_presets)
+          ? root.game_presets
+          : [];
 
-    const json = await res.json();
-    const root = unwrapJsonObject(json);
-    const listCandidate = Array.isArray(json)
-      ? json
-      : Array.isArray(root.presets)
-        ? root.presets
-        : Array.isArray(root.items)
-          ? root.items
-          : Array.isArray(root.game_presets)
-            ? root.game_presets
-            : [];
+  if (listCandidate.length > 0) {
+    return listCandidate
+      .map((item, idx) => parsePresetItem(item, idx))
+      .filter((p): p is CommunityPresetItem => p !== null);
+  }
 
-    if (listCandidate.length > 0) {
-      return listCandidate
-        .map((item, idx) => parsePresetItem(item, idx))
-        .filter((p): p is CommunityPresetItem => p !== null);
-    }
-
-    if (root.settings && typeof root.settings === "object") {
-      const single = parsePresetItem(root, 0);
-      return single ? [single] : [];
-    }
+  if (root && typeof root === "object" && Object.keys(root).length > 0) {
+    const single = parsePresetItem(root, 0);
+    return single ? [single] : [];
   }
 
   return [];

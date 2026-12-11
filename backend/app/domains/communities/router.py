@@ -111,6 +111,35 @@ async def list_community_games(
     )
 
 
+@router.get("/{community_id}/presets/default", response_model=CommunityPresetResponse)
+async def get_default_community_preset(
+    community_id: UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> CommunityPresetResponse:
+    service = CommunitiesService(session, bot=_get_bot(request))
+    return await service.get_default_preset(community_id, tg_user_id)
+
+
+@router.put("/{community_id}/presets/default", response_model=CommunityPresetResponse)
+async def upsert_default_community_preset(
+    community_id: UUID,
+    payload: CommunityPresetUpsertRequest,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> CommunityPresetResponse:
+    _ = idempotency_key
+    service = CommunitiesService(session, bot=_get_bot(request))
+    return await service.upsert_default_preset(
+        community_id,
+        tg_user_id,
+        _normalize_payload_times(payload),
+    )
+
+
 @router.get("/{community_id}/presets", response_model=list[CommunityPresetResponse])
 async def list_community_presets(
     community_id: UUID,
@@ -171,32 +200,3 @@ async def delete_community_preset(
     service = CommunitiesService(session, bot=_get_bot(request))
     await service.delete_preset(community_id, preset_id, tg_user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get("/{community_id}/presets/default", response_model=CommunityPresetResponse)
-async def get_default_community_preset(
-    community_id: UUID,
-    request: Request,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-) -> CommunityPresetResponse:
-    service = CommunitiesService(session, bot=_get_bot(request))
-    return await service.get_default_preset(community_id, tg_user_id)
-
-
-@router.put("/{community_id}/presets/default", response_model=CommunityPresetResponse)
-async def upsert_default_community_preset(
-    community_id: UUID,
-    payload: CommunityPresetUpsertRequest,
-    request: Request,
-    tg_user_id: int = Depends(get_current_tg_user_id),
-    session: AsyncSession = Depends(get_db_session),
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-) -> CommunityPresetResponse:
-    _ = idempotency_key
-    service = CommunitiesService(session, bot=_get_bot(request))
-    return await service.upsert_default_preset(
-        community_id,
-        tg_user_id,
-        _normalize_payload_times(payload),
-    )

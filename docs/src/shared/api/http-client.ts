@@ -82,6 +82,29 @@ function buildRequestUrl(baseUrl: string, rawPath: string): string {
   return `${baseUrl}${cleanPath}`;
 }
 
+function resolveFallbackInitData(explicitInitData?: string | null): string | undefined {
+  if (typeof explicitInitData === 'string' && explicitInitData.trim()) {
+    return explicitInitData.trim();
+  }
+  if (typeof window !== 'undefined') {
+    const tgInitData = (
+      window as unknown as { Telegram?: { WebApp?: { initData?: string } } }
+    )?.Telegram?.WebApp?.initData?.trim();
+    if (tgInitData) {
+      return tgInitData;
+    }
+    try {
+      const stored = window.sessionStorage?.getItem('tg_init_data')?.trim();
+      if (stored) {
+        return stored;
+      }
+    } catch {
+      // ignore storage access errors
+    }
+  }
+  return undefined;
+}
+
 export function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -233,8 +256,9 @@ export async function apiRequest<T>(
   if (token && token.trim()) {
     headers.set('Authorization', `Bearer ${token.trim()}`);
   }
-  if (initData && initData.trim()) {
-    headers.set('X-Telegram-Init-Data', initData.trim());
+  const effectiveInitData = resolveFallbackInitData(initData);
+  if (effectiveInitData) {
+    headers.set('X-Telegram-Init-Data', effectiveInitData);
   }
   if (method !== 'GET' && idempotencyKey && idempotencyKey.trim()) {
     headers.set('Idempotency-Key', idempotencyKey.trim());

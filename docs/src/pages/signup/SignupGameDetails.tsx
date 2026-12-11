@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSignupSession } from "../../app/providers";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
 import { apiRequest } from "../../shared/api/http-client";
 import {
@@ -33,11 +34,6 @@ const ALLOWED_RECEIPT_TYPES = new Set([
 ]);
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 
-function resolveEndpoint(path: string, apiBaseUrl?: string): string {
-  const cleanBase = apiBaseUrl?.trim().replace(/\/+$/, "");
-  return cleanBase ? `${cleanBase}${path}` : path;
-}
-
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
   communityId,
@@ -47,6 +43,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   onBack,
 }) => {
   const queryClient = useQueryClient();
+  const session = useSignupSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -62,21 +59,30 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     "idle" | "uploading" | "success" | "error"
   >("idle");
 
+  const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+  const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
+  const effectiveInitData = session.initDataRaw || undefined;
   const effectiveCommunityId =
     (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
 
   const detailQuery = useQuery({
-    queryKey: ["signup-game-details", gameId],
-    queryFn: () => getSignupGameDetails(gameId, apiBaseUrl, token),
+    queryKey: ["signup-game-details", gameId, effectiveToken ?? ""],
+    queryFn: () => getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
+    enabled: Boolean(gameId) && (Boolean(effectiveToken) || Boolean(effectiveInitData)),
   });
 
   const role = detailQuery.data?.current_player_role;
   const canManage = isAdmin || role === "creator" || role === "administrator";
 
   const playersQuery = useQuery({
-    queryKey: ["community-players", effectiveCommunityId],
-    queryFn: () => getCommunityPlayers(effectiveCommunityId, apiBaseUrl, token),
-    enabled: canManage && Boolean(effectiveCommunityId) && effectiveCommunityId !== "all",
+    queryKey: ["community-players", effectiveCommunityId, effectiveToken ?? ""],
+    queryFn: () =>
+      getCommunityPlayers(effectiveCommunityId, effectiveApiBaseUrl, effectiveToken),
+    enabled:
+      canManage &&
+      Boolean(effectiveCommunityId) &&
+      effectiveCommunityId !== "all" &&
+      Boolean(effectiveToken),
   });
 
   const refreshState = async () => {
@@ -87,7 +93,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   };
 
   const signupMutation = useMutation({
-    mutationFn: () => postGameSignup(gameId, apiBaseUrl, token),
+    mutationFn: () => postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
       await refreshState();
@@ -95,7 +101,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   });
 
   const cancelMutation = useMutation({
-    mutationFn: () => deleteGameSignup(gameId, apiBaseUrl, token),
+    mutationFn: () => deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
       await refreshState();
@@ -105,7 +111,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const addPlayersMutation = useMutation({
     mutationFn: async (playerIds: string[]) => {
       for (const playerId of playerIds) {
-        await postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token);
+        await postAdminAddSignupEntry(gameId, playerId, effectiveApiBaseUrl, effectiveToken);
       }
     },
     onSuccess: async () => {
@@ -127,7 +133,13 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       signupId: string;
       signupStatus: SignupStatus;
     }) => {
-      await patchSignupStatus(gameId, signupId, signupStatus, apiBaseUrl, token);
+      await patchSignupStatus(
+        gameId,
+        signupId,
+        signupStatus,
+        effectiveApiBaseUrl,
+        effectiveToken,
+      );
     },
     onSuccess: async () => {
       setAdminError(null);
@@ -146,7 +158,13 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       signupId: string;
       paymentStatus: PaymentStatus;
     }) => {
-      await patchPaymentStatus(gameId, signupId, paymentStatus, apiBaseUrl, token);
+      await patchPaymentStatus(
+        gameId,
+        signupId,
+        paymentStatus,
+        effectiveApiBaseUrl,
+        effectiveToken,
+      );
     },
     onSuccess: async () => {
       setAdminError(null);
@@ -158,7 +176,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   });
 
   const removeEntryMutation = useMutation({
-    mutationFn: (signupId: string) => deleteAdminSignupEntry(gameId, signupId, apiBaseUrl, token),
+    mutationFn: (signupId: string) =>
+      deleteAdminSignupEntry(gameId, signupId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setAdminError(null);
       await refreshState();
@@ -239,14 +258,13 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         player_id: userSignup.player_id,
       }).toString();
 
-      await apiRequest<unknown>(
-        resolveEndpoint(`/finance/check-deposit?${query}`, apiBaseUrl),
-        {
-          method: "POST",
-          token: (token && token.trim()) || getSessionToken(),
-          body: formData,
-        }
-      );
+      await apiRequest<unknown>(`/finance/check-deposit?${query}`, {
+        method: "POST",
+        apiBaseUrl: effectiveApiBaseUrl,
+        token: effectiveToken,
+        initData: effectiveInitData,
+        body: formData,
+      });
 
       await paymentMutation.mutateAsync({
         signupId: userSignup.id,

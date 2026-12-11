@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { getSessionToken } from "../../features/auth/session-store";
 import {
   fetchMatchWorkspace,
@@ -62,6 +62,26 @@ const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
   { id: "draft-team-1", name: "K1", playerIds: [] },
   { id: "draft-team-2", name: "K2", playerIds: [] },
 ];
+
+function extractRows(raw: unknown, keys: string[]): Record<string, unknown>[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object")
+    );
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    for (const key of keys) {
+      if (Array.isArray(obj[key])) {
+        return (obj[key] as unknown[]).filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === "object")
+        );
+      }
+    }
+  }
+  return [];
+}
 
 function buildFallbackBalanceVariants(
   playerIds: string[],
@@ -132,14 +152,6 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
   const effectiveToken = token?.trim() || getSessionToken() || undefined;
 
-  const authHeaders = useMemo<Record<string, string>>(() => {
-    const headers: Record<string, string> = {};
-    if (effectiveToken) {
-      headers.Authorization = `Bearer ${effectiveToken}`;
-    }
-    return headers;
-  }, [effectiveToken]);
-
   useEffect(() => {
     if (!isBalanceModalOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -153,29 +165,43 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     let cancelled = false;
     const loadSignupsAndWorkspace = async () => {
       try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-
-        const [signupsRes, rosterRes] = await Promise.all([
-          fetch(`${base}/games/${gameId}/signups`, { headers: authHeaders }),
+        const [signupsRes, rosterRes, wsRes] = await Promise.allSettled([
+          apiRequest<unknown>(`/games/${gameId}/signups`, {
+            method: "GET",
+            apiBaseUrl,
+            token: effectiveToken,
+          }),
           communityId
-            ? fetch(`${base}/communities/${communityId}/participants`, {
-                headers: authHeaders,
+            ? apiRequest<unknown>(`/communities/${communityId}/participants`, {
+                method: "GET",
+                apiBaseUrl,
+                token: effectiveToken,
               })
             : Promise.resolve(null),
+          fetchMatchWorkspace(gameId, { apiBaseUrl }),
         ]);
 
-        const rosterMap = new Map<string, { name: string; username?: string | null }>();
-        if (rosterRes && rosterRes.ok) {
-          const rosterData = await rosterRes.json();
-          const rosterRows = Array.isArray(rosterData)
-            ? rosterData
-            : rosterData?.items ?? rosterData?.participants ?? rosterData?.players ?? [];
-          for (const item of rosterRows) {
-            const row = item as Record<string, unknown>;
+        if (cancelled) return;
+
+        const rosterMap = new Map<
+          string,
+          { name: string; username?: string | null }
+        >();
+        if (rosterRes.status === "fulfilled" && rosterRes.value) {
+          const rosterRows = extractRows(rosterRes.value, [
+            "items",
+            "participants",
+            "players",
+          ]);
+          for (const row of rosterRows) {
             const pid = String(row.player_id ?? row.id ?? "");
             if (!pid) continue;
             const name = String(
-              row.player_name ?? row.name ?? row.display_name ?? row.first_name ?? ""
+              row.player_name ??
+                row.name ??
+                row.display_name ??
+                row.first_name ??
+                ""
             ).trim();
             const username = (row.telegram_username ?? row.username ?? null) as
               | string
@@ -189,16 +215,28 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           }
         }
 
-        if (signupsRes.ok && !cancelled) {
-          const signupsData = await signupsRes.json();
-          const signupRows = Array.isArray(signupsData)
-            ? signupsData
-            : signupsData?.items ?? [];
+        const ws = wsRes.status === "fulfilled" ? wsRes.value : null;
+        if (ws) {
+          for (const s of ws.signups ?? []) {
+            if (!s.player_id) continue;
+            if (!rosterMap.has(s.player_id)) {
+              rosterMap.set(s.player_id, {
+                name: s.name || s.telegram_username || s.player_id.slice(0, 8),
+                username: s.telegram_username ?? null,
+              });
+            }
+          }
+        }
+
+        if (signupsRes.status === "fulfilled") {
+          const signupRows = extractRows(signupsRes.value, ["items", "signups"]);
           setSignedUpPlayers(
-            signupRows.map((raw: Record<string, unknown>, idx: number) => {
+            signupRows.map((raw, idx) => {
               const pid = String(raw.player_id ?? raw.playerId ?? raw.id ?? idx);
               const fromRoster = rosterMap.get(pid);
-              const directName = String(raw.player_name ?? raw.name ?? "").trim();
+              const directName = String(
+                raw.player_name ?? raw.name ?? ""
+              ).trim();
               const directUsername = (raw.telegram_username ??
                 raw.username ??
                 fromRoster?.username ??
@@ -215,10 +253,17 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
               };
             })
           );
+        } else if (ws && (ws.signups ?? []).length > 0) {
+          setSignedUpPlayers(
+            ws.signups.map((s) => ({
+              id: s.player_id,
+              name: s.name,
+              username: s.telegram_username ?? null,
+            }))
+          );
         }
 
-        const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
-        if (!cancelled && ws.teams.length > 0) {
+        if (ws && ws.teams.length > 0) {
           setTeams(
             ws.teams.map((t) => ({
               id: t.id,
@@ -235,9 +280,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, authHeaders, communityId, gameId]);
+  }, [apiBaseUrl, communityId, effectiveToken, gameId]);
 
-  const notifyLineupsChange = (nextTeams: LineupTeam[], roster: SignupPlayer[]) => {
+  const notifyLineupsChange = (
+    nextTeams: LineupTeam[],
+    roster: SignupPlayer[]
+  ) => {
     if (!onLineupsChange) return;
     const playerById = new Map(roster.map((p) => [p.id, p]));
     const matchTeams: MatchLineupTeam[] = nextTeams.map((t) => ({
@@ -305,11 +353,11 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     setIsBalancing(true);
     setBalanceError(null);
     try {
-      const base = apiBaseUrl.replace(/\/+$/, "");
       const res = await apiRequest<{ variants?: BalanceVariant[] }>(
-        `${base}/games/${gameId}/lineups/balance`,
+        `/games/${gameId}/lineups/balance`,
         {
           method: "POST",
+          apiBaseUrl,
           token: effectiveToken,
           body: {
             player_ids: signedUpPlayers.map((p) => p.id),
@@ -392,7 +440,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   };
 
   const handleRenameTeam = (teamId: string, nextName: string) => {
-    const next = teams.map((t) => (t.id === teamId ? { ...t, name: nextName } : t));
+    const next = teams.map((t) =>
+      t.id === teamId ? { ...t, name: nextName } : t
+    );
     setTeams(next);
     notifyLineupsChange(next, signedUpPlayers);
   };
@@ -404,7 +454,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
   const togglePlayerSelection = (playerId: string) => {
     setSelectedIds((prev) =>
-      prev.includes(playerId) ? prev.filter((id) => id !== playerId) : [...prev, playerId]
+      prev.includes(playerId)
+        ? prev.filter((id) => id !== playerId)
+        : [...prev, playerId]
     );
   };
 
@@ -506,7 +558,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         </div>
 
         {balanceError && (
-          <div className="alert alert-danger py-1 px-2 small mb-2">{balanceError}</div>
+          <div className="alert alert-danger py-1 px-2 small mb-2">
+            {balanceError}
+          </div>
         )}
 
         <div className="input-group mb-3">
@@ -655,7 +709,8 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                         <div className="row">
                           {variant.teams.map((group, tIdx) => {
                             const teamLabel =
-                              teams[tIdx]?.name?.trim() || `Команда ${tIdx + 1}`;
+                              teams[tIdx]?.name?.trim() ||
+                              `Команда ${tIdx + 1}`;
                             const ratingLabel =
                               variant.team_ratings[tIdx] !== undefined
                                 ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
@@ -691,7 +746,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => void applyBalanceVariant(selectedBalanceVariant)}
+                    onClick={() =>
+                      void applyBalanceVariant(selectedBalanceVariant)
+                    }
                     disabled={isBalancing || isSaving}
                   >
                     Применить выбранный вариант

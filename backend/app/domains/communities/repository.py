@@ -177,7 +177,6 @@ class CommunitiesRepository:
                 game_day_weekday=game_day_weekday,
                 organizer_name=clean_organizer,
                 payment_details=clean_payment,
-                use_scoreboard=bool(use_scoreboard),
                 settings=merged_settings,
                 is_default=bool(is_default),
                 created_at=now,
@@ -194,7 +193,6 @@ class CommunitiesRepository:
             preset.game_day_weekday = game_day_weekday
             preset.organizer_name = clean_organizer
             preset.payment_details = clean_payment
-            preset.use_scoreboard = bool(use_scoreboard)
             preset.settings = merged_settings
             preset.is_default = bool(is_default)
             preset.updated_at = now

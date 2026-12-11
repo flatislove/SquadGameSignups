@@ -137,12 +137,6 @@ class CommunityGamePreset(Base):
         server_default=text("''"),
         nullable=False,
     )
-    use_scoreboard: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        server_default=text("false"),
-        nullable=False,
-    )
     settings: Mapped[dict[str, Any]] = mapped_column(
         JSON,
         default=dict,
@@ -166,6 +160,17 @@ class CommunityGamePreset(Base):
         onupdate=_utc_now_expr(),
         nullable=False,
     )
+
+    @property
+    def use_scoreboard(self) -> bool:
+        raw = self.settings if isinstance(self.settings, dict) else {}
+        return bool(raw.get("use_scoreboard", False))
+
+    @use_scoreboard.setter
+    def use_scoreboard(self, value: bool) -> None:
+        updated = dict(self.settings) if isinstance(self.settings, dict) else {}
+        updated["use_scoreboard"] = bool(value)
+        self.settings = updated
 
 
 CommunityPreset = CommunityGamePreset

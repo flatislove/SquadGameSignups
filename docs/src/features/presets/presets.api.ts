@@ -32,12 +32,16 @@ export interface UpsertCommunityPresetRequest {
   is_default: boolean;
 }
 
+function defaultPresetPath(communityId: string): string {
+  return `/communities/${encodeURIComponent(communityId.trim())}/presets/default`;
+}
+
 export function fetchDefaultCommunityPreset(
   communityId: string,
   token: string,
 ): Promise<CommunityPreset | null> {
   return apiRequest<CommunityPreset>(
-    `/communities/${communityId}/presets/default`,
+    defaultPresetPath(communityId),
     {
       method: 'GET',
       token,
@@ -61,7 +65,7 @@ export function upsertDefaultCommunityPreset(
   token: string,
 ): Promise<CommunityPreset> {
   return apiRequest<CommunityPreset>(
-    `/communities/${communityId}/presets/default`,
+    defaultPresetPath(communityId),
     {
       method: 'PUT',
       body: payload,

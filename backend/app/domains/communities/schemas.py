@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -34,7 +34,7 @@ def _parse_time_hhmm_or_hms(value: object) -> object:
         if len(parts) == 2:
             cleaned = f"{cleaned}:00"
         return time.fromisoformat(cleaned)
-    return value
+    raise ValueError("Invalid time value")
 
 
 def _format_time_hhmm(value: time | str | None) -> str | None:
@@ -46,10 +46,34 @@ def _format_time_hhmm(value: time | str | None) -> str | None:
     return cleaned[:5] if cleaned else None
 
 
-def _normalize_decimal_number(value: Decimal | float | int | None) -> float | int:
-    if value is None:
+def _parse_decimal_fee(value: object) -> Decimal:
+    if value is None or value == "":
+        return Decimal("0.00")
+    if isinstance(value, bool):
+        raise ValueError("default_entry_fee must be a numeric value")
+    if isinstance(value, str):
+        cleaned = value.strip().replace(",", ".")
+        if not cleaned:
+            return Decimal("0.00")
+        value = cleaned
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("Invalid default_entry_fee value") from exc
+    if dec.is_nan() or dec.is_infinite():
+        raise ValueError("default_entry_fee must be a finite number")
+    return dec.quantize(Decimal("0.01"))
+
+
+def _normalize_decimal_number(value: Decimal | float | int | str | None) -> float | int:
+    if value is None or value == "":
         return 0
-    dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value).replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return 0
+    if dec.is_nan() or dec.is_infinite():
+        return 0
     if dec == dec.to_integral_value():
         return int(dec)
     return float(dec)
@@ -129,12 +153,8 @@ class CommunityPresetUpsertRequest(BaseModel):
 
     @field_validator("default_entry_fee", mode="before")
     @classmethod
-    def _validate_entry_fee(cls, v: object) -> object:
-        if v is None or v == "":
-            return Decimal("0.00")
-        if isinstance(v, str):
-            v = v.strip().replace(",", ".")
-        return Decimal(str(v))
+    def _validate_entry_fee(cls, v: object) -> Decimal:
+        return _parse_decimal_fee(v)
 
     @field_validator("settings", mode="before")
     @classmethod
@@ -142,13 +162,21 @@ class CommunityPresetUpsertRequest(BaseModel):
         return dict(v) if isinstance(v, dict) else {}
 
     @model_validator(mode="after")
-    def _validate_time_range(self) -> CommunityPresetUpsertRequest:
+    def _validate_time_range_and_settings(self) -> CommunityPresetUpsertRequest:
         if (
             self.default_start_time is not None
             and self.default_end_time is not None
             and self.default_end_time <= self.default_start_time
         ):
             raise ValueError("default_end_time must be greater than default_start_time")
+
+        merged = dict(self.settings)
+        if "use_scoreboard" in merged and not isinstance(merged["use_scoreboard"], bool):
+            self.use_scoreboard = bool(merged["use_scoreboard"])
+        elif "use_scoreboard" in merged:
+            self.use_scoreboard = merged["use_scoreboard"]
+        merged["use_scoreboard"] = bool(self.use_scoreboard)
+        self.settings = merged
         return self
 
 
@@ -194,11 +222,17 @@ class CommunityPresetResponse(BaseModel):
             }
 
         settings_dict = dict(raw.get("settings") or {})
-        use_scoreboard = bool(
-            raw.get("use_scoreboard")
-            if raw.get("use_scoreboard") is not None
-            else settings_dict.get("use_scoreboard", False)
-        )
+        raw_use_scoreboard = raw.get("use_scoreboard")
+        if isinstance(raw_use_scoreboard, bool):
+            use_scoreboard = raw_use_scoreboard
+        elif isinstance(settings_dict.get("use_scoreboard"), bool):
+            use_scoreboard = settings_dict["use_scoreboard"]
+        else:
+            use_scoreboard = bool(
+                raw_use_scoreboard
+                if raw_use_scoreboard is not None
+                else settings_dict.get("use_scoreboard", False)
+            )
         settings_dict["use_scoreboard"] = use_scoreboard
 
         raw["default_entry_fee"] = _normalize_decimal_number(raw.get("default_entry_fee"))

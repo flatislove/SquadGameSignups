@@ -54,6 +54,14 @@ function normalizeTimeInput(val: unknown, fallback: string): string {
   return val.trim().slice(0, 5);
 }
 
+function parseTimeToMinutes(hhmm: string): number {
+  const [hoursStr, minutesStr] = hhmm.split(":");
+  const hours = Number(hoursStr);
+  const minutes = Number(minutesStr ?? "0");
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return -1;
+  return hours * 60 + minutes;
+}
+
 function parseEntryFee(rawValue: string): number {
   const normalized = rawValue.trim().replace(",", ".");
   if (!normalized) return 0;
@@ -78,31 +86,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
-  useEffect(() => {
-    setForm(INITIAL_FORM);
-    setMeta(INITIAL_META);
-    setPresetId(null);
-    setSavedMessage(null);
-    setActionError(null);
-  }, [communityId]);
-
-  const presetQuery = useQuery<CommunityPreset | null, ProblemDetails>({
-    queryKey,
-    enabled: Boolean(communityId && token),
-    queryFn: () => fetchDefaultCommunityPreset(communityId, token!),
-  });
-
-  useEffect(() => {
-    const data = presetQuery.data;
-    if (!data) return;
-
+  const applyPresetToState = (data: CommunityPreset) => {
     const settingsObj =
       data.settings && typeof data.settings === "object"
         ? (data.settings as Record<string, unknown>)
         : {};
     const { use_scoreboard: _ignoredUseScoreboard, ...restSettings } = settingsObj;
 
-    setPresetId(typeof data.id === "string" ? data.id : null);
+    setPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
       name: typeof data.name === "string" && data.name.trim() ? data.name : "Основной пресет",
       use_scoreboard:
@@ -123,15 +114,33 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
       payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
     });
+  };
+
+  useEffect(() => {
+    setForm(INITIAL_FORM);
+    setMeta(INITIAL_META);
+    setPresetId(null);
+    setSavedMessage(null);
+    setActionError(null);
+  }, [communityId]);
+
+  const presetQuery = useQuery<CommunityPreset | null, ProblemDetails>({
+    queryKey,
+    enabled: Boolean(communityId && token),
+    queryFn: () => fetchDefaultCommunityPreset(communityId, token!),
+  });
+
+  useEffect(() => {
+    if (presetQuery.data) {
+      applyPresetToState(presetQuery.data);
+    }
   }, [presetQuery.data]);
 
   const saveMutation = useMutation<CommunityPreset, ProblemDetails, UpsertCommunityPresetRequest>({
     mutationFn: (payload) => upsertDefaultCommunityPreset(communityId, payload, token!),
     onSuccess: async (saved) => {
       setActionError(null);
-      if (typeof saved.id === "string") {
-        setPresetId(saved.id);
-      }
+      applyPresetToState(saved);
       setSavedMessage("Предустановки сохранены");
       await queryClient.invalidateQueries({ queryKey });
     },
@@ -149,7 +158,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
     const startTime = normalizeTimeInput(form.default_start_time, "19:00");
     const endTime = normalizeTimeInput(form.default_end_time, "22:00");
-    if (endTime <= startTime) {
+    if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) {
       setActionError({
         title: "Некорректный интервал времени",
         status: 422,

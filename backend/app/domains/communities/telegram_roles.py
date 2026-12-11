@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 TelegramGroupRole = Literal["creator", "administrator", "member"]
 _ADMIN_ROLES = frozenset({CommunityRole.CREATOR, CommunityRole.ADMINISTRATOR})
+_NON_MEMBER_STATUSES = frozenset({"left", "kicked", "banned"})
 
 
 def _extract_member_status(member: object) -> str | None:
@@ -18,10 +19,13 @@ def _extract_member_status(member: object) -> str | None:
         return None
     status = getattr(member, "status", None)
     if isinstance(status, str):
-        return status.strip().lower()
+        cleaned = status.strip().lower()
+        return cleaned or None
     if isinstance(member, dict):
         raw = member.get("status")
-        return raw.strip().lower() if isinstance(raw, str) else None
+        if isinstance(raw, str):
+            cleaned = raw.strip().lower()
+            return cleaned or None
     return None
 
 
@@ -35,6 +39,8 @@ def _extract_is_member(member: object) -> bool:
 
 def map_member_to_community_role(member: object) -> CommunityRole | None:
     status = _extract_member_status(member)
+    if not status or status in _NON_MEMBER_STATUSES:
+        return None
     if status == CommunityRole.CREATOR.value:
         return CommunityRole.CREATOR
     if status == CommunityRole.ADMINISTRATOR.value:
@@ -75,7 +81,7 @@ async def resolve_community_role(
     chat_id: int,
     tg_user_id: int,
 ) -> CommunityRole | None:
-    if bot is None or not chat_id or not tg_user_id:
+    if bot is None or not chat_id or tg_user_id <= 0:
         return None
     try:
         member = await bot.get_chat_member(chat_id=chat_id, user_id=tg_user_id)

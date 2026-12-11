@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import time
+from decimal import Decimal
+from typing import TypeVar
 from uuid import UUID
 
 from aiogram import Bot
@@ -11,17 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from backend.app.db.session import Base
 from backend.app.domains.communities.models import Community, CommunityRole
 from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.schemas import (
     AccessibleCommunityResponse,
     CommunityCreateRequest,
+    CommunityPresetResponse,
+    CommunityPresetUpsertRequest,
     CommunityUpdateRequest,
     TelegramGroupUpsertIn,
 )
 from backend.app.domains.communities.telegram_roles import resolve_community_role
 
 logger = logging.getLogger(__name__)
+ModelT = TypeVar("ModelT", bound=Base)
 
 
 class CommunitiesService:
@@ -91,7 +98,7 @@ class CommunitiesService:
             raise ForbiddenError("Insufficient community permissions")
         return role
 
-    async def _flush_or_commit_and_refresh(self, instance: Community) -> Community:
+    async def _flush_or_commit_and_refresh(self, instance: ModelT) -> ModelT:
         if self.session.in_transaction():
             await self.session.flush()
             await self.session.refresh(instance)
@@ -271,3 +278,52 @@ class CommunitiesService:
             if not self.session.in_transaction():
                 await self.session.rollback()
             raise ConflictError("Failed to upsert community from Telegram chat") from exc
+
+    async def get_default_preset(
+        self,
+        community_id: UUID,
+        tg_user_id: int,
+    ) -> CommunityPresetResponse:
+        await self.ensure_member(community_id, tg_user_id)
+        preset = await self.repo.get_default_preset(community_id)
+        if preset is None:
+            raise NotFoundError("Default preset not found")
+        if not self.session.in_transaction():
+            await self.session.commit()
+        else:
+            await self.session.flush()
+        return CommunityPresetResponse.model_validate(preset)
+
+    async def upsert_default_preset(
+        self,
+        community_id: UUID,
+        tg_user_id: int,
+        payload: CommunityPresetUpsertRequest,
+    ) -> CommunityPresetResponse:
+        await self.ensure_manager(community_id, tg_user_id)
+
+        merged_settings = dict(payload.settings or {})
+        merged_settings["use_scoreboard"] = bool(payload.use_scoreboard)
+
+        try:
+            preset = await self.repo.upsert_default_preset(
+                community_id,
+                name=payload.name,
+                default_player_limit=payload.default_player_limit,
+                default_entry_fee=Decimal(str(payload.default_entry_fee)).quantize(Decimal("0.01")),
+                default_start_time=payload.default_start_time or time(19, 0),
+                default_end_time=payload.default_end_time or time(22, 0),
+                default_venue_id=payload.default_venue_id,
+                game_day_weekday=payload.game_day_weekday,
+                organizer_name=payload.organizer_name,
+                payment_details=payload.payment_details,
+                use_scoreboard=bool(payload.use_scoreboard),
+                settings=merged_settings,
+                is_default=bool(payload.is_default),
+            )
+            persisted = await self._flush_or_commit_and_refresh(preset)
+            return CommunityPresetResponse.model_validate(persisted)
+        except IntegrityError as exc:
+            if not self.session.in_transaction():
+                await self.session.rollback()
+            raise ConflictError("Failed to save community preset") from exc

@@ -74,5 +74,8 @@ def build_app() -> FastAPI:
     )
     register_exception_handlers(app)
     for router_item in _ROUTERS:
-        app.include_router(router_item)
+        if router_item is system_router:
+            app.include_router(router_item)
+        else:
+            app.include_router(router_item, prefix="/api")
     return app

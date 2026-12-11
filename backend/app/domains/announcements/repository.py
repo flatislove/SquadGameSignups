@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -30,6 +31,12 @@ def _normalize_status(status: str | None, *, publish_mode: str) -> str:
     if status is not None and status.strip():
         return status.strip().lower()
     return "scheduled" if publish_mode == "scheduled" else "published"
+
+
+def _normalize_publish_at(value: object | None) -> object | None:
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc)
+    return value
 
 
 class AnnouncementsRepository:
@@ -126,7 +133,7 @@ class AnnouncementsRepository:
             "publish_mode": normalized_publish_mode,
             "title": title,
             "body": body,
-            "publish_at": publish_at,
+            "publish_at": _normalize_publish_at(publish_at),
             "published_messages": normalized_published_messages,
             "created_by_user_id": resolved_author_id,
             "created_at": now,
@@ -145,7 +152,13 @@ class AnnouncementsRepository:
         return item
 
     async def update_announcement(self, item: Announcement, **values: object) -> Announcement:
-        for key, value in values.items():
+        merged = dict(values)
+        if "publish_at" in merged:
+            merged["publish_at"] = _normalize_publish_at(merged["publish_at"])
+        if "updated_at" not in merged and hasattr(item, "updated_at"):
+            merged["updated_at"] = utc_now()
+
+        for key, value in merged.items():
             if hasattr(item, key):
                 setattr(item, key, value)
         await self.session.flush()

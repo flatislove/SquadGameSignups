@@ -8,13 +8,9 @@ import {
 } from "../../features/announcements/announcements.api";
 import {
   fetchCommunityPresets,
-  formatAnnouncementTime,
+  formatWeekdayLabel,
   type CommunityPresetItem,
 } from "../../features/announcements/announcement-presets";
-import {
-  fetchCommunityGames,
-  type GameSummaryItem,
-} from "../../features/match-tracker/match-tracker.api";
 import { fetchVenues, type Venue } from "../../features/venues/venues.api";
 import { SubScreen } from "../../components/SubScreen";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
@@ -44,13 +40,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   const communityId = String(community.id);
   const authToken = tokenOf(token);
 
-  const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ["management-games", communityId, effectiveBaseUrl],
-    queryFn: () => fetchCommunityGames(communityId),
-    enabled: Boolean(communityId),
-    refetchOnMount: "always",
-  });
-
   const venuesQuery = useQuery<Venue[], Error>({
     queryKey: ["venues", communityId, effectiveBaseUrl],
     queryFn: () => fetchVenues(communityId, authToken),
@@ -60,7 +49,8 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
   const announcementsQuery = useQuery<AnnouncementResponse[], Error>({
     queryKey: ["announcements", communityId, effectiveBaseUrl],
-    queryFn: () => fetchCommunityAnnouncements(communityId, authToken, effectiveBaseUrl),
+    queryFn: () =>
+      fetchCommunityAnnouncements(communityId, authToken, effectiveBaseUrl),
     enabled: Boolean(communityId && authToken),
     refetchOnMount: "always",
   });
@@ -72,7 +62,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     refetchOnMount: "always",
   });
 
-  const games = useMemo(() => gamesQuery.data ?? [], [gamesQuery.data]);
   const venues = useMemo(() => venuesQuery.data ?? [], [venuesQuery.data]);
   const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
   const announcements = announcementsQuery.data ?? [];
@@ -82,10 +71,9 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     defaultChatId: community.chat_id,
     authToken,
     effectiveBaseUrl,
-    games,
     presets,
     onSaved: async () => {
-      await Promise.all([announcementsQuery.refetch(), gamesQuery.refetch()]);
+      await announcementsQuery.refetch();
     },
   });
 
@@ -138,68 +126,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               </div>
             )}
 
-            {!form.editing && (
-              <div>
-                <label className="form-label small mb-1">Игра</label>
-                <select
-                  className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
-                  value={form.gameId}
-                  onChange={(e) => form.selectGame(e.target.value)}
-                  disabled={form.busy || gamesQuery.isLoading}
-                >
-                  <option value="">— выберите игру —</option>
-                  {games.map((game) => (
-                    <option key={game.id} value={game.id}>
-                      {game.title} · {game.game_date}{" "}
-                      {formatAnnouncementTime(game.start_time)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {venues.length > 0 && (
-              <div>
-                <label className="form-label small mb-1">Площадка</label>
-                <select
-                  className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
-                  value={form.venueId}
-                  onChange={(e) => form.setVenueId(e.target.value)}
-                  disabled={form.busy}
-                >
-                  <option value="">— не выбрана —</option>
-                  {venues.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="form-label small mb-1">Заголовок</label>
-              <input
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                placeholder="Заголовок анонса"
-                value={form.title}
-                onChange={(e) => form.setTitle(e.target.value)}
-                disabled={form.busy}
-              />
-            </div>
-
-            <div>
-              <label className="form-label small mb-1">Текст анонса</label>
-              <textarea
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                rows={4}
-                placeholder="Текст анонса"
-                value={form.body}
-                onChange={(e) => form.setBody(e.target.value)}
-                disabled={form.busy}
-              />
-            </div>
-
             <div className="row g-2">
               <div className="col-6">
                 <label className="form-label small mb-1">Лимит игроков</label>
@@ -247,20 +173,11 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               </div>
             </div>
 
-            <div>
-              <label className="form-label small mb-1">
-                День недели (0–6, необязательно)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={6}
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                placeholder="0–6"
-                value={form.weekday}
-                onChange={(e) => form.setWeekday(e.target.value)}
-                disabled={form.busy}
-              />
+            <div className="small text-body-secondary">
+              День недели (0–6):{" "}
+              <span className="text-info fw-semibold">
+                {formatWeekdayLabel(form.computedWeekday)}
+              </span>
             </div>
 
             <div>
@@ -287,20 +204,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
             <div>
               <label className="form-label small mb-1">
-                ID чата (target_chat_id)
-              </label>
-              <input
-                type="number"
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                placeholder="-100..."
-                value={form.chatId}
-                onChange={(e) => form.setChatId(e.target.value)}
-                disabled={form.busy}
-              />
-            </div>
-
-            <div>
-              <label className="form-label small mb-1">
                 Дата и время публикации
               </label>
               <input
@@ -311,6 +214,25 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 disabled={form.busy}
               />
             </div>
+
+            {venues.length > 0 && (
+              <div>
+                <label className="form-label small mb-1">Площадка</label>
+                <select
+                  className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+                  value={form.venueId}
+                  onChange={(e) => form.setVenueId(e.target.value)}
+                  disabled={form.busy}
+                >
+                  <option value="">— не выбрана —</option>
+                  {venues.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {!form.editing && (
               <div className="form-check form-switch my-1">
@@ -334,13 +256,25 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
             <AnnouncementRemindersSection
               reminders={form.reminders}
               reminderAt={form.reminderAt}
-              reminderText={form.reminderText}
               disabled={form.busy}
               onReminderAtChange={form.setReminderAt}
-              onReminderTextChange={form.setReminderText}
               onAddReminder={form.addReminder}
               onRemoveReminder={form.removeReminder}
             />
+
+            <div>
+              <label className="form-label small mb-1">
+                Описание (необязательно)
+              </label>
+              <textarea
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                rows={3}
+                placeholder="Дополнительное описание..."
+                value={form.description}
+                onChange={(e) => form.setDescription(e.target.value)}
+                disabled={form.busy}
+              />
+            </div>
 
             <button
               disabled={form.busy}
@@ -368,42 +302,51 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               </div>
             ) : (
               <div className="d-grid gap-2">
-                {announcements.map((item) => (
-                  <div
-                    key={item.id}
-                    role="button"
-                    tabIndex={0}
-                    className="card bg-dark border-secondary-subtle text-light"
-                    style={{ cursor: "pointer" }}
-                    onClick={() => form.beginEdit(item)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        form.beginEdit(item);
-                      }
-                    }}
-                  >
-                    <div className="card-body py-2 px-3">
-                      <div className="d-flex justify-content-between align-items-start gap-2">
-                        <div className="fw-semibold">{item.title || "Анонс"}</div>
-                        <span className="badge text-bg-secondary">
-                          {item.status}
-                        </span>
-                      </div>
-                      {item.body && (
-                        <div className="small text-body-secondary mt-1 text-break">
-                          {item.body}
+                {announcements.map((item) => {
+                  const raw = item as AnnouncementResponse &
+                    Record<string, unknown>;
+                  const desc =
+                    typeof raw.description === "string"
+                      ? raw.description
+                      : item.body || "";
+                  return (
+                    <div
+                      key={item.id}
+                      role="button"
+                      tabIndex={0}
+                      className="card bg-dark border-secondary-subtle text-light"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => form.beginEdit(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          form.beginEdit(item);
+                        }
+                      }}
+                    >
+                      <div className="card-body py-2 px-3">
+                        <div className="d-flex justify-content-between align-items-start gap-2">
+                          <div className="fw-semibold">
+                            {item.title || "Анонс"}
+                          </div>
+                          <span className="badge text-bg-secondary">
+                            {item.status}
+                          </span>
                         </div>
-                      )}
-                      <div className="small text-body-secondary mt-1">
-                        chat {item.target_chat_id ?? "—"}
-                        {item.publish_at
-                          ? ` · ${new Date(item.publish_at).toLocaleString("ru-RU")}`
-                          : ""}
+                        {desc && (
+                          <div className="small text-body-secondary mt-1 text-break">
+                            {desc}
+                          </div>
+                        )}
+                        <div className="small text-body-secondary mt-1">
+                          {item.publish_at
+                            ? new Date(item.publish_at).toLocaleString("ru-RU")
+                            : "Без даты публикации"}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

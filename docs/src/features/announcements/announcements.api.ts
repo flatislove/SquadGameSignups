@@ -4,20 +4,27 @@ import { buildApiUrl } from '../../app/providers';
 export type AnnouncementPublishMode = 'immediate' | 'now' | 'scheduled';
 export type AnnouncementStatus = 'draft' | 'scheduled' | 'published' | 'cancelled';
 
+export interface PaymentReminderPayload {
+  remind_at: string;
+}
+
 export interface AnnouncementCreateRequest {
   community_id: string;
-  title: string;
-  body: string;
+  description?: string | null;
+  title?: string | null;
+  body?: string | null;
   game_id?: string | null;
   preset_id?: string | null;
   venue_id?: string | null;
   game_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
+  weekday?: number | null;
   slots_count?: number;
   price?: number | string | null;
   organizer?: string | null;
   payment_details?: string | null;
+  payment_reminders?: PaymentReminderPayload[];
   open_signup?: boolean;
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
@@ -26,8 +33,19 @@ export interface AnnouncementCreateRequest {
 }
 
 export interface AnnouncementUpdateRequest {
-  title?: string;
-  body?: string;
+  description?: string | null;
+  title?: string | null;
+  body?: string | null;
+  venue_id?: string | null;
+  game_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  weekday?: number | null;
+  slots_count?: number;
+  price?: number | string | null;
+  organizer?: string | null;
+  payment_details?: string | null;
+  payment_reminders?: PaymentReminderPayload[];
   target_chat_id?: number;
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
@@ -40,16 +58,19 @@ export interface AnnouncementResponse {
   target_chat_id?: number | null;
   author_user_id?: string | null;
   created_by_user_id?: string | null;
+  description?: string | null;
   title?: string | null;
   body?: string | null;
   venue_id?: string | null;
   game_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
+  weekday?: number | null;
   slots_count?: number;
   price?: number | string | null;
   organizer?: string | null;
   payment_details?: string | null;
+  payment_reminders?: PaymentReminderPayload[] | null;
   status?: AnnouncementStatus | string | null;
   publish_mode?: AnnouncementPublishMode | string;
   publish_at?: string | null;

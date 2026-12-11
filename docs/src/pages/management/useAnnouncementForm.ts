@@ -7,19 +7,17 @@ import {
   type AnnouncementUpdateRequest,
 } from "../../features/announcements/announcements.api";
 import {
-  applyGamePlaceholders,
   formatAnnouncementTime,
+  resolveWeekdayFromDateInput,
   type CommunityPresetItem,
-  type ReminderItem,
+  type PaymentReminderItem,
 } from "../../features/announcements/announcement-presets";
-import type { GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
 
 interface UseAnnouncementFormParams {
   communityId: string;
   defaultChatId?: number | string | null;
   authToken: string;
   effectiveBaseUrl: string;
-  games: GameSummaryItem[];
   presets: CommunityPresetItem[];
   onSaved: (wasEditing: boolean, isScheduled: boolean) => Promise<void>;
 }
@@ -29,7 +27,6 @@ export function useAnnouncementForm({
   defaultChatId,
   authToken,
   effectiveBaseUrl,
-  games,
   presets,
   onSaved,
 }: UseAnnouncementFormParams) {
@@ -39,25 +36,21 @@ export function useAnnouncementForm({
   );
 
   const [selectedPresetId, setSelectedPresetId] = useState("");
-  const [gameId, setGameId] = useState("");
   const [venueId, setVenueId] = useState("");
   const [chatId, setChatId] = useState(String(defaultChatId || ""));
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
+  const [description, setDescription] = useState("");
 
   const [slotsCount, setSlotsCount] = useState("18");
   const [price, setPrice] = useState("200");
   const [startTime, setStartTime] = useState("19:00");
   const [endTime, setEndTime] = useState("22:00");
-  const [weekday, setWeekday] = useState("4");
   const [organizer, setOrganizer] = useState("");
   const [paymentDetails, setPaymentDetails] = useState("");
 
   const [publishAt, setPublishAt] = useState("");
   const [openSignup, setOpenSignup] = useState(true);
-  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [reminders, setReminders] = useState<PaymentReminderItem[]>([]);
   const [reminderAt, setReminderAt] = useState("");
-  const [reminderText, setReminderText] = useState("");
 
   const [editing, setEditing] = useState<AnnouncementResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,19 +58,14 @@ export function useAnnouncementForm({
   const [notice, setNotice] = useState<string | null>(null);
 
   const appliedDefaultCommunityRef = useRef<string | null>(null);
-  const selectedGame = useMemo(
-    () => games.find((game) => game.id === gameId),
-    [games, gameId]
-  );
 
-  const applyPresetToForm = (
-    preset: CommunityPresetItem,
-    targetGame?: GameSummaryItem
-  ) => {
+  const computedWeekday = useMemo(() => {
+    const sourceDate = publishAt || reminders[0]?.remindAt || "";
+    return resolveWeekdayFromDateInput(sourceDate);
+  }, [publishAt, reminders]);
+
+  const applyPresetToForm = (preset: CommunityPresetItem) => {
     setSelectedPresetId(preset.id);
-    if (preset.gameId && games.some((g) => g.id === preset.gameId)) {
-      setGameId(preset.gameId);
-    }
     if (preset.venueId) {
       setVenueId(preset.venueId);
     }
@@ -86,11 +74,8 @@ export function useAnnouncementForm({
     } else if (defaultChatId) {
       setChatId(String(defaultChatId));
     }
-    if (typeof preset.title === "string") {
-      setTitle(applyGamePlaceholders(preset.title, targetGame));
-    }
-    if (typeof preset.body === "string") {
-      setBody(applyGamePlaceholders(preset.body, targetGame));
+    if (typeof preset.description === "string") {
+      setDescription(preset.description);
     }
     if (preset.slotsCount !== undefined) {
       setSlotsCount(String(preset.slotsCount));
@@ -104,9 +89,6 @@ export function useAnnouncementForm({
     if (preset.endTime) {
       setEndTime(preset.endTime);
     }
-    if (preset.weekday !== undefined) {
-      setWeekday(preset.weekday);
-    }
     if (preset.organizer !== undefined) {
       setOrganizer(preset.organizer);
     }
@@ -119,12 +101,11 @@ export function useAnnouncementForm({
     if (typeof preset.publishAt === "string") {
       setPublishAt(preset.publishAt);
     }
-    if (preset.reminders) {
+    if (preset.paymentReminders) {
       setReminders(
-        preset.reminders.map((r, idx) => ({
+        preset.paymentReminders.map((at, idx) => ({
           id: `preset-rem-${idx}-${Date.now()}`,
-          remindAt: r.remindAt,
-          text: applyGamePlaceholders(r.text, targetGame),
+          remindAt: at,
         }))
       );
     }
@@ -136,20 +117,10 @@ export function useAnnouncementForm({
   }, [communityId]);
 
   useEffect(() => {
-    if (!gameId && games.length) {
-      const preferredId =
-        defaultPreset?.gameId && games.some((g) => g.id === defaultPreset.gameId)
-          ? defaultPreset.gameId
-          : games[0].id;
-      setGameId(preferredId);
-    }
-  }, [defaultPreset, gameId, games]);
-
-  useEffect(() => {
-    if (defaultChatId && !chatId) {
+    if (defaultChatId) {
       setChatId(String(defaultChatId));
     }
-  }, [chatId, defaultChatId]);
+  }, [defaultChatId]);
 
   useEffect(() => {
     if (editing) return;
@@ -157,48 +128,26 @@ export function useAnnouncementForm({
     if (appliedDefaultCommunityRef.current === communityId) return;
 
     appliedDefaultCommunityRef.current = communityId;
-    const initialGame =
-      (defaultPreset.gameId && games.find((g) => g.id === defaultPreset.gameId)) ||
-      games.find((g) => g.id === gameId) ||
-      games[0];
-    applyPresetToForm(defaultPreset, initialGame);
-  }, [communityId, defaultPreset, editing, gameId, games]);
-
-  const selectGame = (nextId: string) => {
-    setGameId(nextId);
-    const nextGame = games.find((g) => g.id === nextId);
-    const activePreset =
-      presets.find((p) => p.id === selectedPresetId) ?? defaultPreset;
-    if (activePreset?.title) {
-      setTitle(applyGamePlaceholders(activePreset.title, nextGame));
-    } else if (!title.trim() && nextGame?.title) {
-      setTitle(nextGame.title);
-    }
-    if (activePreset?.body) {
-      setBody(applyGamePlaceholders(activePreset.body, nextGame));
-    }
-  };
+    applyPresetToForm(defaultPreset);
+  }, [communityId, defaultPreset, editing]);
 
   const selectPreset = (presetId: string) => {
     const chosen = presets.find((p) => p.id === presetId);
     if (chosen) {
-      applyPresetToForm(chosen, selectedGame);
+      applyPresetToForm(chosen);
     }
   };
 
   const addReminder = () => {
-    const trimmedText = reminderText.trim();
-    if (!reminderAt && !trimmedText) return;
+    if (!reminderAt) return;
     setReminders((prev) => [
       ...prev,
       {
         id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         remindAt: reminderAt,
-        text: trimmedText || "Напоминание об игре",
       },
     ]);
     setReminderAt("");
-    setReminderText("");
   };
 
   const removeReminder = (id: string) => {
@@ -208,18 +157,15 @@ export function useAnnouncementForm({
   const reset = () => {
     setEditing(null);
     setReminderAt("");
-    setReminderText("");
     if (defaultPreset) {
-      applyPresetToForm(defaultPreset, selectedGame ?? games[0]);
+      applyPresetToForm(defaultPreset);
     } else {
-      setTitle("");
-      setBody("");
+      setDescription("");
       setVenueId("");
       setSlotsCount("18");
       setPrice("200");
       setStartTime("19:00");
       setEndTime("22:00");
-      setWeekday("4");
       setOrganizer("");
       setPaymentDetails("");
       setPublishAt("");
@@ -231,36 +177,37 @@ export function useAnnouncementForm({
   const beginEdit = (item: AnnouncementResponse) => {
     const raw = item as AnnouncementResponse & Record<string, unknown>;
     setEditing(item);
-    setGameId(item.game_id || "");
     setVenueId(item.venue_id || "");
     setChatId(String(item.target_chat_id || defaultChatId || ""));
-    setTitle(item.title || "");
-    setBody(item.body || "");
+    setDescription(typeof raw.description === "string" ? raw.description : "");
     setSlotsCount(item.slots_count !== undefined ? String(item.slots_count) : "18");
     setPrice(item.price !== undefined && item.price !== null ? String(item.price) : "");
     setStartTime(formatAnnouncementTime(item.start_time) || "19:00");
     setEndTime(formatAnnouncementTime(item.end_time) || "22:00");
-    setWeekday(
-      raw.weekday !== undefined && raw.weekday !== null ? String(raw.weekday) : ""
-    );
     setOrganizer(item.organizer || "");
     setPaymentDetails(item.payment_details || "");
     setPublishAt(item.publish_at ? item.publish_at.slice(0, 16) : "");
 
-    const rawReminders = Array.isArray(raw.reminders) ? raw.reminders : [];
+    const rawReminders = Array.isArray(raw.payment_reminders)
+      ? raw.payment_reminders
+      : Array.isArray(raw.reminders)
+        ? raw.reminders
+        : [];
     setReminders(
       rawReminders
         .map((r, idx) => {
+          if (typeof r === "string") {
+            return { id: `edit-rem-${idx}-${Date.now()}`, remindAt: r.slice(0, 16) };
+          }
           if (!r || typeof r !== "object") return null;
           const rec = r as Record<string, unknown>;
-          const atRaw = String(rec.remind_at ?? rec.remindAt ?? "");
+          const atRaw = String(rec.remind_at ?? rec.remindAt ?? rec.at ?? "");
           return {
             id: `edit-rem-${idx}-${Date.now()}`,
             remindAt: atRaw ? atRaw.slice(0, 16) : "",
-            text: String(rec.text ?? rec.message ?? ""),
           };
         })
-        .filter((x): x is ReminderItem => x !== null)
+        .filter((x): x is PaymentReminderItem => x !== null && Boolean(x.remindAt))
     );
   };
 
@@ -269,9 +216,9 @@ export function useAnnouncementForm({
     setError(null);
     setNotice(null);
 
-    const parsedChat = Number(chatId);
-    if (!Number.isSafeInteger(parsedChat) || !parsedChat) {
-      setError("Укажите корректный target_chat_id.");
+    const resolvedChatId = Number(chatId || defaultChatId || 0);
+    if (!Number.isSafeInteger(resolvedChatId) || !resolvedChatId) {
+      setError("У чата сообщества не задан корректный target_chat_id.");
       return;
     }
 
@@ -281,31 +228,22 @@ export function useAnnouncementForm({
       return;
     }
 
-    const parsedWeekday = weekday.trim() === "" ? null : Number(weekday.trim());
-    if (
-      parsedWeekday !== null &&
-      (!Number.isInteger(parsedWeekday) || parsedWeekday < 0 || parsedWeekday > 6)
-    ) {
-      setError("День недели должен быть в диапазоне 0–6 или пустым.");
-      return;
-    }
-
     setBusy(true);
     try {
       const isoPublishAt = publishAt ? new Date(publishAt).toISOString() : null;
       const publishMode = isoPublishAt ? "scheduled" : "immediate";
-      const resolvedTitle = title.trim() || selectedGame?.title || "Анонс игры";
       const activePresetId = selectedPresetId || defaultPreset?.id || null;
-      const normalizedReminders = reminders.map((r) => ({
-        remind_at: r.remindAt ? new Date(r.remindAt).toISOString() : null,
-        text: r.text,
-      }));
+      const cleanDescription = description.trim();
+      const normalizedPaymentReminders = reminders
+        .filter((r) => Boolean(r.remindAt))
+        .map((r) => ({
+          remind_at: new Date(r.remindAt).toISOString(),
+        }));
 
       if (editing) {
-        const updatePayload: AnnouncementUpdateRequest & Record<string, unknown> = {
-          title: resolvedTitle,
-          body,
-          target_chat_id: parsedChat,
+        const updatePayload = {
+          description: cleanDescription || null,
+          target_chat_id: resolvedChatId,
           publish_mode: publishMode,
           publish_at: isoPublishAt,
           venue_id: venueId || null,
@@ -315,31 +253,29 @@ export function useAnnouncementForm({
           price: price.trim() || null,
           organizer: organizer.trim() || null,
           payment_details: paymentDetails.trim() || null,
-          weekday: parsedWeekday,
-          reminders: normalizedReminders,
-        };
+          weekday: computedWeekday,
+          payment_reminders: normalizedPaymentReminders,
+        } as unknown as AnnouncementUpdateRequest;
         await updateAnnouncement(editing.id, updatePayload, authToken, effectiveBaseUrl);
       } else {
-        const createPayload: AnnouncementCreateRequest & Record<string, unknown> = {
+        const createPayload = {
           community_id: communityId,
-          game_id: gameId || null,
           preset_id: activePresetId,
           venue_id: venueId || null,
-          title: resolvedTitle,
-          body,
+          description: cleanDescription || null,
           start_time: startTime || null,
           end_time: endTime || null,
           slots_count: parsedSlots,
           price: price.trim() || null,
           organizer: organizer.trim() || null,
           payment_details: paymentDetails.trim() || null,
-          weekday: parsedWeekday,
+          weekday: computedWeekday,
           open_signup: openSignup,
           publish_mode: publishMode,
           publish_at: isoPublishAt,
-          target_chat_id: parsedChat,
-          reminders: normalizedReminders,
-        };
+          target_chat_id: resolvedChatId,
+          payment_reminders: normalizedPaymentReminders,
+        } as unknown as AnnouncementCreateRequest;
         await createAnnouncement(createPayload, authToken, effectiveBaseUrl);
       }
 
@@ -365,15 +301,10 @@ export function useAnnouncementForm({
   return {
     defaultPreset,
     selectedPresetId,
-    gameId,
     venueId,
     setVenueId,
-    chatId,
-    setChatId,
-    title,
-    setTitle,
-    body,
-    setBody,
+    description,
+    setDescription,
     slotsCount,
     setSlotsCount,
     price,
@@ -382,8 +313,7 @@ export function useAnnouncementForm({
     setStartTime,
     endTime,
     setEndTime,
-    weekday,
-    setWeekday,
+    computedWeekday,
     organizer,
     setOrganizer,
     paymentDetails,
@@ -395,14 +325,11 @@ export function useAnnouncementForm({
     reminders,
     reminderAt,
     setReminderAt,
-    reminderText,
-    setReminderText,
     editing,
     busy,
     error,
     notice,
     selectPreset,
-    selectGame,
     addReminder,
     removeReminder,
     reset,

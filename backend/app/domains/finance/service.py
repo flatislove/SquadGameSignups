@@ -5,7 +5,7 @@ import hashlib
 import io
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -23,7 +23,9 @@ from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.finance.models import PaymentReceipt, ReceiptStatus
 from backend.app.domains.finance.repository import FinanceRepository
-from backend.app.domains.games.service import GamesService
+
+if TYPE_CHECKING:
+    from backend.app.domains.games.service import GamesService
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +79,17 @@ class FinanceService:
         self.session = session
         self.bot = bot
         self.repo = FinanceRepository(session)
-        self.games_service = GamesService(session, bot=bot)
+        self._games_service: GamesService | None = None
         self.communities_service = CommunitiesService(session, bot=bot)
         self.auth_service = AuthService(session)
+
+    @property
+    def games_service(self) -> GamesService:
+        if self._games_service is None:
+            from backend.app.domains.games.service import GamesService
+
+            self._games_service = GamesService(self.session, bot=self.bot)
+        return self._games_service
 
     async def _extract_pdf_text(self, raw_bytes: bytes) -> str:
         try:
@@ -328,7 +338,9 @@ class FinanceService:
         community_id: uuid.UUID,
         player_id: uuid.UUID,
     ) -> float:
-        return float(await self.repo.get_player_group_deposits(community_id, player_id) or 0.0)
+        return float(
+            await self.repo.get_player_group_deposits(community_id, player_id) or 0.0
+        )
 
     async def list_player_transactions(
         self,
@@ -535,7 +547,9 @@ class FinanceService:
                 "txn_type": txn_dict.get("txn_type", "deposit"),
                 "amount": float(txn_dict.get("amount") or amount),
                 "receipt_number": txn_dict.get("receipt_number", receipt_number),
-                "paid_at": txn_dict.get("paid_at", paid_at.isoformat() if paid_at else None),
+                "paid_at": txn_dict.get(
+                    "paid_at", paid_at.isoformat() if paid_at else None
+                ),
                 "created_at": txn_dict.get("created_at"),
             },
             "receipt_number": receipt_number,

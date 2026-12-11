@@ -113,10 +113,11 @@ export function useLiveMatchSync({
       if (!pair) return params.knownMatchId ?? latestMatchIdRef.current;
 
       const [teamAId, teamBId] = pair;
+      const targetLeft = Math.max(0, params.nextLeft);
+      const targetRight = Math.max(0, params.nextRight);
+
       const runTask = async (): Promise<string | null> => {
         const targetId = params.knownMatchId ?? latestMatchIdRef.current;
-        const payloadLeft = Math.max(0, scoreLeftRef.current);
-        const payloadRight = Math.max(0, scoreRightRef.current);
         setLiveSyncCount((c) => c + 1);
         try {
           const saved = await saveMatchResult(
@@ -126,11 +127,8 @@ export function useLiveMatchSync({
               team_a_id: teamAId,
               team_b_id: teamBId,
               match_order: matchNumber,
-              set_number: 1,
-              team_a_score:
-                params.nextLeft === payloadLeft ? payloadLeft : Math.max(0, params.nextLeft),
-              team_b_score:
-                params.nextRight === payloadRight ? payloadRight : Math.max(0, params.nextRight),
+              team_a_score: targetLeft,
+              team_b_score: targetRight,
               match_status: "live",
             },
             { apiBaseUrl }
@@ -176,10 +174,14 @@ export function useLiveMatchSync({
           overrideLeftTeamId: nextLeftTeamId,
           overrideRightTeamId: nextRight,
           knownMatchId: currentId,
+        }).catch((err) => {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Не удалось обновить команды матча"
+          );
         });
       }
     },
-    [ensureLiveMatchId, setLeftTeamId, setRightTeamId, teams]
+    [ensureLiveMatchId, setErrorMessage, setLeftTeamId, setRightTeamId, teams]
   );
 
   const handleChangeRightTeam = useCallback(
@@ -205,10 +207,14 @@ export function useLiveMatchSync({
           overrideLeftTeamId: nextLeft,
           overrideRightTeamId: nextRightTeamId,
           knownMatchId: currentId,
+        }).catch((err) => {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Не удалось обновить команды матча"
+          );
         });
       }
     },
-    [ensureLiveMatchId, setLeftTeamId, setRightTeamId, teams]
+    [ensureLiveMatchId, setErrorMessage, setLeftTeamId, setRightTeamId, teams]
   );
 
   const handleSwipeSide = useCallback(

@@ -22,21 +22,27 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   onReset,
   onOpenFinishModal,
 }) => {
-  const renderPlayerColumn = (items: MatchPlayer[]) => (
+  const renderPlayerColumn = (items: MatchPlayer[], emptyLabel: string) => (
     <div className="d-flex flex-column gap-2 h-100">
-      {items.map((player) => (
-        <button
-          key={player.id}
-          type="button"
-          className="btn btn-outline-info text-start px-3 py-2 d-flex flex-column justify-content-center w-100 flex-fill"
-          onClick={() => onSelectPlayer(player)}
-        >
-          <span className="fw-semibold text-truncate lh-sm">{player.name}</span>
-          <span className="small opacity-75 text-truncate lh-sm">
-            {player.username || "\u00A0"}
-          </span>
-        </button>
-      ))}
+      {items.length === 0 ? (
+        <div className="card bg-dark text-secondary border border-secondary px-3 py-2 small flex-fill d-flex align-items-center justify-content-center text-center">
+          {emptyLabel}
+        </div>
+      ) : (
+        items.map((player) => (
+          <button
+            key={player.id}
+            type="button"
+            className="btn btn-outline-info text-start px-3 py-2 d-flex flex-column justify-content-center w-100 flex-fill"
+            onClick={() => onSelectPlayer(player)}
+          >
+            <span className="fw-semibold text-truncate lh-sm">{player.name}</span>
+            <span className="small opacity-75 text-truncate lh-sm">
+              {player.username || "\u00A0"}
+            </span>
+          </button>
+        ))
+      )}
     </div>
   );
 
@@ -55,15 +61,19 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   return (
     <div className="d-flex flex-column flex-grow-1">
       <div className="row g-2 mb-2 flex-grow-1">
-        <div className="col-6 d-flex flex-column">{renderPlayerColumn(leftPlayers)}</div>
-        <div className="col-6 d-flex flex-column">{renderPlayerColumn(rightPlayers)}</div>
+        <div className="col-6 d-flex flex-column">
+          {renderPlayerColumn(leftPlayers, "Нет игроков слева")}
+        </div>
+        <div className="col-6 d-flex flex-column">
+          {renderPlayerColumn(rightPlayers, "Нет игроков справа")}
+        </div>
       </div>
 
       <div className="card bg-dark text-light border border-secondary px-3 py-2 mb-2">
         <div className="small fw-semibold text-secondary mb-1">
           Лог активностей ({activityLogs.length})
         </div>
-        {visibleLogs.length > 0 && (
+        {visibleLogs.length > 0 ? (
           <div className="d-flex flex-column gap-1 small">
             {visibleLogs.map((entry, idx) => (
               <div
@@ -83,6 +93,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
               </div>
             ))}
           </div>
+        ) : (
+          <div className="small text-secondary">Пока нет записей</div>
         )}
       </div>
 
@@ -102,6 +114,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
               type="button"
               className="btn btn-outline-secondary text-light w-100 py-2 fw-semibold"
               onClick={onReset}
+              disabled={isUndoing}
             >
               СБРОС
             </button>
@@ -111,6 +124,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
               type="button"
               className="btn btn-success w-100 py-2 fw-semibold"
               onClick={onOpenFinishModal}
+              disabled={isUndoing}
             >
               ЗАВЕРШИТЬ
             </button>

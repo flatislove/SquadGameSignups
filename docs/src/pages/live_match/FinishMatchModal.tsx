@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useId } from "react";
 
 export interface FinishMatchModalProps {
   matchNumber: number;
@@ -29,6 +29,17 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const leftInputId = useId();
+  const rightInputId = useId();
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isSubmitting) {
@@ -81,10 +92,11 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
 
               <div className="row g-2 mb-3">
                 <div className="col-6">
-                  <label className="form-label small text-secondary">
+                  <label htmlFor={leftInputId} className="form-label small text-secondary">
                     {getTeamName(leftTeamId)}
                   </label>
                   <input
+                    id={leftInputId}
                     type="number"
                     min={0}
                     inputMode="numeric"
@@ -95,10 +107,11 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                   />
                 </div>
                 <div className="col-6">
-                  <label className="form-label small text-secondary">
+                  <label htmlFor={rightInputId} className="form-label small text-secondary">
                     {getTeamName(rightTeamId)}
                   </label>
                   <input
+                    id={rightInputId}
                     type="number"
                     min={0}
                     inputMode="numeric"

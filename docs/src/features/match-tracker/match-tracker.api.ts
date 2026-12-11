@@ -4,11 +4,15 @@ import { buildApiUrl } from '../../app/providers';
 export interface GameSummaryItem {
   id: string;
   community_id: string;
+  preset_id?: string | null;
   title: string;
   game_date: string;
   start_time: string;
   end_time: string;
   player_limit: number;
+  entry_fee?: number | string;
+  organizer_name?: string;
+  payment_details?: string;
   status: string;
   confirmed_count: number;
   reserve_count: number;
@@ -20,7 +24,7 @@ export interface SignedUpPlayerItem {
   player_id: string;
   name: string;
   telegram_username?: string | null;
-  gender: string;
+  gender: 'male' | 'female' | 'unknown' | string;
   signup_status: string;
   payment_status: string;
 }
@@ -45,7 +49,6 @@ export interface GameMatchItem {
   team_a_id: string;
   team_b_id: string;
   match_order: number;
-  set_number: number;
   team_a_score: number;
   team_b_score: number;
   match_status: 'pending' | 'scheduled' | 'live' | 'finished';
@@ -57,7 +60,6 @@ export interface SubstitutionItem {
   game_id: string;
   match_id: string;
   team_id: string;
-  set_number: number;
   outgoing_player_id: string;
   incoming_player_id: string;
   played_full_set: boolean;
@@ -109,12 +111,18 @@ export interface MatchTrackerApiOptions {
 
 function resolveApiUrl(path: string, explicitBaseUrl?: string): string {
   const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, '');
-  const trimmedPath = path.startsWith('/') ? path : `/${path}`;
-  const normalizedPath =
-    cleanExplicit?.endsWith('/api') || trimmedPath.startsWith('/api/')
-      ? trimmedPath
-      : `/api${trimmedPath}`;
-  return buildApiUrl(explicitBaseUrl, normalizedPath);
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const hasApiPrefix = /^\/api(\/|$)/i.test(cleanPath);
+  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
+
+  const targetPath =
+    explicitEndsWithApi && hasApiPrefix
+      ? cleanPath.slice(4) || '/'
+      : !explicitEndsWithApi && !hasApiPrefix
+        ? `/api${cleanPath}`
+        : cleanPath;
+
+  return buildApiUrl(explicitBaseUrl, targetPath);
 }
 
 function buildHeaders(options?: MatchTrackerApiOptions): Record<string, string> {
@@ -129,11 +137,15 @@ function buildHeaders(options?: MatchTrackerApiOptions): Record<string, string> 
   return headers;
 }
 
-async function handleJson<T>(res: Response, fallback: string): Promise<T> {
+async function ensureOk(res: Response, fallback: string): Promise<void> {
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(text || fallback);
   }
+}
+
+async function handleJson<T>(res: Response, fallback: string): Promise<T> {
+  await ensureOk(res, fallback);
   return res.json() as Promise<T>;
 }
 
@@ -214,7 +226,6 @@ export async function saveMatchResult(
     team_a_id: string;
     team_b_id: string;
     match_order?: number;
-    set_number?: number;
     team_a_score: number;
     team_b_score: number;
     match_status?: 'pending' | 'scheduled' | 'live' | 'finished';
@@ -238,7 +249,6 @@ export async function createSubstitution(
     match_id?: string | null;
     match_order?: number;
     team_id: string;
-    set_number?: number;
     outgoing_player_id: string;
     incoming_player_id: string;
     played_full_set?: boolean;
@@ -291,7 +301,5 @@ export async function deleteGameActionLog(
       headers: buildHeaders(options),
     },
   );
-  if (!res.ok) {
-    throw new Error('Не удалось отменить действие');
-  }
+  await ensureOk(res, 'Не удалось отменить действие');
 }

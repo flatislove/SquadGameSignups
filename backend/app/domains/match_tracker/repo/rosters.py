@@ -49,7 +49,6 @@ class RostersRepoMixin:
                 """
                 INSERT INTO public.game_teams (game_id, name)
                 VALUES (:game_id, :name)
-                ON CONFLICT DO NOTHING
                 """
             ),
             {"game_id": str(game_id), "name": clean_name},
@@ -94,6 +93,9 @@ class RostersRepoMixin:
         name: str,
     ) -> dict[str, Any] | None:
         clean_name = name.strip()
+        if not clean_name:
+            return None
+
         row = (
             await self._session.execute(
                 text(
@@ -115,6 +117,9 @@ class RostersRepoMixin:
 
     async def upsert_game_team_by_name(self, game_id: UUID, name: str) -> dict[str, Any]:
         clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Team name must not be empty")
+
         existing = (
             await self._session.execute(
                 text(
@@ -147,23 +152,7 @@ class RostersRepoMixin:
         if row is not None:
             return dict(row)
 
-        refetched = (
-            await self._session.execute(
-                text(
-                    """
-                    SELECT id, game_id, name
-                    FROM public.game_teams
-                    WHERE game_id = :game_id AND name = :name
-                    ORDER BY created_at ASC, id ASC
-                    LIMIT 1
-                    """
-                ),
-                {"game_id": str(game_id), "name": clean_name},
-            )
-        ).mappings().first()
-        if refetched is None:
-            raise RuntimeError(f"Failed to upsert game team '{clean_name}' for game_id={game_id}")
-        return dict(refetched)
+        raise RuntimeError(f"Failed to upsert game team '{clean_name}' for game_id={game_id}")
 
     async def delete_team_lineups(self, game_id: UUID, team_id: UUID) -> None:
         await self._session.execute(

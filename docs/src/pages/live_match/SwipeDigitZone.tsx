@@ -38,10 +38,13 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   }, [value, direction, animTick]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
     e.stopPropagation();
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore pointer capture errors in restricted WebViews
     }
     startXRef.current = e.clientX;
     firedRef.current = false;
@@ -59,8 +62,12 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 
   const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore pointer release errors
     }
     startXRef.current = null;
     firedRef.current = false;
@@ -86,6 +93,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
       onKeyDown={handleKeyDown}
+      style={{ touchAction: "pan-y" }}
       className="py-3 px-2 user-select-none"
     >
       <div ref={digitRef} className="fw-bold display-4 lh-1">

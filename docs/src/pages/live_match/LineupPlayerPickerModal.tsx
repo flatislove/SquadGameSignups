@@ -19,6 +19,14 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
   onConfirm,
 }) => {
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
@@ -61,7 +69,10 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                   Нет записавшихся игроков для выбора.
                 </div>
               ) : (
-                <div className="d-grid gap-2 mb-3 overflow-auto">
+                <div
+                  className="d-grid gap-2 mb-3 overflow-auto"
+                  style={{ maxHeight: "60vh" }}
+                >
                   {signedUpPlayers.map((player) => {
                     const checked = selectedIds.includes(player.id);
                     return (

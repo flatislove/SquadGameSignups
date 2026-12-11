@@ -38,6 +38,22 @@ function resolveAuthToken(explicitToken?: string): string {
   return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
 }
 
+function resolveLiveTableUrl(path: string, explicitBaseUrl?: string): string {
+  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, "");
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const hasApiPrefix = /^\/api(\/|$)/i.test(cleanPath);
+  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
+
+  const normalizedPath =
+    explicitEndsWithApi && hasApiPrefix
+      ? cleanPath.slice(4) || "/"
+      : !explicitEndsWithApi && !hasApiPrefix
+        ? `/api${cleanPath}`
+        : cleanPath;
+
+  return cleanExplicit ? `${cleanExplicit}${normalizedPath}` : normalizedPath;
+}
+
 export function useMatchTrackerController({
   gameId,
   communityId,
@@ -151,7 +167,6 @@ export function useMatchTrackerController({
     setIsPublishingLiveTable(true);
     setErrorMessage(null);
     try {
-      const base = apiBaseUrl.replace(/\/+$/, "");
       const authToken = resolveAuthToken(token);
       const resolvedMatchId = await sync.ensureLiveMatchId({
         nextLeft: wsState.scoreLeft,
@@ -171,7 +186,8 @@ export function useMatchTrackerController({
         transport: "editMessageText",
       };
 
-      const res = await fetch(`${base}/api/games/${gameId}/match-tracker/live-table`, {
+      const url = resolveLiveTableUrl(`/games/${gameId}/match-tracker/live-table`, apiBaseUrl);
+      const res = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -181,7 +197,8 @@ export function useMatchTrackerController({
       });
 
       if (!res.ok) {
-        throw new Error(`Ошибка обновления таблицы в группе (${res.status})`);
+        const errBody = await res.text().catch(() => "");
+        throw new Error(errBody || `Ошибка обновления таблицы в группе (${res.status})`);
       }
 
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -339,7 +356,6 @@ export function useMatchTrackerController({
                 : undefined,
             match_order: wsState.matchNumber,
             team_id: outgoing.teamId,
-            set_number: 1,
             outgoing_player_id: outgoing.id,
             incoming_player_id: replacement.id,
             played_full_set: false,
@@ -362,23 +378,22 @@ export function useMatchTrackerController({
     setIsUndoing(true);
     setErrorMessage(null);
     try {
-      const base = apiBaseUrl.replace(/\/+$/, "");
       const [lastLocal, ...restLocal] = wsState.logs;
 
       if (lastLocal) {
         if (lastLocal.serverLogId && isUuid(lastLocal.serverLogId)) {
           await deleteGameActionLog(gameId, lastLocal.serverLogId, {
-            apiBaseUrl: base,
+            apiBaseUrl,
           });
         } else if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
-          const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
+          const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl });
           wsState.setWorkspace(ws);
           const matchActions = (ws.action_logs ?? []).filter(
             (entry) => entry.match_id === wsState.activeMatchId
           );
           if (matchActions[0]) {
             await deleteGameActionLog(gameId, matchActions[0].id, {
-              apiBaseUrl: base,
+              apiBaseUrl,
             });
           }
         }
@@ -401,7 +416,7 @@ export function useMatchTrackerController({
         return;
       }
 
-      const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
+      const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl });
       wsState.setWorkspace(ws);
       const matchActions = (ws.action_logs ?? []).filter(
         (entry) => entry.match_id === wsState.activeMatchId
@@ -413,7 +428,7 @@ export function useMatchTrackerController({
         return;
       }
 
-      await deleteGameActionLog(gameId, latestAction.id, { apiBaseUrl: base });
+      await deleteGameActionLog(gameId, latestAction.id, { apiBaseUrl });
 
       const prevLeft = Number(latestAction.details?.score_left);
       const prevRight = Number(latestAction.details?.score_right);
@@ -515,7 +530,6 @@ export function useMatchTrackerController({
           team_a_id: wsState.leftTeamId,
           team_b_id: wsState.rightTeamId,
           match_order: finishedMatchOrder,
-          set_number: 1,
           team_a_score: parsedLeft,
           team_b_score: parsedRight,
           match_status: "finished",

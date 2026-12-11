@@ -52,7 +52,7 @@ export interface GameMatchPageProps {
 }
 
 const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
@@ -91,7 +91,7 @@ export function mapWorkspaceLogsForMatch(
   const teamNameById = new Map((ws.teams ?? []).map((t) => [t.id, t.name]));
   const filtered = matchId
     ? source.filter((item) => item.match_id === matchId)
-    : source;
+    : source.filter((item) => item.match_id == null);
 
   return filtered
     .filter((item) => Boolean(item.action_title && item.action_title.trim()))

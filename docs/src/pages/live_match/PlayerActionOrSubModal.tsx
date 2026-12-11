@@ -48,15 +48,31 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   onSubstitute,
 }) => {
   const sortedActions = useMemo(() => {
-    return [...actions].sort((a, b) => {
-      const weightA = resolveActionWeight(a);
-      const weightB = resolveActionWeight(b);
-      if (weightB !== weightA) {
-        return weightB - weightA;
-      }
-      return a.title.localeCompare(b.title, "ru", { sensitivity: "base" });
-    });
+    return actions
+      .map((act, index) => ({
+        act,
+        weight: resolveActionWeight(act),
+        index,
+      }))
+      .sort((a, b) => {
+        if (b.weight !== a.weight) {
+          return b.weight - a.weight;
+        }
+        const byTitle = a.act.title.localeCompare(b.act.title, "ru", {
+          sensitivity: "base",
+        });
+        return byTitle !== 0 ? byTitle : a.index - b.index;
+      })
+      .map((entry) => ({ act: entry.act, weight: entry.weight }));
   }, [actions]);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -114,19 +130,16 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                     </div>
                   ) : (
                     <div className="d-grid gap-2 mb-3">
-                      {sortedActions.map((act) => {
-                        const weight = resolveActionWeight(act);
-                        return (
-                          <button
-                            key={act.id}
-                            type="button"
-                            className={getActionButtonClass(weight)}
-                            onClick={() => onSelectAction(act)}
-                          >
-                            {act.title}
-                          </button>
-                        );
-                      })}
+                      {sortedActions.map(({ act, weight }) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          className={getActionButtonClass(weight)}
+                          onClick={() => onSelectAction(act)}
+                        >
+                          {act.title}
+                        </button>
+                      ))}
                     </div>
                   )}
 
@@ -145,21 +158,27 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                   <div className="small text-secondary mb-2">
                     Выберите игрока для замены ({activePlayer.name})
                   </div>
-                  <div className="d-grid gap-2 mb-3">
-                    {benchPlayers.map((candidate) => (
-                      <button
-                        key={candidate.id}
-                        type="button"
-                        className="btn btn-outline-info text-start py-2"
-                        onClick={() => onSubstitute(candidate)}
-                      >
-                        {candidate.name}{" "}
-                        <span className="small text-secondary">
-                          ({getTeamName(candidate.teamId)})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {benchPlayers.length === 0 ? (
+                    <div className="small text-secondary py-2 mb-3">
+                      Нет доступных игроков для замены
+                    </div>
+                  ) : (
+                    <div className="d-grid gap-2 mb-3">
+                      {benchPlayers.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          className="btn btn-outline-info text-start py-2"
+                          onClick={() => onSubstitute(candidate)}
+                        >
+                          {candidate.name}{" "}
+                          <span className="small text-secondary">
+                            ({getTeamName(candidate.teamId)})
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="btn btn-outline-secondary text-light w-100 py-2"

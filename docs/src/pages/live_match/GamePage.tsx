@@ -40,6 +40,13 @@ interface PendingLiveSelection {
   liveMatches: LiveWorkspaceMatch[];
 }
 
+function resolveAuthApplyUrl(explicitBaseUrl?: string): string {
+  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, "");
+  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
+  const path = explicitEndsWithApi ? "/auth/apply" : "/api/auth/apply";
+  return cleanExplicit ? `${cleanExplicit}${path}` : path;
+}
+
 function buildLineupsFromWorkspace(
   workspace: MatchWorkspaceResponse
 ): StoredGameLineups {
@@ -122,8 +129,8 @@ export const GamePage: React.FC<GamePageProps> = ({
     let cancelled = false;
     const applyInitData = async () => {
       try {
-        const base = resolvedApiBaseUrl.replace(/\/+$/, "");
-        const res = await fetch(`${base}/auth/apply`, {
+        const url = resolveAuthApplyUrl(resolvedApiBaseUrl);
+        const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ init_data: session.initDataRaw }),
@@ -266,6 +273,7 @@ export const GamePage: React.FC<GamePageProps> = ({
         initialWorkspace={currentWorkspace}
         onOpenLineups={() => setViewMode("lineups")}
         onBack={() => {
+          setPendingPicker(null);
           setSelectedGame(null);
           setViewMode("list");
         }}

@@ -52,7 +52,7 @@ interface BalanceVariant {
 }
 
 const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isUuid(value: string): boolean {
   return UUID_RE.test(value);
@@ -139,6 +139,15 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     }
     return headers;
   }, [effectiveToken]);
+
+  useEffect(() => {
+    if (!isBalanceModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isBalanceModalOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -254,7 +263,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     });
   };
 
-  const persistRosters = async (nextTeams: LineupTeam[]) => {
+  const persistRosters = async (nextTeams: LineupTeam[]): Promise<boolean> => {
     setIsSaving(true);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -276,10 +285,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       setTeams(normalized);
       notifyLineupsChange(normalized, signedUpPlayers);
       setStatusMessage("Составы сохранены");
+      return true;
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : "Не удалось сохранить составы"
       );
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -578,8 +589,10 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         className="btn btn-success w-100 py-2 fw-semibold"
         disabled={isSaving}
         onClick={async () => {
-          await persistRosters(teams);
-          onBack();
+          const ok = await persistRosters(teams);
+          if (ok) {
+            onBack();
+          }
         }}
       >
         Вернуться к матчу

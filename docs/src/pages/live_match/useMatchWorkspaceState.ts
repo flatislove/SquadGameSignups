@@ -15,6 +15,19 @@ import {
   type MatchTeam,
 } from "./matchPage.types";
 
+function resolveCommunityActionsUrl(
+  communityId: string,
+  explicitBaseUrl?: string
+): string {
+  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, "");
+  const cleanPath = `/communities/${communityId}/actions`;
+  const explicitEndsWithApi = cleanExplicit
+    ? /\/api$/i.test(cleanExplicit)
+    : false;
+  const normalizedPath = explicitEndsWithApi ? cleanPath : `/api${cleanPath}`;
+  return cleanExplicit ? `${cleanExplicit}${normalizedPath}` : normalizedPath;
+}
+
 export function useMatchWorkspaceState({
   gameId,
   communityId,
@@ -36,6 +49,8 @@ export function useMatchWorkspaceState({
   const [workspace, setWorkspace] = useState<MatchWorkspaceResponse | undefined>(
     initialWorkspace
   );
+  const [fetchedTeams, setFetchedTeams] = useState<MatchTeam[]>([]);
+  const [fetchedPlayers, setFetchedPlayers] = useState<MatchPlayer[]>([]);
 
   useEffect(() => {
     if (initialWorkspace) {
@@ -74,8 +89,6 @@ export function useMatchWorkspaceState({
     () => liveMatch?.team_b_score ?? 0
   );
 
-  const [fetchedTeams, setFetchedTeams] = useState<MatchTeam[]>([]);
-  const [fetchedPlayers, setFetchedPlayers] = useState<MatchPlayer[]>([]);
   const [logs, setLogs] = useState<MatchLogEntry[]>(() =>
     workspace
       ? mapWorkspaceLogsForMatch(
@@ -143,11 +156,12 @@ export function useMatchWorkspaceState({
   }, [apiBaseUrl, gameId]);
 
   const teams = useMemo<MatchTeam[]>(() => {
-    if (initialTeams && initialTeams.length > 0) return initialTeams;
     if (workspace && workspace.teams.length > 0) {
       return workspace.teams.map((t) => ({ id: t.id, name: t.name }));
     }
-    return fetchedTeams;
+    if (fetchedTeams.length > 0) return fetchedTeams;
+    if (initialTeams && initialTeams.length > 0) return initialTeams;
+    return [];
   }, [fetchedTeams, initialTeams, workspace]);
 
   const [leftTeamId, setLeftTeamId] = useState<string>(() => {
@@ -164,20 +178,20 @@ export function useMatchWorkspaceState({
   });
 
   const [players, setPlayers] = useState<MatchPlayer[]>(() => {
-    if (initialPlayers) return initialPlayers;
     if (workspace && workspace.teams.length > 0) {
       return buildPlayersFromWorkspace(workspace);
     }
+    if (initialPlayers && initialPlayers.length > 0) return initialPlayers;
     return fetchedPlayers;
   });
 
   useEffect(() => {
-    if (initialPlayers) {
-      setPlayers(initialPlayers);
+    if (workspace && workspace.teams.length > 0) {
+      setPlayers(buildPlayersFromWorkspace(workspace));
     } else if (fetchedPlayers.length > 0) {
       setPlayers(fetchedPlayers);
-    } else if (workspace && workspace.teams.length > 0) {
-      setPlayers(buildPlayersFromWorkspace(workspace));
+    } else if (initialPlayers) {
+      setPlayers(initialPlayers);
     }
   }, [fetchedPlayers, initialPlayers, workspace]);
 
@@ -190,10 +204,20 @@ export function useMatchWorkspaceState({
     setLeftTeamId((prev) =>
       teams.some((t) => t.id === prev) ? prev : teams[0].id
     );
-    setRightTeamId((prev) =>
-      teams.some((t) => t.id === prev) ? prev : (teams[1] ?? teams[0]).id
-    );
+    setRightTeamId((prev) => {
+      const fallbackRight = (teams[1] ?? teams[0]).id;
+      if (!teams.some((t) => t.id === prev)) return fallbackRight;
+      return prev;
+    });
   }, [teams]);
+
+  useEffect(() => {
+    if (teams.length < 2) return;
+    if (leftTeamId && rightTeamId && leftTeamId === rightTeamId) {
+      const alt = teams.find((t) => t.id !== leftTeamId)?.id;
+      if (alt) setRightTeamId(alt);
+    }
+  }, [leftTeamId, rightTeamId, teams]);
 
   const [actions, setActions] = useState<CommunityActionItem[]>(
     () => workspace?.actions ?? []
@@ -202,7 +226,7 @@ export function useMatchWorkspaceState({
 
   useEffect(() => {
     if (workspace?.actions?.length) {
-      setActions((prev) => (prev.length > 0 ? prev : workspace.actions));
+      setActions(workspace.actions);
     }
   }, [workspace?.actions]);
 
@@ -222,8 +246,8 @@ export function useMatchWorkspaceState({
       if (!communityId) return;
       setActionsLoading(true);
       try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const res = await fetch(`${base}/communities/${communityId}/actions`, {
+        const url = resolveCommunityActionsUrl(communityId, apiBaseUrl);
+        const res = await fetch(url, {
           headers: authHeaders,
         });
         if (!res.ok) {

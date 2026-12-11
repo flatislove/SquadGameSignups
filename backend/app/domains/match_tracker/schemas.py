@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
+import json
 from typing import Any, Literal
 from uuid import UUID
 
@@ -45,6 +46,18 @@ def _validate_non_blank_name(value: object) -> object:
         if not cleaned:
             raise ValueError("Name must not be blank")
         return cleaned
+    return value
+
+
+def _coerce_details_dict(value: object) -> object:
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except (TypeError, ValueError):
+            return {}
     return value
 
 
@@ -153,9 +166,7 @@ class ActionLogItem(BaseModel):
     @field_validator("details", mode="before")
     @classmethod
     def _default_details(cls, value: object) -> object:
-        if value is None:
-            return {}
-        return value
+        return _coerce_details_dict(value)
 
 
 class ScoreboardInfo(BaseModel):
@@ -197,6 +208,17 @@ class RosterTeamInput(BaseModel):
     @classmethod
     def _validate_name(cls, value: object) -> object:
         return _validate_non_blank_name(value)
+
+    @field_validator("player_ids", mode="after")
+    @classmethod
+    def _dedupe_players(cls, value: list[UUID]) -> list[UUID]:
+        seen: set[UUID] = set()
+        unique: list[UUID] = []
+        for player_id in value:
+            if player_id not in seen:
+                seen.add(player_id)
+                unique.append(player_id)
+        return unique
 
 
 class UpdateRostersRequest(BaseModel):
@@ -263,6 +285,4 @@ class RecordActionRequest(BaseModel):
     @field_validator("details", mode="before")
     @classmethod
     def _default_details(cls, value: object) -> object:
-        if value is None:
-            return {}
-        return value
+        return _coerce_details_dict(value)

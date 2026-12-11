@@ -24,6 +24,14 @@ export const LiveMatchesPickerModal: React.FC<LiveMatchesPickerModalProps> = ({
   );
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onCancel();
@@ -68,26 +76,32 @@ export const LiveMatchesPickerModal: React.FC<LiveMatchesPickerModalProps> = ({
                 Найдено несколько live-матчей. Выберите, какой продолжить:
               </div>
 
-              <div className="d-grid gap-2 mb-3">
-                {orderedMatches.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="btn btn-outline-info text-start py-2 px-3 d-flex justify-content-between align-items-center"
-                    onClick={() => onSelectMatch(m)}
-                  >
-                    <div>
-                      <div className="fw-semibold">Матч №{m.match_order}</div>
-                      <div className="small opacity-75">
-                        {getTeamName(m.team_a_id)} — {getTeamName(m.team_b_id)}
+              {orderedMatches.length === 0 ? (
+                <div className="small text-secondary py-2 mb-3">
+                  Нет незавершённых матчей
+                </div>
+              ) : (
+                <div className="d-grid gap-2 mb-3">
+                  {orderedMatches.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="btn btn-outline-info text-start py-2 px-3 d-flex justify-content-between align-items-center"
+                      onClick={() => onSelectMatch(m)}
+                    >
+                      <div>
+                        <div className="fw-semibold">Матч №{m.match_order}</div>
+                        <div className="small opacity-75">
+                          {getTeamName(m.team_a_id)} — {getTeamName(m.team_b_id)}
+                        </div>
                       </div>
-                    </div>
-                    <span className="badge text-bg-secondary fs-6">
-                      {m.team_a_score}:{m.team_b_score}
-                    </span>
-                  </button>
-                ))}
-              </div>
+                      <span className="badge text-bg-secondary fs-6">
+                        {m.team_a_score}:{m.team_b_score}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import type { MatchTeam } from "./matchPage.types";
 
 export interface ScoreAnimState {
@@ -38,18 +38,22 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const startYRef = useRef<number | null>(null);
   const triggeredRef = useRef<boolean>(false);
+  const cleanupPointerListenersRef = useRef<(() => void) | null>(null);
   const threshold = 16;
 
-  const tryStep = (dy: number) => {
-    if (startYRef.current === null || triggeredRef.current) return;
-    if (dy <= -threshold) {
-      triggeredRef.current = true;
-      onSwipeDelta(side, 1);
-    } else if (dy >= threshold) {
-      triggeredRef.current = true;
-      onSwipeDelta(side, -1);
-    }
-  };
+  const tryStep = useCallback(
+    (dy: number) => {
+      if (startYRef.current === null || triggeredRef.current) return;
+      if (dy <= -threshold) {
+        triggeredRef.current = true;
+        onSwipeDelta(side, 1);
+      } else if (dy >= threshold) {
+        triggeredRef.current = true;
+        onSwipeDelta(side, -1);
+      }
+    },
+    [onSwipeDelta, side]
+  );
 
   useEffect(() => {
     const el = boxRef.current;
@@ -89,10 +93,19 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       el.removeEventListener("touchend", onTouchEnd);
       el.removeEventListener("touchcancel", onTouchEnd);
     };
-  });
+  }, [tryStep]);
+
+  useEffect(() => {
+    return () => {
+      cleanupPointerListenersRef.current?.();
+      cleanupPointerListenersRef.current = null;
+    };
+  }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "touch") return;
+    cleanupPointerListenersRef.current?.();
+
     startYRef.current = e.clientY;
     triggeredRef.current = false;
 
@@ -101,17 +114,19 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       tryStep(ev.clientY - startYRef.current);
     };
 
-    const onWindowPointerUp = () => {
+    const cleanup = () => {
       startYRef.current = null;
       triggeredRef.current = false;
       window.removeEventListener("pointermove", onWindowPointerMove);
-      window.removeEventListener("pointerup", onWindowPointerUp);
-      window.removeEventListener("pointercancel", onWindowPointerUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      cleanupPointerListenersRef.current = null;
     };
 
+    cleanupPointerListenersRef.current = cleanup;
     window.addEventListener("pointermove", onWindowPointerMove);
-    window.addEventListener("pointerup", onWindowPointerUp);
-    window.addEventListener("pointercancel", onWindowPointerUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

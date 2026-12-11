@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from itertools import combinations
+import json
 import logging
 import random
 from typing import Any
@@ -28,9 +29,20 @@ from backend.app.domains.match_tracker.schemas import (
     UpdateRostersRequest,
     UpsertMatchResultRequest,
 )
-from backend.app.domains.trueskill.service import TrueSkillBalancer
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_details(raw_details: Any) -> dict[str, Any]:
+    if isinstance(raw_details, dict):
+        return dict(raw_details)
+    if isinstance(raw_details, str) and raw_details.strip():
+        try:
+            parsed = json.loads(raw_details)
+            return dict(parsed) if isinstance(parsed, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    return {}
 
 
 class MatchTrackerService:
@@ -365,7 +377,7 @@ class MatchTrackerService:
             points=float(action_row["points"]),
             player_id=log_row["player_id"],
             player_name=player_name,
-            details=dict(log_row["details"] or {}),
+            details=_normalize_details(log_row.get("details")),
             created_at=log_row["created_at"],
         )
 
@@ -409,7 +421,7 @@ class MatchTrackerService:
             points=float(action_row["points"]) if action_row else 0.0,
             player_id=deleted_row["player_id"],
             player_name=player_name,
-            details=dict(deleted_row["details"] or {}),
+            details=_normalize_details(deleted_row.get("details")),
             created_at=deleted_row["created_at"],
         )
 
@@ -453,8 +465,6 @@ class MatchTrackerService:
         signups_rows = await self._repo.list_game_signups(game_id)
         if len(signups_rows) < num_teams:
             return {"variants": [], "message": "Недостаточно игроков для балансировки"}
-
-        _ = TrueSkillBalancer()
 
         entries: list[tuple[str, float, float]] = []
         for idx, row in enumerate(signups_rows):

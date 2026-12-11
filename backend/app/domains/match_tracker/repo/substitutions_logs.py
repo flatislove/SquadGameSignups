@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 def _serialize_details(details: dict[str, Any] | None) -> str:
     if not details:
         return "{}"
+    if not isinstance(details, dict):
+        return json.dumps({"value": details}, ensure_ascii=False, default=str)
     return json.dumps(details, ensure_ascii=False, default=str)
 
 
@@ -91,7 +93,12 @@ class SubstitutionsLogsRepoMixin:
         return result
 
     async def list_game_action_logs(self, game_id: UUID, limit: int = 100) -> list[dict[str, Any]]:
-        safe_limit = max(1, min(int(limit), 500))
+        try:
+            raw_limit = int(limit)
+        except (TypeError, ValueError):
+            raw_limit = 100
+        safe_limit = max(1, min(raw_limit, 500))
+
         rows = (
             await self._session.execute(
                 text(
@@ -170,38 +177,20 @@ class SubstitutionsLogsRepoMixin:
         game_id: UUID,
         match_id: UUID | None,
     ) -> dict[str, Any] | None:
+        match_predicate = "AND match_id = :match_id" if match_id is not None else "AND match_id IS NULL"
+        params: dict[str, Any] = {"game_id": str(game_id)}
         if match_id is not None:
-            row = (
-                await self._session.execute(
-                    text(
-                        """
-                        WITH target AS (
-                            SELECT id
-                            FROM public.game_action_logs
-                            WHERE game_id = :game_id AND match_id = :match_id
-                            ORDER BY created_at DESC, id DESC
-                            LIMIT 1
-                            FOR UPDATE SKIP LOCKED
-                        )
-                        DELETE FROM public.game_action_logs l
-                        USING target
-                        WHERE l.id = target.id
-                        RETURNING l.id, l.game_id, l.match_id, l.action_id, l.player_id, l.details, l.created_at
-                        """
-                    ),
-                    {"game_id": str(game_id), "match_id": str(match_id)},
-                )
-            ).mappings().first()
-            return dict(row) if row is not None else None
+            params["match_id"] = str(match_id)
 
         row = (
             await self._session.execute(
                 text(
-                    """
+                    f"""
                     WITH target AS (
                         SELECT id
                         FROM public.game_action_logs
-                        WHERE game_id = :game_id AND match_id IS NULL
+                        WHERE game_id = :game_id
+                          {match_predicate}
                         ORDER BY created_at DESC, id DESC
                         LIMIT 1
                         FOR UPDATE SKIP LOCKED
@@ -212,7 +201,7 @@ class SubstitutionsLogsRepoMixin:
                     RETURNING l.id, l.game_id, l.match_id, l.action_id, l.player_id, l.details, l.created_at
                     """
                 ),
-                {"game_id": str(game_id)},
+                params,
             )
         ).mappings().first()
         return dict(row) if row is not None else None

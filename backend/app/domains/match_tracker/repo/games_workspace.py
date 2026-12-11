@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import logging
 from typing import Any
 from uuid import UUID
@@ -36,11 +36,19 @@ class GamesWorkspaceRepoMixin:
         organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
         payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
-        player_limit = max(1, int(raw_limit)) if raw_limit is not None else 18
+        try:
+            player_limit = max(1, int(raw_limit)) if raw_limit is not None else 18
+        except (TypeError, ValueError):
+            player_limit = 18
+
         if raw_fee is not None:
-            entry_fee = Decimal(str(raw_fee).strip().replace(",", "."))
+            try:
+                entry_fee = Decimal(str(raw_fee).strip().replace(",", "."))
+            except (InvalidOperation, ValueError):
+                entry_fee = Decimal("0.00")
         else:
             entry_fee = Decimal("0.00")
+
         return player_limit, entry_fee, organizer_name, payment_details
 
     async def list_community_games(self, community_id: UUID) -> list[dict[str, Any]]:
@@ -57,8 +65,8 @@ class GamesWorkspaceRepoMixin:
                         g.start_time,
                         g.end_time,
                         g.status::text AS status,
-                        COUNT(*) FILTER (WHERE gs.signup_status = 'confirmed')::int AS confirmed_count,
-                        COUNT(*) FILTER (WHERE gs.signup_status = 'reserve')::int AS reserve_count,
+                        COUNT(*) FILTER (WHERE gs.signup_status::text = 'confirmed')::int AS confirmed_count,
+                        COUNT(*) FILTER (WHERE gs.signup_status::text = 'reserve')::int AS reserve_count,
                         a.status::text AS announcement_status
                     FROM public.games g
                     LEFT JOIN public.game_signups gs
@@ -66,7 +74,7 @@ class GamesWorkspaceRepoMixin:
                     LEFT JOIN public.announcements a
                         ON a.game_id = g.id
                     WHERE g.community_id = :community_id
-                      AND g.status IN ('draft', 'scheduled', 'open', 'live', 'closed', 'cancelled')
+                      AND g.status::text IN ('draft', 'scheduled', 'open', 'live', 'closed', 'cancelled')
                     GROUP BY
                         g.id,
                         g.community_id,
@@ -188,7 +196,7 @@ class GamesWorkspaceRepoMixin:
                     FROM public.game_signups gs
                     JOIN public.players p ON p.id = gs.player_id
                     WHERE gs.game_id = :game_id
-                      AND gs.signup_status <> 'cancelled'::game_signup_status
+                      AND gs.signup_status::text <> 'cancelled'
                     ORDER BY
                         CASE gs.signup_status::text WHEN 'confirmed' THEN 0 ELSE 1 END,
                         gs.created_at ASC,

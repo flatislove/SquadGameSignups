@@ -136,7 +136,10 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         actionsLoading={c.actionsLoading}
         benchPlayers={c.benchPlayers}
         getTeamName={c.getTeamName}
-        onClosePlayerModal={() => c.setActivePlayer(null)}
+        onClosePlayerModal={() => {
+          c.setSubMode(false);
+          c.setActivePlayer(null);
+        }}
         onEnterSubMode={() => c.setSubMode(true)}
         onExitSubMode={() => c.setSubMode(false)}
         onSelectAction={(act) => void c.handleSelectAction(act)}

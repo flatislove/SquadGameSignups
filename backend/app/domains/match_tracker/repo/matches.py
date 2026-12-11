@@ -61,7 +61,7 @@ class MatchesRepoMixin:
                     FROM public.game_matches
                     WHERE game_id = :game_id
                       AND match_order = :match_order
-                      AND match_status <> 'finished'::public.match_status
+                      AND match_status::text <> 'finished'
                     ORDER BY created_at DESC, id DESC
                     LIMIT 1
                     """

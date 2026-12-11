@@ -108,28 +108,37 @@ def build_signup_keyboard(game: Game) -> Any:
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+        button_payload: dict[str, Any] = {
+            "text": button_text,
+            "style": "success",
+        }
         if signup_url:
-            button = InlineKeyboardButton(text=button_text, url=signup_url)
+            button_payload["url"] = signup_url
         else:
-            button = InlineKeyboardButton(
-                text=button_text,
-                callback_data=f"signup:{game.id}",
-            )
+            button_payload["callback_data"] = f"signup:{game.id}"
+
+        try:
+            button = InlineKeyboardButton.model_validate(button_payload)
+        except Exception:
+            button_payload.pop("style", None)
+            button = InlineKeyboardButton.model_validate(button_payload)
 
         return InlineKeyboardMarkup(inline_keyboard=[[button]])
     except Exception:
-        if signup_url:
-            return {"inline_keyboard": [[{"text": button_text, "url": signup_url}]]}
-        return {
-            "inline_keyboard": [
-                [{"text": button_text, "callback_data": f"signup:{game.id}"}]
-            ]
+        fallback_button: dict[str, Any] = {
+            "text": button_text,
+            "style": "success",
         }
+        if signup_url:
+            fallback_button["url"] = signup_url
+        else:
+            fallback_button["callback_data"] = f"signup:{game.id}"
+        return {"inline_keyboard": [[fallback_button]]}
 
 
 def build_announcement_text(
     *,
-    title: str | None,
+    title: str | None = None,
     game: Game,
     player_limit: int | None = None,
     signups_count: int = 0,
@@ -142,59 +151,50 @@ def build_announcement_text(
 ) -> str:
     lines: list[str] = []
 
-    clean_title = (title or "").strip()
-    if clean_title:
-        lines.append(f"<b>{html.escape(clean_title)}</b>")
-
-    details: list[str] = []
     if game.game_date is not None:
-        details.append(f"📅 Дата: {game.game_date.isoformat()}")
+        lines.append(f"📅 Дата: {game.game_date.isoformat()}")
     if game.start_time is not None and game.end_time is not None:
-        details.append(
+        lines.append(
             f"🕒 Время: {game.start_time.strftime('%H:%M')}–{game.end_time.strftime('%H:%M')}"
         )
     elif game.start_time is not None:
-        details.append(f"🕒 Начало: {game.start_time.strftime('%H:%M')}")
+        lines.append(f"🕒 Начало: {game.start_time.strftime('%H:%M')}")
 
     if venue_name:
         safe_venue = html.escape(venue_name.strip())
         safe_link = safe_http_url(venue_map_link)
         if safe_link:
-            details.append(
+            lines.append(
                 f'📍 Площадка: <a href="{html.escape(safe_link, quote=True)}">{safe_venue}</a>'
             )
         else:
-            details.append(f"📍 Площадка: {safe_venue}")
+            lines.append(f"📍 Площадка: {safe_venue}")
 
     if entry_fee is not None:
-        details.append(f"💰 Стоимость: {entry_fee:g}")
+        lines.append(f"💰 Стоимость: {entry_fee:g}")
 
     clean_organizer = (organizer_name or "").strip()
     if clean_organizer:
-        details.append(f"👤 Организатор: {html.escape(clean_organizer)}")
+        lines.append(f"👤 Организатор: {html.escape(clean_organizer)}")
 
     clean_payment_details = (payment_details or "").strip()
     if clean_payment_details:
-        details.append(f"💳 Реквизиты: {html.escape(clean_payment_details)}")
+        lines.append(f"💳 Реквизиты: {html.escape(clean_payment_details)}")
 
     active_signups = max(0, int(signups_count))
     if player_limit is not None and int(player_limit) > 0:
         limit = int(player_limit)
-        details.append(f"👥 Слотов: {active_signups}/{limit}")
+        lines.append(f"👥 Слотов: {active_signups}/{limit}")
         reserve_count = max(0, active_signups - limit)
         if reserve_count > 0:
-            details.append(f"⏳ Резерв: {reserve_count}")
+            lines.append(f"⏳ Резерв: {reserve_count}")
     elif active_signups > 0:
-        details.append(f"👥 Записалось: {active_signups}")
-
-    if details:
-        if lines:
-            lines.append("")
-        lines.extend(details)
+        lines.append(f"👥 Записалось: {active_signups}")
 
     custom_body = (body or "").strip()
     if custom_body:
-        lines.append("")
+        if lines:
+            lines.append("")
         lines.append(html.escape(custom_body))
 
     return "\n".join(lines)

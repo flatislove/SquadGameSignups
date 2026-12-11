@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo } from "react";
 import {
-  ACCENT_COLOR,
   DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
   RUSSO_ONE_STYLE,

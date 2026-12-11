@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { getSessionToken } from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
@@ -55,6 +55,7 @@ function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverview
   const games: ReportGameSummary[] = gamesListRaw.map((item: unknown, idx: number) => {
     const g = (item ?? {}) as Record<string, unknown>;
     const gameDate = String(g.game_date ?? g.gameDate ?? g.date ?? "");
+    const liveTableRaw = g.live_table_url ?? g.liveTableUrl ?? null;
     return {
       id: String(g.id ?? g.game_id ?? idx),
       title: String(g.title ?? (gameDate ? `Игра ${gameDate}` : `Игра #${idx + 1}`)),
@@ -65,6 +66,8 @@ function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverview
       participated: Boolean(
         g.participated ?? g.is_participant ?? g.attended ?? g.user_participated ?? false
       ),
+      liveTableUrl:
+        typeof liveTableRaw === "string" && liveTableRaw.trim() ? liveTableRaw.trim() : null,
     };
   });
 
@@ -122,6 +125,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     () => extractWorkspaceLiveBanner(activeGameId, activeWorkspace)
   );
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState<number>(0);
 
   const loadedCommunityIdRef = useRef<string | null>(null);
   const communityId = String(community.id);
@@ -129,9 +133,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   useEffect(() => {
     const wsBanner = extractWorkspaceLiveBanner(activeGameId, activeWorkspace);
     if (wsBanner) {
-      setLiveMatchInfo((prev) => prev ?? wsBanner);
+      setLiveMatchInfo(wsBanner);
     }
   }, [activeGameId, activeWorkspace]);
+
+  const handleRetry = useCallback(() => {
+    loadedCommunityIdRef.current = null;
+    setReloadTick((prev) => prev + 1);
+  }, []);
 
   useEffect(() => {
     if (selectedGameId) return;
@@ -182,7 +191,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, communityId, selectedGameId, token]);
+  }, [apiBaseUrl, communityId, reloadTick, selectedGameId, token]);
 
   useEffect(() => {
     if (selectedGameId) return;
@@ -308,7 +317,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
         {error && (
           <div className="alert alert-danger py-2 px-3 small" role="alert">
-            {error}
+            <div>{error}</div>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger mt-2"
+              onClick={handleRetry}
+            >
+              Повторить
+            </button>
           </div>
         )}
 

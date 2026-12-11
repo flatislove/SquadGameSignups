@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+import html
+import json
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
@@ -40,16 +42,29 @@ def _build_reports_service(session: AsyncSession, bot: Any | None = None) -> Rep
     return ReportsService(ReportsRepository(session), bot=bot)
 
 
+def _escape_tg_html(value: Any) -> str:
+    return html.escape(str(value or ""), quote=False)
+
+
 def _format_report_message(report: GameReportDetailsOut) -> str:
-    lines = [f"<b>Статистика: {report.game_title}</b>", f"Дата: {report.game_date}"]
+    lines = [
+        f"<b>Статистика: {_escape_tg_html(report.game_title)}</b>",
+        f"Дата: {_escape_tg_html(report.game_date)}",
+    ]
     if report.standings:
         lines.append("")
         lines.append("<b>Команды</b>")
-        lines.extend(f"{row.rank}. {row.team_name} — {row.wins}П/{row.losses}П, {row.points_for}:{row.points_against}" for row in report.standings)
+        lines.extend(
+            f"{row.rank}. {_escape_tg_html(row.team_name)} — {row.wins}П/{row.losses}П, {row.points_for}:{row.points_against}"
+            for row in report.standings
+        )
     if report.player_rows:
         lines.append("")
         lines.append("<b>Игроки</b>")
-        lines.extend(f"{row.player_name} — {row.points:+g} оч. ({row.total_actions} действий)" for row in report.player_rows[:20])
+        lines.extend(
+            f"{_escape_tg_html(row.player_name)} — {row.points:+g} оч. ({row.total_actions} действий)"
+            for row in report.player_rows[:20]
+        )
     return "\n".join(lines)
 
 
@@ -123,10 +138,39 @@ async def publish_game_report(
     report = await service.build_game_details(str(valid_community_id), str(valid_game_id), game)
     community = await communities.get_community_or_404(valid_community_id)
     key = f"report.publish:{valid_game_id}"
-    await session.execute(text("""
-        INSERT INTO public.outbox_events (event_type, aggregate_type, aggregate_id, payload, idempotency_key, status, next_retry_at)
-        VALUES ('report.publish', 'game', :game_id, CAST(:payload AS jsonb), :key, 'pending', timezone('utc'::text, now()))
-        ON CONFLICT (idempotency_key) DO NOTHING
-    """), {"game_id": str(valid_game_id), "payload": __import__('json').dumps({"chat_id": int(community.chat_id), "message": _format_report_message(report)}), "key": key})
-    await session.commit()
+    payload_json = json.dumps(
+        {
+            "chat_id": int(community.chat_id),
+            "message": _format_report_message(report),
+        },
+        ensure_ascii=False,
+    )
+    await session.execute(
+        text("""
+            INSERT INTO public.outbox_events (
+                event_type,
+                aggregate_type,
+                aggregate_id,
+                payload,
+                idempotency_key,
+                status,
+                next_retry_at
+            )
+            VALUES (
+                'report.publish',
+                'game',
+                :game_id,
+                CAST(:payload AS jsonb),
+                :key,
+                'pending',
+                timezone('utc'::text, now())
+            )
+            ON CONFLICT (idempotency_key) DO NOTHING
+        """),
+        {
+            "game_id": str(valid_game_id),
+            "payload": payload_json,
+            "key": key,
+        },
+    )
     return {"queued": True}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { getSessionToken } from "../../features/auth/session-store";
 import type {
   DayTeamStandingRow,
@@ -141,6 +141,11 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
   const [selectedTeam, setSelectedTeam] = useState<DayTeamStandingRow | null>(
     null
   );
+  const [retryTick, setRetryTick] = useState<number>(0);
+
+  const handleRetry = useCallback(() => {
+    setRetryTick((prev) => prev + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,7 +190,11 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, communityId, gameId, token]);
+  }, [apiBaseUrl, communityId, gameId, retryTick, token]);
+
+  const hasPointsColumn = Boolean(
+    report?.playerRows.some((row) => Number(row.points) !== 0)
+  );
 
   return (
     <div data-bs-theme="dark" className="bg-dark text-light min-vh-100 py-3">
@@ -228,7 +237,14 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
 
         {error && (
           <div className="alert alert-danger py-2 px-3 small" role="alert">
-            {error}
+            <div>{error}</div>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger mt-2"
+              onClick={handleRetry}
+            >
+              Повторить
+            </button>
           </div>
         )}
 
@@ -255,6 +271,11 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                               {col}
                             </th>
                           ))}
+                          {hasPointsColumn && (
+                            <th scope="col" className="text-end">
+                              Оч.
+                            </th>
+                          )}
                           <th scope="col" className="text-end">
                             Всего
                           </th>
@@ -277,6 +298,11 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                                 {row.actionBreakdown[col] ?? 0}
                               </td>
                             ))}
+                            {hasPointsColumn && (
+                              <td className="text-end">
+                                {row.points > 0 ? `+${row.points}` : row.points}
+                              </td>
+                            )}
                             <td className="text-end fw-bold">{row.totalActions}</td>
                           </tr>
                         ))}

@@ -59,6 +59,7 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
   const games: ReportGameSummary[] = gamesListRaw.map((item: unknown, idx: number) => {
     const g = (item ?? {}) as Record<string, unknown>;
     const gameDate = String(g.game_date ?? g.gameDate ?? g.date ?? '');
+    const liveTableRaw = g.live_table_url ?? g.liveTableUrl ?? null;
     return {
       id: String(g.id ?? g.game_id ?? idx),
       title: String(g.title ?? (gameDate ? `Игра ${gameDate}` : `Игра #${idx + 1}`)),
@@ -69,6 +70,7 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
       participated: Boolean(
         g.participated ?? g.is_participant ?? g.attended ?? g.user_participated ?? false
       ),
+      liveTableUrl: typeof liveTableRaw === 'string' && liveTableRaw.trim() ? liveTableRaw.trim() : null,
     };
   });
 
@@ -177,10 +179,13 @@ function normalizeGameReport(
     }
   );
 
+  const liveTableRaw = payload.live_table_url ?? payload.liveTableUrl ?? null;
+
   return {
     gameId: String(payload.game_id ?? payload.id ?? fallbackGameId),
     gameTitle: String(payload.game_title ?? payload.title ?? 'Отчёт по игре'),
     gameDate: String(payload.game_date ?? payload.gameDate ?? payload.date ?? ''),
+    liveTableUrl: typeof liveTableRaw === 'string' && liveTableRaw.trim() ? liveTableRaw.trim() : null,
     actionColumns: Array.from(columnSet),
     playerRows,
     standings,
@@ -202,7 +207,16 @@ async function requestReportsEndpoint(
     }
     const response = await fetch(`${base}${path}`, { method: 'GET', headers });
     if (!response.ok) {
-      throw new Error(`Ошибка запроса отчётов (${response.status})`);
+      let detail = '';
+      try {
+        const errBody = (await response.json()) as Record<string, unknown>;
+        if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+          detail = `: ${errBody.detail.trim()}`;
+        }
+      } catch {
+        // Игнорируем не-JSON тело ошибки
+      }
+      throw new Error(`Ошибка запроса отчётов (${response.status})${detail}`);
     }
     return (await response.json()) as Record<string, unknown>;
   }
@@ -240,10 +254,19 @@ export async function fetchGameReportDetails(
 export async function publishGameReport(
   communityId: string,
   gameId: string,
-  token?: string | null,
+  tokenOrOptions?: string | null | ReportsRequestOptions,
 ): Promise<{ queued: boolean }> {
+  const options: ReportsRequestOptions =
+    typeof tokenOrOptions === 'string' || tokenOrOptions == null
+      ? { token: tokenOrOptions }
+      : tokenOrOptions;
+
   return apiRequest<{ queued: boolean }>(
     `/communities/${communityId}/reports/games/${gameId}/publish`,
-    { method: 'POST', token },
+    {
+      method: 'POST',
+      token: options.token,
+      initData: options.initData,
+    },
   );
 }

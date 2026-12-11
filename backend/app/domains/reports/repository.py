@@ -136,7 +136,7 @@ class ReportsRepository:
             SELECT game_id, player_id
             FROM public.game_signups
             WHERE community_id = CAST(:community_id AS uuid)
-              AND signup_status <> 'cancelled'::game_signup_status
+              AND COALESCE(signup_status::text, '') <> 'cancelled'
         """)
         rows = (await self._session.execute(sql, {"community_id": cid})).mappings().all()
         result: Dict[str, Set[str]] = defaultdict(set)

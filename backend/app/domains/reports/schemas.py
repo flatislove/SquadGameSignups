@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _ReportBaseSchema(BaseModel):
@@ -31,6 +31,11 @@ class PersonalReportStatsOut(_ReportBaseSchema):
     win_rate: float = Field(default=0.0, ge=0.0, le=100.0)
     last_visit_date: Optional[str] = None
 
+    @field_validator("last_visit_date", mode="before")
+    @classmethod
+    def _clean_last_visit_date(cls, v: object) -> object:
+        return _normalize_optional_str(v)
+
 
 class ReportGameSummaryOut(_ReportBaseSchema):
     id: str
@@ -40,6 +45,11 @@ class ReportGameSummaryOut(_ReportBaseSchema):
     end_time: Optional[str] = None
     status: Optional[str] = None
     participated: bool = False
+
+    @field_validator("start_time", "end_time", "status", mode="before")
+    @classmethod
+    def _clean_optional_fields(cls, v: object) -> object:
+        return _normalize_optional_str(v)
 
 
 class ReportsOverviewOut(_ReportBaseSchema):
@@ -57,11 +67,21 @@ class PlayerMatchActionRowOut(_ReportBaseSchema):
     total_actions: int = Field(default=0, ge=0)
     points: int | float = 0
 
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, v: object) -> object:
+        return _normalize_username(v)
+
 
 class TeamRosterMemberOut(_ReportBaseSchema):
     id: str
     name: str
     username: Optional[str] = None
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, v: object) -> object:
+        return _normalize_username(v)
 
 
 class DayTeamStandingRowOut(_ReportBaseSchema):

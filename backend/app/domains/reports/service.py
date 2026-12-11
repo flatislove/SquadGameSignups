@@ -16,6 +16,8 @@ from .schemas import (
 
 logger = logging.getLogger(__name__)
 
+_FINISHED_MATCH_STATUSES = frozenset({"finished", "completed", "done"})
+
 
 def _normalize_username(value: Any) -> Optional[str]:
     if value is None:
@@ -76,9 +78,13 @@ class ReportsService:
         self._bot = bot
 
     @staticmethod
-    def _winner_team_id(match: Dict[str, Any]) -> Optional[str]:
+    def _is_finished_match(match: Dict[str, Any]) -> bool:
         status = str(match.get("match_status") or match.get("status") or "").strip().lower()
-        if status != "finished":
+        return status in _FINISHED_MATCH_STATUSES
+
+    @classmethod
+    def _winner_team_id(cls, match: Dict[str, Any]) -> Optional[str]:
+        if not cls._is_finished_match(match):
             return None
         score_a = _safe_int(match.get("team_a_score"), 0)
         score_b = _safe_int(match.get("team_b_score"), 0)
@@ -315,8 +321,7 @@ class ReportsService:
         )
 
         for match in day_matches:
-            status = str(match.get("match_status") or match.get("status") or "").strip().lower()
-            if status != "finished":
+            if not self._is_finished_match(match):
                 continue
             a_id = str(match.get("team_a_id") or "").strip()
             b_id = str(match.get("team_b_id") or "").strip()

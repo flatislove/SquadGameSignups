@@ -20,6 +20,19 @@ interface ManagementPageProps {
   onBack: () => void;
 }
 
+interface ManagementMenuItem {
+  section: Exclude<ManagementSection, "gameDetails">;
+  label: string;
+  icon: string;
+}
+
+const MANAGEMENT_MENU_ITEMS: ManagementMenuItem[] = [
+  { section: "games", label: "Игры", icon: "🏐" },
+  { section: "announcements", label: "Анонсы", icon: "📢" },
+  { section: "signup", label: "Запись", icon: "📝" },
+  { section: "settings", label: "Настройки", icon: "⚙️" },
+];
+
 function resolveAuthToken(explicitToken?: string | null): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
@@ -166,34 +179,22 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   return (
     <SubScreen title="Управление" onBack={onBack}>
       <div data-bs-theme="dark" className="d-grid gap-2">
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => openSection("games")}
-        >
-          Игры
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => openSection("announcements")}
-        >
-          Анонсы
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => openSection("signup")}
-        >
-          Запись
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => openSection("settings")}
-        >
-          Настройки
-        </button>
+        {MANAGEMENT_MENU_ITEMS.map((item) => (
+          <button
+            key={item.section}
+            type="button"
+            className="btn btn-info text-dark fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+            onClick={() => openSection(item.section)}
+          >
+            <span className="d-flex align-items-center gap-2 text-truncate">
+              <span aria-hidden="true">{item.icon}</span>
+              <span className="text-truncate">{item.label}</span>
+            </span>
+            <span className="fw-bold flex-shrink-0" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        ))}
       </div>
     </SubScreen>
   );

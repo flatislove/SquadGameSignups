@@ -13,13 +13,20 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
   onClose,
 }) => {
   useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [onClose]);
 
   return (
@@ -63,7 +70,7 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
                 <div className="list-group list-group-flush mb-3">
                   {members.map((member, idx) => (
                     <div
-                      key={member.id}
+                      key={`${member.id}-${idx}`}
                       className="list-group-item bg-dark text-light border-secondary px-2 py-2 d-flex justify-content-between align-items-center"
                     >
                       <div>

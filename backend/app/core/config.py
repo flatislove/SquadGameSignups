@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,7 +25,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
-        case_sensitive=True,
+        case_sensitive=False,
         populate_by_name=True,
     )
 
@@ -35,14 +36,8 @@ class Settings(BaseSettings):
     bot_username: str = Field(..., alias="BOT_USERNAME")
 
     ocr_space_api_key: str = Field(default="", alias="OCR_SPACE_API_KEY")
-    webapp_url: str = Field(
-        default="https://flatislove.github.io/SquadGameSignups/",
-        alias="WEBAPP_URL",
-    )
-    allowed_origins: str = Field(
-        default="https://flatislove.github.io",
-        alias="ALLOWED_ORIGINS",
-    )
+    webapp_url: str = Field(default="", alias="WEBAPP_URL")
+    allowed_origins: str = Field(default="", alias="ALLOWED_ORIGINS")
 
     timezone: str = Field(default="Asia/Almaty", alias="TIMEZONE")
     receipt_timezone: str = Field(default="Asia/Almaty", alias="RECEIPT_TIMEZONE")
@@ -51,6 +46,20 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=5, ge=0, le=100, alias="DB_MAX_OVERFLOW")
     db_pool_timeout: int = Field(default=30, ge=1, le=300, alias="DB_POOL_TIMEOUT")
     db_pool_recycle: int = Field(default=1800, ge=60, le=86400, alias="DB_POOL_RECYCLE")
+
+    @model_validator(mode="before")
+    @classmethod
+    def populate_bot_username_from_env(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        current = data.get("bot_username") or data.get("BOT_USERNAME")
+        if not current:
+            env_username = os.getenv("BOT_USERNAME") or os.getenv("bot_username")
+            if env_username:
+                updated = dict(data)
+                updated["BOT_USERNAME"] = env_username
+                return updated
+        return data
 
     @field_validator("database_url")
     @classmethod
@@ -80,7 +89,7 @@ class Settings(BaseSettings):
     @field_validator("session_secret", "telegram_webhook_secret", "bot_token", "bot_username")
     @classmethod
     def validate_non_empty(cls, value: Any) -> str:
-        cleaned = (str(value) if value is not None else "").strip()
+        cleaned = _clean_text(value)
         if not cleaned:
             raise ValueError("Required secret or bot setting must not be empty")
         return cleaned
@@ -95,7 +104,7 @@ class Settings(BaseSettings):
     def normalize_webapp_url(cls, value: Any) -> str:
         cleaned = _clean_text(value)
         if not cleaned:
-            return "https://flatislove.github.io/SquadGameSignups/"
+            return ""
         if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
             raise ValueError("WEBAPP_URL must start with http:// or https://")
         return cleaned
@@ -119,7 +128,7 @@ class Settings(BaseSettings):
             if normalized and normalized not in seen:
                 seen.add(normalized)
                 origins.append(normalized)
-        return origins or ["https://flatislove.github.io"]
+        return origins
 
     @property
     def app_zone(self) -> ZoneInfo:

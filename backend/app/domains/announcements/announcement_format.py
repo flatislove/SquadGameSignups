@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import html
 import os
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote
 
 from backend.app.core.config import get_settings
 from backend.app.core.time import utc_now
@@ -80,89 +80,51 @@ def safe_http_url(url: str | None) -> str | None:
     return None
 
 
-def resolve_mini_app_signup_url(game: Game) -> str | None:
+def resolve_signup_url(game: Game) -> str | None:
     settings = None
     try:
         settings = get_settings()
     except Exception:
         settings = None
 
-    raw_app_url = (
-        getattr(settings, "webapp_url", None)
-        or getattr(settings, "mini_app_url", None)
-        or getattr(settings, "frontend_url", None)
-        or os.getenv("WEBAPP_URL")
-        or os.getenv("MINI_APP_URL")
-        or os.getenv("FRONTEND_URL")
-        or ""
-    ).strip()
-
-    safe_app_url = safe_http_url(raw_app_url)
-    if safe_app_url:
-        sep = "&" if "?" in safe_app_url else "?"
-        query = urlencode({
-            "gameId": str(game.id),
-            "communityId": str(game.community_id),
-            "tab": "signup",
-        })
-        return f"{safe_app_url}{sep}{query}"
-
     bot_username = (
         getattr(settings, "bot_username", None)
         or os.getenv("BOT_USERNAME")
         or ""
     ).strip().lstrip("@")
-    app_short_name = (
-        getattr(settings, "webapp_short_name", None)
-        or os.getenv("WEBAPP_SHORT_NAME")
-        or "app"
-    ).strip("/")
-    if bot_username:
-        return f"https://t.me/{bot_username}/{app_short_name}?startapp=signup_{game.id}"
 
-    return None
+    game_id = getattr(game, "id", None)
+    if not bot_username or not game_id:
+        return None
+
+    start_param = quote(f"signup_{game_id}", safe="")
+    return f"https://t.me/{bot_username}?startapp={start_param}"
 
 
 def build_signup_keyboard(game: Game) -> Any:
     button_text = "Записаться"
-    signup_url = resolve_mini_app_signup_url(game)
+    signup_url = resolve_signup_url(game)
 
     try:
-        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-        if signup_url and signup_url.startswith("https://") and "/games/" not in signup_url:
-            btn_kwargs: dict[str, Any] = {
-                "text": button_text,
-                "web_app": WebAppInfo(url=signup_url),
-                "style": "success",
-            }
-        elif signup_url and signup_url.startswith(("https://", "http://")):
-            btn_kwargs = {
-                "text": button_text,
-                "url": signup_url,
-                "style": "success",
-            }
+        if signup_url:
+            button = InlineKeyboardButton(text=button_text, url=signup_url)
         else:
-            btn_kwargs = {
-                "text": button_text,
-                "callback_data": f"signup:{game.id}",
-                "style": "success",
-            }
-
-        try:
-            button = InlineKeyboardButton(**btn_kwargs)
-        except TypeError:
-            btn_kwargs.pop("style", None)
-            button = InlineKeyboardButton(**btn_kwargs)
+            button = InlineKeyboardButton(
+                text=button_text,
+                callback_data=f"signup:{game.id}",
+            )
 
         return InlineKeyboardMarkup(inline_keyboard=[[button]])
     except Exception:
-        btn_dict: dict[str, Any] = {"text": button_text, "style": "success"}
         if signup_url:
-            btn_dict["url"] = signup_url
-        else:
-            btn_dict["callback_data"] = f"signup:{game.id}"
-        return {"inline_keyboard": [[btn_dict]]}
+            return {"inline_keyboard": [[{"text": button_text, "url": signup_url}]]}
+        return {
+            "inline_keyboard": [
+                [{"text": button_text, "callback_data": f"signup:{game.id}"}]
+            ]
+        }
 
 
 def build_announcement_text(

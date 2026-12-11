@@ -206,10 +206,15 @@ class MatchTrackerService:
         tg_user_id: int,
     ) -> dict[str, Any]:
         game = await self._get_game_and_check_access(tg_user_id, game_id)
+        community = await self._communities.get_accessible_community_or_404(
+            game["community_id"],
+            tg_user_id,
+        )
+
         teams_rows = await self._repo.list_game_teams(game_id)
         matches_rows = await self._repo.list_game_matches(game_id)
-
         text = _format_live_table_text(game, teams_rows, matches_rows)
+
         settings_obj = game.get("settings") if isinstance(game.get("settings"), dict) else {}
         live_table_meta = (
             settings_obj.get("live_table")
@@ -217,44 +222,78 @@ class MatchTrackerService:
             else {}
         )
 
+        community_chat_id = (
+            community.get("chat_id")
+            if isinstance(community, dict)
+            else getattr(community, "chat_id", None)
+        )
+
         chat_id = (
             game.get("chat_id")
             or live_table_meta.get("chat_id")
             or settings_obj.get("chat_id")
+            or community_chat_id
         )
         message_id = live_table_meta.get("message_id")
         live_table_url = live_table_meta.get("url") or live_table_meta.get("live_table_url")
 
-        delivered = False
-        if self._bot is not None and chat_id is not None:
-            try:
-                if message_id is not None and hasattr(self._bot, "edit_message_text"):
-                    await self._bot.edit_message_text(
-                        chat_id=chat_id,
-                        message_id=message_id,
-                        text=text,
-                        parse_mode="HTML",
-                    )
-                    delivered = True
-                elif hasattr(self._bot, "send_message"):
-                    sent = await self._bot.send_message(
-                        chat_id=chat_id,
-                        text=text,
-                        parse_mode="HTML",
-                    )
-                    sent_id = getattr(sent, "message_id", None)
-                    if sent_id is not None:
-                        message_id = sent_id
-                    delivered = True
-            except Exception as exc:
-                logger.warning(
-                    "Failed to publish/update live table for game_id=%s chat_id=%s",
-                    game_id,
-                    chat_id,
-                    exc_info=exc,
-                )
+        if self._bot is None:
+            return {
+                "game_id": str(game_id),
+                "status": "prepared",
+                "delivered": False,
+                "reason": "bot_not_configured",
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "live_table_url": live_table_url,
+                "matches_count": len(matches_rows),
+            }
 
-        return {
+        if chat_id is None:
+            return {
+                "game_id": str(game_id),
+                "status": "prepared",
+                "delivered": False,
+                "reason": "missing_chat_id",
+                "chat_id": None,
+                "message_id": message_id,
+                "live_table_url": live_table_url,
+                "matches_count": len(matches_rows),
+            }
+
+        delivered = False
+        error_detail: str | None = None
+        try:
+            if message_id is not None and hasattr(self._bot, "edit_message_text"):
+                await self._bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=text,
+                    parse_mode="HTML",
+                )
+                delivered = True
+            elif hasattr(self._bot, "send_message"):
+                sent = await self._bot.send_message(
+                    chat_id=chat_id,
+                    text=text,
+                    parse_mode="HTML",
+                )
+                sent_id = getattr(sent, "message_id", None)
+                if sent_id is not None:
+                    message_id = sent_id
+                delivered = True
+            else:
+                error_detail = "Bot client does not support send_message or edit_message_text"
+        except Exception as exc:
+            error_detail = str(exc) or exc.__class__.__name__
+            logger.warning(
+                "Failed to publish/update live table for game_id=%s chat_id=%s",
+                game_id,
+                chat_id,
+                exc_info=exc,
+            )
+
+        result: dict[str, Any] = {
             "game_id": str(game_id),
             "status": "published" if delivered else "prepared",
             "delivered": delivered,
@@ -263,6 +302,9 @@ class MatchTrackerService:
             "live_table_url": live_table_url,
             "matches_count": len(matches_rows),
         }
+        if error_detail is not None:
+            result["error"] = error_detail
+        return result
 
     async def update_rosters(
         self,

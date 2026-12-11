@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Body, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -160,11 +160,19 @@ async def balance_game_lineups(
 async def publish_or_update_live_table(
     game_id: UUID,
     request: Request,
+    payload: dict[str, Any] | None = Body(default=None),
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Publish or update the live match table message for a game."""
     service = MatchTrackerService(session, bot=_get_bot(request))
+    explicit_chat_id = payload.get("chat_id") if isinstance(payload, dict) else None
+    if explicit_chat_id is not None:
+        return await service.publish_or_update_live_table(
+            game_id=game_id,
+            tg_user_id=tg_user_id,
+            chat_id=explicit_chat_id,
+        )
     return await service.publish_or_update_live_table(
         game_id=game_id,
         tg_user_id=tg_user_id,

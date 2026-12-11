@@ -7,6 +7,27 @@ import { useMatchTrackerController } from "./useMatchTrackerController";
 
 export type { GameMatchPageProps } from "./matchPage.types";
 
+function resolveLiveTableUrl(
+  controllerUrl: unknown,
+  workspace: Record<string, unknown> | undefined,
+): string | null {
+  const candidate =
+    controllerUrl ??
+    workspace?.liveTableUrl ??
+    workspace?.live_table_url ??
+    (
+      workspace?.live_table as
+        | { live_table_url?: unknown; url?: unknown }
+        | undefined
+    )?.live_table_url ??
+    (workspace?.live_table as { url?: unknown } | undefined)?.url ??
+    null;
+
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
   communityId,
@@ -28,11 +49,10 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     initialWorkspace,
   });
 
-  const liveTableUrl =
-    c.liveTableUrl ??
-    initialWorkspace?.liveTableUrl ??
-    initialWorkspace?.live_table_url ??
-    null;
+  const liveTableUrl = resolveLiveTableUrl(
+    c.liveTableUrl,
+    initialWorkspace as Record<string, unknown> | undefined,
+  );
 
   return (
     <div className="container py-3 text-light d-flex flex-column min-vh-100">

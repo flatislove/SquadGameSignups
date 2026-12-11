@@ -87,6 +87,18 @@ export interface ScoreboardInfo {
   version: number;
 }
 
+export interface LiveTablePublishResult {
+  game_id: string;
+  status: string;
+  delivered: boolean;
+  reason?: string;
+  chat_id?: number | string | null;
+  message_id?: number | null;
+  live_table_url?: string | null;
+  matches_count?: number;
+  error?: string;
+}
+
 export interface MatchWorkspaceResponse {
   game_id: string;
   community_id: string;
@@ -96,6 +108,7 @@ export interface MatchWorkspaceResponse {
   end_time: string;
   status: string;
   scoreboard: ScoreboardInfo;
+  live_table?: LiveTablePublishResult | null;
   signups: SignedUpPlayerItem[];
   actions: CommunityActionItem[];
   teams: GameTeamItem[];
@@ -352,4 +365,21 @@ export async function deleteGameActionLog(
     },
   );
   await ensureOk(res, 'Не удалось отменить действие');
+}
+
+export async function publishOrUpdateLiveTable(
+  gameId: string,
+  options?: MatchTrackerApiOptions,
+): Promise<LiveTablePublishResult> {
+  const res = await fetch(
+    resolveApiUrl(`/games/${gameId}/match-tracker/live-table`, options?.apiBaseUrl),
+    {
+      method: 'POST',
+      headers: buildHeaders(options),
+    },
+  );
+  return handleJson<LiveTablePublishResult>(
+    res,
+    'Не удалось опубликовать или обновить таблицу в группе',
+  );
 }

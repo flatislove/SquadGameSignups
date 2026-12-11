@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -54,16 +54,30 @@ const MENU_ITEMS: MenuItemConfig[] = [
 
 const ACCENT_COLOR = "#d98a00";
 const INK_COLOR = "#0d0f12";
-const CONDENSED_FONT: React.CSSProperties = {
-  fontFamily: '"Arial Narrow", "Roboto Condensed", "DIN Condensed", "Helvetica Neue", sans-serif',
-  fontWeight: 800,
-  letterSpacing: "-0.02em",
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
 };
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href = "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
 
 const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
   const iconProps = {
-    width: 19,
-    height: 19,
+    width: 21,
+    height: 21,
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
@@ -129,21 +143,27 @@ export const MenuPage: React.FC<MenuPageProps> = ({
   const isManager = isManagerRole(community.role);
   const visibleItems = MENU_ITEMS.filter((item) => !item.managerOnly || isManager);
 
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   return (
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
       <div
         data-bs-theme="dark"
         className="bg-body-tertiary border border-secondary-subtle text-light rounded-3 p-2"
-        style={CONDENSED_FONT}
       >
-        <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-2">
+        <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-4">
           {visibleItems.map((item) => (
             <button
               key={item.section}
               type="button"
-              className="btn text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+              className="btn text-uppercase text-start px-3 d-flex justify-content-between align-items-center gap-2"
               style={{
-                ...CONDENSED_FONT,
+                ...RUSSO_ONE_STYLE,
+                minHeight: "48px",
+                paddingTop: "0.6rem",
+                paddingBottom: "0.6rem",
                 backgroundColor: ACCENT_COLOR,
                 borderColor: ACCENT_COLOR,
                 color: INK_COLOR,
@@ -158,9 +178,10 @@ export const MenuPage: React.FC<MenuPageProps> = ({
               <span className="d-flex align-items-center gap-2 flex-shrink-0">
                 {item.badgeText && (
                   <span
-                    className="badge border"
+                    className="badge border text-uppercase fw-bold"
                     style={{
-                      ...CONDENSED_FONT,
+                      ...RUSSO_ONE_STYLE,
+                      fontWeight: 700,
                       backgroundColor: ACCENT_COLOR,
                       borderColor: INK_COLOR,
                       color: INK_COLOR,

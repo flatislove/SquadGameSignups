@@ -11,6 +11,12 @@ import {
 } from '../../features/venues/venues.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from '../../pages/live_match/matchPage.types';
 
 interface SettingsVenuesPageProps {
   community: UserCommunity;
@@ -57,6 +63,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const [editMapLink, setEditMapLink] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     setEditingId(null);
@@ -197,10 +207,13 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       <div data-bs-theme="dark" className="text-light">
         <form
           onSubmit={handleAdd}
-          className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm mb-4"
+          className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm mb-4"
         >
           <div className="card-body">
-            <h2 className="h6 mb-3 text-info">
+            <h2
+              className="h6 text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
               Добавить площадку ({community.title})
             </h2>
             <div className="row g-2">
@@ -235,7 +248,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
             </div>
             <button
               type="submit"
-              className="btn btn-info text-dark fw-semibold mt-3"
+              className="btn w-100 py-2 text-uppercase mt-3"
+              style={PRIMARY_BTN_STYLE}
               disabled={isMutating || !name.trim() || !token}
             >
               {createMutation.isPending ? 'Сохранение...' : 'Добавить площадку'}
@@ -250,7 +264,12 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
           </div>
         )}
 
-        <h2 className="h6 mb-2 text-light">Площадки в базе</h2>
+        <h2
+          className="h6 text-uppercase mb-2 text-light"
+          style={RUSSO_ONE_STYLE}
+        >
+          Площадки в базе
+        </h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -261,7 +280,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         {token && venuesQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
             <span
-              className="spinner-border spinner-border-sm text-info"
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
               aria-hidden="true"
             />
             <span className="small">Загрузка площадок...</span>
@@ -274,7 +294,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
             {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
             <button
               type="button"
-              className="btn btn-sm btn-outline-light mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={() => venuesQuery.refetch()}
             >
               Повторить
@@ -297,7 +318,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
               return (
                 <div
                   key={venue.id}
-                  className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm"
+                  className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm"
                 >
                   <div className="card-body py-2 px-3">
                     {isEditing ? (
@@ -320,7 +341,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         <div className="d-flex gap-2">
                           <button
                             type="button"
-                            className="btn btn-info text-dark fw-semibold btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={isMutating || !editName.trim()}
                             onClick={() => saveEdit(venue.id)}
                           >
@@ -328,7 +350,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-secondary btn-sm"
+                            className="btn btn-outline-secondary btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={cancelEdit}
                           >
@@ -339,7 +362,12 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                     ) : (
                       <div className="d-flex align-items-center justify-content-between gap-2">
                         <div>
-                          <div className="fw-medium text-light">{venue.name}</div>
+                          <div
+                            className="text-uppercase text-light"
+                            style={RUSSO_ONE_STYLE}
+                          >
+                            {venue.name}
+                          </div>
                           {displayMapLink && (
                             <div className="text-body-secondary small text-break">
                               {displayMapLink}
@@ -349,7 +377,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         <div className="d-flex gap-2">
                           <button
                             type="button"
-                            className="btn btn-outline-info btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={isMutating}
                             onClick={() => startEdit(venue)}
                           >
@@ -357,7 +386,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm"
+                            className="btn btn-outline-danger btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={() => handleDelete(venue.id)}
                           >

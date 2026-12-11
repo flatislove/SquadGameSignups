@@ -1,7 +1,13 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
 import { getAvailableSignupGames } from "../../features/signups/signups.api";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface SignupGameItem {
   id: string;
@@ -60,6 +66,10 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
     (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
   const effectiveToken = (token && token.trim()) || getSessionToken() || "anon";
 
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   const gamesQuery = useQuery({
     queryKey: ["signup-group-games", effectiveCommunityId, effectiveToken],
     queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, token),
@@ -68,10 +78,26 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   const games = ((gamesQuery.data ?? []) as SignupGameItem[]).filter(isGameAvailableForSignup);
 
   return (
-    <div className="container py-3" style={{ fontVariantNumeric: "tabular-nums" }}>
+    <div
+      data-bs-theme="dark"
+      className="container py-3 text-light"
+      style={{ fontVariantNumeric: "tabular-nums" }}
+    >
       <div className="d-flex align-items-center justify-content-between mb-3">
-        <h4 className="fw-bold mb-0">Игры для записи</h4>
-        <span className="badge text-bg-secondary rounded-pill">{games.length}</span>
+        <h4 className="text-uppercase mb-0" style={RUSSO_ONE_STYLE}>
+          Игры для записи
+        </h4>
+        <span
+          className="badge rounded-pill border"
+          style={{
+            ...RUSSO_ONE_STYLE,
+            backgroundColor: ACCENT_COLOR,
+            borderColor: DARK_INK_COLOR,
+            color: DARK_INK_COLOR,
+          }}
+        >
+          {games.length}
+        </span>
       </div>
 
       {gamesQuery.isLoading && (
@@ -83,7 +109,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
       )}
 
       {!gamesQuery.isLoading && !gamesQuery.isError && games.length === 0 && (
-        <div className="card bg-body-tertiary border">
+        <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3">
           <div className="card-body text-body-secondary">
             Сейчас нет доступных для записи игр в группе.
           </div>
@@ -107,7 +133,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
               key={game.id}
               role="button"
               tabIndex={0}
-              className="card bg-body-tertiary border shadow-sm"
+              className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm"
               onClick={() => onSelectGame(game.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -119,21 +145,38 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
               <div className="card-body">
                 <div className="d-flex justify-content-between align-items-start gap-2">
                   <div>
-                    <div className="fw-bold fs-6">{game.title || game.community_name}</div>
+                    <div
+                      className="text-uppercase fs-6"
+                      style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+                    >
+                      {game.title || game.community_name}
+                    </div>
                     <div className="small text-body-secondary mt-1">
                       {game.community_name} · {game.venue_name}
                     </div>
                   </div>
                   <div className="d-flex flex-column align-items-end gap-1">
                     <span
-                      className={`badge rounded-pill ${
-                        isMainFull ? "text-bg-warning" : "text-bg-primary"
-                      }`}
+                      className="badge rounded-pill border"
+                      style={{
+                        ...RUSSO_ONE_STYLE,
+                        backgroundColor: isMainFull ? ACCENT_COLOR : "#0d6efd",
+                        borderColor: isMainFull ? DARK_INK_COLOR : "#0d6efd",
+                        color: isMainFull ? DARK_INK_COLOR : "#ffffff",
+                      }}
                     >
                       {confirmedCount}/{game.player_limit}
                     </span>
                     {reserveCount > 0 && (
-                      <span className="badge text-bg-secondary rounded-pill">
+                      <span
+                        className="badge rounded-pill border text-uppercase"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          backgroundColor: DARK_INK_COLOR,
+                          borderColor: "#6c757d",
+                          color: "#e9ecef",
+                        }}
+                      >
                         Резерв: +{reserveCount}
                       </span>
                     )}
@@ -146,7 +189,9 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
                     {game.entry_fee}
                   </span>
                   {isMainFull && (
-                    <span className="text-warning">Основа набрана — запись в резерв</span>
+                    <span style={{ color: ACCENT_COLOR }}>
+                      Основа набрана — запись в резерв
+                    </span>
                   )}
                 </div>
               </div>

@@ -4,6 +4,12 @@ import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface ManagementSettingsPageProps {
   community: UserCommunity;
@@ -45,6 +51,10 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   const effectiveBaseUrl = apiBaseUrl || sessionApiBaseUrl;
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const [form, setForm] = useState<SettingsFormState>({
     is_active: community.is_active ?? true,
@@ -202,7 +212,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
         <div className="small text-body-secondary mb-3">
-          Управление настройками сообщества: <span className="text-info fw-semibold">{community.title}</span>
+          Управление настройками сообщества:{" "}
+          <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
         </div>
 
         {!isManager && (
@@ -213,7 +224,10 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
         {loading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-3">
-            <span className="spinner-border spinner-border-sm text-info" />
+            <span
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
+            />
             <span className="small">Загрузка настроек...</span>
           </div>
         )}
@@ -231,8 +245,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="d-grid gap-3">
-          <div className="card bg-body-tertiary border-secondary-subtle p-3">
-            <div className="h6 text-info mb-3">Поведение сообщества и игр</div>
+          <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
+            <div
+              className="small text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
+              Поведение сообщества и игр
+            </div>
             <div className="d-grid gap-3">
               <div className="form-check form-switch">
                 <input
@@ -244,7 +263,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
                 />
                 <label htmlFor="setting-is-active" className="form-check-label small">
-                  Сообщество активно (`is_active`)
+                  Сообщество активно (<code>is_active</code>)
                 </label>
               </div>
 
@@ -258,7 +277,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   onChange={(e) => setForm({ ...form, use_scoreboard: e.target.checked })}
                 />
                 <label htmlFor="setting-use-scoreboard" className="form-check-label small">
-                  Использовать табло (`use_scoreboard`)
+                  Использовать табло (<code>use_scoreboard</code>)
                 </label>
               </div>
 
@@ -272,7 +291,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   onChange={(e) => setForm({ ...form, auto_reserve: e.target.checked })}
                 />
                 <label htmlFor="setting-auto-reserve" className="form-check-label small">
-                  Автоматический резерв (`auto_reserve`)
+                  Автоматический резерв (<code>auto_reserve</code>)
                 </label>
               </div>
             </div>
@@ -281,7 +300,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
           <button
             type="submit"
             disabled={saving || !isManager || loading}
-            className="btn btn-info text-dark fw-semibold py-2"
+            className="btn w-100 py-2 text-uppercase"
+            style={PRIMARY_BTN_STYLE}
           >
             {saving ? "Сохранение..." : "Сохранить настройки"}
           </button>

@@ -2,6 +2,13 @@ import React, { useEffect } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "./live_match/matchPage.types";
 
 export type MenuSection = "game" | "signup" | "reports" | "management" | "settings";
 
@@ -51,28 +58,6 @@ const MENU_ITEMS: MenuItemConfig[] = [
     managerOnly: true,
   },
 ];
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href = "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
-}
 
 const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
   const iconProps = {
@@ -129,7 +114,7 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
       return (
         <svg {...iconProps}>
           <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06-.06a1.65 1.65 0 0 0 1.82-.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       );
   }
@@ -160,13 +145,10 @@ export const MenuPage: React.FC<MenuPageProps> = ({
               type="button"
               className="btn text-uppercase text-start px-3 d-flex justify-content-between align-items-center gap-2"
               style={{
-                ...RUSSO_ONE_STYLE,
+                ...PRIMARY_BTN_STYLE,
                 minHeight: "48px",
                 paddingTop: "0.6rem",
                 paddingBottom: "0.6rem",
-                backgroundColor: ACCENT_COLOR,
-                borderColor: ACCENT_COLOR,
-                color: DARK_INK_COLOR,
               }}
               onClick={() => onSelectSection(item.section)}
             >

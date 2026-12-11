@@ -41,6 +41,36 @@ export interface GameLineupsPageProps {
   onBack: () => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   gameId,
   communityId,
@@ -75,6 +105,10 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const effectiveToken = token?.trim() || getSessionToken() || undefined;
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     if (!targetTeamForQuickAdd && teams.length > 0) {
@@ -468,25 +502,40 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const activePickerTeam = teams.find((t) => t.id === pickerTeamId) ?? null;
 
   return (
-    <div data-bs-theme="dark" className="container py-3 text-light">
+    <div
+      data-bs-theme="dark"
+      className="container py-3 bg-body-tertiary border border-secondary-subtle text-light rounded-3"
+    >
       <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
         <button
           type="button"
-          className="btn btn-outline-secondary btn-sm text-light"
+          className="btn btn-sm text-uppercase fw-normal"
+          style={PRIMARY_BTN_STYLE}
           onClick={onBack}
         >
           ← К матчу
         </button>
-        <span className="badge text-bg-secondary">
+        <span
+          className="badge border text-uppercase"
+          style={{
+            ...RUSSO_ONE_STYLE,
+            backgroundColor: ACCENT_COLOR,
+            borderColor: DARK_INK_COLOR,
+            color: DARK_INK_COLOR,
+          }}
+        >
           {signedUpPlayers.length} чел. · {teams.length} ком.
         </span>
       </div>
 
       <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-        <h1 className="h5 fw-bold mb-0">Составы</h1>
+        <h1 className="h5 text-uppercase mb-0" style={RUSSO_ONE_STYLE}>
+          Составы
+        </h1>
         <button
           type="button"
-          className="btn btn-outline-light btn-sm"
+          className="btn btn-sm text-uppercase"
+          style={PRIMARY_BTN_STYLE}
           onClick={() => setIsParticipantsModalOpen(true)}
         >
           Участники ({signedUpPlayers.length})
@@ -500,12 +549,15 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         <div className="alert alert-danger py-2 small mb-3">{errorMessage}</div>
       )}
 
-      <div className="card bg-dark text-light border border-secondary p-3 mb-3">
+      <div className="card bg-dark text-light border border-secondary p-3 mb-3 rounded-3">
         <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
-          <div className="fw-semibold">Команды</div>
+          <div className="text-uppercase" style={RUSSO_ONE_STYLE}>
+            Команды
+          </div>
           <button
             type="button"
-            className="btn btn-sm btn-info fw-semibold"
+            className="btn btn-sm text-uppercase"
+            style={PRIMARY_BTN_STYLE}
             onClick={() => void handleBalanceTeams()}
             disabled={isBalancing || isSaving || signedUpPlayers.length < 2}
           >
@@ -529,7 +581,8 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           />
           <button
             type="button"
-            className="btn btn-outline-info fw-semibold"
+            className="btn text-uppercase"
+            style={PRIMARY_BTN_STYLE}
             onClick={handleAddTeam}
           >
             + Команда
@@ -538,18 +591,23 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
         <div className="d-grid gap-3">
           {teams.map((team) => (
-            <div key={team.id} className="border border-secondary rounded p-3">
+            <div
+              key={team.id}
+              className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3"
+            >
               <div className="d-flex gap-2 mb-2">
                 <input
                   type="text"
                   aria-label="Название команды"
-                  className="form-control form-control-sm bg-dark text-light border-secondary fw-semibold"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  style={RUSSO_ONE_STYLE}
                   value={team.name}
                   onChange={(e) => handleRenameTeam(team.id, e.target.value)}
                 />
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary text-nowrap"
+                  className="btn btn-sm text-nowrap text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   onClick={() => openAddPlayersModal(team)}
                 >
                   Добавить игроков
@@ -557,7 +615,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
               </div>
 
               {team.playerIds.length === 0 ? (
-                <div className="small text-secondary">Игроки не выбраны</div>
+                <div className="small text-body-secondary">Игроки не выбраны</div>
               ) : (
                 <div className="d-grid gap-1">
                   {team.playerIds.map((pid) => {
@@ -565,12 +623,13 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                     return (
                       <div
                         key={pid}
-                        className="d-flex justify-content-between align-items-center border border-secondary rounded px-2 py-1 small"
+                        className="d-flex justify-content-between align-items-center bg-dark border border-secondary rounded px-2 py-1 small"
                       >
                         <span>{p ? p.name : pid}</span>
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-danger py-0 px-2"
+                          className="btn btn-sm py-0 px-2"
+                          style={PRIMARY_BTN_STYLE}
                           onClick={() => void removePlayerFromTeam(team.id, pid)}
                         >
                           ×
@@ -586,7 +645,8 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
         <button
           type="button"
-          className="btn btn-outline-info w-100 py-2 fw-semibold mt-3"
+          className="btn w-100 py-2 text-uppercase mt-3"
+          style={PRIMARY_BTN_STYLE}
           disabled={isSaving}
           onClick={() => void persistRosters(teams)}
         >
@@ -596,7 +656,8 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
       <button
         type="button"
-        className="btn btn-success w-100 py-2 fw-semibold"
+        className="btn w-100 py-2 text-uppercase"
+        style={PRIMARY_BTN_STYLE}
         disabled={isSaving}
         onClick={async () => {
           const ok = await persistRosters(teams);

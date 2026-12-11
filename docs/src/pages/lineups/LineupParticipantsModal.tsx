@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { LineupTeam, SignupPlayer } from "./lineups.utils";
 
 export interface LineupParticipantsModalProps {
@@ -14,6 +14,36 @@ export interface LineupParticipantsModalProps {
   onClose: () => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = ({
   participants,
   teams,
@@ -26,8 +56,12 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
   onQuickAssign,
   onClose,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal show d-block"
@@ -39,9 +73,11 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
           className="modal-dialog modal-dialog-centered modal-dialog-scrollable"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
-              <h5 className="modal-title">Участники ({participants.length})</h5>
+              <h5 className="modal-title text-uppercase" style={RUSSO_ONE_STYLE}>
+                Участники ({participants.length})
+              </h5>
               <button
                 type="button"
                 className="btn-close btn-close-white"
@@ -49,7 +85,7 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                 onClick={onClose}
               />
             </div>
-            <div className="modal-body">
+            <div className="modal-body bg-dark border-top border-bottom border-secondary">
               <div className="row g-2 mb-3">
                 <div className="col-7">
                   <input
@@ -64,6 +100,7 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                   <select
                     aria-label="Команда для добавления"
                     className="form-select form-select-sm bg-dark text-light border-secondary"
+                    style={RUSSO_ONE_STYLE}
                     value={targetTeamId}
                     onChange={(e) => onTargetTeamChange(e.target.value)}
                   >
@@ -77,7 +114,7 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
               </div>
 
               {participants.length === 0 ? (
-                <div className="small text-secondary">Участники не найдены</div>
+                <div className="small text-body-secondary">Участники не найдены</div>
               ) : (
                 <div className="d-grid gap-2">
                   {participants.map((player) => {
@@ -88,20 +125,21 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                     return (
                       <div
                         key={player.id}
-                        className="border border-secondary rounded px-3 py-2 d-flex justify-content-between align-items-center gap-2"
+                        className="bg-body-tertiary border border-secondary-subtle rounded-3 px-3 py-2 d-flex justify-content-between align-items-center gap-2"
                       >
                         <div className="min-w-0">
                           <div className="fw-semibold text-truncate">
                             {player.name}
                           </div>
-                          <div className="small text-secondary text-truncate">
+                          <div className="small text-body-secondary text-truncate">
                             {cleanUsername}
                             {assignedTeam ? ` · ${assignedTeam}` : ""}
                           </div>
                         </div>
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-info text-nowrap"
+                          className="btn btn-sm text-nowrap text-uppercase"
+                          style={PRIMARY_BTN_STYLE}
                           disabled={!targetTeamId || isSaving}
                           onClick={() => onQuickAssign(player.id, targetTeamId)}
                         >
@@ -116,7 +154,8 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
             <div className="modal-footer border-secondary">
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 onClick={onClose}
               >
                 Закрыть
@@ -125,6 +164,6 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

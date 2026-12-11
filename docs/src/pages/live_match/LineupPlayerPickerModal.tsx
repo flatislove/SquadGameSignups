@@ -10,6 +10,36 @@ export interface LineupPlayerPickerModalProps {
   onConfirm: () => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = ({
   team,
   signedUpPlayers,
@@ -18,6 +48,10 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
   onClose,
   onConfirm,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -37,24 +71,24 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
   }, [onClose]);
 
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal fade show d-block"
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
-        onClick={onClose}
+        onClick={() => onClose()}
       >
         <div
           className="modal-dialog modal-dialog-centered px-2"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
               <h5
-                className="modal-title fs-6 fw-bold mb-0"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                className="modal-title fs-6 text-uppercase mb-0"
+                style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
               >
                 Игроки для «{team.name}» ({selectedIds.length})
               </h5>
@@ -66,9 +100,9 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
               />
             </div>
 
-            <div className="modal-body">
+            <div className="modal-body bg-dark border-top border-secondary rounded-bottom-3">
               {signedUpPlayers.length === 0 ? (
-                <div className="small text-secondary mb-3">
+                <div className="small text-body-secondary mb-3">
                   Нет записавшихся игроков для выбора.
                 </div>
               ) : (
@@ -81,10 +115,10 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                     return (
                       <label
                         key={player.id}
-                        className={`d-flex align-items-center gap-2 border rounded px-3 py-2 user-select-none ${
+                        className={`d-flex align-items-center gap-2 border rounded-3 px-3 py-2 user-select-none ${
                           checked
-                            ? "border-info bg-body-tertiary"
-                            : "border-secondary"
+                            ? "border-warning bg-body-tertiary"
+                            : "border-secondary bg-body-tertiary"
                         }`}
                       >
                         <input
@@ -96,7 +130,7 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                         <div className="min-w-0">
                           <div className="fw-semibold text-truncate">{player.name}</div>
                           {player.username && (
-                            <div className="small text-secondary text-truncate">
+                            <div className="small text-body-secondary text-truncate">
                               {player.username}
                             </div>
                           )}
@@ -110,15 +144,16 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
               <div className="d-flex gap-2">
                 <button
                   type="button"
-                  className="btn btn-outline-secondary text-light flex-fill py-2"
+                  className="btn flex-fill py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   onClick={onClose}
                 >
                   Отмена
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary flex-fill py-2 fw-semibold"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
+                  className="btn flex-fill py-2 text-uppercase"
+                  style={{ ...PRIMARY_BTN_STYLE, fontVariantNumeric: "tabular-nums" }}
                   onClick={onConfirm}
                 >
                   Сохранить ({selectedIds.length})
@@ -128,6 +163,6 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

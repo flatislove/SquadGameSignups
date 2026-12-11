@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type {
   BalanceVariant,
   LineupTeam,
@@ -16,6 +16,36 @@ export interface LineupBalanceModalProps {
   onClose: () => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
   variants,
   selectedVariantIndex,
@@ -28,8 +58,12 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
 }) => {
   const colClass = teams.length === 2 ? "col-6" : "col-12 col-sm-6";
 
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal show d-block"
@@ -41,9 +75,11 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
           className="modal-dialog modal-dialog-centered modal-lg"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
-              <h5 className="modal-title">Варианты составов</h5>
+              <h5 className="modal-title text-uppercase" style={RUSSO_ONE_STYLE}>
+                Варианты составов
+              </h5>
               <button
                 type="button"
                 className="btn-close btn-close-white"
@@ -51,7 +87,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                 onClick={onClose}
               />
             </div>
-            <div className="modal-body">
+            <div className="modal-body bg-dark border-top border-bottom border-secondary">
               {variants.map((variant, idx) => {
                 const isSelected = selectedVariantIndex === idx;
                 return (
@@ -59,10 +95,10 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                     key={idx}
                     role="button"
                     tabIndex={0}
-                    className={`p-3 mb-3 rounded border ${
+                    className={`p-3 mb-3 rounded-3 border ${
                       isSelected
-                        ? "border-info bg-body-tertiary"
-                        : "border-secondary"
+                        ? "border-warning bg-body-tertiary"
+                        : "border-secondary bg-body-tertiary"
                     }`}
                     onClick={() => {
                       onSelectVariant(idx);
@@ -77,8 +113,18 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                     }}
                   >
                     <div className="d-flex justify-content-between align-items-center mb-2">
-                      <span className="fw-semibold">Вариант {idx + 1}</span>
-                      <span className="badge text-bg-info text-dark">
+                      <span className="text-uppercase" style={RUSSO_ONE_STYLE}>
+                        Вариант {idx + 1}
+                      </span>
+                      <span
+                        className="badge border text-uppercase"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          backgroundColor: ACCENT_COLOR,
+                          borderColor: DARK_INK_COLOR,
+                          color: DARK_INK_COLOR,
+                        }}
+                      >
                         Разброс: {variant.rating_spread.toFixed(1)}
                       </span>
                     </div>
@@ -92,7 +138,10 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                             : "";
                         return (
                           <div key={tIdx} className={`${colClass} mb-2`}>
-                            <div className="small text-secondary mb-1">
+                            <div
+                              className="small text-body-secondary mb-1 text-uppercase"
+                              style={RUSSO_ONE_STYLE}
+                            >
                               {teamLabel}
                               {ratingLabel}
                             </div>
@@ -102,7 +151,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                                 return (
                                   <span
                                     key={pid}
-                                    className="badge bg-secondary"
+                                    className="badge bg-dark text-light border border-secondary"
                                   >
                                     {p ? p.name : pid}
                                   </span>
@@ -120,7 +169,8 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
             <div className="modal-footer border-secondary">
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 onClick={() => onApplyVariant(selectedVariantIndex)}
                 disabled={isBusy}
               >
@@ -128,7 +178,8 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
               </button>
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 onClick={onClose}
                 disabled={isBusy}
               >
@@ -138,6 +189,6 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

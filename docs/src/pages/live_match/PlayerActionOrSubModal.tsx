@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo } from "react";
-import type { CommunityActionItem, MatchPlayer } from "./matchPage.types";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+  type CommunityActionItem,
+  type MatchPlayer,
+} from "./matchPage.types";
 
 export interface PlayerActionOrSubModalProps {
   activePlayer: MatchPlayer;
@@ -28,10 +36,26 @@ function resolveActionWeight(act: CommunityActionItem): number {
   return act.points ?? 0;
 }
 
-function getActionButtonClass(weight: number): string {
-  if (weight > 0) return "btn btn-outline-success text-start py-2 fw-semibold";
-  if (weight < 0) return "btn btn-outline-danger text-start py-2 fw-semibold";
-  return "btn btn-outline-light text-start py-2";
+function getActionButtonStyle(weight: number): React.CSSProperties {
+  if (weight > 0) {
+    return {
+      ...RUSSO_ONE_STYLE,
+      backgroundColor: ACCENT_COLOR,
+      borderColor: ACCENT_COLOR,
+      color: DARK_INK_COLOR,
+    };
+  }
+  if (weight < 0) {
+    return {
+      ...RUSSO_ONE_STYLE,
+      backgroundColor: ACCENT_COLOR,
+      borderColor: "#dc3545",
+      color: DARK_INK_COLOR,
+    };
+  }
+  return {
+    ...PRIMARY_BTN_STYLE,
+  };
 }
 
 export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
@@ -67,6 +91,10 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   }, [actions]);
 
   useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
+  useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -89,7 +117,7 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   }, [onClose, onExitSubMode, subMode]);
 
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal fade show d-block"
@@ -102,11 +130,16 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
           className="modal-dialog modal-dialog-centered px-2"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
               <div>
-                <h5 className="modal-title fs-6 fw-bold mb-0">{activePlayer.name}</h5>
-                <div className="small text-secondary">
+                <h5
+                  className="modal-title fs-6 text-uppercase mb-0"
+                  style={RUSSO_ONE_STYLE}
+                >
+                  {activePlayer.name}
+                </h5>
+                <div className="small text-body-secondary">
                   {getTeamName(activePlayer.teamId)}
                 </div>
               </div>
@@ -118,14 +151,21 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
               />
             </div>
 
-            <div className="modal-body">
+            <div className="modal-body bg-dark border-top border-secondary rounded-bottom-3">
               {!subMode ? (
                 <>
-                  <div className="small text-secondary mb-2">Активности</div>
+                  <div
+                    className="small text-body-secondary text-uppercase mb-2"
+                    style={RUSSO_ONE_STYLE}
+                  >
+                    Активности
+                  </div>
                   {actionsLoading ? (
-                    <div className="small text-secondary py-2">Загрузка...</div>
+                    <div className="small text-body-secondary py-2">
+                      Загрузка...
+                    </div>
                   ) : sortedActions.length === 0 ? (
-                    <div className="small text-secondary py-2">
+                    <div className="small text-body-secondary py-2">
                       Нет активностей в сообществе
                     </div>
                   ) : (
@@ -134,7 +174,8 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                         <button
                           key={act.id}
                           type="button"
-                          className={getActionButtonClass(weight)}
+                          className="btn text-start py-2 text-uppercase"
+                          style={getActionButtonStyle(weight)}
                           onClick={() => onSelectAction(act)}
                         >
                           {act.title}
@@ -147,7 +188,8 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
 
                   <button
                     type="button"
-                    className="btn btn-warning text-dark w-100 py-2 fw-semibold"
+                    className="btn w-100 py-2 text-uppercase"
+                    style={PRIMARY_BTN_STYLE}
                     onClick={onEnterSubMode}
                   >
                     ⇄ Замена
@@ -155,11 +197,14 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                 </>
               ) : (
                 <>
-                  <div className="small text-secondary mb-2">
+                  <div
+                    className="small text-body-secondary text-uppercase mb-2"
+                    style={RUSSO_ONE_STYLE}
+                  >
                     Выберите игрока для замены ({activePlayer.name})
                   </div>
                   {benchPlayers.length === 0 ? (
-                    <div className="small text-secondary py-2 mb-3">
+                    <div className="small text-body-secondary py-2 mb-3">
                       Нет доступных игроков для замены
                     </div>
                   ) : (
@@ -168,11 +213,15 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                         <button
                           key={candidate.id}
                           type="button"
-                          className="btn btn-outline-info text-start py-2"
+                          className="btn text-start py-2 text-uppercase"
+                          style={PRIMARY_BTN_STYLE}
                           onClick={() => onSubstitute(candidate)}
                         >
                           {candidate.name}{" "}
-                          <span className="small text-secondary">
+                          <span
+                            className="small"
+                            style={{ color: DARK_INK_COLOR, opacity: 0.8 }}
+                          >
                             ({getTeamName(candidate.teamId)})
                           </span>
                         </button>
@@ -181,7 +230,8 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                   )}
                   <button
                     type="button"
-                    className="btn btn-outline-secondary text-light w-100 py-2"
+                    className="btn w-100 py-2 text-uppercase"
+                    style={PRIMARY_BTN_STYLE}
                     onClick={onExitSubMode}
                   >
                     Назад к активностям
@@ -192,6 +242,6 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

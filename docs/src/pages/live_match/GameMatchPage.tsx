@@ -7,6 +7,36 @@ import { useMatchTrackerController } from "./useMatchTrackerController";
 
 export type { GameMatchPageProps } from "./matchPage.types";
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
   communityId,
@@ -31,6 +61,10 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   const [justPublished, setJustPublished] = useState(false);
 
   useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
+  useEffect(() => {
     if (!c.liveTableStatus || c.isPublishingLiveTable) return;
     setJustPublished(true);
     const timer = window.setTimeout(() => {
@@ -47,13 +81,15 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
   return (
     <div
-      className="container py-2 text-light d-flex flex-column overflow-hidden"
+      data-bs-theme="dark"
+      className="container py-2 bg-body-tertiary border border-secondary-subtle text-light rounded-3 d-flex flex-column overflow-hidden"
       style={{ height: "100dvh", maxHeight: "100dvh" }}
     >
       <div className="d-flex align-items-center justify-content-between gap-2 mb-2 flex-shrink-0">
         <button
           type="button"
-          className="btn btn-outline-secondary btn-sm text-light"
+          className="btn btn-sm text-uppercase"
+          style={PRIMARY_BTN_STYLE}
           onClick={onBack}
         >
           ← Назад
@@ -61,19 +97,30 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         <div className="d-flex align-items-center gap-2">
           {c.isSyncingLiveMatch && (
             <span
-              className="spinner-border spinner-border-sm text-info"
+              className="spinner-border spinner-border-sm text-warning"
               role="status"
               aria-label="Синхронизация лайв-матча"
             />
           )}
-          <span className="badge text-bg-secondary">Матч №{c.matchNumber}</span>
+          <span
+            className="badge border text-uppercase"
+            style={{
+              ...RUSSO_ONE_STYLE,
+              backgroundColor: ACCENT_COLOR,
+              borderColor: DARK_INK_COLOR,
+              color: DARK_INK_COLOR,
+            }}
+          >
+            Матч №{c.matchNumber}
+          </span>
         </div>
       </div>
 
       <div className="d-flex gap-2 align-items-stretch mb-2 flex-shrink-0">
         <button
           type="button"
-          className="btn btn-outline-info flex-grow-1 py-2 fw-semibold"
+          className="btn flex-grow-1 py-2 text-uppercase"
+          style={PRIMARY_BTN_STYLE}
           onClick={onOpenLineups}
         >
           Составы
@@ -81,10 +128,12 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
 
         <button
           type="button"
-          className={`btn ${
-            justPublished ? "btn-success text-white" : "btn-outline-success"
-          } d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0`}
-          style={{ width: "42px", height: "42px" }}
+          className="btn d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0"
+          style={{
+            ...PRIMARY_BTN_STYLE,
+            width: "42px",
+            height: "42px",
+          }}
           aria-label="Опубликовать или обновить"
           disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
           onClick={() => void onPublishClick()}
@@ -92,6 +141,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
           {c.isPublishingLiveTable ? (
             <span
               className="spinner-border spinner-border-sm"
+              style={{ color: DARK_INK_COLOR }}
               role="status"
               aria-hidden="true"
             />
@@ -106,6 +156,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
               strokeWidth="2.4"
               strokeLinecap="round"
               strokeLinejoin="round"
+              style={{ color: DARK_INK_COLOR }}
               aria-hidden="true"
             >
               <path d="M20 6 9 17l-5-5" />
@@ -121,6 +172,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
+              style={{ color: DARK_INK_COLOR }}
               aria-hidden="true"
             >
               <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -144,7 +196,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       )}
 
-      <div className="flex-shrink-0">
+      <div className="flex-shrink-0 bg-dark border border-secondary rounded-3 p-2 mb-2">
         <MatchScoreboardSection
           teams={c.teams}
           leftTeamId={c.leftTeamId}
@@ -160,7 +212,10 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         />
       </div>
 
-      <div className="flex-grow-1 d-flex flex-column overflow-hidden" style={{ minHeight: 0 }}>
+      <div
+        className="flex-grow-1 d-flex flex-column overflow-hidden bg-dark border border-secondary rounded-3 p-2"
+        style={{ minHeight: 0 }}
+      >
         <MatchPlayersAndLogSection
           leftPlayers={c.leftPlayers}
           rightPlayers={c.rightPlayers}

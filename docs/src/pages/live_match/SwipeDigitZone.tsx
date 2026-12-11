@@ -8,6 +8,28 @@ export interface SwipeDigitZoneProps {
   onSwipeDelta: (delta: number) => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   ariaLabel,
   value,
@@ -20,6 +42,10 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   const digitRef = useRef<HTMLDivElement | null>(null);
 
   const SWIPE_THRESHOLD = 18;
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     if (animTick === 0 || direction === "none" || !digitRef.current) return;
@@ -86,21 +112,40 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
   };
 
+  const digitColor =
+    animTick === 0 || direction === "none"
+      ? ACCENT_COLOR
+      : direction === "up"
+        ? "#4ade80"
+        : "#fbbf24";
+
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-label={ariaLabel}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={finishPointer}
-      onPointerCancel={finishPointer}
-      onKeyDown={handleKeyDown}
-      style={{ touchAction: "pan-y", fontVariantNumeric: "tabular-nums" }}
-      className="py-3 px-2 user-select-none"
-    >
-      <div ref={digitRef} className="fw-bold display-4 lh-1">
-        {value}
+    <div data-bs-theme="dark" className="text-light">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={ariaLabel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointer}
+        onPointerCancel={finishPointer}
+        onKeyDown={handleKeyDown}
+        style={{
+          touchAction: "pan-y",
+          fontVariantNumeric: "tabular-nums",
+        }}
+        className="card bg-body-tertiary border border-secondary-subtle rounded-3 py-3 px-2 user-select-none d-flex align-items-center justify-content-center"
+      >
+        <div
+          ref={digitRef}
+          className="display-4 lh-1"
+          style={{
+            ...RUSSO_ONE_STYLE,
+            color: digitColor,
+          }}
+        >
+          {value}
+        </div>
       </div>
     </div>
   );

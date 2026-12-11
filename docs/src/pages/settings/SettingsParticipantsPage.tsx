@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UserCommunity } from '../../features/communities/communities.api';
 import { getSessionToken } from '../../features/auth/session-store';
@@ -18,6 +18,13 @@ import {
   normalizeCommunityRole,
 } from '../../shared/community-role';
 import { SubScreen } from '../../components/SubScreen';
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from '../../pages/live_match/matchPage.types';
 
 interface SettingsParticipantsPageProps {
   community: UserCommunity;
@@ -107,6 +114,10 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const participantsQuery = useQuery<Participant[], ProblemDetails>({
     queryKey,
@@ -365,10 +376,13 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       <div data-bs-theme="dark" className="text-light">
         <form
           onSubmit={handleAdd}
-          className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm mb-4"
+          className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm mb-4"
         >
           <div className="card-body">
-            <h2 className="h6 mb-3 text-info">
+            <h2
+              className="h6 text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
               Добавить участника ({community.title})
             </h2>
             <div className="row g-2">
@@ -449,6 +463,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                   type="text"
                   inputMode="numeric"
                   className="form-control bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
                   placeholder="Например, 123456789"
                   value={telegramId}
                   disabled={isMutating}
@@ -459,7 +474,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
 
             <button
               type="submit"
-              className="btn btn-info text-dark fw-semibold mt-3"
+              className="btn w-100 py-2 text-uppercase mt-3"
+              style={PRIMARY_BTN_STYLE}
               disabled={isMutating || !name.trim() || hasInvalidAddTgId || !token}
             >
               {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
@@ -474,7 +490,12 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
           </div>
         )}
 
-        <h2 className="h6 mb-2 text-light">Участники в базе</h2>
+        <h2
+          className="h6 text-uppercase mb-2 text-light"
+          style={RUSSO_ONE_STYLE}
+        >
+          Участники в базе
+        </h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -485,7 +506,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         {token && participantsQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
             <span
-              className="spinner-border spinner-border-sm text-info"
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
               aria-hidden="true"
             />
             <span className="small">Загрузка участников...</span>
@@ -498,7 +520,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
             {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={() => participantsQuery.refetch()}
             >
               Повторить
@@ -527,7 +550,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
               return (
                 <div
                   key={item.id}
-                  className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm"
+                  className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm"
                 >
                   <div className="card-body py-2 px-3">
                     {isEditing ? (
@@ -580,6 +603,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           type="text"
                           inputMode="numeric"
                           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
                           placeholder="Телеграм ID"
                           value={editTelegramId}
                           disabled={isMutating}
@@ -598,7 +622,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         <div className="d-flex gap-2">
                           <button
                             type="button"
-                            className="btn btn-info text-dark fw-semibold btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={
                               isMutating || !editName.trim() || hasInvalidEditTgId
                             }
@@ -608,7 +633,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-secondary btn-sm"
+                            className="btn btn-outline-secondary btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={cancelEdit}
                           >
@@ -619,32 +645,48 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                     ) : (
                       <div className="d-flex align-items-center justify-content-between gap-2">
                         <div>
-                          <div className="fw-medium text-light">{item.name}</div>
-                          <div className="text-body-secondary small">
+                          <div
+                            className="text-uppercase text-light"
+                            style={RUSSO_ONE_STYLE}
+                          >
+                            {item.name}
+                          </div>
+                          <div
+                            className="text-body-secondary small"
+                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                          >
                             Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
                           </div>
                         </div>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex align-items-center gap-2">
                           <span
-                            className={`badge ${item.is_active ? "bg-success" : "bg-secondary"}`}
+                            className="badge border text-uppercase"
+                            style={{
+                              ...RUSSO_ONE_STYLE,
+                              backgroundColor: item.is_active ? ACCENT_COLOR : DARK_INK_COLOR,
+                              borderColor: item.is_active ? DARK_INK_COLOR : '#6c757d',
+                              color: item.is_active ? DARK_INK_COLOR : '#adb5bd',
+                            }}
                           >
-                            {item.is_active ? "Активен" : "Неактивен"}
+                            {item.is_active ? 'Активен' : 'Неактивен'}
                           </span>
                           <button
                             type="button"
-                            className={`btn btn-outline-${item.is_active ? "danger" : "success"} btn-sm`}
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={isMutating || togglingId === item.id}
                             onClick={() => handleToggleActive(item)}
                           >
                             {togglingId === item.id
-                              ? "…"
+                              ? '…'
                               : item.is_active
-                              ? "Заблокировать"
-                              : "Активировать"}
+                              ? 'Заблокировать'
+                              : 'Активировать'}
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-info btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={isMutating}
                             onClick={() => startEdit(item)}
                           >
@@ -652,7 +694,8 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm"
+                            className="btn btn-outline-danger btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={() => handleDelete(item.id)}
                           >

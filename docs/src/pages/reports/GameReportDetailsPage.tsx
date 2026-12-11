@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getSessionToken } from "../../features/auth/session-store";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 import type {
   DayTeamStandingRow,
   GameReportDetailsData,
@@ -143,6 +150,10 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
   );
   const [retryTick, setRetryTick] = useState<number>(0);
 
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   const handleRetry = useCallback(() => {
     setRetryTick((prev) => prev + 1);
   }, []);
@@ -202,7 +213,8 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
         <div className="d-flex justify-content-between align-items-center gap-2 mb-3">
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary text-light"
+            className="btn btn-sm text-uppercase"
+            style={PRIMARY_BTN_STYLE}
             onClick={onBack}
           >
             ← К отчётам
@@ -213,24 +225,39 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                 href={report.liveTableUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn btn-sm btn-outline-info"
+                className="btn btn-sm text-uppercase text-decoration-none"
+                style={PRIMARY_BTN_STYLE}
               >
                 Лайв-таблица
               </a>
             )}
             {report?.gameDate && (
-              <span className="badge text-bg-secondary">{report.gameDate}</span>
+              <span
+                className="badge border text-uppercase"
+                style={{
+                  ...RUSSO_ONE_STYLE,
+                  backgroundColor: ACCENT_COLOR,
+                  borderColor: DARK_INK_COLOR,
+                  color: DARK_INK_COLOR,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {report.gameDate}
+              </span>
             )}
           </div>
         </div>
 
-        <h1 className="h5 fw-bold mb-3">
+        <h1 className="h5 text-uppercase mb-3" style={RUSSO_ONE_STYLE}>
           {report?.gameTitle || "Отчёт по игре"}
         </h1>
 
         {loading && (
-          <div className="d-flex align-items-center gap-2 text-secondary py-4">
-            <span className="spinner-border spinner-border-sm text-info" />
+          <div className="d-flex align-items-center gap-2 text-body-secondary py-4">
+            <span
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
+            />
             <span className="small">Загрузка статистики матча...</span>
           </div>
         )}
@@ -240,7 +267,8 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
             <div>{error}</div>
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={handleRetry}
             >
               Повторить
@@ -250,13 +278,16 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
 
         {!loading && !error && report && (
           <>
-            <div className="card bg-dark text-light border border-secondary mb-4">
-              <div className="card-header border-secondary fw-semibold">
+            <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-4">
+              <div
+                className="card-header border-secondary text-uppercase small"
+                style={RUSSO_ONE_STYLE}
+              >
                 Действия игроков в матче
               </div>
               <div className="card-body p-0">
                 {report.playerRows.length === 0 ? (
-                  <div className="p-3 small text-secondary">
+                  <div className="p-3 small text-body-secondary">
                     Нет данных по действиям игроков за этот матч.
                   </div>
                 ) : (
@@ -264,19 +295,36 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                     <table className="table table-dark table-striped table-hover align-middle mb-0 small">
                       <thead>
                         <tr>
-                          <th scope="col">Игрок</th>
-                          <th scope="col">Команда</th>
+                          <th scope="col" style={RUSSO_ONE_STYLE}>
+                            Игрок
+                          </th>
+                          <th scope="col" style={RUSSO_ONE_STYLE}>
+                            Команда
+                          </th>
                           {report.actionColumns.map((col) => (
-                            <th key={col} scope="col" className="text-center">
+                            <th
+                              key={col}
+                              scope="col"
+                              className="text-center"
+                              style={RUSSO_ONE_STYLE}
+                            >
                               {col}
                             </th>
                           ))}
                           {hasPointsColumn && (
-                            <th scope="col" className="text-end">
+                            <th
+                              scope="col"
+                              className="text-end"
+                              style={RUSSO_ONE_STYLE}
+                            >
                               Оч.
                             </th>
                           )}
-                          <th scope="col" className="text-end">
+                          <th
+                            scope="col"
+                            className="text-end"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             Всего
                           </th>
                         </tr>
@@ -287,23 +335,41 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                             <td>
                               <div className="fw-semibold">{row.playerName}</div>
                               {row.username && (
-                                <div className="text-secondary">
+                                <div className="text-body-secondary">
                                   @{row.username.replace(/^@/, "")}
                                 </div>
                               )}
                             </td>
-                            <td className="text-secondary">{row.teamName}</td>
+                            <td className="text-body-secondary">{row.teamName}</td>
                             {report.actionColumns.map((col) => (
-                              <td key={col} className="text-center">
+                              <td
+                                key={col}
+                                className="text-center"
+                                style={{ fontVariantNumeric: "tabular-nums" }}
+                              >
                                 {row.actionBreakdown[col] ?? 0}
                               </td>
                             ))}
                             {hasPointsColumn && (
-                              <td className="text-end">
+                              <td
+                                className="text-end"
+                                style={{
+                                  fontVariantNumeric: "tabular-nums",
+                                  color: ACCENT_COLOR,
+                                }}
+                              >
                                 {row.points > 0 ? `+${row.points}` : row.points}
                               </td>
                             )}
-                            <td className="text-end fw-bold">{row.totalActions}</td>
+                            <td
+                              className="text-end"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {row.totalActions}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -313,13 +379,16 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
               </div>
             </div>
 
-            <div className="card bg-dark text-light border border-secondary">
-              <div className="card-header border-secondary fw-semibold">
+            <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3">
+              <div
+                className="card-header border-secondary text-uppercase small"
+                style={RUSSO_ONE_STYLE}
+              >
                 Турнирное положение команд за день
               </div>
               <div className="card-body p-0">
                 {report.standings.length === 0 ? (
-                  <div className="p-3 small text-secondary">
+                  <div className="p-3 small text-body-secondary">
                     Турнирная таблица за этот день пока недоступна.
                   </div>
                 ) : (
@@ -327,21 +396,45 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                     <table className="table table-dark table-striped table-hover align-middle mb-0 small">
                       <thead>
                         <tr>
-                          <th scope="col">#</th>
-                          <th scope="col">Команда</th>
-                          <th scope="col" className="text-center">
+                          <th scope="col" style={RUSSO_ONE_STYLE}>
+                            #
+                          </th>
+                          <th scope="col" style={RUSSO_ONE_STYLE}>
+                            Команда
+                          </th>
+                          <th
+                            scope="col"
+                            className="text-center"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             И
                           </th>
-                          <th scope="col" className="text-center">
+                          <th
+                            scope="col"
+                            className="text-center"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             В
                           </th>
-                          <th scope="col" className="text-center">
+                          <th
+                            scope="col"
+                            className="text-center"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             П
                           </th>
-                          <th scope="col" className="text-center">
+                          <th
+                            scope="col"
+                            className="text-center"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             Мячи
                           </th>
-                          <th scope="col" className="text-end">
+                          <th
+                            scope="col"
+                            className="text-end"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             Очки
                           </th>
                         </tr>
@@ -349,23 +442,67 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
                       <tbody>
                         {report.standings.map((team) => (
                           <tr key={team.teamId}>
-                            <td className="fw-semibold">{team.rank}</td>
+                            <td
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {team.rank}
+                            </td>
                             <td>
                               <button
                                 type="button"
-                                className="btn btn-link link-info p-0 text-start fw-semibold text-decoration-none"
+                                className="btn btn-link p-0 text-start text-decoration-none"
+                                style={{
+                                  ...RUSSO_ONE_STYLE,
+                                  color: ACCENT_COLOR,
+                                }}
                                 onClick={() => setSelectedTeam(team)}
                               >
                                 {team.teamName}
                               </button>
                             </td>
-                            <td className="text-center">{team.played}</td>
-                            <td className="text-center text-success">{team.wins}</td>
-                            <td className="text-center text-danger">{team.losses}</td>
-                            <td className="text-center text-secondary">
+                            <td
+                              className="text-center"
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
+                              {team.played}
+                            </td>
+                            <td
+                              className="text-center"
+                              style={{
+                                fontVariantNumeric: "tabular-nums",
+                                color: "#4ade80",
+                              }}
+                            >
+                              {team.wins}
+                            </td>
+                            <td
+                              className="text-center"
+                              style={{
+                                fontVariantNumeric: "tabular-nums",
+                                color: "#f87171",
+                              }}
+                            >
+                              {team.losses}
+                            </td>
+                            <td
+                              className="text-center text-body-secondary"
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
                               {team.pointsFor}:{team.pointsAgainst}
                             </td>
-                            <td className="text-end fw-bold">{team.points}</td>
+                            <td
+                              className="text-end"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                color: ACCENT_COLOR,
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {team.points}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

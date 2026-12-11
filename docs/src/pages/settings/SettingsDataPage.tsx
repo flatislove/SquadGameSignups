@@ -12,6 +12,13 @@ import {
 } from "../../features/presets/presets.api";
 import { fetchVenues, type Venue } from "../../features/venues/venues.api";
 import { apiRequest, createIdempotencyKey, type ProblemDetails } from "../../shared/api/http-client";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface SettingsDataPageProps {
   community: UserCommunity;
@@ -185,6 +192,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
   const initializedForCommunityRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const applyPresetToForm = (data: CommunityPreset) => {
     const settingsObj =
@@ -369,12 +380,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       <div data-bs-theme="dark" className="text-light">
         <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
           <div className="small text-body-secondary">
-            Сообщество: <span className="text-info fw-semibold">{community.title}</span>
+            Сообщество:{" "}
+            <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
           </div>
           {isManager && editingPresetId && (
             <button
               type="button"
-              className="btn btn-sm btn-outline-info"
+              className="btn btn-sm text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               onClick={startNewPresetForm}
             >
               + Новая конфигурация
@@ -390,7 +403,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
         {token && presetsQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-3">
-            <span className="spinner-border spinner-border-sm text-info" />
+            <span
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
+            />
             <span className="small">Загрузка предустановок...</span>
           </div>
         )}
@@ -408,7 +424,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
             {loadError && !actionError && (
               <button
                 type="button"
-                className="btn btn-sm btn-outline-danger mt-2"
+                className="btn btn-sm text-uppercase mt-2"
+                style={PRIMARY_BTN_STYLE}
                 onClick={() => void presetsQuery.refetch()}
               >
                 Повторить
@@ -424,7 +441,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="d-grid gap-3">
-          <div className="card bg-body-tertiary border-secondary-subtle p-3">
+          <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
             <div className="d-grid gap-2">
               <div>
                 <label className="form-label small mb-1">Название конфигурации</label>
@@ -432,7 +449,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   type="text"
                   maxLength={120}
                   placeholder="Например: Вечерний волейбол"
-                  className="form-control form-control-sm"
+                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                   disabled={!isManager || saveMutation.isPending || !token}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -442,7 +459,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               <div>
                 <label className="form-label small mb-1">Площадка по умолчанию</label>
                 <select
-                  className="form-select form-select-sm"
+                  className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
                   disabled={!isManager || saveMutation.isPending || !token || venuesQuery.isLoading}
                   value={form.default_venue_id}
                   onChange={(e) => setForm({ ...form, default_venue_id: e.target.value })}
@@ -463,7 +480,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                     type="number"
                     min={1}
                     max={100}
-                    className="form-control form-control-sm"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     disabled={!isManager || saveMutation.isPending || !token}
                     value={form.default_player_limit}
                     onChange={(e) => setForm({ ...form, default_player_limit: e.target.value })}
@@ -475,7 +493,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                     type="number"
                     min={0}
                     step="0.01"
-                    className="form-control form-control-sm"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     disabled={!isManager || saveMutation.isPending || !token}
                     value={form.default_entry_fee}
                     onChange={(e) => setForm({ ...form, default_entry_fee: e.target.value })}
@@ -488,7 +507,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   <label className="form-label small mb-1">Начало</label>
                   <input
                     type="time"
-                    className="form-control form-control-sm"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     disabled={!isManager || saveMutation.isPending || !token}
                     value={form.default_start_time}
                     onChange={(e) => setForm({ ...form, default_start_time: e.target.value })}
@@ -498,7 +518,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   <label className="form-label small mb-1">Окончание</label>
                   <input
                     type="time"
-                    className="form-control form-control-sm"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     disabled={!isManager || saveMutation.isPending || !token}
                     value={form.default_end_time}
                     onChange={(e) => setForm({ ...form, default_end_time: e.target.value })}
@@ -513,7 +534,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   min={0}
                   max={6}
                   placeholder="Не задан"
-                  className="form-control form-control-sm"
+                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   disabled={!isManager || saveMutation.isPending || !token}
                   value={form.game_day_weekday}
                   onChange={(e) => setForm({ ...form, game_day_weekday: e.target.value })}
@@ -524,7 +546,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 <label className="form-label small mb-1">Организатор</label>
                 <input
                   type="text"
-                  className="form-control form-control-sm"
+                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                   disabled={!isManager || saveMutation.isPending || !token}
                   value={form.organizer_name}
                   onChange={(e) => setForm({ ...form, organizer_name: e.target.value })}
@@ -535,7 +557,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 <label className="form-label small mb-1">Реквизиты оплаты</label>
                 <input
                   type="text"
-                  className="form-control form-control-sm"
+                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                   disabled={!isManager || saveMutation.isPending || !token}
                   value={form.payment_details}
                   onChange={(e) => setForm({ ...form, payment_details: e.target.value })}
@@ -561,7 +583,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           <button
             type="submit"
             disabled={saveMutation.isPending || !isManager || !token}
-            className="btn btn-info text-dark fw-semibold py-2"
+            className="btn w-100 py-2 text-uppercase"
+            style={PRIMARY_BTN_STYLE}
           >
             {saveMutation.isPending
               ? "Сохранение..."
@@ -572,12 +595,15 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         </form>
 
         <div className="mt-4">
-          <div className="small fw-semibold text-body-secondary mb-2">
+          <div
+            className="small text-uppercase text-body-secondary mb-2"
+            style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+          >
             Сохранённые конфигурации ({presets.length})
           </div>
 
           {presets.length === 0 ? (
-            <div className="card bg-body-tertiary border-secondary-subtle p-3 small text-body-secondary">
+            <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3 small text-body-secondary">
               Конфигураций пока нет. Заполните форму выше и сохраните первую предустановку.
             </div>
           ) : (
@@ -594,19 +620,34 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 return (
                   <div
                     key={preset.id}
-                    className={`card bg-body-tertiary p-3 ${
+                    className={`card bg-body-tertiary rounded-3 p-3 ${
                       isSelected ? "border-info" : "border-secondary-subtle"
                     }`}
                   >
                     <div className="d-flex align-items-start justify-content-between gap-2">
                       <div>
-                        <div className="fw-semibold d-flex align-items-center gap-2">
-                          <span>{preset.name || "Без названия"}</span>
+                        <div className="d-flex align-items-center gap-2">
+                          <span className="text-uppercase" style={RUSSO_ONE_STYLE}>
+                            {preset.name || "Без названия"}
+                          </span>
                           {preset.is_default && (
-                            <span className="badge text-bg-info text-dark">По умолчанию</span>
+                            <span
+                              className="badge border text-uppercase"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: DARK_INK_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
+                            >
+                              По умолчанию
+                            </span>
                           )}
                         </div>
-                        <div className="small text-body-secondary mt-1">
+                        <div
+                          className="small text-body-secondary mt-1"
+                          style={{ fontVariantNumeric: "tabular-nums" }}
+                        >
                           Время: {startFormatted}–{endFormatted} · Слотов: {preset.default_player_limit} · Взнос: {preset.default_entry_fee}
                         </div>
                         <div className="small text-body-secondary">
@@ -619,7 +660,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                         <div className="d-flex gap-1">
                           <button
                             type="button"
-                            className="btn btn-sm btn-outline-light"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={saveMutation.isPending || deleteMutation.isPending}
                             onClick={() => {
                               setSavedMessage(null);
@@ -631,7 +673,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-sm btn-outline-danger"
+                            className="btn btn-sm btn-outline-danger text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={saveMutation.isPending || deleteMutation.isPending}
                             onClick={() => {
                               setSavedMessage(null);

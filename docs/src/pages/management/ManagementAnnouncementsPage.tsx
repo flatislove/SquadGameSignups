@@ -13,6 +13,13 @@ import {
 import { fetchVenues, type Venue } from "../../features/venues/venues.api";
 import { SubScreen } from "../../components/SubScreen";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 import { AnnouncementRemindersSection } from "./AnnouncementRemindersSection";
 import { useAnnouncementForm } from "./useAnnouncementForm";
 
@@ -38,6 +45,10 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   ).replace(/\/+$/, "");
   const communityId = String(community.id);
   const authToken = tokenOf(token);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const venuesQuery = useQuery<Venue[], Error>({
     queryKey: ["venues", communityId, effectiveBaseUrl],
@@ -114,17 +125,21 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
         <form
           onSubmit={form.submit}
-          className="card bg-body-tertiary border-secondary-subtle"
+          className="card bg-body-tertiary border border-secondary-subtle rounded-3"
         >
           <div className="card-body d-grid gap-2">
             <div className="d-flex justify-content-between align-items-center">
-              <span className="small text-uppercase text-body-secondary fw-semibold">
+              <span
+                className="small text-uppercase text-body-secondary"
+                style={RUSSO_ONE_STYLE}
+              >
                 {form.editing ? "Редактировать анонс" : "Новый анонс"}
               </span>
               {form.editing && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-secondary"
+                  className="btn btn-sm text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   onClick={form.reset}
                 >
                   Отмена
@@ -137,6 +152,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               <input
                 type="date"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                style={{ fontVariantNumeric: "tabular-nums" }}
                 value={form.gameDate ?? ""}
                 onChange={(e) => form.setGameDate?.(e.target.value)}
                 disabled={form.busy}
@@ -169,6 +185,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   type="number"
                   min={1}
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.slotsCount}
                   onChange={(e) => form.setSlotsCount(e.target.value)}
                   disabled={form.busy}
@@ -179,6 +196,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="text"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.price}
                   onChange={(e) => form.setPrice(e.target.value)}
                   disabled={form.busy}
@@ -192,6 +210,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="time"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.startTime}
                   onChange={(e) => form.setStartTime(e.target.value)}
                   disabled={form.busy}
@@ -202,6 +221,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="time"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.endTime}
                   onChange={(e) => form.setEndTime(e.target.value)}
                   disabled={form.busy}
@@ -236,11 +256,17 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               <div className="btn-group w-100" role="group">
                 <button
                   type="button"
-                  className={`btn btn-sm ${
+                  className="btn btn-sm text-uppercase"
+                  style={
                     publishOption === "now"
-                      ? "btn-info text-dark fw-semibold"
-                      : "btn-outline-secondary"
-                  }`}
+                      ? PRIMARY_BTN_STYLE
+                      : {
+                          ...RUSSO_ONE_STYLE,
+                          backgroundColor: "#1e2024",
+                          borderColor: ACCENT_COLOR,
+                          color: ACCENT_COLOR,
+                        }
+                  }
                   onClick={() => handlePublishModeChange("now")}
                   disabled={form.busy}
                 >
@@ -248,11 +274,17 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
-                  className={`btn btn-sm ${
+                  className="btn btn-sm text-uppercase"
+                  style={
                     publishOption === "scheduled"
-                      ? "btn-info text-dark fw-semibold"
-                      : "btn-outline-secondary"
-                  }`}
+                      ? PRIMARY_BTN_STYLE
+                      : {
+                          ...RUSSO_ONE_STYLE,
+                          backgroundColor: "#1e2024",
+                          borderColor: ACCENT_COLOR,
+                          color: ACCENT_COLOR,
+                        }
+                  }
                   onClick={() => handlePublishModeChange("scheduled")}
                   disabled={form.busy}
                 >
@@ -269,6 +301,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="datetime-local"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.publishAt}
                   onChange={(e) => form.setPublishAt(e.target.value)}
                   disabled={form.busy}
@@ -320,7 +353,8 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
             <button
               disabled={form.busy}
-              className="btn btn-info text-dark fw-semibold mt-1"
+              className="btn w-100 py-2 text-uppercase mt-1"
+              style={PRIMARY_BTN_STYLE}
             >
               {form.busy
                 ? "Сохранение..."
@@ -331,9 +365,12 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
           </div>
         </form>
 
-        <section className="card bg-body-tertiary border-secondary-subtle">
+        <section className="card bg-body-tertiary border border-secondary-subtle rounded-3">
           <div className="card-body">
-            <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
+            <div
+              className="small text-uppercase text-body-secondary mb-2"
+              style={RUSSO_ONE_STYLE}
+            >
               Прошлые анонсы
             </div>
             {announcementsQuery.isLoading ? (
@@ -356,7 +393,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                       key={item.id}
                       role="button"
                       tabIndex={0}
-                      className="card bg-dark border-secondary-subtle text-light"
+                      className="card bg-dark border-secondary-subtle text-light rounded-3"
                       style={{ cursor: "pointer" }}
                       onClick={() => form.beginEdit(item)}
                       onKeyDown={(e) => {
@@ -371,7 +408,15 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                           <div className="fw-semibold">
                             {item.title || "Анонс"}
                           </div>
-                          <span className="badge text-bg-secondary">
+                          <span
+                            className="badge border text-uppercase"
+                            style={{
+                              ...RUSSO_ONE_STYLE,
+                              backgroundColor: ACCENT_COLOR,
+                              borderColor: DARK_INK_COLOR,
+                              color: DARK_INK_COLOR,
+                            }}
+                          >
                             {item.status}
                           </span>
                         </div>
@@ -380,7 +425,10 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                             {desc}
                           </div>
                         )}
-                        <div className="small text-body-secondary mt-1">
+                        <div
+                          className="small text-body-secondary mt-1"
+                          style={{ fontVariantNumeric: "tabular-nums" }}
+                        >
                           {item.publish_at
                             ? new Date(item.publish_at).toLocaleString("ru-RU")
                             : "Без даты публикации"}

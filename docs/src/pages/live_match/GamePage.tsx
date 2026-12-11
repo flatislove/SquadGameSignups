@@ -44,6 +44,22 @@ interface PendingLiveSelection {
   liveMatches: LiveWorkspaceMatch[];
 }
 
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 function buildLineupsFromWorkspace(
   workspace: MatchWorkspaceResponse
 ): StoredGameLineups {
@@ -114,6 +130,10 @@ export const GamePage: React.FC<GamePageProps> = ({
   const [pendingPicker, setPendingPicker] = useState<PendingLiveSelection | null>(
     null
   );
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     const existing = getSessionToken();
@@ -230,48 +250,61 @@ export const GamePage: React.FC<GamePageProps> = ({
 
   if (selectedGame && viewMode === "lineups") {
     return (
-      <GameLineupsPage
-        gameId={selectedGame.id}
-        communityId={community.id}
-        apiBaseUrl={resolvedApiBaseUrl}
-        token={authToken}
-        initialTeams={currentLineups?.teams}
-        onLineupsChange={(payload) => {
-          setLineupsByGame((prev) => ({
-            ...prev,
-            [selectedGame.id]: payload,
-          }));
-        }}
-        onBack={() => {
-          void loadWorkspaceForGame(selectedGame.id);
-          setViewMode("match");
-        }}
-      />
+      <div
+        data-bs-theme="dark"
+        className="bg-body-tertiary border border-secondary-subtle text-light rounded-3 p-2"
+      >
+        <GameLineupsPage
+          gameId={selectedGame.id}
+          communityId={community.id}
+          apiBaseUrl={resolvedApiBaseUrl}
+          token={authToken}
+          initialTeams={currentLineups?.teams}
+          onLineupsChange={(payload) => {
+            setLineupsByGame((prev) => ({
+              ...prev,
+              [selectedGame.id]: payload,
+            }));
+          }}
+          onBack={() => {
+            void loadWorkspaceForGame(selectedGame.id);
+            setViewMode("match");
+          }}
+        />
+      </div>
     );
   }
 
   if (selectedGame && viewMode === "match") {
     return (
-      <GameMatchPage
-        gameId={selectedGame.id}
-        communityId={community.id}
-        apiBaseUrl={resolvedApiBaseUrl}
-        token={authToken}
-        initialTeams={currentLineups?.matchTeams}
-        initialPlayers={currentLineups?.matchPlayers}
-        initialWorkspace={currentWorkspace}
-        onOpenLineups={() => setViewMode("lineups")}
-        onBack={() => {
-          setPendingPicker(null);
-          setSelectedGame(null);
-          setViewMode("list");
-        }}
-      />
+      <div
+        data-bs-theme="dark"
+        className="bg-body-tertiary border border-secondary-subtle text-light rounded-3 p-2"
+      >
+        <GameMatchPage
+          gameId={selectedGame.id}
+          communityId={community.id}
+          apiBaseUrl={resolvedApiBaseUrl}
+          token={authToken}
+          initialTeams={currentLineups?.matchTeams}
+          initialPlayers={currentLineups?.matchPlayers}
+          initialWorkspace={currentWorkspace}
+          onOpenLineups={() => setViewMode("lineups")}
+          onBack={() => {
+            setPendingPicker(null);
+            setSelectedGame(null);
+            setViewMode("list");
+          }}
+        />
+      </div>
     );
   }
 
   return (
-    <>
+    <div
+      data-bs-theme="dark"
+      className="bg-body-tertiary border border-secondary-subtle text-light rounded-3 p-2"
+    >
       <GamesListPage
         apiBaseUrl={resolvedApiBaseUrl}
         communityId={community.id}
@@ -290,6 +323,6 @@ export const GamePage: React.FC<GamePageProps> = ({
           onCancel={() => setPendingPicker(null)}
         />
       )}
-    </>
+    </div>
   );
 };

@@ -1,4 +1,10 @@
 import React, { useEffect } from "react";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 import type { TeamRosterMember } from "./reports.types";
 
 export interface TeamRosterModalProps {
@@ -12,6 +18,10 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
   members,
   onClose,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -30,7 +40,7 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
   }, [onClose]);
 
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal fade show d-block"
@@ -43,14 +53,21 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
           className="modal-dialog modal-dialog-centered px-2"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
               <div>
-                <h5 className="modal-title fs-6 fw-bold mb-0">
+                <h5
+                  className="modal-title fs-6 text-uppercase mb-0"
+                  style={RUSSO_ONE_STYLE}
+                >
                   Состав команды «{teamName}»
                 </h5>
-                <div className="small text-secondary">
-                  Игроков в составе: {members.length}
+                <div
+                  className="small text-body-secondary"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  Игроков в составе:{" "}
+                  <span style={{ color: ACCENT_COLOR }}>{members.length}</span>
                 </div>
               </div>
               <button
@@ -61,25 +78,32 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
               />
             </div>
 
-            <div className="modal-body">
+            <div className="modal-body bg-dark border-top border-secondary rounded-bottom-3">
               {members.length === 0 ? (
-                <div className="small text-secondary py-2">
+                <div className="small text-body-secondary py-2 mb-3">
                   Состав команды за этот день не указан.
                 </div>
               ) : (
-                <div className="list-group list-group-flush mb-3">
+                <div className="d-grid gap-2 mb-3">
                   {members.map((member, idx) => (
                     <div
                       key={`${member.id}-${idx}`}
-                      className="list-group-item bg-dark text-light border-secondary px-2 py-2 d-flex justify-content-between align-items-center"
+                      className="bg-body-tertiary text-light border border-secondary-subtle rounded-3 px-3 py-2 d-flex justify-content-between align-items-center"
                     >
                       <div>
-                        <span className="text-secondary small me-2">
+                        <span
+                          className="small me-2"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            color: ACCENT_COLOR,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
                           {idx + 1}.
                         </span>
                         <span className="fw-semibold">{member.name}</span>
                         {member.username && (
-                          <span className="small text-secondary ms-2">
+                          <span className="small text-body-secondary ms-2">
                             @{member.username.replace(/^@/, "")}
                           </span>
                         )}
@@ -91,7 +115,8 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
 
               <button
                 type="button"
-                className="btn btn-outline-secondary text-light w-100 py-2"
+                className="btn w-100 py-2 text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 onClick={onClose}
               >
                 Закрыть
@@ -100,6 +125,6 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

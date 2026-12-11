@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSignupSession } from "../../app/providers";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
@@ -20,6 +20,13 @@ import {
   SignupParticipantsList,
   type ReceiptCheckResponse,
 } from "./SignupParticipantsList";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface SignupGameDetailsProps {
   apiBaseUrl?: string;
@@ -71,6 +78,10 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const [checkUploadStatus, setCheckUploadStatus] = useState<
     "idle" | "uploading" | "success" | "error"
   >("idle");
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
   const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
@@ -398,8 +409,17 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   if (detailQuery.isLoading) {
     return (
-      <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
-        <button type="button" className="btn btn-sm btn-outline-secondary mb-2" onClick={onBack}>
+      <div
+        data-bs-theme="dark"
+        className="container py-2 text-light"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-secondary text-uppercase mb-2"
+          style={RUSSO_ONE_STYLE}
+          onClick={onBack}
+        >
           ← К списку игр
         </button>
         <div className="text-body-secondary py-3 small">Загрузка страницы записи...</div>
@@ -409,8 +429,17 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   if (detailQuery.isError || !detailQuery.data) {
     return (
-      <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
-        <button type="button" className="btn btn-sm btn-outline-secondary mb-2" onClick={onBack}>
+      <div
+        data-bs-theme="dark"
+        className="container py-2 text-light"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-secondary text-uppercase mb-2"
+          style={RUSSO_ONE_STYLE}
+          onClick={onBack}
+        >
           ← К списку игр
         </button>
         <div className="alert alert-danger py-2 small">
@@ -435,11 +464,16 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       : "Игра";
 
   return (
-    <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
+    <div
+      data-bs-theme="dark"
+      className="container py-2 text-light"
+      style={{ fontVariantNumeric: "tabular-nums" }}
+    >
       <div className="d-flex align-items-center justify-content-between mb-2">
         <button
           type="button"
-          className="btn btn-sm btn-outline-secondary py-1"
+          className="btn btn-sm btn-outline-secondary text-uppercase py-1"
+          style={RUSSO_ONE_STYLE}
           onClick={() => {
             setConfirmCancel(false);
             onBack();
@@ -447,13 +481,23 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         >
           ← К списку игр
         </button>
-        <span className="small text-body-secondary fw-semibold">Запись</span>
+        <span
+          className="small text-uppercase"
+          style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+        >
+          Запись
+        </span>
       </div>
 
       {/* Верхний блок: компактная информация об игре */}
-      <div className="card bg-body-tertiary border mb-2">
+      <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-2">
         <div className="card-body p-3">
-          <div className="fw-bold mb-2">{displayTitle}</div>
+          <div
+            className="text-uppercase mb-2"
+            style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+          >
+            {displayTitle}
+          </div>
           <div className="row g-2 small">
             <div className="col-6">
               <div className="text-body-secondary">Группа</div>
@@ -492,13 +536,24 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         <div className="small text-body-secondary mb-1">
           Ваш статус:{" "}
           <span
-            className={`badge ${
-              userSignupStatus === "confirmed"
-                ? "text-bg-success"
-                : userSignupStatus === "reserve"
-                  ? "text-bg-info text-dark"
-                  : "text-bg-secondary"
-            }`}
+            className="badge border text-uppercase"
+            style={{
+              ...RUSSO_ONE_STYLE,
+              backgroundColor:
+                userSignupStatus === "confirmed"
+                  ? ACCENT_COLOR
+                  : userSignupStatus === "reserve"
+                    ? "#0dcaf0"
+                    : DARK_INK_COLOR,
+              borderColor:
+                userSignupStatus === "confirmed" || userSignupStatus === "reserve"
+                  ? DARK_INK_COLOR
+                  : "#6c757d",
+              color:
+                userSignupStatus === "confirmed" || userSignupStatus === "reserve"
+                  ? DARK_INK_COLOR
+                  : "#adb5bd",
+            }}
           >
             {userSignupStatus === "confirmed"
               ? "В основе"
@@ -517,7 +572,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
           canSignupToGame ? (
             <button
               type="button"
-              className={`btn ${isMainFull ? "btn-outline-warning" : "btn-primary"} btn-sm w-100 py-2 fw-semibold`}
+              className="btn w-100 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               disabled={signupMutation.isPending}
               onClick={() => signupMutation.mutate()}
             >
@@ -539,7 +595,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             {!isGameClosed && (
               <button
                 type="button"
-                className="btn btn-outline-danger btn-sm w-100 py-2 fw-semibold"
+                className="btn btn-outline-danger btn-sm w-100 py-2 text-uppercase"
+                style={RUSSO_ONE_STYLE}
                 disabled={cancelMutation.isPending}
                 onClick={() => setConfirmCancel(true)}
               >
@@ -563,7 +620,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
             <button
               type="button"
-              className="btn btn-outline-primary btn-sm w-100 py-2 fw-semibold"
+              className="btn w-100 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               disabled={checkUploadStatus === "uploading"}
               onClick={() => fileInputRef.current?.click()}
             >
@@ -580,6 +638,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                 <button
                   type="button"
                   className="btn btn-link btn-sm p-0 text-decoration-none"
+                  style={{ color: ACCENT_COLOR }}
                   onClick={() => {
                     setCheckFile(null);
                     setCheckUploadStatus("idle");
@@ -601,7 +660,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             )}
           </div>
         ) : (
-          <div className="card bg-body-tertiary border-danger">
+          <div className="card bg-body-tertiary text-light border-danger rounded-3">
             <div className="card-body p-2">
               <div className="small fw-semibold mb-2">
                 Подтвердить отмену записи? Запись будет удалена из базы, а первый из резерва перейдёт в основной список.
@@ -609,7 +668,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
               <div className="d-flex gap-2">
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm flex-fill fw-semibold"
+                  className="btn btn-danger btn-sm flex-fill text-uppercase"
+                  style={RUSSO_ONE_STYLE}
                   disabled={cancelMutation.isPending}
                   onClick={() => cancelMutation.mutate()}
                 >
@@ -617,7 +677,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm flex-fill"
+                  className="btn btn-secondary btn-sm flex-fill text-uppercase"
+                  style={RUSSO_ONE_STYLE}
                   disabled={cancelMutation.isPending}
                   onClick={() => setConfirmCancel(false)}
                 >
@@ -631,14 +692,20 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
       {/* Блок ручного добавления нескольких игроков из базы — только для админа */}
       {canManage && (
-        <div className="card bg-body-tertiary border mb-3">
+        <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
           <div className="card-body p-3">
             <div className="d-flex justify-content-between align-items-center mb-2">
-              <div className="fw-bold small">Добавить игроков из базы</div>
+              <div
+                className="small text-uppercase"
+                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+              >
+                Добавить игроков из базы
+              </div>
               {selectedPlayerIds.length > 0 && (
                 <button
                   type="button"
                   className="btn btn-link btn-sm p-0 small text-decoration-none"
+                  style={{ color: ACCENT_COLOR }}
                   disabled={addPlayersMutation.isPending}
                   onClick={() => setSelectedPlayerIds([])}
                 >
@@ -649,7 +716,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
             <input
               type="search"
-              className="form-control form-control-sm mb-2"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle mb-2"
               placeholder="Поиск по имени или @username..."
               aria-label="Поиск игроков из базы"
               value={playerSearch}
@@ -658,7 +725,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             />
 
             <div
-              className="border rounded-2 bg-body p-2 mb-2 d-flex flex-column gap-1"
+              className="border border-secondary-subtle rounded-2 bg-dark p-2 mb-2 d-flex flex-column gap-1"
               style={{ maxHeight: "180px", overflowY: "auto" }}
             >
               {playersQuery.isLoading ? (
@@ -693,7 +760,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
             <button
               type="button"
-              className="btn btn-sm btn-primary w-100 fw-semibold"
+              className="btn btn-sm w-100 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               disabled={selectedPlayerIds.length === 0 || addPlayersMutation.isPending}
               onClick={handleAddPlayersManual}
             >

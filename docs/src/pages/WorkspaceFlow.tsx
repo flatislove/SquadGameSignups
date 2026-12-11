@@ -21,6 +21,10 @@ import { ReportsPage } from "./reports/ReportsPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
+import {
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "./live_match/matchPage.types";
 
 type ActiveView = "menu" | MenuSection;
 type MatchSubView = "match" | "lineups";
@@ -73,6 +77,10 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
   const isCommunityAdmin = isManagerRole(community.role);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     if (token && token.trim()) {
@@ -258,7 +266,8 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
           <div className="container pt-3 pb-1">
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary"
+              className="btn btn-sm btn-outline-secondary text-uppercase"
+              style={RUSSO_ONE_STYLE}
               onClick={() => setView("menu")}
             >
               ← В меню

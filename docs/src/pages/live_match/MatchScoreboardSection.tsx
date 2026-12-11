@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useRef } from "react";
-import type { MatchTeam } from "./matchPage.types";
+import {
+  ACCENT_COLOR,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+  type MatchTeam,
+} from "./matchPage.types";
 
 export interface ScoreAnimState {
   dir: "up" | "down" | "none";
@@ -139,12 +144,12 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
   };
 
-  const animClass =
+  const animColor =
     anim.tick === 0 || anim.dir === "none"
-      ? ""
+      ? ACCENT_COLOR
       : anim.dir === "up"
-        ? "text-success"
-        : "text-warning";
+        ? "#4ade80"
+        : "#fbbf24";
 
   return (
     <div
@@ -154,11 +159,16 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       aria-label={`${label}: ${value}`}
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
-      className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
+      className="card bg-body-tertiary border border-secondary-subtle rounded-3 text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
     >
       <div
         key={`${side}-${anim.tick}`}
-        className={`fw-bold fs-1 lh-1 ${animClass}`}
+        className="fs-1 lh-1"
+        style={{
+          ...RUSSO_ONE_STYLE,
+          color: animColor,
+          fontVariantNumeric: "tabular-nums",
+        }}
       >
         {value}
       </div>
@@ -179,8 +189,12 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
   onChangeRightTeam,
   onSwipeDelta,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="row g-2 align-items-center mb-2">
         <div className="col">
           <SwipeDigitZone
@@ -191,7 +205,12 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
             onSwipeDelta={onSwipeDelta}
           />
         </div>
-        <div className="col-auto px-1 fw-bold fs-4 text-secondary">:</div>
+        <div
+          className="col-auto px-1 fs-4 text-body-secondary"
+          style={RUSSO_ONE_STYLE}
+        >
+          :
+        </div>
         <div className="col">
           <SwipeDigitZone
             side="right"
@@ -207,7 +226,8 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
         <div className="col-6">
           <select
             aria-label="Левая команда"
-            className="form-select form-select-sm bg-dark text-light border-secondary"
+            className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
+            style={RUSSO_ONE_STYLE}
             value={leftTeamId}
             onChange={(e) => onChangeLeftTeam(e.target.value)}
           >
@@ -221,7 +241,8 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
         <div className="col-6">
           <select
             aria-label="Правая команда"
-            className="form-select form-select-sm bg-dark text-light border-secondary"
+            className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
+            style={RUSSO_ONE_STYLE}
             value={rightTeamId}
             onChange={(e) => onChangeRightTeam(e.target.value)}
           >
@@ -233,6 +254,6 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
           </select>
         </div>
       </div>
-    </>
+    </div>
   );
 };

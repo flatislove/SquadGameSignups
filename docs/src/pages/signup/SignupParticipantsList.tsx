@@ -1,5 +1,11 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 export interface ReceiptCheckResponse {
   success?: boolean;
@@ -45,17 +51,37 @@ const formatPaymentLabel = (status: PaymentStatus): string => {
   }
 };
 
-const paymentBadgeVariant = (status: PaymentStatus): string => {
+const paymentBadgeStyle = (status: PaymentStatus): React.CSSProperties => {
   switch (status) {
     case "approved":
-      return "text-bg-success";
+      return {
+        ...RUSSO_ONE_STYLE,
+        backgroundColor: "#198754",
+        border: `1px solid ${DARK_INK_COLOR}`,
+        color: "#ffffff",
+      };
     case "pending":
-      return "text-bg-warning text-dark";
+      return {
+        ...RUSSO_ONE_STYLE,
+        backgroundColor: ACCENT_COLOR,
+        border: `1px solid ${DARK_INK_COLOR}`,
+        color: DARK_INK_COLOR,
+      };
     case "rejected":
-      return "text-bg-danger";
+      return {
+        ...RUSSO_ONE_STYLE,
+        backgroundColor: "#dc3545",
+        border: `1px solid ${DARK_INK_COLOR}`,
+        color: "#ffffff",
+      };
     case "unpaid":
     default:
-      return "text-bg-secondary";
+      return {
+        ...RUSSO_ONE_STYLE,
+        backgroundColor: DARK_INK_COLOR,
+        border: "1px solid #6c757d",
+        color: "#adb5bd",
+      };
   }
 };
 
@@ -73,6 +99,10 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   onChangePayment,
   onRemoveParticipant,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   const renderParticipantRow = (
     participant: SignupParticipant,
     index: number,
@@ -81,8 +111,15 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     const isPaid =
       Boolean(participant.is_paid) || participant.payment_status === "approved";
     const rowClasses = isPaid
-      ? "bg-warning text-dark border border-warning fw-semibold"
-      : "bg-body-secondary border border-secondary-subtle text-body";
+      ? "text-dark fw-semibold"
+      : "bg-dark border border-secondary-subtle text-light";
+    const rowStyle: React.CSSProperties | undefined = isPaid
+      ? {
+          backgroundColor: ACCENT_COLOR,
+          border: `1px solid ${DARK_INK_COLOR}`,
+          color: DARK_INK_COLOR,
+        }
+      : undefined;
     const isRowBusy = busyEntryId === participant.id;
     const isPaymentBusy = busyPaymentId === participant.id;
 
@@ -90,11 +127,31 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
       <div
         key={participant.id}
         className={`d-flex align-items-center justify-content-between gap-2 px-2 py-1 rounded-2 ${rowClasses}`}
+        style={rowStyle}
       >
         <div className="d-flex align-items-center gap-2 text-truncate small">
-          <span className="fw-bold">{index + 1}.</span>
+          <span
+            style={{
+              ...RUSSO_ONE_STYLE,
+              color: isPaid ? DARK_INK_COLOR : ACCENT_COLOR,
+            }}
+          >
+            {index + 1}.
+          </span>
           <span className="text-truncate">{participant.player_name}</span>
-          {inReserve && <span className="badge text-bg-secondary">Резерв</span>}
+          {inReserve && (
+            <span
+              className="badge border text-uppercase"
+              style={{
+                ...RUSSO_ONE_STYLE,
+                backgroundColor: DARK_INK_COLOR,
+                borderColor: "#6c757d",
+                color: "#e9ecef",
+              }}
+            >
+              Резерв
+            </span>
+          )}
         </div>
 
         <div className="d-flex align-items-center gap-1 flex-shrink-0">
@@ -128,17 +185,20 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                   aria-label={formatPaymentLabel(participant.payment_status)}
                   disabled={isPaymentBusy || isPaymentPending}
                 >
-                  <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
+                  <span
+                    className="badge text-uppercase"
+                    style={paymentBadgeStyle(participant.payment_status)}
+                  >
                     {formatPaymentLabel(participant.payment_status)}
                   </span>
                 </button>
-                <ul className="dropdown-menu dropdown-menu-end p-2">
+                <ul className="dropdown-menu dropdown-menu-end bg-dark border-secondary-subtle p-2">
                   {(["unpaid", "pending", "approved", "rejected"] as PaymentStatus[]).map(
                     (status) => (
                       <li key={status}>
                         <button
                           type="button"
-                          className="dropdown-item py-1"
+                          className="dropdown-item text-light py-1"
                           disabled={status === participant.payment_status || isPaymentBusy}
                           onClick={() => onChangePayment(participant, status)}
                         >
@@ -162,7 +222,10 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               </button>
             </>
           ) : (
-            <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
+            <span
+              className="badge text-uppercase"
+              style={paymentBadgeStyle(participant.payment_status)}
+            >
               {formatPaymentLabel(participant.payment_status)}
             </span>
           )}
@@ -172,10 +235,16 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   };
 
   return (
-    <div className="card bg-body-tertiary border">
+    <div
+      data-bs-theme="dark"
+      className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3"
+    >
       <div className="card-body p-3">
         <div className="d-flex justify-content-between align-items-center mb-2">
-          <div className="fw-bold small">
+          <div
+            className="small text-uppercase"
+            style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+          >
             Записаны ({confirmedList.length}/{playerLimit})
           </div>
         </div>
@@ -188,8 +257,13 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
           </div>
         )}
 
-        <div className="mt-3 pt-2 border-top">
-          <div className="fw-bold small mb-2">Резерв ({reserveList.length})</div>
+        <div className="mt-3 pt-2 border-top border-secondary-subtle">
+          <div
+            className="small text-uppercase mb-2"
+            style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+          >
+            Резерв ({reserveList.length})
+          </div>
           {reserveList.length === 0 ? (
             <div className="small text-body-secondary">Резерв пуст.</div>
           ) : (

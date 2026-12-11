@@ -6,6 +6,12 @@ import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
 import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
 import { SettingsDataPage } from "./settings/SettingsDataPage";
 import { SettingsActivityPage } from "./settings/SettingsActivityPage";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "./live_match/matchPage.types";
 
 type SettingsSection = "participants" | "venues" | "activities" | "data";
 
@@ -33,6 +39,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [section, setSection] = useState<SettingsSection | null>(null);
   const communityId = String(community.id);
   const isManager = isManagerRole(community.role);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     setSection(null);
@@ -83,19 +93,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   return (
     <SubScreen title="Настройки" onBack={onBack}>
-      <div data-bs-theme="dark" className="d-grid gap-2">
+      <div data-bs-theme="dark" className="text-light d-grid gap-2">
+        <div
+          className="small text-truncate mb-1"
+          style={{ color: ACCENT_COLOR }}
+        >
+          {community.title}
+        </div>
         {SECTION_ITEMS.map((item) => (
           <button
             key={item.key}
             type="button"
-            className="btn btn-info text-dark fw-semibold d-flex align-items-center justify-content-between py-2 px-3"
+            className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
+            style={PRIMARY_BTN_STYLE}
             onClick={() => setSection(item.key)}
           >
             <span className="d-flex align-items-center gap-2">
               <span aria-hidden="true">{item.icon}</span>
               <span>{item.label}</span>
             </span>
-            <span aria-hidden="true">→</span>
+            <span style={RUSSO_ONE_STYLE} aria-hidden="true">
+              →
+            </span>
           </button>
         ))}
       </div>

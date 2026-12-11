@@ -10,6 +10,12 @@ import {
 import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "./live_match/matchPage.types";
 
 type ManagementSection = "games" | "announcements" | "signup" | "settings" | "gameDetails";
 
@@ -77,6 +83,10 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   const isManager = isManagerRole(community.role);
 
   useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
+  useEffect(() => {
     setSection(null);
     setSelectedGameId(null);
   }, [communityId]);
@@ -138,7 +148,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
           title={`Запись · ${community.title}`}
           onBack={() => setSelectedGameId(null)}
         >
-          <div data-bs-theme="dark">
+          <div data-bs-theme="dark" className="text-light">
             <SignupGameDetails
               apiBaseUrl={apiBaseUrl}
               communityId={communityId}
@@ -157,7 +167,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
         title={`Запись · ${community.title}`}
         onBack={() => setSection(null)}
       >
-        <div data-bs-theme="dark">
+        <div data-bs-theme="dark" className="text-light">
           <SignupGamesList
             communityId={communityId}
             token={resolvedToken}
@@ -178,19 +188,26 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
 
   return (
     <SubScreen title="Управление" onBack={onBack}>
-      <div data-bs-theme="dark" className="d-grid gap-2">
+      <div data-bs-theme="dark" className="text-light d-grid gap-2">
+        <div
+          className="small text-truncate mb-1"
+          style={{ color: ACCENT_COLOR }}
+        >
+          {community.title}
+        </div>
         {MANAGEMENT_MENU_ITEMS.map((item) => (
           <button
             key={item.section}
             type="button"
-            className="btn btn-info text-dark fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+            className="btn w-100 py-2 px-3 text-uppercase text-start d-flex justify-content-between align-items-center gap-2"
+            style={PRIMARY_BTN_STYLE}
             onClick={() => openSection(item.section)}
           >
             <span className="d-flex align-items-center gap-2 text-truncate">
               <span aria-hidden="true">{item.icon}</span>
               <span className="text-truncate">{item.label}</span>
             </span>
-            <span className="fw-bold flex-shrink-0" aria-hidden="true">
+            <span style={RUSSO_ONE_STYLE} aria-hidden="true">
               ›
             </span>
           </button>

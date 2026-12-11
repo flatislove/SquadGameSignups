@@ -10,11 +10,21 @@ import { fetchMyCommunities, type UserCommunity } from '../features/communities/
 import type { ProblemDetails } from '../shared/api/http-client';
 import { getTelegramInitData } from '../shared/telegram/telegram-env';
 import { WorkspaceFlow } from '../pages/WorkspaceFlow';
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from './live_match/matchPage.types';
 
 export function MenuLoginPage() {
   const [token, setToken] = useState<string | null>(() => getSessionToken());
   const [selectedId, setSelectedId] = useState<string>('');
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const authMutation = useMutation({
     mutationFn: async () => {
@@ -131,15 +141,21 @@ export function MenuLoginPage() {
   return (
     <div data-bs-theme="dark" className="bg-dark text-light min-vh-100">
       <main className="container py-4" style={{ maxWidth: 480 }}>
-        <div className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm">
+        <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm">
           <div className="card-body p-4">
-            <h1 className="h5 mb-2 text-info">Вход</h1>
+            <h1
+              className="h5 text-uppercase mb-2"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
+              Вход
+            </h1>
             <p className="text-body-secondary small mb-4">{subtitleText}</p>
 
             {isLoading && (
               <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
                 <span
-                  className="spinner-border spinner-border-sm text-info"
+                  className="spinner-border spinner-border-sm"
+                  style={{ color: ACCENT_COLOR }}
                   aria-hidden="true"
                 />
                 <span>Загрузка групп...</span>
@@ -152,7 +168,8 @@ export function MenuLoginPage() {
                 {error.detail && <div className="small mt-1">{error.detail}</div>}
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-danger mt-2"
+                  className="btn btn-sm btn-outline-danger text-uppercase mt-2"
+                  style={RUSSO_ONE_STYLE}
                   onClick={() => {
                     applyMutation.reset();
                     if (error.status === 401 || !token || authMutation.error) {
@@ -199,7 +216,8 @@ export function MenuLoginPage() {
 
                 <button
                   type="button"
-                  className="btn btn-info text-dark fw-semibold w-100"
+                  className="btn w-100 py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   disabled={!selectedCommunity || applyMutation.isPending}
                   onClick={handleApply}
                 >

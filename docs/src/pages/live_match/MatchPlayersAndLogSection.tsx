@@ -1,5 +1,13 @@
-import React, { useMemo } from "react";
-import type { MatchLogEntry, MatchPlayer } from "./matchPage.types";
+import React, { useEffect, useMemo } from "react";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+  type MatchLogEntry,
+  type MatchPlayer,
+} from "./matchPage.types";
 
 export interface MatchPlayersAndLogSectionProps {
   leftPlayers: MatchPlayer[];
@@ -22,10 +30,14 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   onReset,
   onOpenFinishModal,
 }) => {
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
+
   const renderPlayerColumn = (items: MatchPlayer[], emptyLabel: string) => (
     <div className="d-flex flex-column gap-1 h-100" style={{ minHeight: 0 }}>
       {items.length === 0 ? (
-        <div className="card bg-dark text-secondary border border-secondary px-2 py-1 small flex-fill d-flex align-items-center justify-content-center text-center">
+        <div className="card bg-body-tertiary text-body-secondary border border-secondary-subtle rounded-3 px-2 py-1 small flex-fill d-flex align-items-center justify-content-center text-center">
           {emptyLabel}
         </div>
       ) : (
@@ -33,12 +45,17 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
           <button
             key={player.id}
             type="button"
-            className="btn btn-outline-info text-start px-2 py-1 d-flex flex-column justify-content-center w-100 flex-fill"
-            style={{ minHeight: 0 }}
+            className="btn text-start px-2 py-1 d-flex flex-column justify-content-center w-100 flex-fill"
+            style={{ ...PRIMARY_BTN_STYLE, minHeight: 0 }}
             onClick={() => onSelectPlayer(player)}
           >
-            <span className="fw-semibold text-truncate lh-sm">{player.name}</span>
-            <span className="small opacity-75 text-truncate lh-sm">
+            <span className="text-truncate lh-sm" style={RUSSO_ONE_STYLE}>
+              {player.name}
+            </span>
+            <span
+              className="small text-truncate lh-sm"
+              style={{ color: DARK_INK_COLOR, opacity: 0.85 }}
+            >
               {player.username || "\u00A0"}
             </span>
           </button>
@@ -61,7 +78,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
 
   return (
     <div
-      className="d-flex flex-column flex-grow-1 overflow-hidden"
+      data-bs-theme="dark"
+      className="d-flex flex-column flex-grow-1 overflow-hidden text-light"
       style={{ minHeight: 0 }}
     >
       <div
@@ -77,10 +95,13 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
       </div>
 
       <div
-        className="card bg-dark text-light border border-secondary px-3 py-2 mb-2 flex-shrink-0 overflow-hidden"
+        className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 px-3 py-2 mb-2 flex-shrink-0 overflow-hidden"
         style={{ maxHeight: "130px" }}
       >
-        <div className="small fw-semibold text-secondary mb-1">
+        <div
+          className="small text-body-secondary text-uppercase mb-1"
+          style={RUSSO_ONE_STYLE}
+        >
           Лог активностей ({activityLogs.length})
         </div>
         {visibleLogs.length > 0 ? (
@@ -96,7 +117,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
                 }`}
               >
                 <span className="text-truncate">
-                  <span className="text-secondary me-1">{entry.timestamp}</span>
+                  <span className="text-body-secondary me-1">{entry.timestamp}</span>
                   <strong className="me-1">[{entry.teamName}]</strong>
                   <span>{entry.playerName}:</span> {entry.actionTitle}
                 </span>
@@ -104,7 +125,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
             ))}
           </div>
         ) : (
-          <div className="text-secondary" style={{ fontSize: "0.95em" }}>
+          <div className="text-body-secondary" style={{ fontSize: "0.95em" }}>
             Пока нет записей
           </div>
         )}
@@ -113,7 +134,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
       <div className="mt-auto flex-shrink-0">
         <button
           type="button"
-          className="btn btn-outline-secondary btn-sm text-light w-100 py-1 mb-2"
+          className="btn btn-sm w-100 py-1 mb-2 text-uppercase"
+          style={PRIMARY_BTN_STYLE}
           onClick={onUndoAction}
           disabled={isUndoing}
         >
@@ -124,7 +146,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
           <div className="col-6">
             <button
               type="button"
-              className="btn btn-outline-secondary text-light w-100 py-2 fw-semibold"
+              className="btn w-100 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               onClick={onReset}
               disabled={isUndoing}
             >
@@ -134,7 +157,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
           <div className="col-6">
             <button
               type="button"
-              className="btn btn-success w-100 py-2 fw-semibold"
+              className="btn w-100 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
               onClick={onOpenFinishModal}
               disabled={isUndoing}
             >

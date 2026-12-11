@@ -1,7 +1,12 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../shared/api/http-client";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
 import type { ReceiptCheckResponse } from "./SignupParticipantsList";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface SignupReceiptPanelProps {
   apiBaseUrl?: string;
@@ -47,6 +52,10 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   const [checkUploadStatus, setCheckUploadStatus] = useState<
     "idle" | "uploading" | "success" | "error"
   >("idle");
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -141,7 +150,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   };
 
   return (
-    <div className="d-flex flex-column gap-2">
+    <div data-bs-theme="dark" className="d-flex flex-column gap-2 text-light">
       <input
         ref={fileInputRef}
         type="file"
@@ -158,7 +167,8 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
 
       <button
         type="button"
-        className="btn btn-outline-primary btn-sm w-100 py-2 fw-semibold"
+        className="btn w-100 py-2 text-uppercase"
+        style={PRIMARY_BTN_STYLE}
         disabled={checkUploadStatus === "uploading"}
         onClick={() => fileInputRef.current?.click()}
       >
@@ -175,6 +185,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           <button
             type="button"
             className="btn btn-link btn-sm p-0 text-decoration-none"
+            style={{ color: ACCENT_COLOR }}
             onClick={() => {
               setCheckFile(null);
               setCheckUploadStatus("idle");

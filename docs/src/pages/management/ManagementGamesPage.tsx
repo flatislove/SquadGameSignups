@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import type { GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
@@ -10,6 +10,13 @@ import {
   isClosedGameStatus,
 } from "../../shared/game-status";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 
 interface ManagementGamesPageProps {
   community: UserCommunity;
@@ -70,6 +77,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     gameId: string;
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
     queryKey: ["management-games", communityId, effectiveBaseUrl],
@@ -141,23 +152,35 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             onSelectGame?.(g.id);
           }
         }}
-        className={`card bg-body-tertiary text-light border border-secondary-subtle ${
-          isClosing ? "opacity-70" : ""
+        className={`card bg-dark text-light border border-secondary-subtle rounded-3 ${
+          isClosing ? "opacity-75" : ""
         }`}
       >
         <div className="card-body p-3">
           <div className="d-flex justify-content-between align-items-start gap-2">
             <div>
-              <div className="fw-semibold">
+              <div className="text-uppercase" style={RUSSO_ONE_STYLE}>
                 {g.title || `Игра ${g.game_date}`}
               </div>
-              <div className="small text-body-secondary mt-1">
+              <div
+                className="small text-body-secondary mt-1"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
                 {g.game_date} · {formatTimeRange(g.start_time, g.end_time)}
               </div>
-              <div className="small text-info mt-1">{renderCounter(g)}</div>
+              <div
+                className="small mt-1"
+                style={{
+                  ...RUSSO_ONE_STYLE,
+                  color: ACCENT_COLOR,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {renderCounter(g)}
+              </div>
             </div>
             <div className="d-flex flex-column align-items-end gap-1">
-              <span className={statusBadgeClass(g.status)}>
+              <span style={statusBadgeStyle(g.status)}>
                 {formatGameStatus(g.status)}
               </span>
               <button
@@ -167,7 +190,8 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                   e.stopPropagation();
                   void closeGame(g);
                 }}
-                className="btn btn-sm btn-outline-danger"
+                className="btn btn-sm text-uppercase"
+                style={PRIMARY_BTN_STYLE}
               >
                 {isClosing ? "Закрытие..." : "Закрыть игру"}
               </button>
@@ -186,22 +210,34 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
         type="button"
         disabled={isDisabled}
         onClick={() => void onSelectGame?.(g.id)}
-        className={`btn card bg-body-tertiary text-light border border-secondary-subtle text-start p-3 ${
+        className={`btn card bg-dark text-light border border-secondary-subtle rounded-3 text-start p-3 ${
           isClosedGameStatus(g.status) ? "opacity-75" : ""
         }`}
       >
         <div className="d-flex justify-content-between align-items-start gap-2">
           <div>
-            <div className="fw-semibold fs-6">
+            <div className="fs-6 text-uppercase" style={RUSSO_ONE_STYLE}>
               {g.title || `Игра ${g.game_date}`}
             </div>
-            <div className="small text-body-secondary mt-1">
+            <div
+              className="small text-body-secondary mt-1"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
               {g.game_date} · {formatTimeRange(g.start_time, g.end_time)}
             </div>
-            <div className="small text-info mt-1">{renderCounter(g)}</div>
+            <div
+              className="small mt-1"
+              style={{
+                ...RUSSO_ONE_STYLE,
+                color: ACCENT_COLOR,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {renderCounter(g)}
+            </div>
           </div>
           <div className="d-flex flex-column align-items-end gap-1">
-            <span className={statusBadgeClass(g.status)}>
+            <span style={statusBadgeStyle(g.status)}>
               {formatGameStatus(g.status)}
             </span>
           </div>
@@ -215,12 +251,15 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
       <div data-bs-theme="dark" className="text-light">
         <div className="small text-body-secondary mb-3">
           Редактирование игр и активностей ·{" "}
-          <span className="text-info fw-semibold">{community.title}</span>
+          <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
         </div>
 
         {gamesQuery.isLoading ? (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-3">
-            <span className="spinner-border spinner-border-sm text-info" />
+            <span
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
+            />
             <span className="small">Загрузка игр сообщества...</span>
           </div>
         ) : loadError ? (
@@ -228,7 +267,8 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             {loadError.message}
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={() => void gamesQuery.refetch()}
             >
               Повторить
@@ -237,10 +277,13 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
         ) : (
           <>
             {unfinishedGames.length > 0 && (
-              <div className="card bg-body-tertiary border-secondary-subtle mb-4">
+              <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 mb-4">
                 <div className="card-body py-2">
                   <div className="d-flex justify-content-between align-items-center mb-2">
-                    <div className="small text-uppercase text-body-secondary fw-semibold">
+                    <div
+                      className="small text-uppercase text-body-secondary"
+                      style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                    >
                       Незавершённые игры ({unfinishedGames.length})
                     </div>
                     {closeError && (
@@ -248,7 +291,8 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                         {closeError.message}
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-danger ms-2"
+                          className="btn btn-sm text-uppercase ms-2"
+                          style={PRIMARY_BTN_STYLE}
                           onClick={() => setCloseError(null)}
                         >
                           Закрыть
@@ -258,7 +302,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                   </div>
                   {groupByDate(unfinishedGames).map(([date, items]) => (
                     <div key={date} className="mb-3">
-                      <div className="small text-body-secondary mb-2">
+                      <div
+                        className="small text-body-secondary mb-2"
+                        style={{ fontVariantNumeric: "tabular-nums" }}
+                      >
                         {formatDateLabel(date)}
                       </div>
                       <div className="d-grid gap-2">
@@ -270,16 +317,22 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
               </div>
             )}
             {finishedGames.length > 0 && (
-              <div className="card bg-body-tertiary border-secondary-subtle">
+              <div className="card bg-body-tertiary border border-secondary-subtle rounded-3">
                 <div className="card-body py-2">
                   <div className="d-flex justify-content-between align-items-center mb-2">
-                    <div className="small text-uppercase text-body-secondary fw-semibold">
+                    <div
+                      className="small text-uppercase text-body-secondary"
+                      style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                    >
                       Завершённые игры ({finishedGames.length})
                     </div>
                   </div>
                   {groupByDate(finishedGames).map(([date, items]) => (
                     <div key={date} className="mb-3">
-                      <div className="small text-body-secondary mb-2">
+                      <div
+                        className="small text-body-secondary mb-2"
+                        style={{ fontVariantNumeric: "tabular-nums" }}
+                      >
                         {formatDateLabel(date)}
                       </div>
                       <div className="d-grid gap-2">
@@ -291,7 +344,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
               </div>
             )}
             {unfinishedGames.length === 0 && finishedGames.length === 0 && (
-              <div className="card bg-body-tertiary border-secondary-subtle">
+              <div className="card bg-body-tertiary border border-secondary-subtle rounded-3">
                 <div className="card-body py-3 text-center small text-body-secondary">
                   Игр в сообществе пока нет.
                 </div>
@@ -325,11 +378,20 @@ function groupByDate(
   );
 }
 
-function statusBadgeClass(status: string | null | undefined): string {
+function statusBadgeStyle(status: string | null | undefined): React.CSSProperties {
   const closed = isClosedGameStatus(status);
-  return closed
-    ? "badge text-bg-dark border border-secondary-subtle"
-    : "badge text-bg-secondary";
+  return {
+    ...RUSSO_ONE_STYLE,
+    display: "inline-block",
+    padding: "0.25rem 0.5rem",
+    borderRadius: "0.375rem",
+    fontSize: "0.75rem",
+    lineHeight: 1,
+    textTransform: "uppercase",
+    backgroundColor: closed ? DARK_INK_COLOR : ACCENT_COLOR,
+    border: `1px solid ${closed ? "#6c757d" : DARK_INK_COLOR}`,
+    color: closed ? "#adb5bd" : DARK_INK_COLOR,
+  };
 }
 
 function renderCounter(g: GameSummaryItem): string {

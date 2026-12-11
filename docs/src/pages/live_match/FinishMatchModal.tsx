@@ -15,6 +15,36 @@ export interface FinishMatchModalProps {
   onConfirm: () => void;
 }
 
+const ACCENT_COLOR = "#d98a00";
+const DARK_INK_COLOR = "#1e2024";
+const RUSSO_ONE_STYLE: React.CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
+
 export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
   matchNumber,
   leftTeamId,
@@ -31,6 +61,10 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
 }) => {
   const leftInputId = useId();
   const rightInputId = useId();
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -58,7 +92,7 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
   };
 
   return (
-    <>
+    <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
       <div
         className="modal fade show d-block"
@@ -71,9 +105,12 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
           className="modal-dialog modal-dialog-centered px-2"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="modal-content bg-dark text-light border border-secondary">
+          <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
-              <h5 className="modal-title fs-6 fw-bold mb-0">
+              <h5
+                className="modal-title fs-6 text-uppercase mb-0"
+                style={RUSSO_ONE_STYLE}
+              >
                 Завершение матча №{matchNumber}
               </h5>
               <button
@@ -85,14 +122,21 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
               />
             </div>
 
-            <form onSubmit={handleFormSubmit} className="modal-body">
-              <div className="small text-secondary mb-3">
+            <form
+              onSubmit={handleFormSubmit}
+              className="modal-body bg-dark border-top border-secondary rounded-bottom-3"
+            >
+              <div className="small text-body-secondary mb-3">
                 Счёт подставлен — при необходимости измените и подтвердите завершение.
               </div>
 
               <div className="row g-2 mb-3">
                 <div className="col-6">
-                  <label htmlFor={leftInputId} className="form-label small text-secondary">
+                  <label
+                    htmlFor={leftInputId}
+                    className="form-label small text-body-secondary text-uppercase"
+                    style={RUSSO_ONE_STYLE}
+                  >
                     {getTeamName(leftTeamId)}
                   </label>
                   <input
@@ -101,14 +145,18 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     min={0}
                     inputMode="numeric"
                     disabled={isSubmitting}
-                    className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    className="form-control form-control-lg bg-body-tertiary text-light border-secondary text-center"
+                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreLeft}
                     onChange={(e) => onChangeFinalScoreLeft(e.target.value)}
                   />
                 </div>
                 <div className="col-6">
-                  <label htmlFor={rightInputId} className="form-label small text-secondary">
+                  <label
+                    htmlFor={rightInputId}
+                    className="form-label small text-body-secondary text-uppercase"
+                    style={RUSSO_ONE_STYLE}
+                  >
                     {getTeamName(rightTeamId)}
                   </label>
                   <input
@@ -117,8 +165,8 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     min={0}
                     inputMode="numeric"
                     disabled={isSubmitting}
-                    className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    className="form-control form-control-lg bg-body-tertiary text-light border-secondary text-center"
+                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreRight}
                     onChange={(e) => onChangeFinalScoreRight(e.target.value)}
                   />
@@ -132,7 +180,8 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
               <div className="d-flex gap-2">
                 <button
                   type="button"
-                  className="btn btn-outline-secondary text-light flex-fill py-2"
+                  className="btn flex-fill py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   disabled={isSubmitting}
                   onClick={onClose}
                 >
@@ -140,7 +189,8 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-success flex-fill py-2 fw-semibold"
+                  className="btn flex-fill py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
                   disabled={isSubmitting}
                 >
                   {isSubmitting
@@ -154,6 +204,6 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

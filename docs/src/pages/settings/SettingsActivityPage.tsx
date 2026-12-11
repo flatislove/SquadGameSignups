@@ -11,6 +11,12 @@ import {
 } from '../../features/community_actions/community-actions.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from '../../pages/live_match/matchPage.types';
 
 const parsePointsInput = (rawValue: string): number | null => {
   const normalized = rawValue.trim().replace(',', '.');
@@ -47,6 +53,10 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
   const [editPointsInput, setEditPointsInput] = useState('0');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     setEditingId(null);
@@ -190,10 +200,13 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
       <div data-bs-theme="dark" className="text-light">
         <form
           onSubmit={handleAdd}
-          className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm mb-4"
+          className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm mb-4"
         >
           <div className="card-body">
-            <h2 className="h6 mb-3 text-info">
+            <h2
+              className="h6 text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
               Добавить активность ({community.title})
             </h2>
             <div className="row g-2">
@@ -220,6 +233,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                   type="number"
                   step="any"
                   className="form-control bg-dark text-light border-secondary-subtle"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
                   placeholder="0"
                   value={pointsInput}
                   disabled={isMutating}
@@ -229,7 +243,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
             </div>
             <button
               type="submit"
-              className="btn btn-info text-dark fw-semibold mt-3"
+              className="btn w-100 py-2 text-uppercase mt-3"
+              style={PRIMARY_BTN_STYLE}
               disabled={
                 isMutating ||
                 !title.trim() ||
@@ -249,7 +264,12 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
           </div>
         )}
 
-        <h2 className="h6 mb-2 text-light">Активности в базе</h2>
+        <h2
+          className="h6 text-uppercase mb-2 text-light"
+          style={RUSSO_ONE_STYLE}
+        >
+          Активности в базе
+        </h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -260,7 +280,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
         {token && actionsQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
             <span
-              className="spinner-border spinner-border-sm text-info"
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
               aria-hidden="true"
             />
             <span className="small">Загрузка активностей...</span>
@@ -273,7 +294,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
             {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={() => actionsQuery.refetch()}
             >
               Повторить
@@ -295,7 +317,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
               return (
                 <div
                   key={action.id}
-                  className="card bg-body-tertiary text-light border border-secondary-subtle shadow-sm"
+                  className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm"
                 >
                   <div className="card-body py-2 px-3">
                     {isEditing ? (
@@ -311,6 +333,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                           type="number"
                           step="any"
                           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
                           placeholder="Баллы"
                           value={editPointsInput}
                           disabled={isMutating}
@@ -319,7 +342,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                         <div className="d-flex gap-2">
                           <button
                             type="button"
-                            className="btn btn-info text-dark fw-semibold btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={
                               isMutating ||
                               !editTitle.trim() ||
@@ -331,7 +355,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-secondary btn-sm"
+                            className="btn btn-outline-secondary btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={cancelEdit}
                           >
@@ -342,15 +367,27 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                     ) : (
                       <div className="d-flex align-items-center justify-content-between gap-2">
                         <div>
-                          <div className="fw-medium text-light">{action.title}</div>
-                          <div className="text-body-secondary small">
-                            Баллы: {formatPoints(action.points)}
+                          <div
+                            className="text-uppercase text-light"
+                            style={RUSSO_ONE_STYLE}
+                          >
+                            {action.title}
+                          </div>
+                          <div
+                            className="text-body-secondary small"
+                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                          >
+                            Баллы:{' '}
+                            <span style={{ color: ACCENT_COLOR }}>
+                              {formatPoints(action.points)}
+                            </span>
                           </div>
                         </div>
                         <div className="d-flex gap-2">
                           <button
                             type="button"
-                            className="btn btn-outline-info btn-sm"
+                            className="btn btn-sm text-uppercase"
+                            style={PRIMARY_BTN_STYLE}
                             disabled={isMutating}
                             onClick={() => startEdit(action)}
                           >
@@ -358,7 +395,8 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm"
+                            className="btn btn-outline-danger btn-sm text-uppercase"
+                            style={RUSSO_ONE_STYLE}
                             disabled={isMutating}
                             onClick={() => handleDelete(action.id)}
                           >

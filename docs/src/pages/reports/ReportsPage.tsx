@@ -4,6 +4,13 @@ import { ensureSessionToken } from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 import { apiRequest } from "../../shared/api/http-client";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../../pages/live_match/matchPage.types";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
 import type {
   PersonalReportStats,
@@ -130,6 +137,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   const loadedCommunityIdRef = useRef<string | null>(null);
   const communityId = String(community.id);
+
+  useEffect(() => {
+    ensureRussoOneFontLoaded();
+  }, []);
 
   useEffect(() => {
     const wsBanner = extractWorkspaceLiveBanner(activeGameId, activeWorkspace);
@@ -260,30 +271,40 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         <div className="d-flex justify-content-between align-items-center gap-2 mb-3">
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary text-light"
+            className="btn btn-sm text-uppercase"
+            style={PRIMARY_BTN_STYLE}
             onClick={onBack}
           >
             ← В меню
           </button>
-          <span className="small text-secondary text-truncate">
+          <span
+            className="small text-truncate"
+            style={{ color: ACCENT_COLOR }}
+          >
             {community.title}
           </span>
         </div>
 
-        <h1 className="h5 fw-bold mb-3">Отчёты</h1>
+        <h1 className="h5 text-uppercase mb-3" style={RUSSO_ONE_STYLE}>
+          Отчёты
+        </h1>
 
         {liveMatchInfo && (
-          <div className="card bg-dark text-light border border-info mb-3">
+          <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
             <div className="card-body py-2 px-3 d-flex justify-content-between align-items-start gap-2">
               <div>
-                <div className="fw-semibold small text-info mb-1">
+                <div
+                  className="small text-uppercase mb-1"
+                  style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+                >
                   Идёт активный матч
                 </div>
                 <div className="small text-light">
                   Вы участвуете в матче против {liveMatchInfo.opponent}.{" "}
                   <a
                     href={liveMatchInfo.link}
-                    className="link-info text-decoration-underline"
+                    className="text-decoration-underline"
+                    style={{ color: ACCENT_COLOR }}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -293,7 +314,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               </div>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary"
+                className="btn btn-sm text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 onClick={() => setLiveMatchInfo(null)}
               >
                 Скрыть
@@ -303,8 +325,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         )}
 
         {loading && (
-          <div className="d-flex align-items-center gap-2 text-secondary py-4">
-            <span className="spinner-border spinner-border-sm text-info" />
+          <div className="d-flex align-items-center gap-2 text-body-secondary py-4">
+            <span
+              className="spinner-border spinner-border-sm"
+              style={{ color: ACCENT_COLOR }}
+            />
             <span className="small">Загрузка отчётов...</span>
           </div>
         )}
@@ -314,7 +339,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             <div>{error}</div>
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm text-uppercase mt-2"
+              style={PRIMARY_BTN_STYLE}
               onClick={handleRetry}
             >
               Повторить
@@ -325,30 +351,55 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         {!loading && !error && (
           <>
             {/* Блок 1: Общая личная статистика */}
-            <div className="card bg-dark text-light border border-secondary mb-3">
-              <div className="card-header border-secondary fw-semibold">
+            <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
+              <div
+                className="card-header border-secondary text-uppercase small"
+                style={RUSSO_ONE_STYLE}
+              >
                 Общая личная статистика
               </div>
               <div className="card-body">
                 <div className="row g-2 text-center">
                   <div className="col-4">
-                    <div className="border border-secondary rounded p-2">
-                      <div className="small text-secondary">Игр / дней</div>
-                      <div className="fs-5 fw-bold">{stats.gamesCount}</div>
+                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
+                      <div className="small text-body-secondary">Игр / дней</div>
+                      <div
+                        className="fs-5"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          color: ACCENT_COLOR,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {stats.gamesCount}
+                      </div>
                     </div>
                   </div>
                   <div className="col-4">
-                    <div className="border border-secondary rounded p-2">
-                      <div className="small text-secondary">Винрейт</div>
-                      <div className="fs-5 fw-bold text-success">
+                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
+                      <div className="small text-body-secondary">Винрейт</div>
+                      <div
+                        className="fs-5"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          color: "#4ade80",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
                         {stats.winRate.toFixed(1)}%
                       </div>
                     </div>
                   </div>
                   <div className="col-4">
-                    <div className="border border-secondary rounded p-2">
-                      <div className="small text-secondary">Последний визит</div>
-                      <div className="fs-6 fw-bold text-truncate">
+                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
+                      <div className="small text-body-secondary">Последний визит</div>
+                      <div
+                        className="fs-6 text-truncate"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
                         {stats.lastVisitDate || "—"}
                       </div>
                     </div>
@@ -358,13 +409,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </div>
 
             {/* Блок 2: Список всех игр группы */}
-            <div className="card bg-dark text-light border border-secondary">
-              <div className="card-header border-secondary fw-semibold">
+            <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3">
+              <div
+                className="card-header border-secondary text-uppercase small"
+                style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+              >
                 Игры группы ({games.length})
               </div>
               <div className="card-body">
                 {games.length === 0 ? (
-                  <div className="small text-secondary">
+                  <div className="small text-body-secondary">
                     В группе пока нет игр для отчётов.
                   </div>
                 ) : (
@@ -373,15 +427,21 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       <button
                         key={game.id}
                         type="button"
-                        className="btn btn-outline-secondary text-light text-start px-3 py-2 d-flex justify-content-between align-items-center gap-2"
+                        className="btn card bg-dark text-light border border-secondary-subtle rounded-3 text-start px-3 py-2 d-flex justify-content-between align-items-center gap-2"
                         onClick={() => setSelectedGameId(game.id)}
                       >
                         <div className="text-truncate">
-                          <div className="fw-semibold text-truncate">
+                          <div
+                            className="text-truncate text-uppercase"
+                            style={RUSSO_ONE_STYLE}
+                          >
                             {game.title}
                           </div>
                           {game.gameDate && (
-                            <div className="small text-secondary">
+                            <div
+                              className="small text-body-secondary"
+                              style={{ fontVariantNumeric: "tabular-nums" }}
+                            >
                               {game.gameDate}
                               {game.startTime
                                 ? ` · ${game.startTime.slice(0, 5)}`
@@ -394,14 +454,22 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                         <div className="d-flex align-items-center gap-2">
                           {game.participated && (
                             <span
-                              className="badge text-bg-success"
+                              className="badge border text-uppercase"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: DARK_INK_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
                               title="Участвовал в игре"
                               aria-label="Участвовал в игре"
                             >
                               ✓ Участие
                             </span>
                           )}
-                          <span className="text-secondary">›</span>
+                          <span style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}>
+                            ›
+                          </span>
                         </div>
                       </button>
                     ))}

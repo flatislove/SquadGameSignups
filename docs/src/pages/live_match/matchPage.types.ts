@@ -1,4 +1,34 @@
+import type { CSSProperties } from "react";
 import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
+
+export const ACCENT_COLOR = "#d98a00";
+export const DARK_INK_COLOR = "#1e2024";
+export const RUSSO_ONE_STYLE: CSSProperties = {
+  fontFamily: '"Russo One", sans-serif',
+  fontWeight: 400,
+};
+export const PRIMARY_BTN_STYLE: CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: ACCENT_COLOR,
+  borderColor: ACCENT_COLOR,
+  color: DARK_INK_COLOR,
+};
+
+export function ensureRussoOneFontLoaded(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const linkId = "google-font-russo-one";
+  if (document.getElementById(linkId)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.id = linkId;
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
+  document.head.appendChild(link);
+}
 
 export interface MatchTeam {
   id: string;

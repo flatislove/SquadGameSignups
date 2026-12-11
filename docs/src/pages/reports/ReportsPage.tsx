@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+
 import { getSessionToken } from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
@@ -13,6 +14,12 @@ export interface ReportsPageProps {
   apiBaseUrl?: string;
   token?: string;
   onBack: () => void;
+}
+
+interface LiveMatchBannerInfo {
+  gameId: string;
+  opponent: string;
+  link: string;
 }
 
 function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverviewData {
@@ -70,6 +77,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [overview, setOverview] = useState<ReportsOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [liveMatchInfo, setLiveMatchInfo] = useState<LiveMatchBannerInfo | null>(null);
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
 
   const loadedCommunityIdRef = useRef<string | null>(null);
@@ -126,6 +134,52 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     };
   }, [apiBaseUrl, communityId, selectedGameId, token]);
 
+  useEffect(() => {
+    if (selectedGameId) return;
+    let cancelled = false;
+
+    const checkLiveMatch = async () => {
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, "");
+        const effectiveToken = token?.trim() || getSessionToken() || undefined;
+        const headers: Record<string, string> = {};
+        if (effectiveToken) {
+          headers.Authorization = `Bearer ${effectiveToken}`;
+        }
+
+        const query = new URLSearchParams({ community_id: communityId }).toString();
+        const res = await fetch(`${base}/games/live-status?${query}`, { headers });
+        if (!res.ok) {
+          return;
+        }
+        const data = (await res.json()) as Record<string, unknown>;
+        if (!cancelled && Boolean(data?.inLiveMatch ?? data?.in_live_match)) {
+          const gameIdVal = String(data.gameId ?? data.game_id ?? "");
+          const opponentVal = String(
+            data.opponentName ?? data.opponent_name ?? "соперником"
+          );
+          const rawLink = String(data.link ?? data.deep_link ?? "").trim();
+          const fallbackLink = gameIdVal
+            ? `#/live-match/${encodeURIComponent(gameIdVal)}`
+            : "#/live-match";
+
+          setLiveMatchInfo({
+            gameId: gameIdVal,
+            opponent: opponentVal,
+            link: rawLink || fallbackLink,
+          });
+        }
+      } catch {
+        // Игнорируем ошибку проверки лайв-статуса, чтобы не блокировать экран отчётов
+      }
+    };
+
+    void checkLiveMatch();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, communityId, selectedGameId, token]);
+
   if (selectedGameId) {
     return (
       <GameReportDetailsPage
@@ -162,6 +216,36 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         </div>
 
         <h1 className="h5 fw-bold mb-3">Отчёты</h1>
+
+        {liveMatchInfo && (
+          <div className="card bg-dark text-light border border-info mb-3">
+            <div className="card-body py-2 px-3 d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div className="fw-semibold small text-info mb-1">
+                  Идёт активный матч
+                </div>
+                <div className="small text-light">
+                  Вы участвуете в матче против {liveMatchInfo.opponent}.{" "}
+                  <a
+                    href={liveMatchInfo.link}
+                    className="link-info text-decoration-underline"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Открыть лайв-таблицу
+                  </a>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                onClick={() => setLiveMatchInfo(null)}
+              >
+                Скрыть
+              </button>
+            </div>
+          </div>
+        )}
 
         {loading && (
           <div className="d-flex align-items-center gap-2 text-secondary py-4">

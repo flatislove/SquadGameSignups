@@ -133,3 +133,23 @@ async def undo_game_action(
 ) -> None:
     service = MatchTrackerService(session, bot=_get_bot(request))
     await service.undo_action(tg_user_id, game_id, action_log_id)
+
+@router.post(
+    "/games/{game_id}/lineups/balance",
+    response_model=dict[str, Any],
+)
+async def balance_game_lineups(
+    game_id: UUID,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Generate up to 5 balanced lineups using TrueSkill algorithm.
+
+    Returns dict with variants list, each variant having teams with player assignments.
+    """
+    from backend.app.domains.match_tracker.service import MatchTrackerService
+
+    service = MatchTrackerService(session)
+    result = await service.balance_lineups(game_id=game_id, tg_user_id=tg_user_id)
+    return result
+

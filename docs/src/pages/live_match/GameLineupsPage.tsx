@@ -5,6 +5,7 @@ import {
   saveGameRosters,
 } from "../../features/match-tracker/match-tracker.api";
 import { LineupPlayerPickerModal } from "./LineupPlayerPickerModal";
+import { apiRequest } from "../../shared/api/http-client";
 
 export interface SignupPlayer {
   id: string;
@@ -44,6 +45,12 @@ export interface GameLineupsPageProps {
   onBack: () => void;
 }
 
+interface BalanceVariant {
+  teams: string[][];
+  team_ratings: number[];
+  rating_spread: number;
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -55,6 +62,46 @@ const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
   { id: "draft-team-1", name: "K1", playerIds: [] },
   { id: "draft-team-2", name: "K2", playerIds: [] },
 ];
+
+function buildFallbackBalanceVariants(
+  playerIds: string[],
+  teamCount: number
+): BalanceVariant[] {
+  if (playerIds.length === 0 || teamCount < 2) return [];
+
+  const variants: BalanceVariant[] = [];
+  const seenSignatures = new Set<string>();
+
+  for (let shift = 0; shift < playerIds.length && variants.length < 5; shift++) {
+    const rotated = [
+      ...playerIds.slice(shift),
+      ...playerIds.slice(0, shift),
+    ];
+    const buckets: string[][] = Array.from({ length: teamCount }, () => []);
+    rotated.forEach((pid, index) => {
+      buckets[index % teamCount].push(pid);
+    });
+
+    const signature = buckets
+      .map((group) => [...group].sort().join(","))
+      .join("|");
+    if (seenSignatures.has(signature)) continue;
+    seenSignatures.add(signature);
+
+    const teamRatings = buckets.map(
+      (group) => Math.round(group.length * 250) / 10
+    );
+    const maxR = Math.max(...teamRatings);
+    const minR = Math.min(...teamRatings);
+    variants.push({
+      teams: buckets,
+      team_ratings: teamRatings,
+      rating_spread: Math.round((maxR - minR) * 10) / 10,
+    });
+  }
+
+  return variants;
+}
 
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   gameId,
@@ -73,6 +120,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [balanceVariants, setBalanceVariants] = useState<BalanceVariant[]>([]);
+  const [selectedBalanceVariant, setSelectedBalanceVariant] = useState<number>(0);
+  const [isBalanceModalOpen, setIsBalanceModalOpen] = useState<boolean>(false);
+  const [isBalancing, setIsBalancing] = useState<boolean>(false);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
 
   const [pickerTeamId, setPickerTeamId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -232,6 +285,78 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     }
   };
 
+  const handleBalanceTeams = async () => {
+    if (signedUpPlayers.length < 2 || teams.length < 2) {
+      setBalanceError("Нужно минимум 2 записавшихся игрока и 2 команды");
+      return;
+    }
+
+    setIsBalancing(true);
+    setBalanceError(null);
+    try {
+      const base = apiBaseUrl.replace(/\/+$/, "");
+      const res = await apiRequest<{ variants?: BalanceVariant[] }>(
+        `${base}/games/${gameId}/lineups/balance`,
+        {
+          method: "POST",
+          token: effectiveToken,
+          body: {
+            player_ids: signedUpPlayers.map((p) => p.id),
+            team_count: teams.length,
+            max_variants: 5,
+          },
+        }
+      );
+
+      const candidates =
+        Array.isArray(res?.variants) && res.variants.length > 0
+          ? res.variants.slice(0, 5)
+          : buildFallbackBalanceVariants(
+              signedUpPlayers.map((p) => p.id),
+              teams.length
+            );
+
+      if (candidates.length === 0) {
+        setBalanceError("Не удалось сформировать варианты деления");
+        return;
+      }
+
+      setBalanceVariants(candidates);
+      setSelectedBalanceVariant(0);
+      setIsBalanceModalOpen(true);
+    } catch {
+      const fallback = buildFallbackBalanceVariants(
+        signedUpPlayers.map((p) => p.id),
+        teams.length
+      );
+      if (fallback.length > 0) {
+        setBalanceVariants(fallback);
+        setSelectedBalanceVariant(0);
+        setIsBalanceModalOpen(true);
+      } else {
+        setBalanceError("Ошибка при автоделении составов");
+      }
+    } finally {
+      setIsBalancing(false);
+    }
+  };
+
+  const applyBalanceVariant = async (variantIndex: number) => {
+    const chosen = balanceVariants[variantIndex];
+    if (!chosen) return;
+
+    const nextTeams = teams.map((team, idx) => ({
+      ...team,
+      playerIds: Array.from(new Set(chosen.teams[idx] ?? [])),
+    }));
+
+    setSelectedBalanceVariant(variantIndex);
+    setTeams(nextTeams);
+    setIsBalanceModalOpen(false);
+    notifyLineupsChange(nextTeams, signedUpPlayers);
+    await persistRosters(nextTeams);
+  };
+
   const handleAddTeam = () => {
     const trimmed = newTeamName.trim() || `Команда ${teams.length + 1}`;
     const created: LineupTeam = {
@@ -288,6 +413,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
   const playerMap = new Map(signedUpPlayers.map((p) => [p.id, p]));
   const activePickerTeam = teams.find((t) => t.id === pickerTeamId) ?? null;
+  const colClass = teams.length === 2 ? "col-6" : "col-12 col-sm-6";
 
   return (
     <div className="container py-3 text-light" style={{ maxWidth: 540 }}>
@@ -337,9 +463,23 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         )}
       </div>
 
-      {/* Блок команд: добавление команды, смена названия, множественный выбор игроков */}
+      {/* Блок команд: автоделение, добавление команды, смена названия, выбор игроков */}
       <div className="card bg-dark text-light border border-secondary p-3 mb-3">
-        <div className="fw-semibold mb-2">Команды</div>
+        <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+          <div className="fw-semibold">Команды</div>
+          <button
+            type="button"
+            className="btn btn-sm btn-info fw-semibold"
+            onClick={() => void handleBalanceTeams()}
+            disabled={isBalancing || isSaving || signedUpPlayers.length < 2}
+          >
+            {isBalancing ? "Подбор..." : "Автоделение составов"}
+          </button>
+        </div>
+
+        {balanceError && (
+          <div className="alert alert-danger py-1 px-2 small mb-2">{balanceError}</div>
+        )}
 
         <div className="input-group mb-3">
           <input
@@ -437,6 +577,103 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           onClose={() => setPickerTeamId(null)}
           onConfirm={() => void confirmAddPlayers()}
         />
+      )}
+
+      {/* Попап с вариантами автоделения по TrueSkill */}
+      {isBalanceModalOpen && balanceVariants.length > 0 && (
+        <div
+          className="modal show d-block"
+          tabIndex={-1}
+          role="dialog"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.7)" }}
+        >
+          <div className="modal-dialog modal-dialog-centered modal-lg">
+            <div className="modal-content bg-dark text-light border-secondary">
+              <div className="modal-header border-secondary">
+                <h5 className="modal-title">Варианты составов</h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  aria-label="Закрыть"
+                  onClick={() => setIsBalanceModalOpen(false)}
+                />
+              </div>
+              <div className="modal-body">
+                {balanceVariants.map((variant, idx) => {
+                  const isSelected = selectedBalanceVariant === idx;
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-3 mb-3 rounded border ${
+                        isSelected
+                          ? "border-info bg-body-tertiary"
+                          : "border-secondary"
+                      }`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => void applyBalanceVariant(idx)}
+                    >
+                      <div className="d-flex justify-content-between align-items-center mb-2">
+                        <span className="fw-semibold">Вариант {idx + 1}</span>
+                        <span className="badge text-bg-info text-dark">
+                          Разброс: {variant.rating_spread.toFixed(1)}
+                        </span>
+                      </div>
+                      <div className="row">
+                        {variant.teams.map((group, tIdx) => {
+                          const teamLabel =
+                            teams[tIdx]?.name?.trim() || `Команда ${tIdx + 1}`;
+                          const ratingLabel =
+                            variant.team_ratings[tIdx] !== undefined
+                              ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
+                              : "";
+                          return (
+                            <div key={tIdx} className={`${colClass} mb-2`}>
+                              <div className="small text-secondary mb-1">
+                                {teamLabel}
+                                {ratingLabel}
+                              </div>
+                              <div className="d-flex flex-wrap gap-1">
+                                {group.map((pid) => {
+                                  const p = playerMap.get(pid);
+                                  return (
+                                    <span
+                                      key={pid}
+                                      className="badge bg-secondary"
+                                    >
+                                      {p ? p.name : pid}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="modal-footer border-secondary">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void applyBalanceVariant(selectedBalanceVariant)}
+                  disabled={isBalancing || isSaving}
+                >
+                  Применить выбранный вариант
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setIsBalanceModalOpen(false)}
+                  disabled={isBalancing || isSaving}
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

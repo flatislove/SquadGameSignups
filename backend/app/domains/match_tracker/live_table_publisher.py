@@ -4,7 +4,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from aiogram.methods import SendRichMessage
+from aiogram.methods import EditMessageText, SendRichMessage
 from aiogram.types import InputRichMessage
 
 from backend.app.domains.match_tracker.live_table_formatter import (
@@ -97,15 +97,17 @@ async def deliver_live_table_message(
     delivered = False
     was_edited = False
     error_detail: str | None = None
+    rich_payload = InputRichMessage(html=rich_html)
 
-    # 1. Если сообщение уже опубликовано — обновляем его на месте
-    if message_id is not None and hasattr(bot, "edit_message_text"):
+    # 1. Редактируем существующее Rich-сообщение на месте
+    if message_id is not None and callable(bot):
         try:
-            await bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=message_id,
-                text=fallback_html,
-                parse_mode="HTML",
+            await bot(
+                EditMessageText(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    rich_message=rich_payload,
+                )
             )
             delivered = True
             was_edited = True
@@ -117,38 +119,64 @@ async def deliver_live_table_message(
             else:
                 error_detail = str(exc) or exc.__class__.__name__
                 logger.warning(
-                    "LIVE_TABLE_EDIT_ERR | game_id=%s chat_id=%s message_id=%s reason=%r",
+                    "RICH_EDIT_ERR | game_id=%s chat_id=%s message_id=%s reason=%r",
                     game_id,
                     chat_id,
                     message_id,
                     exc,
                 )
 
-    # 2. Первичная публикация (или если редактирование не прошло)
-    if not delivered:
-        if callable(bot):
-            try:
-                sent_msg = await bot(
-                    SendRichMessage(
-                        chat_id=chat_id,
-                        rich_message=InputRichMessage(html=rich_html),
-                    )
+    # 2. Первичная публикация Rich-сообщения (если message_id ещё нет)
+    if not delivered and message_id is None and callable(bot):
+        try:
+            sent_msg = await bot(
+                SendRichMessage(
+                    chat_id=chat_id,
+                    rich_message=rich_payload,
                 )
-                sent_id = getattr(sent_msg, "message_id", None)
-                if sent_id is not None:
-                    message_id = sent_id
+            )
+            sent_id = getattr(sent_msg, "message_id", None)
+            if sent_id is not None:
+                message_id = sent_id
+            delivered = True
+            error_detail = None
+        except Exception as exc:
+            error_detail = str(exc) or exc.__class__.__name__
+            logger.warning(
+                "RICH_SEND_ERR | game_id=%s chat_id=%s reason=%r",
+                game_id,
+                chat_id,
+                exc,
+            )
+
+    # 3. Фоллбэк только если RichMessage недоступен/упал
+    if not delivered:
+        if message_id is not None and hasattr(bot, "edit_message_text"):
+            try:
+                await bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=fallback_html,
+                    parse_mode="HTML",
+                )
                 delivered = True
+                was_edited = True
                 error_detail = None
             except Exception as exc:
-                error_detail = str(exc) or exc.__class__.__name__
-                logger.warning(
-                    "RICH_SEND_ERR | game_id=%s chat_id=%s reason=%r",
-                    game_id,
-                    chat_id,
-                    exc,
-                )
-
-        if not delivered and hasattr(bot, "send_message"):
+                if "message is not modified" in str(exc).lower():
+                    delivered = True
+                    was_edited = True
+                    error_detail = None
+                else:
+                    error_detail = str(exc) or exc.__class__.__name__
+                    logger.warning(
+                        "HTML_EDIT_FALLBACK_ERR | game_id=%s chat_id=%s message_id=%s reason=%r",
+                        game_id,
+                        chat_id,
+                        message_id,
+                        exc,
+                    )
+        elif hasattr(bot, "send_message"):
             try:
                 sent = await bot.send_message(
                     chat_id=chat_id,

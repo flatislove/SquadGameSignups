@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
-import json
 import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.errors import AppError, ConflictError, NotFoundError, UnauthorizedError
+from backend.app.core.errors import ConflictError, NotFoundError, UnauthorizedError
 from backend.app.core.time import utc_now
 from backend.app.domains.announcements.announcement_format import (
     build_announcement_text,
@@ -21,6 +19,8 @@ from backend.app.domains.announcements.announcement_format import (
     resolve_game_window,
     to_utc_aware,
 )
+from backend.app.domains.announcements.announcement_outbox import AnnouncementOutboxService
+from backend.app.domains.announcements.announcement_publisher import AnnouncementPublisher
 from backend.app.domains.announcements.models import Announcement
 from backend.app.domains.announcements.repository import AnnouncementsRepository
 from backend.app.domains.announcements.schemas import AnnouncementCreateRequest, AnnouncementUpdateRequest
@@ -45,6 +45,16 @@ class AnnouncementsService:
         self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session, bot=bot)
         self.notifications_service = NotificationsService(session, bot=bot)
+        self.publisher = AnnouncementPublisher(bot=bot)
+        self.outbox = AnnouncementOutboxService(
+            session,
+            bot=bot,
+            repo=self.repo,
+            games_repo=self.games_repo,
+            venues_repo=self.venues_repo,
+            count_signups=self._count_active_signups,
+            send_or_edit=self.publisher.send_or_edit,
+        )
 
     async def _count_active_signups(self, game_id: UUID) -> int:
         stmt = select(func.count(GameSignup.id)).where(
@@ -52,106 +62,9 @@ class AnnouncementsService:
             GameSignup.signup_status != "cancelled",
         )
         result = await self.session.execute(stmt)
-        return int(result.scalar_one() or 0)
-
-    async def _enqueue_event(
-        self,
-        *,
-        event_type: str,
-        aggregate_type: str = "announcement",
-        aggregate_id: UUID,
-        payload: dict[str, Any],
-        run_at: datetime | None = None,
-    ) -> None:
-        utc_run_at = to_utc_aware(run_at)
-        await self.session.execute(
-            text("""
-                INSERT INTO public.outbox_events (
-                    event_type,
-                    aggregate_type,
-                    aggregate_id,
-                    payload,
-                    status,
-                    next_retry_at
-                )
-                VALUES (
-                    :event_type,
-                    :aggregate_type,
-                    :aggregate_id,
-                    CAST(:payload AS jsonb),
-                    'pending',
-                    COALESCE(:run_at, timezone('utc'::text, now()))
-                )
-            """),
-            {
-                "event_type": event_type,
-                "aggregate_type": aggregate_type,
-                "aggregate_id": str(aggregate_id),
-                "payload": json.dumps(payload),
-                "run_at": utc_run_at,
-            },
-        )
-
-    async def _schedule_payment_reminders(
-        self,
-        *,
-        game_id: UUID,
-        reminders: list[Any] | None,
-    ) -> None:
-        if not reminders:
-            return
-        for item in reminders:
-            remind_at = getattr(item, "remind_at", None)
-            if remind_at is None and isinstance(item, dict):
-                remind_at = item.get("remind_at")
-            if remind_at is None:
-                continue
-            if isinstance(remind_at, str):
-                remind_at = datetime.fromisoformat(remind_at)
-            aware_remind_at = to_utc_aware(remind_at)
-            if aware_remind_at is None:
-                continue
-            await self._enqueue_event(
-                event_type="payment.reminder",
-                aggregate_type="game",
-                aggregate_id=game_id,
-                payload={"game_id": str(game_id), "remind_at": aware_remind_at.isoformat()},
-                run_at=aware_remind_at,
-            )
-
-    async def _send_or_edit(
-        self,
-        announcement: Announcement,
-        text_value: str,
-        reply_markup: Any | None = None,
-    ) -> list[dict[str, int]]:
-        if self.bot is None:
-            raise AppError("BOT_UNAVAILABLE", "Telegram bot instance is not configured", status_code=503)
-        saved = announcement.published_messages if isinstance(announcement.published_messages, list) else []
-        messages = [item for item in saved if isinstance(item, dict)]
-        try:
-            if messages:
-                first = messages[0]
-                await self.bot.edit_message_text(
-                    chat_id=int(first["chat_id"]),
-                    message_id=int(first["message_id"]),
-                    text=text_value,
-                    parse_mode="HTML",
-                    reply_markup=reply_markup,
-                )
-                return messages
-        except Exception:
-            logger.info("Cannot edit announcement message id=%s; publishing a replacement", announcement.id, exc_info=True)
-        try:
-            sent = await self.bot.send_message(
-                chat_id=int(announcement.target_chat_id),
-                text=text_value,
-                parse_mode="HTML",
-                reply_markup=reply_markup,
-            )
-        except Exception as exc:
-            raise AppError("TELEGRAM_SEND_FAILED", "Не удалось отправить анонс в Telegram", status_code=502) from exc
-        return [{"chat_id": int(announcement.target_chat_id), "message_id": int(sent.message_id)}]
+        count = int(result.scalar_one() or 0)
+        logger.debug("Active signups count for game_id=%s: %s", game_id, count)
+        return count
 
     async def _get_venue_info(
         self,
@@ -159,21 +72,32 @@ class AnnouncementsService:
         venue_id: UUID | None,
     ) -> tuple[str | None, str | None]:
         if venue_id is None:
+            logger.debug("No venue_id specified for community_id=%s", community_id)
             return None, None
 
         venue = await self.venues_repo.get_by_id_in_community(community_id, venue_id)
         if venue is None:
+            logger.warning("Venue not found in community_id=%s venue_id=%s", community_id, venue_id)
             return None, None
 
         name = (getattr(venue, "name", None) or "").strip() or None
         map_link = (getattr(venue, "map_link", None) or "").strip() or None
+        logger.debug(
+            "Resolved venue_id=%s in community_id=%s: name=%r has_map_link=%s",
+            venue_id,
+            community_id,
+            name,
+            bool(map_link),
+        )
         return name, map_link
 
     async def list_announcements(self, community_id: UUID, tg_user_id: int) -> list[Announcement]:
+        logger.info("Listing announcements community_id=%s tg_user_id=%s", community_id, tg_user_id)
         await self.communities_service.ensure_member(community_id, tg_user_id)
         items = await self.repo.list_by_community(community_id)
         for item in items:
             setattr(item, "community_id", community_id)
+        logger.info("Found %s announcements for community_id=%s", len(items), community_id)
         return items
 
     async def _resolve_game(
@@ -184,14 +108,31 @@ class AnnouncementsService:
         preset: dict[str, Any] | None = None,
     ) -> Game:
         if payload.game_id is not None:
+            logger.info(
+                "Resolving existing game_id=%s for announcement in community_id=%s",
+                payload.game_id,
+                payload.community_id,
+            )
             game = await self.games_repo.get_by_id(payload.game_id)
             if game is None:
+                logger.warning("Existing game_id=%s not found", payload.game_id)
                 raise NotFoundError("Game not found")
             if game.community_id != payload.community_id:
+                logger.warning(
+                    "Game game_id=%s belongs to community_id=%s, expected=%s",
+                    game.id,
+                    game.community_id,
+                    payload.community_id,
+                )
                 raise ConflictError("Game belongs to another community")
             if hasattr(self.repo, "get_by_game_id"):
                 existing = await self.repo.get_by_game_id(game.id)
                 if existing is not None:
+                    logger.warning(
+                        "Announcement already exists for game_id=%s announcement_id=%s",
+                        game.id,
+                        existing.id,
+                    )
                     raise ConflictError("Announcement for this game already exists")
             return game
 
@@ -206,6 +147,7 @@ class AnnouncementsService:
         if venue_id is not None:
             venue = await self.venues_repo.get_by_id_in_community(payload.community_id, venue_id)
             if venue is None:
+                logger.warning("Venue venue_id=%s not found in community_id=%s", venue_id, payload.community_id)
                 raise NotFoundError("Venue not found in community")
 
         preset_id = preset["id"] if preset is not None else getattr(payload, "preset_id", None)
@@ -216,6 +158,16 @@ class AnnouncementsService:
             or "Game"
         ).strip()
 
+        logger.info(
+            "Creating game for announcement community_id=%s preset_id=%s venue_id=%s date=%s start=%s end=%s title=%r",
+            payload.community_id,
+            preset_id,
+            venue_id,
+            game_date,
+            start_time,
+            end_time,
+            clean_title,
+        )
         return await self.games_repo.create_game(
             community_id=payload.community_id,
             preset_id=preset_id,
@@ -232,11 +184,21 @@ class AnnouncementsService:
         tg_user_id: int,
         payload: AnnouncementCreateRequest,
     ) -> Announcement:
+        logger.info(
+            "Create announcement started tg_user_id=%s community_id=%s preset_id=%s venue_id=%s publish_mode=%s target_chat_id=%s",
+            tg_user_id,
+            payload.community_id,
+            getattr(payload, "preset_id", None),
+            getattr(payload, "venue_id", None),
+            payload.publish_mode,
+            payload.target_chat_id,
+        )
         community = await self.communities_service.get_community_or_404(payload.community_id)
         await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
 
         author = await self.auth_repo.get_by_tg_user_id(tg_user_id)
         if author is None:
+            logger.warning("Author not found for tg_user_id=%s", tg_user_id)
             raise UnauthorizedError("Authenticated user not found")
 
         requested_preset_id = getattr(payload, "preset_id", None)
@@ -246,11 +208,13 @@ class AnnouncementsService:
             requested_preset_id,
             raise_if_missing=requested_preset_id is not None,
         )
+        logger.debug("Resolved preset for community_id=%s: %s", payload.community_id, preset.get("id") if preset else None)
 
         target_chat_id = payload.target_chat_id
         if target_chat_id is None:
             fallback_chat_id = getattr(community, "chat_id", None)
             if fallback_chat_id is None:
+                logger.error("No target_chat_id or community.chat_id for community_id=%s", payload.community_id)
                 raise ConflictError("Target chat ID is not configured for community")
             target_chat_id = int(fallback_chat_id)
 
@@ -291,6 +255,13 @@ class AnnouncementsService:
                     created_by_user_id=author.id,
                     status="draft" if publish_now else "scheduled",
                     publish_mode=normalized_mode,
+                )
+                logger.info(
+                    "Created announcement record announcement_id=%s game_id=%s target_chat_id=%s publish_now=%s",
+                    announcement.id,
+                    game.id,
+                    target_chat_id,
+                    publish_now,
                 )
 
                 venue_name, venue_map_link = await self._get_venue_info(
@@ -338,14 +309,14 @@ class AnnouncementsService:
                 reply_markup = build_signup_keyboard(game)
 
                 if publish_now:
-                    announcement.published_messages = await self._send_or_edit(
+                    announcement.published_messages = await self.publisher.send_or_edit(
                         announcement,
                         announcement_text,
                         reply_markup=reply_markup,
                     )
                     announcement.status = "published"
                 else:
-                    await self._enqueue_event(
+                    await self.outbox.enqueue_event(
                         event_type="announcement.publish",
                         aggregate_type="announcement",
                         aggregate_id=announcement.id,
@@ -361,18 +332,20 @@ class AnnouncementsService:
                         run_at=publish_at,
                     )
 
-                await self._schedule_payment_reminders(
+                await self.outbox.schedule_payment_reminders(
                     game_id=game.id,
                     reminders=getattr(payload, "payment_reminders", None),
                 )
 
             await self.session.commit()
+            logger.info("Committed announcement announcement_id=%s status=%s", announcement.id, announcement.status)
         except IntegrityError as exc:
             await self.session.rollback()
             logger.warning(
-                "IntegrityError creating announcement in community_id=%s by tg_user_id=%s",
+                "IntegrityError creating announcement in community_id=%s by tg_user_id=%s: %s",
                 payload.community_id,
                 tg_user_id,
+                exc,
                 exc_info=True,
             )
             raise ConflictError("Announcement or game already exists") from exc
@@ -391,11 +364,18 @@ class AnnouncementsService:
         tg_user_id: int,
         payload: AnnouncementUpdateRequest,
     ) -> Announcement:
+        logger.info("Updating announcement_id=%s by tg_user_id=%s", announcement_id, tg_user_id)
         announcement = await self.repo.get_by_id(announcement_id)
         if announcement is None:
+            logger.warning("Announcement not found announcement_id=%s", announcement_id)
             raise NotFoundError("Announcement not found")
         game = await self.games_repo.get_by_id(announcement.game_id)
         if game is None:
+            logger.warning(
+                "Game not found for announcement_id=%s game_id=%s",
+                announcement_id,
+                announcement.game_id,
+            )
             raise NotFoundError("Game not found")
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
@@ -422,13 +402,14 @@ class AnnouncementsService:
         if getattr(payload, "venue_id", None) is not None and hasattr(game, "venue_id"):
             venue = await self.venues_repo.get_by_id_in_community(game.community_id, payload.venue_id)
             if venue is None:
+                logger.warning("Venue venue_id=%s not found in community_id=%s", payload.venue_id, game.community_id)
                 raise NotFoundError("Venue not found in community")
             game.venue_id = payload.venue_id
         if publish_at is not None and hasattr(game, "publish_at"):
             game.publish_at = publish_at
 
         await self.repo.update_announcement(announcement, **values)
-        await self._schedule_payment_reminders(
+        await self.outbox.schedule_payment_reminders(
             game_id=game.id,
             reminders=getattr(payload, "payment_reminders", None),
         )
@@ -485,7 +466,7 @@ class AnnouncementsService:
         reply_markup = build_signup_keyboard(game)
 
         if mode == "scheduled" and not is_due_now(publish_at, utc_now()):
-            await self._enqueue_event(
+            await self.outbox.enqueue_event(
                 event_type="announcement.publish",
                 aggregate_type="announcement",
                 aggregate_id=announcement.id,
@@ -501,7 +482,7 @@ class AnnouncementsService:
                 run_at=publish_at,
             )
         else:
-            announcement.published_messages = await self._send_or_edit(
+            announcement.published_messages = await self.publisher.send_or_edit(
                 announcement,
                 text_value,
                 reply_markup=reply_markup,
@@ -509,6 +490,7 @@ class AnnouncementsService:
             announcement.status = "published"
         await self.session.commit()
         await self.session.refresh(announcement)
+        logger.info("Updated announcement_id=%s status=%s", announcement.id, announcement.status)
         setattr(announcement, "community_id", game.community_id)
         setattr(announcement, "title", announcement_title)
         setattr(announcement, "body", description_text)
@@ -518,12 +500,20 @@ class AnnouncementsService:
 
     async def refresh_announcement_signups(self, game_id: UUID) -> None:
         if self.bot is None:
+            logger.debug("Skipping refresh_announcement_signups for game_id=%s: bot is None", game_id)
             return
         announcement = await self.repo.get_by_game_id(game_id)
         if announcement is None or announcement.status != "published":
+            logger.debug(
+                "Skipping refresh_announcement_signups for game_id=%s: announcement=%s status=%s",
+                game_id,
+                getattr(announcement, "id", None),
+                getattr(announcement, "status", None),
+            )
             return
         game = await self.games_repo.get_by_id(game_id)
         if game is None:
+            logger.warning("Skipping refresh_announcement_signups: game_id=%s not found", game_id)
             return
         preset = await resolve_community_preset(
             self.session,
@@ -553,7 +543,13 @@ class AnnouncementsService:
             venue_name=venue_name,
             venue_map_link=venue_map_link,
         )
-        announcement.published_messages = await self._send_or_edit(
+        logger.info(
+            "Refreshing announcement signups for game_id=%s announcement_id=%s signups_count=%s",
+            game_id,
+            announcement.id,
+            signups_count,
+        )
+        announcement.published_messages = await self.publisher.send_or_edit(
             announcement,
             message,
             reply_markup=build_signup_keyboard(game),
@@ -561,142 +557,7 @@ class AnnouncementsService:
         await self.session.flush()
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:
-        rows = (
-            await self.session.execute(
-                text("""
-                    SELECT id, game_date, start_time
-                    FROM public.games
-                    WHERE status IN ('scheduled', 'open', 'live')
-                      AND (game_date + start_time) <= timezone('utc'::text, now()) + make_interval(hours => :hours)
-                      AND (game_date + start_time) > timezone('utc'::text, now())
-                """),
-                {"hours": max(1, int(hours_before))},
-            )
-        ).mappings().all()
-        for row in rows:
-            await self._enqueue_event(
-                event_type="payment.reminder",
-                aggregate_type="game",
-                aggregate_id=row["id"],
-                payload={"game_id": str(row["id"]), "hours_before": max(1, int(hours_before))},
-            )
-        await self.session.commit()
-        return len(rows)
+        return await self.outbox.enqueue_due_payment_reminders(hours_before=hours_before)
 
     async def process_due_outbox_events(self, batch_size: int = 50) -> int:
-        if self.bot is None:
-            raise AppError("BOT_UNAVAILABLE", "Telegram bot instance is not configured", status_code=503)
-        rows = (
-            await self.session.execute(
-                text("""
-                    SELECT id, event_type, aggregate_type, aggregate_id, payload, attempts
-                    FROM public.outbox_events
-                    WHERE status IN ('pending', 'failed') AND next_retry_at <= timezone('utc'::text, now())
-                    ORDER BY created_at, id
-                    LIMIT :limit FOR UPDATE SKIP LOCKED
-                """),
-                {"limit": max(1, min(int(batch_size), 200))},
-            )
-        ).mappings().all()
-        processed = 0
-        for row in rows:
-            try:
-                payload = (
-                    row["payload"]
-                    if isinstance(row["payload"], dict)
-                    else json.loads(row["payload"] or "{}")
-                )
-                if row["event_type"] == "announcement.publish":
-                    announcement = await self.repo.get_by_id(UUID(str(payload["announcement_id"])))
-                    if announcement is None or announcement.status == "cancelled":
-                        raise NotFoundError("Announcement not found")
-                    game = await self.games_repo.get_by_id(announcement.game_id)
-                    if game is None:
-                        raise NotFoundError("Game not found")
-                    venue_name, venue_map_link = await self._get_venue_info(game.community_id, game.venue_id)
-                    signups_count = await self._count_active_signups(game.id)
-                    message = build_announcement_text(
-                        title=str(payload.get("title") or game.title or ""),
-                        game=game,
-                        player_limit=payload.get("player_limit"),
-                        signups_count=signups_count,
-                        entry_fee=parse_optional_decimal(payload.get("entry_fee")),
-                        organizer_name=payload.get("organizer_name"),
-                        payment_details=payload.get("payment_details"),
-                        venue_name=venue_name,
-                        venue_map_link=venue_map_link,
-                        body=str(payload.get("body") or ""),
-                    )
-                    announcement.published_messages = await self._send_or_edit(
-                        announcement,
-                        message,
-                        reply_markup=build_signup_keyboard(game),
-                    )
-                    announcement.status = "published"
-                elif row["event_type"] == "payment.reminder":
-                    game_id = UUID(str(payload["game_id"]))
-                    recipients = (
-                        await self.session.execute(
-                            text("""
-                                SELECT p.telegram_id
-                                FROM public.game_signups gs
-                                JOIN public.players p ON p.id = gs.player_id
-                                WHERE gs.game_id = :game_id
-                                  AND gs.signup_status = 'confirmed'
-                                  AND gs.payment_status IN ('unpaid', 'pending', 'rejected')
-                                  AND p.telegram_id IS NOT NULL
-                            """),
-                            {"game_id": game_id},
-                        )
-                    ).scalars().all()
-                    for recipient in dict.fromkeys(int(value) for value in recipients):
-                        await self.bot.send_message(
-                            chat_id=recipient,
-                            text="Напоминание: подтвердите оплату за ближайшую игру.",
-                        )
-                    await self.session.execute(
-                        text("""
-                            UPDATE public.games
-                            SET payment_reminders = COALESCE(payment_reminders, '[]'::jsonb) || CAST(:record AS jsonb)
-                            WHERE id = :game_id
-                        """),
-                        {
-                            "game_id": game_id,
-                            "record": json.dumps(
-                                [
-                                    {
-                                        "sent_at": utc_now().isoformat(),
-                                        "hours_before": payload.get("hours_before"),
-                                    }
-                                ]
-                            ),
-                        },
-                    )
-                elif row["event_type"] == "report.publish":
-                    await self.bot.send_message(
-                        chat_id=int(payload["chat_id"]),
-                        text=str(payload["message"]),
-                        parse_mode="HTML",
-                    )
-                else:
-                    raise AppError("UNSUPPORTED_OUTBOX_EVENT", "Unsupported outbox event", status_code=400)
-                await self.session.execute(
-                    text(
-                        "UPDATE public.outbox_events SET status = 'sent', processed_at = timezone('utc'::text, now()), attempts = attempts + 1, last_error = NULL WHERE id = :id"
-                    ),
-                    {"id": row["id"]},
-                )
-                processed += 1
-            except Exception as exc:
-                await self.session.execute(
-                    text("""
-                        UPDATE public.outbox_events
-                        SET status = 'failed', attempts = attempts + 1, last_error = :error,
-                            next_retry_at = timezone('utc'::text, now()) + make_interval(secs => LEAST(300, 30 * (attempts + 1)))
-                        WHERE id = :id
-                    """),
-                    {"id": row["id"], "error": str(exc)[:500]},
-                )
-                logger.warning("Failed outbox event id=%s type=%s", row["id"], row["event_type"], exc_info=True)
-        await self.session.commit()
-        return processed
+        return await self.outbox.process_due_events(batch_size=batch_size)

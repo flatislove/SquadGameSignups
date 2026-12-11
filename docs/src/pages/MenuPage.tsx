@@ -60,29 +60,33 @@ export const MenuPage: React.FC<MenuPageProps> = ({
 
   return (
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
-      <div data-bs-theme="dark" className="d-grid gap-2">
-        {visibleItems.map((item) => (
-          <button
-            key={item.section}
-            type="button"
-            className="btn btn-info text-dark fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
-            onClick={() => onSelectSection(item.section)}
-          >
-            <span className="d-flex align-items-center gap-2 text-truncate">
-              <span aria-hidden="true">{item.icon}</span>
-              <span className="text-truncate">{item.label}</span>
-            </span>
-
-            <span className="d-flex align-items-center gap-2 flex-shrink-0">
-              {item.badgeText && (
-                <span className="badge text-bg-dark text-info">{item.badgeText}</span>
-              )}
-              <span className="fw-bold" aria-hidden="true">
-                ›
+      <div data-bs-theme="dark" className="bg-dark text-light rounded-3 p-2">
+        <div className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3 d-grid gap-2">
+          {visibleItems.map((item) => (
+            <button
+              key={item.section}
+              type="button"
+              className="btn btn-warning text-dark fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+              onClick={() => onSelectSection(item.section)}
+            >
+              <span className="d-flex align-items-center gap-2 text-truncate">
+                <span aria-hidden="true">{item.icon}</span>
+                <span className="text-truncate">{item.label}</span>
               </span>
-            </span>
-          </button>
-        ))}
+
+              <span className="d-flex align-items-center gap-2 flex-shrink-0">
+                {item.badgeText && (
+                  <span className="badge text-bg-dark text-warning border border-warning">
+                    {item.badgeText}
+                  </span>
+                )}
+                <span className="fw-bold" aria-hidden="true">
+                  ›
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </SubScreen>
   );

@@ -146,6 +146,13 @@ class CommunityPresetUpsertRequest(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     is_default: bool = True
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _normalize_name(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
     @field_validator("default_start_time", "default_end_time", mode="before")
     @classmethod
     def _validate_time_fields(cls, v: object) -> object:

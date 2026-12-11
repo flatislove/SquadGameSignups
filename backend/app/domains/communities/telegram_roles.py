@@ -17,15 +17,10 @@ _NON_MEMBER_STATUSES = frozenset({"left", "kicked", "banned"})
 def _extract_member_status(member: object) -> str | None:
     if member is None:
         return None
-    status = getattr(member, "status", None)
-    if isinstance(status, str):
-        cleaned = status.strip().lower()
+    raw_status = member.get("status") if isinstance(member, dict) else getattr(member, "status", None)
+    if isinstance(raw_status, str):
+        cleaned = raw_status.strip().lower()
         return cleaned or None
-    if isinstance(member, dict):
-        raw = member.get("status")
-        if isinstance(raw, str):
-            cleaned = raw.strip().lower()
-            return cleaned or None
     return None
 
 
@@ -81,10 +76,10 @@ async def resolve_community_role(
     chat_id: int,
     tg_user_id: int,
 ) -> CommunityRole | None:
-    if bot is None or not chat_id or tg_user_id <= 0:
+    if bot is None or not int(chat_id) or int(tg_user_id) <= 0:
         return None
     try:
-        member = await bot.get_chat_member(chat_id=chat_id, user_id=tg_user_id)
+        member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(tg_user_id))
     except (TelegramForbiddenError, TelegramBadRequest) as exc:
         logger.debug(
             "Telegram rejected get_chat_member for chat_id=%s tg_user_id=%s: %s",

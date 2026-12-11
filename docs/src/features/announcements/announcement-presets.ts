@@ -156,6 +156,8 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     })
     .filter((at) => Boolean(at));
 
+  const cleanVenue = typeof venueRaw === "string" ? venueRaw.trim() : "";
+
   return {
     id: String(item.id ?? item.preset_id ?? `preset-${index}`),
     name: String(
@@ -178,7 +180,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
         ? parsedChat
         : null,
     publishAt: rawPublishAt ? rawPublishAt.slice(0, 16) : undefined,
-    venueId: typeof venueRaw === "string" ? venueRaw : undefined,
+    venueId: cleanVenue || undefined,
     slotsCount:
       parsedSlots !== undefined && Number.isFinite(parsedSlots) && parsedSlots > 0
         ? parsedSlots
@@ -192,28 +194,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
   };
 }
 
-export async function fetchCommunityPresets(
-  baseUrl: string,
-  communityId: string,
-  authToken: string
-): Promise<CommunityPresetItem[]> {
-  const cleanBaseUrl = baseUrl.replace(/\/+$/, "");
-  const headers: Record<string, string> = {};
-  if (authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
-  }
-
-  const res = await fetch(`${cleanBaseUrl}/communities/${communityId}/presets/default`, {
-    headers,
-  });
-  if (res.status === 404) {
-    return [];
-  }
-  if (!res.ok) {
-    throw new Error(`Не удалось загрузить пресеты (${res.status})`);
-  }
-
-  const json = await res.json();
+function parsePresetsPayload(json: unknown): CommunityPresetItem[] {
   const root = unwrapJsonObject(json);
   const listCandidate = Array.isArray(json)
     ? json
@@ -237,4 +218,41 @@ export async function fetchCommunityPresets(
   }
 
   return [];
+}
+
+export async function fetchCommunityPresets(
+  baseUrl: string,
+  communityId: string,
+  authToken: string
+): Promise<CommunityPresetItem[]> {
+  const cleanBaseUrl = baseUrl.replace(/\/+$/, "");
+  const encodedCommunityId = encodeURIComponent(communityId.trim());
+  const headers: Record<string, string> = {};
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
+  const listRes = await fetch(
+    `${cleanBaseUrl}/communities/${encodedCommunityId}/presets`,
+    { headers }
+  );
+  if (listRes.ok) {
+    return parsePresetsPayload(await listRes.json());
+  }
+  if (listRes.status !== 404 && listRes.status !== 405) {
+    throw new Error(`Не удалось загрузить пресеты (${listRes.status})`);
+  }
+
+  const res = await fetch(
+    `${cleanBaseUrl}/communities/${encodedCommunityId}/presets/default`,
+    { headers }
+  );
+  if (res.status === 404) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new Error(`Не удалось загрузить пресеты (${res.status})`);
+  }
+
+  return parsePresetsPayload(await res.json());
 }

@@ -10,7 +10,8 @@ import {
   type CommunityPreset,
   type UpsertCommunityPresetRequest,
 } from "../../features/presets/presets.api";
-import type { ProblemDetails } from "../../shared/api/http-client";
+import { fetchVenues, type Venue } from "../../features/venues/venues.api";
+import { apiRequest, createIdempotencyKey, type ProblemDetails } from "../../shared/api/http-client";
 
 interface SettingsDataPageProps {
   community: UserCommunity;
@@ -18,33 +19,37 @@ interface SettingsDataPageProps {
 }
 
 interface PresetFormState {
+  name: string;
   default_player_limit: string;
   default_entry_fee: string;
   default_start_time: string;
   default_end_time: string;
+  default_venue_id: string;
   game_day_weekday: string;
   organizer_name: string;
   payment_details: string;
+  is_default: boolean;
 }
 
 interface PreservedPresetMeta {
-  name: string;
   use_scoreboard: boolean;
   extraSettings: Record<string, unknown>;
 }
 
 const INITIAL_FORM: PresetFormState = {
+  name: "Основной пресет",
   default_player_limit: "18",
   default_entry_fee: "0",
   default_start_time: "19:00",
   default_end_time: "22:00",
+  default_venue_id: "",
   game_day_weekday: "",
   organizer_name: "",
   payment_details: "",
+  is_default: true,
 };
 
 const INITIAL_META: PreservedPresetMeta = {
-  name: "Основной пресет",
   use_scoreboard: false,
   extraSettings: {},
 };
@@ -70,6 +75,98 @@ function parseEntryFee(rawValue: string): number {
   return Math.round(parsed * 100) / 100;
 }
 
+async function fetchCommunityPresetsList(
+  communityId: string,
+  token: string,
+): Promise<CommunityPreset[]> {
+  try {
+    const items = await apiRequest<CommunityPreset[] | { items?: CommunityPreset[] }>(
+      `/communities/${encodeURIComponent(communityId.trim())}/presets`,
+      { method: "GET", token },
+    );
+    if (Array.isArray(items)) return items;
+    if (items && Array.isArray(items.items)) return items.items;
+  } catch (err: unknown) {
+    const status =
+      err && typeof err === "object" && "status" in err
+        ? (err as { status?: number }).status
+        : undefined;
+    if (status !== 404 && status !== 405) {
+      throw err;
+    }
+  }
+
+  const singleDefault = await fetchDefaultCommunityPreset(communityId, token);
+  return singleDefault ? [singleDefault] : [];
+}
+
+async function saveCommunityPresetItem(
+  communityId: string,
+  presetId: string | null,
+  payload: UpsertCommunityPresetRequest,
+  token: string,
+): Promise<CommunityPreset> {
+  if (presetId) {
+    try {
+      return await apiRequest<CommunityPreset>(
+        `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
+        {
+          method: "PATCH",
+          body: payload,
+          token,
+          idempotencyKey: createIdempotencyKey(),
+        },
+      );
+    } catch (err: unknown) {
+      const status =
+        err && typeof err === "object" && "status" in err
+          ? (err as { status?: number }).status
+          : undefined;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+
+  if (!presetId && payload.is_default === false) {
+    try {
+      return await apiRequest<CommunityPreset>(
+        `/communities/${encodeURIComponent(communityId.trim())}/presets`,
+        {
+          method: "POST",
+          body: payload,
+          token,
+          idempotencyKey: createIdempotencyKey(),
+        },
+      );
+    } catch (err: unknown) {
+      const status =
+        err && typeof err === "object" && "status" in err
+          ? (err as { status?: number }).status
+          : undefined;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+
+  return upsertDefaultCommunityPreset(communityId, payload, token);
+}
+
+async function deleteCommunityPresetItem(
+  communityId: string,
+  presetId: string,
+  token: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
+    {
+      method: "DELETE",
+      token,
+    },
+  );
+}
+
 export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   community,
   onBack,
@@ -78,25 +175,26 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const token = getSessionToken();
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
-  const queryKey = ["community-default-preset", communityId] as const;
+  const presetsQueryKey = ["community-presets", communityId] as const;
+  const defaultPresetQueryKey = ["community-default-preset", communityId] as const;
+  const venuesQueryKey = ["community-venues", communityId] as const;
 
   const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
   const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
-  const [presetId, setPresetId] = useState<string | null>(null);
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
   const initializedForCommunityRef = useRef<string | null>(null);
 
-  const applyPresetToState = (data: CommunityPreset) => {
+  const applyPresetToForm = (data: CommunityPreset) => {
     const settingsObj =
       data.settings && typeof data.settings === "object"
         ? (data.settings as Record<string, unknown>)
         : {};
     const { use_scoreboard: _ignoredUseScoreboard, ...restSettings } = settingsObj;
 
-    setPresetId(typeof data.id === "string" && data.id ? data.id : null);
+    setEditingPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
-      name: typeof data.name === "string" && data.name.trim() ? data.name : "Основной пресет",
       use_scoreboard:
         typeof data.use_scoreboard === "boolean"
           ? data.use_scoreboard
@@ -104,49 +202,100 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       extraSettings: restSettings,
     });
     setForm({
+      name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Основной пресет",
       default_player_limit: String(data.default_player_limit ?? 18),
       default_entry_fee: String(data.default_entry_fee ?? 0),
       default_start_time: normalizeTimeInput(data.default_start_time, "19:00"),
       default_end_time: normalizeTimeInput(data.default_end_time, "22:00"),
+      default_venue_id:
+        typeof data.default_venue_id === "string" && data.default_venue_id
+          ? data.default_venue_id
+          : "",
       game_day_weekday:
         data.game_day_weekday === null || data.game_day_weekday === undefined
           ? ""
           : String(data.game_day_weekday),
       organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
       payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
+      is_default: Boolean(data.is_default),
     });
+  };
+
+  const startNewPresetForm = () => {
+    setEditingPresetId(null);
+    setMeta(INITIAL_META);
+    setForm({
+      ...INITIAL_FORM,
+      name: "",
+      is_default: false,
+    });
+    setSavedMessage(null);
+    setActionError(null);
   };
 
   useEffect(() => {
     initializedForCommunityRef.current = null;
     setForm(INITIAL_FORM);
     setMeta(INITIAL_META);
-    setPresetId(null);
+    setEditingPresetId(null);
     setSavedMessage(null);
     setActionError(null);
   }, [communityId]);
 
-  const presetQuery = useQuery<CommunityPreset | null, ProblemDetails>({
-    queryKey,
+  const presetsQuery = useQuery<CommunityPreset[], ProblemDetails>({
+    queryKey: presetsQueryKey,
     enabled: Boolean(communityId && token),
-    queryFn: () => fetchDefaultCommunityPreset(communityId, token!),
+    queryFn: () => fetchCommunityPresetsList(communityId, token!),
+  });
+
+  const venuesQuery = useQuery<Venue[], ProblemDetails>({
+    queryKey: venuesQueryKey,
+    enabled: Boolean(communityId && token),
+    queryFn: () => fetchVenues(communityId, token!),
   });
 
   useEffect(() => {
-    if (!presetQuery.data) return;
+    const items = presetsQuery.data;
+    if (!items || items.length === 0) return;
     if (initializedForCommunityRef.current === communityId) return;
     initializedForCommunityRef.current = communityId;
-    applyPresetToState(presetQuery.data);
-  }, [presetQuery.data, communityId]);
+    const primary = items.find((item) => item.is_default) ?? items[0];
+    applyPresetToForm(primary);
+  }, [presetsQuery.data, communityId]);
 
   const saveMutation = useMutation<CommunityPreset, ProblemDetails, UpsertCommunityPresetRequest>({
-    mutationFn: (payload) => upsertDefaultCommunityPreset(communityId, payload, token!),
+    mutationFn: (payload) =>
+      saveCommunityPresetItem(communityId, editingPresetId, payload, token!),
     onSuccess: async (saved) => {
       setActionError(null);
       initializedForCommunityRef.current = communityId;
-      applyPresetToState(saved);
-      queryClient.setQueryData(queryKey, saved);
-      setSavedMessage("Предустановки сохранены");
+      applyPresetToForm(saved);
+      await queryClient.invalidateQueries({ queryKey: presetsQueryKey });
+      if (saved.is_default) {
+        queryClient.setQueryData(defaultPresetQueryKey, saved);
+        await queryClient.invalidateQueries({ queryKey: defaultPresetQueryKey });
+      }
+      setSavedMessage(
+        editingPresetId ? "Конфигурация обновлена" : "Конфигурация сохранена",
+      );
+    },
+    onError: (err) => {
+      setSavedMessage(null);
+      setActionError(err);
+    },
+  });
+
+  const deleteMutation = useMutation<void, ProblemDetails, string>({
+    mutationFn: (presetIdToDelete) =>
+      deleteCommunityPresetItem(communityId, presetIdToDelete, token!),
+    onSuccess: async (_, deletedId) => {
+      setActionError(null);
+      if (editingPresetId === deletedId) {
+        startNewPresetForm();
+      }
+      await queryClient.invalidateQueries({ queryKey: presetsQueryKey });
+      await queryClient.invalidateQueries({ queryKey: defaultPresetQueryKey });
+      setSavedMessage("Конфигурация удалена");
     },
     onError: (err) => {
       setSavedMessage(null);
@@ -187,13 +336,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     }
 
     const payload: UpsertCommunityPresetRequest = {
-      id: presetId,
+      id: editingPresetId,
       community_id: communityId,
-      name: meta.name,
+      name: form.name.trim() || "Основной пресет",
       default_player_limit: playerLimit,
       default_entry_fee: entryFee,
       default_start_time: startTime,
       default_end_time: endTime,
+      default_venue_id: form.default_venue_id.trim() || null,
       game_day_weekday: weekday,
       organizer_name: form.organizer_name.trim(),
       payment_details: form.payment_details.trim(),
@@ -202,20 +352,34 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         ...meta.extraSettings,
         use_scoreboard: meta.use_scoreboard,
       },
-      is_default: true,
+      is_default: form.is_default,
     };
 
     saveMutation.mutate(payload);
   };
 
-  const loadError = presetQuery.error ?? null;
+  const venues = (venuesQuery.data ?? []).filter((venue) => venue.is_active !== false);
+  const venuesById = new Map<string, Venue>(venues.map((v) => [v.id, v]));
+  const presets = presetsQuery.data ?? [];
+  const loadError = presetsQuery.error ?? null;
   const displayError = actionError ?? loadError;
 
   return (
     <SubScreen title="Предустановки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <div className="small text-body-secondary mb-3">
-          Сообщество: <span className="text-info fw-semibold">{community.title}</span>
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <div className="small text-body-secondary">
+            Сообщество: <span className="text-info fw-semibold">{community.title}</span>
+          </div>
+          {isManager && editingPresetId && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-info"
+              onClick={startNewPresetForm}
+            >
+              + Новая конфигурация
+            </button>
+          )}
         </div>
 
         {!token && (
@@ -224,7 +388,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           </div>
         )}
 
-        {token && presetQuery.isLoading && (
+        {token && presetsQuery.isLoading && (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-3">
             <span className="spinner-border spinner-border-sm text-info" />
             <span className="small">Загрузка предустановок...</span>
@@ -245,7 +409,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               <button
                 type="button"
                 className="btn btn-sm btn-outline-danger mt-2"
-                onClick={() => void presetQuery.refetch()}
+                onClick={() => void presetsQuery.refetch()}
               >
                 Повторить
               </button>
@@ -262,6 +426,36 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         <form onSubmit={handleSubmit} className="d-grid gap-3">
           <div className="card bg-body-tertiary border-secondary-subtle p-3">
             <div className="d-grid gap-2">
+              <div>
+                <label className="form-label small mb-1">Название конфигурации</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  placeholder="Например: Вечерний волейбол"
+                  className="form-control form-control-sm"
+                  disabled={!isManager || saveMutation.isPending || !token}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <label className="form-label small mb-1">Площадка по умолчанию</label>
+                <select
+                  className="form-select form-select-sm"
+                  disabled={!isManager || saveMutation.isPending || !token || venuesQuery.isLoading}
+                  value={form.default_venue_id}
+                  onChange={(e) => setForm({ ...form, default_venue_id: e.target.value })}
+                >
+                  <option value="">Не выбрана</option>
+                  {venues.map((venue) => (
+                    <option key={venue.id} value={venue.id}>
+                      {venue.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="row g-2">
                 <div className="col-6">
                   <label className="form-label small mb-1">Лимит игроков</label>
@@ -347,6 +541,20 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   onChange={(e) => setForm({ ...form, payment_details: e.target.value })}
                 />
               </div>
+
+              <div className="form-check pt-1">
+                <input
+                  id="preset-is-default"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={!isManager || saveMutation.isPending || !token}
+                  checked={form.is_default}
+                  onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
+                />
+                <label htmlFor="preset-is-default" className="form-check-label small">
+                  Использовать по умолчанию
+                </label>
+              </div>
             </div>
           </div>
 
@@ -355,9 +563,93 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
             disabled={saveMutation.isPending || !isManager || !token}
             className="btn btn-info text-dark fw-semibold py-2"
           >
-            {saveMutation.isPending ? "Сохранение..." : "Сохранить пресет"}
+            {saveMutation.isPending
+              ? "Сохранение..."
+              : editingPresetId
+                ? "Обновить конфигурацию"
+                : "Сохранить конфигурацию"}
           </button>
         </form>
+
+        <div className="mt-4">
+          <div className="small fw-semibold text-body-secondary mb-2">
+            Сохранённые конфигурации ({presets.length})
+          </div>
+
+          {presets.length === 0 ? (
+            <div className="card bg-body-tertiary border-secondary-subtle p-3 small text-body-secondary">
+              Конфигураций пока нет. Заполните форму выше и сохраните первую предустановку.
+            </div>
+          ) : (
+            <div className="d-grid gap-2">
+              {presets.map((preset) => {
+                const venueName =
+                  preset.default_venue_id
+                    ? venuesById.get(preset.default_venue_id)?.name ?? preset.default_venue_id
+                    : "Не выбрана";
+                const startFormatted = normalizeTimeInput(preset.default_start_time, "19:00");
+                const endFormatted = normalizeTimeInput(preset.default_end_time, "22:00");
+                const isSelected = editingPresetId === preset.id;
+
+                return (
+                  <div
+                    key={preset.id}
+                    className={`card bg-body-tertiary p-3 ${
+                      isSelected ? "border-info" : "border-secondary-subtle"
+                    }`}
+                  >
+                    <div className="d-flex align-items-start justify-content-between gap-2">
+                      <div>
+                        <div className="fw-semibold d-flex align-items-center gap-2">
+                          <span>{preset.name || "Без названия"}</span>
+                          {preset.is_default && (
+                            <span className="badge text-bg-info text-dark">По умолчанию</span>
+                          )}
+                        </div>
+                        <div className="small text-body-secondary mt-1">
+                          Время: {startFormatted}–{endFormatted} · Слотов: {preset.default_player_limit} · Взнос: {preset.default_entry_fee}
+                        </div>
+                        <div className="small text-body-secondary">
+                          Площадка: {venueName}
+                          {preset.organizer_name ? ` · Организатор: ${preset.organizer_name}` : ""}
+                        </div>
+                      </div>
+
+                      {isManager && (
+                        <div className="d-flex gap-1">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-light"
+                            disabled={saveMutation.isPending || deleteMutation.isPending}
+                            onClick={() => {
+                              setSavedMessage(null);
+                              setActionError(null);
+                              applyPresetToForm(preset);
+                            }}
+                          >
+                            Редактировать
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger"
+                            disabled={saveMutation.isPending || deleteMutation.isPending}
+                            onClick={() => {
+                              setSavedMessage(null);
+                              setActionError(null);
+                              deleteMutation.mutate(preset.id);
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </SubScreen>
   );

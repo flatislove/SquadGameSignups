@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.time import utc_now
@@ -125,6 +125,144 @@ class CommunitiesRepository:
                 player.updated_at = utc_now()
             await self.session.flush()
 
+    async def _clear_other_defaults(
+        self,
+        community_id: UUID,
+        *,
+        exclude_preset_id: UUID | None = None,
+    ) -> None:
+        stmt = (
+            update(CommunityGamePreset)
+            .where(
+                CommunityGamePreset.community_id == community_id,
+                CommunityGamePreset.is_default.is_(True),
+            )
+        )
+        if exclude_preset_id is not None:
+            stmt = stmt.where(CommunityGamePreset.id != exclude_preset_id)
+        await self.session.execute(stmt.values(is_default=False))
+
+    async def list_presets(self, community_id: UUID) -> list[CommunityGamePreset]:
+        stmt = (
+            select(CommunityGamePreset)
+            .where(CommunityGamePreset.community_id == community_id)
+            .order_by(
+                CommunityGamePreset.is_default.desc(),
+                CommunityGamePreset.updated_at.desc(),
+                CommunityGamePreset.created_at.desc(),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_preset_by_id(
+        self,
+        community_id: UUID,
+        preset_id: UUID,
+    ) -> CommunityGamePreset | None:
+        stmt = select(CommunityGamePreset).where(
+            CommunityGamePreset.id == preset_id,
+            CommunityGamePreset.community_id == community_id,
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def create_preset(
+        self,
+        community_id: UUID,
+        *,
+        name: str | None = "Основной пресет",
+        default_player_limit: int = 18,
+        default_entry_fee: Decimal = Decimal("0.00"),
+        default_start_time: time | None = time(19, 0),
+        default_end_time: time | None = time(22, 0),
+        default_venue_id: UUID | None = None,
+        game_day_weekday: int | None = None,
+        organizer_name: str = "",
+        payment_details: str = "",
+        use_scoreboard: bool = False,
+        settings: dict[str, Any] | None = None,
+        is_default: bool = False,
+    ) -> CommunityGamePreset:
+        now = utc_now()
+        clean_name = name.strip() if isinstance(name, str) and name.strip() else "Основной пресет"
+        clean_organizer = organizer_name.strip()
+        clean_payment = payment_details.strip()
+        merged_settings: dict[str, Any] = dict(settings or {})
+        merged_settings["use_scoreboard"] = bool(use_scoreboard)
+
+        if is_default:
+            await self._clear_other_defaults(community_id)
+
+        preset = CommunityGamePreset(
+            id=uuid4(),
+            community_id=community_id,
+            name=clean_name,
+            default_player_limit=default_player_limit,
+            default_entry_fee=default_entry_fee,
+            default_start_time=default_start_time,
+            default_end_time=default_end_time,
+            default_venue_id=default_venue_id,
+            game_day_weekday=game_day_weekday,
+            organizer_name=clean_organizer,
+            payment_details=clean_payment,
+            settings=merged_settings,
+            is_default=bool(is_default),
+            created_at=now,
+            updated_at=now,
+        )
+        self.session.add(preset)
+        await self.session.flush()
+        return preset
+
+    async def update_preset(
+        self,
+        preset: CommunityGamePreset,
+        *,
+        name: str | None = None,
+        default_player_limit: int = 18,
+        default_entry_fee: Decimal = Decimal("0.00"),
+        default_start_time: time | None = time(19, 0),
+        default_end_time: time | None = time(22, 0),
+        default_venue_id: UUID | None = None,
+        game_day_weekday: int | None = None,
+        organizer_name: str = "",
+        payment_details: str = "",
+        use_scoreboard: bool = False,
+        settings: dict[str, Any] | None = None,
+        is_default: bool = False,
+    ) -> CommunityGamePreset:
+        now = utc_now()
+        clean_name = name.strip() if isinstance(name, str) and name.strip() else None
+        clean_organizer = organizer_name.strip()
+        clean_payment = payment_details.strip()
+        merged_settings: dict[str, Any] = dict(settings or {})
+        merged_settings["use_scoreboard"] = bool(use_scoreboard)
+
+        if is_default:
+            await self._clear_other_defaults(preset.community_id, exclude_preset_id=preset.id)
+
+        if clean_name is not None:
+            preset.name = clean_name
+        preset.default_player_limit = default_player_limit
+        preset.default_entry_fee = default_entry_fee
+        preset.default_start_time = default_start_time
+        preset.default_end_time = default_end_time
+        preset.default_venue_id = default_venue_id
+        preset.game_day_weekday = game_day_weekday
+        preset.organizer_name = clean_organizer
+        preset.payment_details = clean_payment
+        preset.settings = merged_settings
+        preset.is_default = bool(is_default)
+        preset.updated_at = now
+
+        await self.session.flush()
+        return preset
+
+    async def delete_preset(self, preset: CommunityGamePreset) -> None:
+        await self.session.delete(preset)
+        await self.session.flush()
+
     async def get_default_preset(self, community_id: UUID) -> CommunityGamePreset | None:
         stmt = (
             select(CommunityGamePreset)
@@ -162,6 +300,9 @@ class CommunitiesRepository:
         clean_payment = payment_details.strip()
         merged_settings: dict[str, Any] = dict(settings or {})
         merged_settings["use_scoreboard"] = bool(use_scoreboard)
+
+        if is_default:
+            await self._clear_other_defaults(community_id)
 
         preset = await self.get_default_preset(community_id)
         if preset is None:

@@ -30,6 +30,17 @@ function getLocalTodayDateInput(): string {
   return `${year}-${month}-${day}`;
 }
 
+function extractPresetVenueId(preset: CommunityPresetItem): string {
+  const rec = preset as CommunityPresetItem & Record<string, unknown>;
+  const raw =
+    preset.venueId ??
+    rec.default_venue_id ??
+    rec.defaultVenueId ??
+    rec.venue_id ??
+    "";
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
 export function useAnnouncementForm({
   communityId,
   defaultChatId,
@@ -78,9 +89,7 @@ export function useAnnouncementForm({
   const applyPresetToForm = (preset: CommunityPresetItem) => {
     const presetRecord = preset as CommunityPresetItem & Record<string, unknown>;
     setSelectedPresetId(preset.id);
-    if (preset.venueId) {
-      setVenueId(preset.venueId);
-    }
+    setVenueId(extractPresetVenueId(preset));
     if (preset.targetChatId) {
       setChatId(String(preset.targetChatId));
     } else if (defaultChatId) {

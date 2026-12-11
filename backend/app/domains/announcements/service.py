@@ -1,150 +1,38 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation
-import html
+from datetime import datetime
 import json
 import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError, UnauthorizedError
 from backend.app.core.time import utc_now
+from backend.app.domains.announcements.announcement_format import (
+    build_announcement_text,
+    build_signup_keyboard,
+    extract_description,
+    is_due_now,
+    parse_optional_decimal,
+    resolve_game_window,
+    to_utc_aware,
+)
 from backend.app.domains.announcements.models import Announcement
 from backend.app.domains.announcements.repository import AnnouncementsRepository
 from backend.app.domains.announcements.schemas import AnnouncementCreateRequest, AnnouncementUpdateRequest
 from backend.app.domains.auth.repository import AuthRepository
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.games.models import Game, GameStatus
+from backend.app.domains.games.models import Game, GameSignup, GameStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.games.repository import GamesRepository
 from backend.app.domains.notifications.service import NotificationsService
 from backend.app.domains.venues.repository import VenuesRepository
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_game_window(
-    payload: AnnouncementCreateRequest,
-    default_start_time: time | None = None,
-    default_end_time: time | None = None,
-) -> tuple[date, time, time]:
-    raw_date = getattr(payload, "game_date", None)
-    raw_start = getattr(payload, "start_time", None)
-    raw_end = getattr(payload, "end_time", None)
-
-    game_date = raw_date or utc_now().date()
-    start_time = raw_start or default_start_time or time(19, 0)
-    end_time = raw_end or default_end_time
-
-    if end_time is None or end_time <= start_time:
-        start_dt = datetime.combine(game_date, start_time)
-        end_dt = start_dt + timedelta(hours=2)
-        end_time = time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
-
-    return game_date, start_time, end_time
-
-
-def _parse_optional_decimal(value: Any) -> Decimal | None:
-    if value is None:
-        return None
-    if isinstance(value, Decimal):
-        return value if value.is_finite() else None
-    try:
-        parsed = Decimal(str(value).strip().replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return None
-    return parsed if parsed.is_finite() else None
-
-
-def _to_utc_aware(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc)
-    return dt.replace(tzinfo=timezone.utc)
-
-
-def _is_due_now(publish_at: datetime | None, now_dt: datetime) -> bool:
-    aware_target = _to_utc_aware(publish_at)
-    if aware_target is None:
-        return False
-    aware_now = _to_utc_aware(now_dt) or now_dt
-    return aware_target <= aware_now
-
-
-def _extract_description(payload: Any) -> str:
-    desc = getattr(payload, "description", None)
-    if isinstance(desc, str) and desc.strip():
-        return desc.strip()
-    body = getattr(payload, "body", None)
-    if isinstance(body, str) and body.strip():
-        return body.strip()
-    return ""
-
-
-def _build_announcement_text(
-    *,
-    community_title: str,
-    title: str,
-    game: Game,
-    player_limit: int | None = None,
-    entry_fee: Decimal | None = None,
-    organizer_name: str | None = None,
-    payment_details: str | None = None,
-    venue_name: str | None = None,
-    venue_map_link: str | None = None,
-    body: str | None = None,
-) -> str:
-    safe_community = html.escape(community_title.strip())
-    clean_title = title.strip()
-    header = (
-        f"<b>{safe_community}: {html.escape(clean_title)}</b>"
-        if clean_title and clean_title != safe_community
-        else f"<b>{safe_community}</b>"
-    )
-    lines: list[str] = [header]
-
-    details: list[str] = []
-    if game.game_date is not None:
-        details.append(f"Дата: {game.game_date.isoformat()}")
-    if game.start_time is not None and game.end_time is not None:
-        details.append(
-            f"Время: {game.start_time.strftime('%H:%M')}–{game.end_time.strftime('%H:%M')}"
-        )
-    elif game.start_time is not None:
-        details.append(f"Начало: {game.start_time.strftime('%H:%M')}")
-    if player_limit:
-        details.append(f"Слотов: {player_limit}")
-    if venue_name:
-        details.append(f"Площадка: {html.escape(venue_name)}")
-    if venue_map_link and venue_map_link.startswith(("http://", "https://")):
-        details.append(f"Карта: {html.escape(venue_map_link)}")
-    if entry_fee is not None:
-        details.append(f"Стоимость: {entry_fee:g}")
-
-    clean_organizer = (organizer_name or "").strip()
-    if clean_organizer:
-        details.append(f"Организатор: {html.escape(clean_organizer)}")
-
-    clean_payment_details = (payment_details or "").strip()
-    if clean_payment_details:
-        details.append(f"Реквизиты: {html.escape(clean_payment_details)}")
-
-    if details:
-        lines.append("")
-        lines.extend(details)
-
-    custom_body = (body or "").strip()
-    if custom_body:
-        lines.append("")
-        lines.append(html.escape(custom_body))
-
-    return "\n".join(lines)
 
 
 class AnnouncementsService:
@@ -158,6 +46,14 @@ class AnnouncementsService:
         self.communities_service = CommunitiesService(session, bot=bot)
         self.notifications_service = NotificationsService(session, bot=bot)
 
+    async def _count_active_signups(self, game_id: UUID) -> int:
+        stmt = select(func.count(GameSignup.id)).where(
+            GameSignup.game_id == game_id,
+            GameSignup.signup_status != "cancelled",
+        )
+        result = await self.session.execute(stmt)
+        return int(result.scalar_one() or 0)
+
     async def _enqueue_event(
         self,
         *,
@@ -167,7 +63,7 @@ class AnnouncementsService:
         payload: dict[str, Any],
         run_at: datetime | None = None,
     ) -> None:
-        utc_run_at = _to_utc_aware(run_at)
+        utc_run_at = to_utc_aware(run_at)
         await self.session.execute(
             text("""
                 INSERT INTO public.outbox_events (
@@ -212,7 +108,7 @@ class AnnouncementsService:
                 continue
             if isinstance(remind_at, str):
                 remind_at = datetime.fromisoformat(remind_at)
-            aware_remind_at = _to_utc_aware(remind_at)
+            aware_remind_at = to_utc_aware(remind_at)
             if aware_remind_at is None:
                 continue
             await self._enqueue_event(
@@ -223,7 +119,12 @@ class AnnouncementsService:
                 run_at=aware_remind_at,
             )
 
-    async def _send_or_edit(self, announcement: Announcement, text_value: str) -> list[dict[str, int]]:
+    async def _send_or_edit(
+        self,
+        announcement: Announcement,
+        text_value: str,
+        reply_markup: Any | None = None,
+    ) -> list[dict[str, int]]:
         if self.bot is None:
             raise AppError("BOT_UNAVAILABLE", "Telegram bot instance is not configured", status_code=503)
         saved = announcement.published_messages if isinstance(announcement.published_messages, list) else []
@@ -236,6 +137,7 @@ class AnnouncementsService:
                     message_id=int(first["message_id"]),
                     text=text_value,
                     parse_mode="HTML",
+                    reply_markup=reply_markup,
                 )
                 return messages
         except Exception:
@@ -245,6 +147,7 @@ class AnnouncementsService:
                 chat_id=int(announcement.target_chat_id),
                 text=text_value,
                 parse_mode="HTML",
+                reply_markup=reply_markup,
             )
         except Exception as exc:
             raise AppError("TELEGRAM_SEND_FAILED", "Не удалось отправить анонс в Telegram", status_code=502) from exc
@@ -292,7 +195,7 @@ class AnnouncementsService:
                     raise ConflictError("Announcement for this game already exists")
             return game
 
-        game_date, start_time, end_time = _resolve_game_window(
+        game_date, start_time, end_time = resolve_game_window(
             payload,
             default_start_time=preset.get("default_start_time") if preset else None,
             default_end_time=preset.get("default_end_time") if preset else None,
@@ -354,10 +257,10 @@ class AnnouncementsService:
         normalized_mode = (
             "immediate" if payload.publish_mode == "now" else payload.publish_mode
         )
-        publish_at = _to_utc_aware(getattr(payload, "publish_at", None))
+        publish_at = to_utc_aware(getattr(payload, "publish_at", None))
         now_dt = utc_now()
-        publish_now = normalized_mode != "scheduled" or _is_due_now(publish_at, now_dt)
-        description_text = _extract_description(payload)
+        publish_now = normalized_mode != "scheduled" or is_due_now(publish_at, now_dt)
+        description_text = extract_description(payload)
         clean_title = (getattr(payload, "title", None) or "").strip()
 
         try:
@@ -404,10 +307,11 @@ class AnnouncementsService:
                         else None
                     )
                 )
+                signups_count = await self._count_active_signups(game.id)
 
-                entry_fee = _parse_optional_decimal(getattr(payload, "price", None))
+                entry_fee = parse_optional_decimal(getattr(payload, "price", None))
                 if entry_fee is None and preset is not None:
-                    entry_fee = _parse_optional_decimal(preset.get("default_entry_fee"))
+                    entry_fee = parse_optional_decimal(preset.get("default_entry_fee"))
 
                 organizer_name = (
                     getattr(payload, "organizer", None)
@@ -418,17 +322,12 @@ class AnnouncementsService:
                     or (str(preset.get("payment_details") or "") if preset is not None else None)
                 )
 
-                community_title = (
-                    getattr(community, "title", None)
-                    or getattr(community, "name", None)
-                    or "Group"
-                )
-                announcement_title = (clean_title or game.title or community_title).strip()
-                announcement_text = _build_announcement_text(
-                    community_title=community_title,
+                announcement_title = (clean_title or game.title or "").strip()
+                announcement_text = build_announcement_text(
                     title=announcement_title,
                     game=game,
                     player_limit=player_limit,
+                    signups_count=signups_count,
                     entry_fee=entry_fee,
                     organizer_name=organizer_name,
                     payment_details=payment_details,
@@ -436,9 +335,14 @@ class AnnouncementsService:
                     venue_map_link=venue_map_link,
                     body=description_text,
                 )
+                reply_markup = build_signup_keyboard(game)
 
                 if publish_now:
-                    announcement.published_messages = await self._send_or_edit(announcement, announcement_text)
+                    announcement.published_messages = await self._send_or_edit(
+                        announcement,
+                        announcement_text,
+                        reply_markup=reply_markup,
+                    )
                     announcement.status = "published"
                 else:
                     await self._enqueue_event(
@@ -497,7 +401,7 @@ class AnnouncementsService:
 
         raw_mode = payload.publish_mode or announcement.publish_mode
         mode = "immediate" if raw_mode == "now" else str(raw_mode)
-        publish_at = _to_utc_aware(
+        publish_at = to_utc_aware(
             payload.publish_at if payload.publish_at is not None else getattr(game, "publish_at", None)
         )
 
@@ -529,24 +433,58 @@ class AnnouncementsService:
             reminders=getattr(payload, "payment_reminders", None),
         )
 
-        description_text = _extract_description(payload)
-        community = await self.communities_service.get_community_or_404(game.community_id)
+        preset = await resolve_community_preset(
+            self.session,
+            game.community_id,
+            game.preset_id,
+            raise_if_missing=False,
+        )
+        payload_slots = getattr(payload, "slots_count", None)
+        player_limit = (
+            int(payload_slots)
+            if payload_slots is not None
+            else (
+                int(preset["default_player_limit"])
+                if preset is not None and preset.get("default_player_limit") is not None
+                else None
+            )
+        )
+        signups_count = await self._count_active_signups(game.id)
+
+        entry_fee = parse_optional_decimal(getattr(payload, "price", None))
+        if entry_fee is None and preset is not None:
+            entry_fee = parse_optional_decimal(preset.get("default_entry_fee"))
+
+        organizer_name = (
+            getattr(payload, "organizer", None)
+            if getattr(payload, "organizer", None) is not None
+            else (str(preset.get("organizer_name") or "") if preset is not None else None)
+        )
+        payment_details = (
+            getattr(payload, "payment_details", None)
+            if getattr(payload, "payment_details", None) is not None
+            else (str(preset.get("payment_details") or "") if preset is not None else None)
+        )
+
+        description_text = extract_description(payload)
         venue_id = getattr(payload, "venue_id", None) or game.venue_id
         venue_name, venue_map_link = await self._get_venue_info(game.community_id, venue_id)
-        announcement_title = ((payload.title or game.title or community.title) or "").strip()
-        text_value = _build_announcement_text(
-            community_title=community.title,
+        announcement_title = ((payload.title or game.title) or "").strip()
+        text_value = build_announcement_text(
             title=announcement_title,
             game=game,
-            player_limit=getattr(payload, "slots_count", None),
-            entry_fee=_parse_optional_decimal(getattr(payload, "price", None)),
-            organizer_name=getattr(payload, "organizer", None),
-            payment_details=getattr(payload, "payment_details", None),
+            player_limit=player_limit,
+            signups_count=signups_count,
+            entry_fee=entry_fee,
+            organizer_name=organizer_name,
+            payment_details=payment_details,
             venue_name=venue_name,
             venue_map_link=venue_map_link,
             body=description_text,
         )
-        if mode == "scheduled" and not _is_due_now(publish_at, utc_now()):
+        reply_markup = build_signup_keyboard(game)
+
+        if mode == "scheduled" and not is_due_now(publish_at, utc_now()):
             await self._enqueue_event(
                 event_type="announcement.publish",
                 aggregate_type="announcement",
@@ -555,17 +493,19 @@ class AnnouncementsService:
                     "announcement_id": str(announcement.id),
                     "title": announcement_title,
                     "body": description_text,
-                    "player_limit": getattr(payload, "slots_count", None),
-                    "entry_fee": str(_parse_optional_decimal(getattr(payload, "price", None)))
-                    if getattr(payload, "price", None) is not None
-                    else None,
-                    "organizer_name": getattr(payload, "organizer", None),
-                    "payment_details": getattr(payload, "payment_details", None),
+                    "player_limit": player_limit,
+                    "entry_fee": str(entry_fee) if entry_fee is not None else None,
+                    "organizer_name": organizer_name,
+                    "payment_details": payment_details,
                 },
                 run_at=publish_at,
             )
         else:
-            announcement.published_messages = await self._send_or_edit(announcement, text_value)
+            announcement.published_messages = await self._send_or_edit(
+                announcement,
+                text_value,
+                reply_markup=reply_markup,
+            )
             announcement.status = "published"
         await self.session.commit()
         await self.session.refresh(announcement)
@@ -575,6 +515,50 @@ class AnnouncementsService:
         setattr(announcement, "description", description_text or None)
         setattr(announcement, "publish_at", publish_at)
         return announcement
+
+    async def refresh_announcement_signups(self, game_id: UUID) -> None:
+        if self.bot is None:
+            return
+        announcement = await self.repo.get_by_game_id(game_id)
+        if announcement is None or announcement.status != "published":
+            return
+        game = await self.games_repo.get_by_id(game_id)
+        if game is None:
+            return
+        preset = await resolve_community_preset(
+            self.session,
+            game.community_id,
+            game.preset_id,
+            raise_if_missing=False,
+        )
+        player_limit = (
+            int(preset["default_player_limit"])
+            if preset is not None and preset.get("default_player_limit") is not None
+            else None
+        )
+        entry_fee = parse_optional_decimal(preset.get("default_entry_fee")) if preset else None
+        organizer_name = str(preset.get("organizer_name") or "") if preset else None
+        payment_details = str(preset.get("payment_details") or "") if preset else None
+        venue_name, venue_map_link = await self._get_venue_info(game.community_id, game.venue_id)
+        signups_count = await self._count_active_signups(game.id)
+
+        message = build_announcement_text(
+            title=(game.title or "").strip(),
+            game=game,
+            player_limit=player_limit,
+            signups_count=signups_count,
+            entry_fee=entry_fee,
+            organizer_name=organizer_name,
+            payment_details=payment_details,
+            venue_name=venue_name,
+            venue_map_link=venue_map_link,
+        )
+        announcement.published_messages = await self._send_or_edit(
+            announcement,
+            message,
+            reply_markup=build_signup_keyboard(game),
+        )
+        await self.session.flush()
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:
         rows = (
@@ -629,21 +613,25 @@ class AnnouncementsService:
                     game = await self.games_repo.get_by_id(announcement.game_id)
                     if game is None:
                         raise NotFoundError("Game not found")
-                    community = await self.communities_service.get_community_or_404(game.community_id)
                     venue_name, venue_map_link = await self._get_venue_info(game.community_id, game.venue_id)
-                    message = _build_announcement_text(
-                        community_title=community.title,
-                        title=str(payload.get("title") or game.title or community.title),
+                    signups_count = await self._count_active_signups(game.id)
+                    message = build_announcement_text(
+                        title=str(payload.get("title") or game.title or ""),
                         game=game,
                         player_limit=payload.get("player_limit"),
-                        entry_fee=_parse_optional_decimal(payload.get("entry_fee")),
+                        signups_count=signups_count,
+                        entry_fee=parse_optional_decimal(payload.get("entry_fee")),
                         organizer_name=payload.get("organizer_name"),
                         payment_details=payload.get("payment_details"),
                         venue_name=venue_name,
                         venue_map_link=venue_map_link,
                         body=str(payload.get("body") or ""),
                     )
-                    announcement.published_messages = await self._send_or_edit(announcement, message)
+                    announcement.published_messages = await self._send_or_edit(
+                        announcement,
+                        message,
+                        reply_markup=build_signup_keyboard(game),
+                    )
                     announcement.status = "published"
                 elif row["event_type"] == "payment.reminder":
                     game_id = UUID(str(payload["game_id"]))

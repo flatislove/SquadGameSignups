@@ -52,6 +52,12 @@ def _normalize_preset_row(row: Any) -> dict[str, Any]:
     if item.get("default_venue_id") is not None:
         item["default_venue_id"] = _as_uuid(item["default_venue_id"])
 
+    raw_name = item.get("name")
+    item["name"] = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "Основной пресет"
+    item["organizer_name"] = str(item.get("organizer_name") or "").strip()
+    item["payment_details"] = str(item.get("payment_details") or "").strip()
+    item["is_default"] = bool(item.get("is_default", False))
+
     settings = _parse_settings(item.get("settings"))
     item["settings"] = settings
     item["use_scoreboard"] = bool(settings.get("use_scoreboard", False))

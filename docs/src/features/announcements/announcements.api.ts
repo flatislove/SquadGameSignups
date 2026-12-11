@@ -1,4 +1,5 @@
 import { apiRequest } from '../../shared/api/http-client';
+import { buildApiUrl } from '../../app/providers';
 
 export type AnnouncementPublishMode = 'immediate' | 'now' | 'scheduled';
 export type AnnouncementStatus = 'draft' | 'scheduled' | 'published' | 'cancelled';
@@ -57,15 +58,25 @@ export interface AnnouncementResponse {
   updated_at?: string | null;
 }
 
+function resolveAnnouncementsUrl(path: string, apiBaseUrl?: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return buildApiUrl(apiBaseUrl, `/api${cleanPath}`);
+}
+
 export function fetchCommunityAnnouncements(
   communityId: string,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<AnnouncementResponse[]> {
-  return apiRequest<AnnouncementResponse[]>(
-    `/announcements/community/${communityId}`,
+  return (apiRequest as <T>(
+    url: string,
+    init: Record<string, unknown>,
+  ) => Promise<T>)(
+    resolveAnnouncementsUrl(`/announcements/community/${communityId}`, apiBaseUrl),
     {
       method: 'GET',
       token,
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
     },
   );
 }
@@ -73,22 +84,38 @@ export function fetchCommunityAnnouncements(
 export function createAnnouncement(
   payload: AnnouncementCreateRequest,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
-  return apiRequest<AnnouncementResponse>('/announcements', {
-    method: 'POST',
-    body: payload,
-    token,
-  });
+  return (apiRequest as <T>(
+    url: string,
+    init: Record<string, unknown>,
+  ) => Promise<T>)(
+    resolveAnnouncementsUrl('/announcements', apiBaseUrl),
+    {
+      method: 'POST',
+      body: payload,
+      token,
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
+    },
+  );
 }
 
 export function updateAnnouncement(
   announcementId: string,
   payload: AnnouncementUpdateRequest,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
-  return apiRequest<AnnouncementResponse>(`/announcements/${announcementId}`, {
-    method: 'PATCH',
-    body: payload,
-    token,
-  });
+  return (apiRequest as <T>(
+    url: string,
+    init: Record<string, unknown>,
+  ) => Promise<T>)(
+    resolveAnnouncementsUrl(`/announcements/${announcementId}`, apiBaseUrl),
+    {
+      method: 'PATCH',
+      body: payload,
+      token,
+      ...(apiBaseUrl ? { apiBaseUrl } : {}),
+    },
+  );
 }

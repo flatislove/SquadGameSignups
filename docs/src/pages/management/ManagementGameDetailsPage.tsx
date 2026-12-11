@@ -14,6 +14,7 @@ import { SubScreen } from "../../components/SubScreen";
 import { formatGameStatus } from "../../shared/game-status";
 import { fetchGameReportDetails, publishGameReport } from "../../features/reports/reports.api";
 import type { GameReportDetailsData } from "../reports/reports.types";
+import { buildApiUrl, useSignupSession } from "../../app/providers";
 
 interface Props {
   community: UserCommunity;
@@ -31,7 +32,9 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   apiBaseUrl,
   onBack,
 }) => {
-  const baseApi = (apiBaseUrl ?? "").trim().replace(/\/+$/, "");
+  const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
+  const baseApi = (apiBaseUrl || sessionApiBaseUrl || "").trim().replace(/\/+$/, "");
+
   const query = useQuery<MatchWorkspaceResponse, Error>({
     queryKey: ["match-workspace", gameId, baseApi],
     queryFn: () => fetchMatchWorkspace(gameId, baseApi ? { apiBaseUrl: baseApi } : undefined),
@@ -100,7 +103,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
       "game",
       async () => {
         const token = getSessionToken();
-        const url = baseApi ? `${baseApi}/api/games/${gameId}` : `/api/games/${gameId}`;
+        const url = buildApiUrl(baseApi, `/api/games/${gameId}`);
         const response = await fetch(url, {
           method: "PATCH",
           headers: {

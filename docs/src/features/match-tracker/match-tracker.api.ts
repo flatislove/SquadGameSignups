@@ -1,4 +1,5 @@
 import { getSessionToken } from '../auth/session-store';
+import { buildApiUrl } from '../../app/providers';
 
 export interface GameSummaryItem {
   id: string;
@@ -106,9 +107,9 @@ export interface MatchTrackerApiOptions {
   initDataRaw?: string;
 }
 
-function resolveApiBase(explicitBaseUrl?: string): string {
-  const raw = explicitBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? '';
-  return raw.replace(/\/+$/, '');
+function resolveApiUrl(path: string, explicitBaseUrl?: string): string {
+  const normalizedPath = path.startsWith('/api/') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`;
+  return buildApiUrl(explicitBaseUrl, normalizedPath);
 }
 
 function buildHeaders(options?: MatchTrackerApiOptions): Record<string, string> {
@@ -136,7 +137,7 @@ export async function fetchCommunityGames(
   options?: MatchTrackerApiOptions,
 ): Promise<GameSummaryItem[]> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/communities/${communityId}/games`,
+    resolveApiUrl(`/communities/${communityId}/games`, options?.apiBaseUrl),
     { headers: buildHeaders(options) },
   );
   return handleJson<GameSummaryItem[]>(res, 'Не удалось загрузить игры/анонсы группы');
@@ -147,7 +148,7 @@ export async function fetchMatchWorkspace(
   options?: MatchTrackerApiOptions,
 ): Promise<MatchWorkspaceResponse> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/match-workspace`,
+    resolveApiUrl(`/games/${gameId}/match-workspace`, options?.apiBaseUrl),
     { headers: buildHeaders(options) },
   );
   return handleJson<MatchWorkspaceResponse>(res, 'Не удалось загрузить данные матча');
@@ -159,7 +160,7 @@ export async function saveGameRosters(
   options?: MatchTrackerApiOptions,
 ): Promise<GameTeamItem[]> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/rosters`,
+    resolveApiUrl(`/games/${gameId}/rosters`, options?.apiBaseUrl),
     {
       method: 'PUT',
       headers: buildHeaders(options),
@@ -184,7 +185,7 @@ export async function saveMatchResult(
   options?: MatchTrackerApiOptions,
 ): Promise<GameMatchItem> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/matches`,
+    resolveApiUrl(`/games/${gameId}/matches`, options?.apiBaseUrl),
     {
       method: 'POST',
       headers: buildHeaders(options),
@@ -209,7 +210,7 @@ export async function createSubstitution(
   options?: MatchTrackerApiOptions,
 ): Promise<SubstitutionItem> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/substitutions`,
+    resolveApiUrl(`/games/${gameId}/substitutions`, options?.apiBaseUrl),
     {
       method: 'POST',
       headers: buildHeaders(options),
@@ -231,7 +232,7 @@ export async function recordGameAction(
   options?: MatchTrackerApiOptions,
 ): Promise<ActionLogItem> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/actions`,
+    resolveApiUrl(`/games/${gameId}/actions`, options?.apiBaseUrl),
     {
       method: 'POST',
       headers: buildHeaders(options),
@@ -247,7 +248,7 @@ export async function deleteGameActionLog(
   options?: MatchTrackerApiOptions,
 ): Promise<void> {
   const res = await fetch(
-    `${resolveApiBase(options?.apiBaseUrl)}/games/${gameId}/actions/${actionLogId}`,
+    resolveApiUrl(`/games/${gameId}/actions/${actionLogId}`, options?.apiBaseUrl),
     {
       method: 'DELETE',
       headers: buildHeaders(options),

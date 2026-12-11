@@ -12,6 +12,7 @@ export interface ApiRequestOptions {
   token?: string | null;
   initData?: string | null;
   idempotencyKey?: string;
+  apiBaseUrl?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -55,8 +56,15 @@ function buildRequestUrl(baseUrl: string, rawPath: string): string {
   if (/^https?:\/\//i.test(normalizedPath)) {
     return normalizedPath;
   }
-  const cleanPath = normalizedPath.replace(/^\/+/, '');
-  return `${baseUrl}/${cleanPath}`;
+  const cleanPath = normalizedPath.startsWith('/')
+    ? normalizedPath
+    : `/${normalizedPath}`;
+
+  if (baseUrl.endsWith('/api') && cleanPath.startsWith('/api/')) {
+    return `${baseUrl}${cleanPath.slice(4)}`;
+  }
+
+  return `${baseUrl}${cleanPath}`;
 }
 
 const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
@@ -175,6 +183,7 @@ export async function apiRequest<T>(
     token,
     initData,
     idempotencyKey,
+    apiBaseUrl,
     signal,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   } = options;
@@ -195,7 +204,12 @@ export async function apiRequest<T>(
     headers.set('Idempotency-Key', idempotencyKey.trim());
   }
 
-  const url = buildRequestUrl(API_BASE_URL, path);
+  const effectiveBaseUrl =
+    typeof apiBaseUrl === 'string' && apiBaseUrl.trim().length > 0
+      ? resolveApiBaseUrl(apiBaseUrl)
+      : API_BASE_URL;
+
+  const url = buildRequestUrl(effectiveBaseUrl, path);
   const { signal: effectiveSignal, cleanup, timedOut } = createCombinedSignal(
     signal,
     timeoutMs,

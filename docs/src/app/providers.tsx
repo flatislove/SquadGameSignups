@@ -20,6 +20,31 @@ function resolveDefaultApiBaseUrl(): string {
   return DEFAULT_API_BASE_URL;
 }
 
+export function getDefaultApiBaseUrl(): string {
+  return resolveDefaultApiBaseUrl();
+}
+
+export function buildApiUrl(
+  apiBaseUrl: string | undefined | null,
+  path: string
+): string {
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const base =
+    typeof apiBaseUrl === "string" && apiBaseUrl.trim().length > 0
+      ? apiBaseUrl.trim().replace(/\/+$/, "")
+      : resolveDefaultApiBaseUrl();
+
+  if (!base) {
+    return cleanPath;
+  }
+
+  if (base.endsWith("/api") && cleanPath.startsWith("/api/")) {
+    return `${base}${cleanPath.slice(4)}`;
+  }
+
+  return `${base}${cleanPath}`;
+}
+
 const SignupSessionContext = createContext<SignupSessionContextValue>({
   apiBaseUrl: resolveDefaultApiBaseUrl(),
   initDataRaw: "",

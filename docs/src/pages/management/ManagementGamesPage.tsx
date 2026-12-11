@@ -9,6 +9,7 @@ import {
   formatGameStatus,
   isClosedGameStatus,
 } from "../../shared/game-status";
+import { buildApiUrl, useSignupSession } from "../../app/providers";
 
 interface ManagementGamesPageProps {
   community: UserCommunity;
@@ -57,9 +58,12 @@ function formatTimeRange(startTime: string, endTime: string): string {
 
 export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   community,
+  apiBaseUrl,
   onBack,
   onSelectGame,
 }) => {
+  const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
+  const effectiveBaseUrl = apiBaseUrl || sessionApiBaseUrl;
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const [closingGameId, setClosingGameId] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<{
@@ -68,7 +72,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   } | null>(null);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ["management-games", communityId],
+    queryKey: ["management-games", communityId, effectiveBaseUrl],
     queryFn: () => fetchCommunityGames(communityId),
     enabled: Boolean(communityId),
     refetchOnMount: "always",
@@ -92,14 +96,17 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     setCloseError(null);
     const token = resolveAuthToken();
     try {
-      const res = await fetch(`/api/games/${game.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ status: "closed" }),
-      });
+      const res = await fetch(
+        buildApiUrl(effectiveBaseUrl, `/api/games/${game.id}`),
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ status: "closed" }),
+        }
+      );
       if (!res.ok) {
         throw new Error(`Ошибка закрытия игры (${res.status})`);
       }

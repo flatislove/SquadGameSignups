@@ -3,6 +3,7 @@ import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
+import { buildApiUrl, useSignupSession } from "../../app/providers";
 
 interface ManagementSettingsPageProps {
   community: UserCommunity;
@@ -35,20 +36,15 @@ function resolveAuthToken(): string {
   return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
 }
 
-function resolveApiPrefix(apiBaseUrl?: string): string {
-  const cleaned = (apiBaseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!cleaned) return "/api";
-  return cleaned.endsWith("/api") ? cleaned : `${cleaned}/api`;
-}
-
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   community,
   apiBaseUrl,
   onBack,
 }) => {
+  const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
+  const effectiveBaseUrl = apiBaseUrl || sessionApiBaseUrl;
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
-  const apiPrefix = resolveApiPrefix(apiBaseUrl);
 
   const [form, setForm] = useState<SettingsFormState>({
     is_active: community.is_active ?? true,
@@ -79,9 +75,12 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       setError(null);
       try {
         const token = resolveAuthToken();
-        const res = await fetch(`${apiPrefix}/communities/${communityId}/presets/default`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
+        const res = await fetch(
+          buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}/presets/default`),
+          {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }
+        );
         if (!res.ok) {
           if (res.status === 404) return;
           throw new Error(`Ошибка загрузки настроек (${res.status})`);
@@ -120,7 +119,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiPrefix, communityId]);
+  }, [effectiveBaseUrl, communityId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,14 +130,17 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
     const token = resolveAuthToken();
     try {
-      const commRes = await fetch(`${apiPrefix}/communities/${communityId}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ is_active: form.is_active }),
-      });
+      const commRes = await fetch(
+        buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}`),
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ is_active: form.is_active }),
+        }
+      );
       if (!commRes.ok) {
         throw new Error(`Ошибка сохранения статуса сообщества (${commRes.status})`);
       }
@@ -168,14 +170,17 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         is_default: true,
       };
 
-      const presetRes = await fetch(`${apiPrefix}/communities/${communityId}/presets/default`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(presetPayload),
-      });
+      const presetRes = await fetch(
+        buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}/presets/default`),
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(presetPayload),
+        }
+      );
       if (!presetRes.ok) {
         throw new Error(`Ошибка сохранения настроек игр (${presetRes.status})`);
       }

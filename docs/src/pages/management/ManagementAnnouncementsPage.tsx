@@ -6,30 +6,49 @@ import {
   createAnnouncement,
   fetchCommunityAnnouncements,
   updateAnnouncement,
+  type AnnouncementCreateRequest,
   type AnnouncementResponse,
+  type AnnouncementUpdateRequest,
 } from "../../features/announcements/announcements.api";
 import { fetchCommunityGames, type GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
 import { SubScreen } from "../../components/SubScreen";
+import { buildApiUrl, useSignupSession } from "../../app/providers";
 
-interface Props { community: UserCommunity; token?: string; onBack: () => void; }
+interface Props {
+  community: UserCommunity;
+  token?: string;
+  apiBaseUrl?: string;
+  onBack: () => void;
+}
+
 const tokenOf = (token?: string) => token?.trim() || getSessionToken() || "";
 const formatTime = (value?: string | null) => (value || "").slice(0, 5);
 
-export const ManagementAnnouncementsPage: React.FC<Props> = ({ community, token, onBack }) => {
+export const ManagementAnnouncementsPage: React.FC<Props> = ({
+  community,
+  token,
+  apiBaseUrl,
+  onBack,
+}) => {
+  const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
+  const effectiveBaseUrl = buildApiUrl(apiBaseUrl || sessionApiBaseUrl, "").replace(/\/+$/, "");
   const communityId = String(community.id);
   const authToken = tokenOf(token);
+
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ["management-games", communityId],
+    queryKey: ["management-games", communityId, effectiveBaseUrl],
     queryFn: () => fetchCommunityGames(communityId),
     enabled: Boolean(communityId),
     refetchOnMount: "always",
   });
+
   const announcementsQuery = useQuery<AnnouncementResponse[], Error>({
-    queryKey: ["announcements", communityId],
+    queryKey: ["announcements", communityId, effectiveBaseUrl],
     queryFn: () => fetchCommunityAnnouncements(communityId, authToken),
     enabled: Boolean(communityId && authToken),
     refetchOnMount: "always",
   });
+
   const [gameId, setGameId] = useState("");
   const [chatId, setChatId] = useState(String(community.chat_id || ""));
   const [title, setTitle] = useState("");
@@ -82,31 +101,26 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({ community, token,
       const publish_at = mode === "scheduled" ? new Date(publishAt).toISOString() : null;
       const resolvedTitle = title.trim() || selected?.title || "Игра";
       if (editing) {
-        await updateAnnouncement(
-          editing.id,
-          {
-            title: title.trim() || undefined,
-            body,
-            target_chat_id: parsedChat,
-            publish_mode: mode,
-            publish_at,
-          },
-          authToken
-        );
+        const updatePayload: AnnouncementUpdateRequest = {
+          title: title.trim() || undefined,
+          body,
+          target_chat_id: parsedChat,
+          publish_mode: mode,
+          publish_at,
+        };
+        await updateAnnouncement(editing.id, updatePayload, authToken);
       } else {
-        await createAnnouncement(
-          {
-            community_id: communityId,
-            game_id: gameId,
-            title: resolvedTitle,
-            body,
-            target_chat_id: parsedChat,
-            publish_mode: mode,
-            publish_at,
-            ...(openSignup ? { open_signup: true } : {}),
-          } as Parameters<typeof createAnnouncement>[0],
-          authToken
-        );
+        const createPayload = {
+          community_id: communityId,
+          game_id: gameId,
+          title: resolvedTitle,
+          body,
+          target_chat_id: parsedChat,
+          publish_mode: mode,
+          publish_at,
+          ...(openSignup ? { open_signup: true } : {}),
+        } as AnnouncementCreateRequest;
+        await createAnnouncement(createPayload, authToken);
       }
       await Promise.all([announcementsQuery.refetch(), gamesQuery.refetch()]);
       reset();

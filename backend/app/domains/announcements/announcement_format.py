@@ -97,13 +97,14 @@ def resolve_signup_url(game: Game) -> str | None:
     if not bot_username or not game_id:
         return None
 
-    start_param = quote(f"signup_{game_id}", safe="")
+    start_param = quote(f"signup_{str(game_id).strip()}", safe="-_")
     return f"https://t.me/{bot_username}?startapp={start_param}"
 
 
 def build_signup_keyboard(game: Game) -> Any:
     button_text = "Записаться"
     signup_url = resolve_signup_url(game)
+    fallback_callback = f"signup:{getattr(game, 'id', '')}"
 
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -115,7 +116,7 @@ def build_signup_keyboard(game: Game) -> Any:
         if signup_url:
             button_payload["url"] = signup_url
         else:
-            button_payload["callback_data"] = f"signup:{game.id}"
+            button_payload["callback_data"] = fallback_callback
 
         try:
             button = InlineKeyboardButton.model_validate(button_payload)
@@ -132,7 +133,7 @@ def build_signup_keyboard(game: Game) -> Any:
         if signup_url:
             fallback_button["url"] = signup_url
         else:
-            fallback_button["callback_data"] = f"signup:{game.id}"
+            fallback_button["callback_data"] = fallback_callback
         return {"inline_keyboard": [[fallback_button]]}
 
 

@@ -193,7 +193,13 @@ class MatchTrackerService:
         except Exception:
             logger.debug("Could not build player names per team for live table", exc_info=True)
 
-        return await deliver_live_table_message(
+        action_logs: list[dict[str, Any]] = []
+        try:
+            action_logs = await self._repo.list_game_action_logs(game_id, limit=500)
+        except Exception:
+            logger.debug("Could not load action logs for live table", exc_info=True)
+
+        delivery = await deliver_live_table_message(
             bot=self._bot,
             game_id=game_id,
             game=game,
@@ -201,7 +207,26 @@ class MatchTrackerService:
             teams_rows=teams_rows,
             matches_rows=matches_rows,
             players_by_team=players_by_team,
+            action_logs=action_logs,
         )
+
+        live_table_meta = delivery.pop("live_table_meta", None)
+        if delivery.get("delivered") and isinstance(live_table_meta, dict):
+            update_meta_fn = getattr(self._repo, "update_game_live_table_meta", None)
+            if callable(update_meta_fn):
+                try:
+                    async with self._session.begin_nested():
+                        await update_meta_fn(game_id, live_table_meta)
+                    await self._session.commit()
+                except Exception:
+                    await self._session.rollback()
+                    logger.warning(
+                        "Failed to persist live_table metadata for game_id=%s",
+                        game_id,
+                        exc_info=True,
+                    )
+
+        return delivery
 
     async def update_rosters(
         self,

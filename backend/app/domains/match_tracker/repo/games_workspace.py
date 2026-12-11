@@ -24,6 +24,18 @@ def _parse_uuid(value: Any) -> UUID | None:
     return UUID(str(value))
 
 
+def _parse_optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 class GamesWorkspaceRepoMixin:
     _session: AsyncSession
 
@@ -50,6 +62,75 @@ class GamesWorkspaceRepoMixin:
             entry_fee = Decimal("0.00")
 
         return player_limit, entry_fee, organizer_name, payment_details
+
+    async def _ensure_live_table_storage(self) -> None:
+        await self._session.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS public.game_live_tables (
+                    game_id uuid PRIMARY KEY REFERENCES public.games(id) ON DELETE CASCADE,
+                    chat_id bigint,
+                    message_id bigint,
+                    live_table_url text,
+                    updated_at timestamptz NOT NULL DEFAULT now()
+                )
+                """
+            )
+        )
+
+    async def get_game_live_table_meta(self, game_id: UUID) -> dict[str, Any] | None:
+        await self._ensure_live_table_storage()
+        row = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT game_id, chat_id, message_id, live_table_url, updated_at
+                    FROM public.game_live_tables
+                    WHERE game_id = :game_id
+                    """
+                ),
+                {"game_id": str(game_id)},
+            )
+        ).mappings().first()
+        return dict(row) if row is not None else None
+
+    async def update_game_live_table_meta(
+        self,
+        game_id: UUID,
+        live_table_meta: dict[str, Any],
+    ) -> None:
+        await self._ensure_live_table_storage()
+        parsed_chat_id = _parse_optional_int(live_table_meta.get("chat_id"))
+        parsed_message_id = _parse_optional_int(live_table_meta.get("message_id"))
+        raw_url = live_table_meta.get("live_table_url") or live_table_meta.get("url")
+        live_table_url = str(raw_url).strip() if raw_url else None
+
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO public.game_live_tables (
+                    game_id, chat_id, message_id, live_table_url, updated_at
+                )
+                VALUES (
+                    :game_id, :chat_id, :message_id, :live_table_url, now()
+                )
+                ON CONFLICT (game_id) DO UPDATE SET
+                    chat_id = COALESCE(EXCLUDED.chat_id, public.game_live_tables.chat_id),
+                    message_id = COALESCE(EXCLUDED.message_id, public.game_live_tables.message_id),
+                    live_table_url = COALESCE(
+                        EXCLUDED.live_table_url,
+                        public.game_live_tables.live_table_url
+                    ),
+                    updated_at = now()
+                """
+            ),
+            {
+                "game_id": str(game_id),
+                "chat_id": parsed_chat_id,
+                "message_id": parsed_message_id,
+                "live_table_url": live_table_url or None,
+            },
+        )
 
     async def list_community_games(self, community_id: UUID) -> list[dict[str, Any]]:
         rows = (
@@ -160,6 +241,27 @@ class GamesWorkspaceRepoMixin:
         item["entry_fee"] = entry_fee
         item["organizer_name"] = organizer_name
         item["payment_details"] = payment_details
+
+        try:
+            live_meta = await self.get_game_live_table_meta(game_id)
+            if live_meta:
+                settings_dict = dict(item.get("settings") or {})
+                settings_dict["live_table"] = {
+                    "chat_id": live_meta.get("chat_id"),
+                    "message_id": live_meta.get("message_id"),
+                    "url": live_meta.get("live_table_url"),
+                    "live_table_url": live_meta.get("live_table_url"),
+                }
+                item["settings"] = settings_dict
+                if live_meta.get("chat_id") is not None:
+                    item["chat_id"] = live_meta.get("chat_id")
+                if live_meta.get("message_id") is not None:
+                    item["message_id"] = live_meta.get("message_id")
+                if live_meta.get("live_table_url"):
+                    item["live_table_url"] = live_meta.get("live_table_url")
+        except Exception:
+            logger.debug("Could not load live_table metadata for game_id=%s", game_id, exc_info=True)
+
         return item
 
     async def get_scoreboard_info(self, game_id: UUID, community_id: UUID) -> dict[str, Any] | None:

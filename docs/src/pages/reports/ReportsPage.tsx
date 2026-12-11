@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import { getSessionToken } from "../../features/auth/session-store";
+import { ensureSessionToken } from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
+import { apiRequest } from "../../shared/api/http-client";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
 import type {
   PersonalReportStats,
@@ -153,19 +154,15 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       }
       setError(null);
       try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const effectiveToken = token?.trim() || getSessionToken() || undefined;
-        const headers: Record<string, string> = {};
-        if (effectiveToken) {
-          headers.Authorization = `Bearer ${effectiveToken}`;
-        }
-        const res = await fetch(`${base}/communities/${communityId}/reports`, {
-          headers,
-        });
-        if (!res.ok) {
-          throw new Error(`Не удалось загрузить отчёты (${res.status})`);
-        }
-        const json = (await res.json()) as Record<string, unknown>;
+        const effectiveToken = await ensureSessionToken(token);
+        const json = await apiRequest<Record<string, unknown>>(
+          `/communities/${communityId}/reports`,
+          {
+            method: "GET",
+            apiBaseUrl,
+            token: effectiveToken,
+          }
+        );
         const payload =
           json.data && typeof json.data === "object"
             ? (json.data as Record<string, unknown>)
@@ -199,19 +196,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
     const checkLiveMatch = async () => {
       try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const effectiveToken = token?.trim() || getSessionToken() || undefined;
-        const headers: Record<string, string> = {};
-        if (effectiveToken) {
-          headers.Authorization = `Bearer ${effectiveToken}`;
-        }
-
+        const effectiveToken = await ensureSessionToken(token);
         const query = new URLSearchParams({ community_id: communityId }).toString();
-        const res = await fetch(`${base}/games/live-status?${query}`, { headers });
-        if (!res.ok) {
-          return;
-        }
-        const data = (await res.json()) as Record<string, unknown>;
+        const data = await apiRequest<Record<string, unknown>>(
+          `/games/live-status?${query}`,
+          {
+            method: "GET",
+            apiBaseUrl,
+            token: effectiveToken,
+          }
+        );
         if (!cancelled && Boolean(data?.inLiveMatch ?? data?.in_live_match)) {
           const gameIdVal = String(
             data.gameId ?? data.game_id ?? activeGameId ?? ""

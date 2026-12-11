@@ -41,6 +41,12 @@ _CLOSED_GAME_STATUSES = frozenset({
     GameStatus.CLOSED.value,
     GameStatus.CANCELLED.value,
 })
+_STARTED_OR_UNAVAILABLE_STATUSES = frozenset({
+    "live",
+    "finished",
+    GameStatus.CLOSED.value,
+    GameStatus.CANCELLED.value,
+})
 
 
 def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
@@ -90,7 +96,7 @@ class SignupsService:
 
     @staticmethod
     def _extract_preset_fields(
-        preset: dict[string, Any] | None,
+        preset: dict[str, Any] | None,
     ) -> tuple[Decimal, int, str, str]:
         raw_fee = preset.get("default_entry_fee") if preset else None
         raw_limit = preset.get("default_player_limit") if preset else None
@@ -202,7 +208,6 @@ class SignupsService:
         if hasattr(self.repo, "pop_or_get_first_reserve_signup"):
             promoted_signup = await self.repo.pop_or_get_first_reserve_signup(game.id)
         else:
-            # Ищем первую запись со статусом 'reserve' в порядке очереди
             signups = await self.repo.list_game_signups(game.id)
             reserve_items = [
                 item
@@ -427,8 +432,7 @@ class SignupsService:
         )
 
     async def signup_for_game(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -442,7 +446,10 @@ class SignupsService:
         game, community, _ = loaded
         await self.communities_service.ensure_member(community.id, tg_user_id)
 
-        if game.status != GameStatus.OPEN.value:
+        game_status = str(getattr(game, "status", "") or "").strip().lower()
+        if game_status in _STARTED_OR_UNAVAILABLE_STATUSES:
+            raise ConflictError("Запись на начатую или завершённую игру закрыта")
+        if game_status != GameStatus.OPEN.value:
             raise ConflictError("Запись на эту игру закрыта")
 
         player = await self._resolve_and_sync_player(
@@ -476,8 +483,7 @@ class SignupsService:
         await self.session.commit()
 
     async def cancel_signup(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -564,8 +570,7 @@ class SignupsService:
         await self.session.commit()
 
     async def remove_signup_entry(
-        self,
-        *,
+        self, *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
@@ -717,7 +722,14 @@ class SignupsService:
         if signup_status not in {SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value}:
             raise ConflictError("Статус записи может быть только 'confirmed' или 'reserve'")
 
+        was_confirmed = signup.signup_status == SignupStatus.CONFIRMED.value
         await self.repo.update_signup_status(game.id, signup_id, signup_status)
+        if was_confirmed and signup_status == SignupStatus.RESERVE.value:
+            await self._promote_first_reserve_and_notify(
+                game=game,
+                community=community,
+                was_confirmed=True,
+            )
         await self.session.commit()
 
     async def change_payment_status(

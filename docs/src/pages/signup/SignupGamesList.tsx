@@ -3,11 +3,49 @@ import { useQuery } from "@tanstack/react-query";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
 import { getAvailableSignupGames } from "../../features/signups/signups.api";
 
+interface SignupGameItem {
+  id: string;
+  title?: string | null;
+  community_name: string;
+  venue_name: string;
+  game_date: string;
+  start_time: string;
+  end_time: string;
+  entry_fee: string | number;
+  player_limit: number;
+  signups_count: number;
+  status?: string | null;
+  is_started?: boolean;
+}
+
 interface SignupGamesListProps {
   apiBaseUrl?: string;
   communityId?: string | null;
   token?: string;
   onSelectGame: (gameId: string) => void;
+}
+
+const BLOCKED_SIGNUP_STATUSES = new Set([
+  "draft",
+  "scheduled",
+  "live",
+  "started",
+  "in_progress",
+  "finished",
+  "closed",
+  "cancelled",
+  "canceled",
+]);
+
+function isGameAvailableForSignup(game: SignupGameItem): boolean {
+  if (game.is_started) {
+    return false;
+  }
+  const normalizedStatus = String(game.status ?? "").trim().toLowerCase();
+  if (normalizedStatus && BLOCKED_SIGNUP_STATUSES.has(normalizedStatus)) {
+    return false;
+  }
+  return true;
 }
 
 export const SignupGamesList: React.FC<SignupGamesListProps> = ({
@@ -25,7 +63,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
     queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, token),
   });
 
-  const games = gamesQuery.data ?? [];
+  const games = ((gamesQuery.data ?? []) as SignupGameItem[]).filter(isGameAvailableForSignup);
 
   return (
     <div className="container py-3" style={{ fontVariantNumeric: "tabular-nums" }}>

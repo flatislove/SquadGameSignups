@@ -94,8 +94,7 @@ class SignupsRepository:
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
     async def get_or_create_player(
-        self,
-        *,
+        self, *,
         community_id: UUID,
         user_id: UUID,
         telegram_id: int,
@@ -339,6 +338,22 @@ class SignupsRepository:
         if not row:
             return None
         return row[0], row[1], row[2], row[3]
+
+    async def pop_or_get_first_reserve_signup(
+        self,
+        game_id: UUID,
+    ) -> dict[str, Any] | None:
+        first = await self.get_first_reserve_signup(game_id)
+        if not first:
+            return None
+        signup, tg_user_id, telegram_username, player_name = first
+        return {
+            "id": signup.id,
+            "player_id": signup.player_id,
+            "tg_user_id": tg_user_id,
+            "telegram_username": telegram_username,
+            "player_name": player_name,
+        }
 
     async def get_active_signup_by_player(
         self,

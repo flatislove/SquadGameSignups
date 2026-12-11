@@ -16,6 +16,10 @@ import {
   type SignupParticipant,
   type SignupStatus,
 } from "../../features/signups/signups.api";
+import {
+  SignupParticipantsList,
+  type ReceiptCheckResponse,
+} from "./SignupParticipantsList";
 
 interface SignupGameDetailsProps {
   apiBaseUrl?: string;
@@ -33,6 +37,8 @@ const ALLOWED_RECEIPT_TYPES = new Set([
   "application/pdf",
 ]);
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
+const STARTED_GAME_STATUSES = new Set(["live", "started", "in_progress"]);
+const CLOSED_GAME_STATUSES = new Set(["closed", "cancelled", "canceled", "finished"]);
 
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
@@ -55,6 +61,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   const [checkFile, setCheckFile] = useState<File | null>(null);
   const [checkUploadError, setCheckUploadError] = useState<string | null>(null);
+  const [checkUploadInfo, setCheckUploadInfo] = useState<string | null>(null);
   const [checkUploadStatus, setCheckUploadStatus] = useState<
     "idle" | "uploading" | "success" | "error"
   >("idle");
@@ -219,6 +226,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const isUserSignedUp = Boolean(userSignup);
   const userSignupStatus = userSignup?.signup_status ?? null;
 
+  const rawGameStatus = String(
+    (detailQuery.data?.game as { status?: string } | undefined)?.status ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const isGameStarted = STARTED_GAME_STATUSES.has(rawGameStatus);
+  const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
+  const canSignupToGame = !isGameStarted && !isGameClosed;
+
   const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -229,24 +245,28 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       ALLOWED_RECEIPT_TYPES.has(mime) || file.name.toLowerCase().endsWith(".pdf");
     if (!isAllowed) {
       setCheckUploadStatus("error");
+      setCheckUploadInfo(null);
       setCheckUploadError("Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF");
       return;
     }
 
     if (file.size > MAX_RECEIPT_BYTES) {
       setCheckUploadStatus("error");
+      setCheckUploadInfo(null);
       setCheckUploadError("Файл слишком большой. Максимальный размер: 10 МБ");
       return;
     }
 
     if (!userSignup?.player_id || effectiveCommunityId === "all") {
       setCheckUploadStatus("error");
+      setCheckUploadInfo(null);
       setCheckUploadError("Не удалось определить игрока или сообщество для загрузки чека");
       return;
     }
 
     setCheckFile(file);
     setCheckUploadError(null);
+    setCheckUploadInfo(null);
     setCheckUploadStatus("uploading");
 
     try {
@@ -256,23 +276,52 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       const query = new URLSearchParams({
         community_id: effectiveCommunityId,
         player_id: userSignup.player_id,
+        game_id: gameId,
       }).toString();
 
-      await apiRequest<unknown>(`/finance/check-deposit?${query}`, {
-        method: "POST",
-        apiBaseUrl: effectiveApiBaseUrl,
-        token: effectiveToken,
-        initData: effectiveInitData,
-        body: formData,
-      });
+      const resp = await apiRequest<ReceiptCheckResponse>(
+        `/finance/check-deposit?${query}`,
+        {
+          method: "POST",
+          apiBaseUrl: effectiveApiBaseUrl,
+          token: effectiveToken,
+          initData: effectiveInitData,
+          body: formData,
+        }
+      );
+
+      const resolvedStatus = String(
+        resp?.payment_status ?? resp?.status ?? "pending"
+      )
+        .trim()
+        .toLowerCase() as PaymentStatus;
+      const validStatuses: PaymentStatus[] = ["unpaid", "pending", "approved", "rejected"];
+      const nextPaymentStatus: PaymentStatus = validStatuses.includes(resolvedStatus)
+        ? resolvedStatus
+        : "pending";
 
       await paymentMutation.mutateAsync({
         signupId: userSignup.id,
-        paymentStatus: "pending",
+        paymentStatus: nextPaymentStatus,
       });
-      setCheckUploadStatus("success");
+
+      if (nextPaymentStatus === "rejected") {
+        setCheckUploadStatus("error");
+        setCheckUploadError(
+          resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."
+        );
+      } else if (nextPaymentStatus === "approved") {
+        setCheckUploadStatus("success");
+        setCheckUploadInfo("Чек распознан и оплата подтверждена (approved).");
+      } else {
+        setCheckUploadStatus("success");
+        setCheckUploadInfo(
+          resp?.message || "Чек загружен. Статус оплаты: на проверке (pending)."
+        );
+      }
     } catch (err: unknown) {
       setCheckUploadStatus("error");
+      setCheckUploadInfo(null);
       setCheckUploadError(err instanceof Error ? err.message : "Ошибка при загрузке чека");
     }
   };
@@ -377,128 +426,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     (statusMutation.error as Error | null)?.message ||
     (paymentMutation.error as Error | null)?.message;
 
-  const formatPaymentLabel = (status: PaymentStatus): string => {
-    switch (status) {
-      case "approved":
-        return "Оплачено";
-      case "pending":
-        return "В обработке";
-      case "rejected":
-        return "Отклонено";
-      case "unpaid":
-      default:
-        return "Не оплачено";
-    }
-  };
-
-  const paymentBadgeVariant = (status: PaymentStatus): string => {
-    switch (status) {
-      case "approved":
-        return "text-bg-success";
-      case "pending":
-        return "text-bg-warning text-dark";
-      case "rejected":
-        return "text-bg-danger";
-      case "unpaid":
-      default:
-        return "text-bg-secondary";
-    }
-  };
-
-  const renderParticipantRow = (
-    participant: SignupParticipant,
-    index: number,
-    inReserve: boolean
-  ) => {
-    const rowClasses = participant.is_paid
-      ? "bg-warning text-dark border border-warning fw-semibold"
-      : "bg-body-secondary border border-secondary-subtle text-body";
-    const isRowBusy = busyEntryId === participant.id;
-    const isPaymentBusy = busyPaymentId === participant.id;
-
-    return (
-      <div
-        key={participant.id}
-        className={`d-flex align-items-center justify-content-between gap-2 px-2 py-1 rounded-2 ${rowClasses}`}
-      >
-        <div className="d-flex align-items-center gap-2 text-truncate small">
-          <span className="fw-bold">{index + 1}.</span>
-          <span className="text-truncate">{participant.player_name}</span>
-          {inReserve && <span className="badge text-bg-secondary">Резерв</span>}
-        </div>
-
-        <div className="d-flex align-items-center gap-1 flex-shrink-0">
-          {canManage ? (
-            <>
-              <button
-                type="button"
-                className={`btn btn-sm ${participant.signup_status === "confirmed" ? "btn-outline-success" : "btn-outline-primary"} border py-0 px-2`}
-                title={
-                  participant.signup_status === "confirmed"
-                    ? "Переместить в резерв"
-                    : "Переместить в основу"
-                }
-                aria-label={
-                  participant.signup_status === "confirmed"
-                    ? "Переместить в резерв"
-                    : "Переместить в основу"
-                }
-                disabled={isRowBusy || statusMutation.isPending}
-                onClick={() => handleAdminToggleStatus(participant)}
-              >
-                {participant.signup_status === "confirmed" ? "📋" : "⭐"}
-              </button>
-
-              <div className="dropdown d-inline-block">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary dropdown-toggle split-border-right py-0"
-                  aria-label={formatPaymentLabel(participant.payment_status)}
-                  disabled={isPaymentBusy || paymentMutation.isPending}
-                >
-                  <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
-                    {formatPaymentLabel(participant.payment_status)}
-                  </span>
-                </button>
-                <ul className="dropdown-menu dropdown-menu-end p-2">
-                  {["unpaid", "pending", "approved", "rejected"].map((status) => (
-                    <li key={status}>
-                      <button
-                        type="button"
-                        className="dropdown-item py-1"
-                        disabled={status === participant.payment_status || isPaymentBusy}
-                        onClick={() =>
-                          handleAdminChangePayment(participant, status as PaymentStatus)
-                        }
-                      >
-                        {formatPaymentLabel(status as PaymentStatus)}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-danger py-0 px-2"
-                title="Удалить игрока из списка"
-                aria-label="Удалить игрока из списка"
-                disabled={isRowBusy || removeEntryMutation.isPending}
-                onClick={() => handleAdminRemoveParticipant(participant)}
-              >
-                ×
-              </button>
-            </>
-          ) : (
-            <span className={`badge ${paymentBadgeVariant(participant.payment_status)}`}>
-              {formatPaymentLabel(participant.payment_status)}
-            </span>
-          )}
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
       <div className="d-flex align-items-center justify-content-between mb-2">
@@ -579,28 +506,38 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         {actionError && <div className="alert alert-danger py-1 px-2 small mb-2">{actionError}</div>}
 
         {!isUserSignedUp ? (
-          <button
-            type="button"
-            className={`btn ${isMainFull ? "btn-outline-warning" : "btn-primary"} btn-sm w-100 py-2 fw-semibold`}
-            disabled={signupMutation.isPending}
-            onClick={() => signupMutation.mutate()}
-          >
-            {signupMutation.isPending
-              ? "Записываем..."
-              : isMainFull
-                ? "Записаться в резерв"
-                : "Записаться"}
-          </button>
-        ) : !confirmCancel ? (
-          <div className="d-flex flex-column gap-2">
+          canSignupToGame ? (
             <button
               type="button"
-              className="btn btn-outline-danger btn-sm w-100 py-2 fw-semibold"
-              disabled={cancelMutation.isPending}
-              onClick={() => setConfirmCancel(true)}
+              className={`btn ${isMainFull ? "btn-outline-warning" : "btn-primary"} btn-sm w-100 py-2 fw-semibold`}
+              disabled={signupMutation.isPending}
+              onClick={() => signupMutation.mutate()}
             >
-              Отменить запись
+              {signupMutation.isPending
+                ? "Записываем..."
+                : isMainFull
+                  ? "Записаться в резерв"
+                  : "Записаться"}
             </button>
+          ) : (
+            <div className="alert alert-secondary py-2 px-3 small mb-0">
+              {isGameStarted
+                ? "Игра уже стартовала — запись закрыта."
+                : "Запись на эту игру недоступна."}
+            </div>
+          )
+        ) : !confirmCancel ? (
+          <div className="d-flex flex-column gap-2">
+            {!isGameClosed && (
+              <button
+                type="button"
+                className="btn btn-outline-danger btn-sm w-100 py-2 fw-semibold"
+                disabled={cancelMutation.isPending}
+                onClick={() => setConfirmCancel(true)}
+              >
+                Отменить запись
+              </button>
+            )}
 
             <input
               ref={fileInputRef}
@@ -610,13 +547,23 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
               onChange={handleCheckFileChange}
             />
 
+            {userSignup?.payment_status === "rejected" && (
+              <div className="alert alert-danger py-1 px-2 small mb-0">
+                Чек отклонён. Загрузите новый чек для повторной проверки.
+              </div>
+            )}
+
             <button
               type="button"
               className="btn btn-outline-primary btn-sm w-100 py-2 fw-semibold"
               disabled={checkUploadStatus === "uploading"}
               onClick={() => fileInputRef.current?.click()}
             >
-              {checkUploadStatus === "uploading" ? "Загрузка чека..." : "Загрузить чек (JPG/PNG/WebP/PDF)"}
+              {checkUploadStatus === "uploading"
+                ? "Загрузка чека..."
+                : userSignup?.payment_status === "rejected"
+                  ? "Загрузить новый чек (JPG/PNG/WebP/PDF)"
+                  : "Загрузить чек (JPG/PNG/WebP/PDF)"}
             </button>
 
             {checkFile && (
@@ -629,6 +576,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                     setCheckFile(null);
                     setCheckUploadStatus("idle");
                     setCheckUploadError(null);
+                    setCheckUploadInfo(null);
                   }}
                 >
                   Сбросить
@@ -640,10 +588,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
               <div className="alert alert-danger py-1 px-2 small mb-0">{checkUploadError}</div>
             )}
 
-            {checkUploadStatus === "success" && (
-              <div className="alert alert-success py-1 px-2 small mb-0">
-                Чек загружен. Статус оплаты: на проверке (pending).
-              </div>
+            {checkUploadStatus === "success" && checkUploadInfo && (
+              <div className="alert alert-success py-1 px-2 small mb-0">{checkUploadInfo}</div>
             )}
           </div>
         ) : (
@@ -754,36 +700,20 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       )}
 
       {/* Второй блок: список записанных и резерв */}
-      <div className="card bg-body-tertiary border">
-        <div className="card-body p-3">
-          <div className="d-flex justify-content-between align-items-center mb-2">
-            <div className="fw-bold small">
-              Записаны ({confirmedList.length}/{game.player_limit})
-            </div>
-          </div>
-
-          {confirmedList.length === 0 ? (
-            <div className="small text-body-secondary py-1">Пока никто не записан.</div>
-          ) : (
-            <div className="d-flex flex-column gap-1">
-              {confirmedList.map((participant, idx) => renderParticipantRow(participant, idx, false))}
-            </div>
-          )}
-
-          <div className="mt-3 pt-2 border-top">
-            <div className="fw-bold small mb-2">Резерв ({reserveList.length})</div>
-            {reserveList.length === 0 ? (
-              <div className="small text-body-secondary">Резерв пуст.</div>
-            ) : (
-              <div className="d-flex flex-column gap-1">
-                {reserveList.map((participant, idx) =>
-                  renderParticipantRow(participant, confirmedList.length + idx, true)
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+      <SignupParticipantsList
+        confirmedList={confirmedList}
+        reserveList={reserveList}
+        playerLimit={game.player_limit}
+        canManage={canManage}
+        busyEntryId={busyEntryId}
+        busyPaymentId={busyPaymentId}
+        isStatusPending={statusMutation.isPending}
+        isPaymentPending={paymentMutation.isPending}
+        isRemovePending={removeEntryMutation.isPending}
+        onToggleStatus={handleAdminToggleStatus}
+        onChangePayment={handleAdminChangePayment}
+        onRemoveParticipant={handleAdminRemoveParticipant}
+      />
     </div>
   );
 };

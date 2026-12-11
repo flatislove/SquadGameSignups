@@ -4,12 +4,11 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.db.session import get_db_session
-from backend.app.domains.games.models import PaymentStatus
 from backend.app.domains.signups.schemas import (
     AdminAddPlayerSignupRequest,
     PaymentStatusChangeRequest,
@@ -162,6 +161,52 @@ async def delete_game_signup_entry(
     )
 
 
+@router.patch("/{game_id}/entries/{entry_id}/status", status_code=status.HTTP_204_NO_CONTENT)
+async def update_signup_entry_status(
+    game_id: UUID,
+    entry_id: UUID,
+    payload: dict[str, Any],
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    if "payment_status" in payload and payload["payment_status"] is not None:
+        payment_req = PaymentStatusChangeRequest.model_validate(payload)
+        payment_val = (
+            payment_req.payment_status.value
+            if hasattr(payment_req.payment_status, "value")
+            else str(payment_req.payment_status)
+        )
+        await service.change_payment_status(
+            game_id=game_id,
+            signup_id=entry_id,
+            payment_status=payment_val,
+            actor_tg_user_id=current_user.telegram_id,
+        )
+        return
+
+    if "signup_status" in payload and payload["signup_status"] is not None:
+        status_req = SignupStatusChangeRequest.model_validate(payload)
+        status_val = (
+            status_req.signup_status.value
+            if hasattr(status_req.signup_status, "value")
+            else str(status_req.signup_status)
+        )
+        await service.change_signup_status(
+            game_id=game_id,
+            signup_id=entry_id,
+            signup_status=status_val,
+            actor_tg_user_id=current_user.telegram_id,
+        )
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Expected signup_status or payment_status in request body",
+    )
+
+
 @router.post("/{game_id}/entries/{signup_id}/pay", status_code=status.HTTP_204_NO_CONTENT)
 async def mark_signup_paid(
     game_id: UUID,
@@ -176,6 +221,7 @@ async def mark_signup_paid(
         signup_id=signup_id,
         actor_tg_user_id=current_user.telegram_id,
     )
+
 
 @router.post("/{game_id}/entries/{signup_id}/pay-with-balance", response_model=dict)
 async def pay_signup_with_balance(
@@ -193,6 +239,7 @@ async def pay_signup_with_balance(
     )
     return result
 
+
 @router.post("/{game_id}/entries/{signup_id}/refund", response_model=dict)
 async def refund_signup(
     game_id: UUID,
@@ -208,4 +255,3 @@ async def refund_signup(
         actor_tg_user_id=tg_user_id,
     )
     return result
-

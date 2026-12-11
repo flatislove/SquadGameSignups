@@ -12,6 +12,8 @@ def build_rich_table(
     alignments: list[str] | None = None,
     bordered: bool = True,
     striped: bool = True,
+    row_bgcolors: list[str | None] | None = None,
+    cell_bgcolors: list[list[str | None]] | None = None,
 ) -> str:
     aligns = alignments or ["left"] * len(headers)
     b_attr = ' bordered="true"' if bordered else ""
@@ -22,12 +24,33 @@ def build_rich_table(
         for idx, col in enumerate(headers)
     )
     tr_list: list[str] = []
-    for row in rows:
-        td_html = "".join(
-            f'<td align="{aligns[idx] if idx < len(aligns) else "left"}">{html.escape(val)}</td>'
-            for idx, val in enumerate(row)
+    for r_idx, row in enumerate(rows):
+        row_bg = (
+            row_bgcolors[r_idx]
+            if row_bgcolors is not None and r_idx < len(row_bgcolors)
+            else None
         )
-        tr_list.append(f"<tr>{td_html}</tr>")
+        row_bg_attr = f' bgcolor="{html.escape(row_bg)}"' if row_bg else ""
+
+        td_parts: list[str] = []
+        for c_idx, val in enumerate(row):
+            align = aligns[c_idx] if c_idx < len(aligns) else "left"
+            cell_bg = None
+            if (
+                cell_bgcolors is not None
+                and r_idx < len(cell_bgcolors)
+                and c_idx < len(cell_bgcolors[r_idx])
+            ):
+                cell_bg = cell_bgcolors[r_idx][c_idx]
+            effective_bg = cell_bg or row_bg
+            cell_bg_attr = (
+                f' bgcolor="{html.escape(effective_bg)}"' if effective_bg else ""
+            )
+            td_parts.append(
+                f'<td align="{align}"{cell_bg_attr}>{html.escape(val)}</td>'
+            )
+
+        tr_list.append(f"<tr{row_bg_attr}>{''.join(td_parts)}</tr>")
 
     return (
         f"<table{b_attr}{s_attr}>"
@@ -40,7 +63,11 @@ def build_rich_table(
 
 def _detect_stat_bucket(row: dict[str, Any]) -> str | None:
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
-    raw_cat = str(details.get("category") or details.get("stat_type") or "").strip().lower()
+    raw_cat = (
+        str(details.get("category") or details.get("stat_type") or "")
+        .strip()
+        .lower()
+    )
     title = str(row.get("action_title") or "").strip().lower()
     combined = f"{raw_cat} {title}"
 
@@ -55,12 +82,16 @@ def _detect_stat_bucket(row: dict[str, Any]) -> str | None:
 
 def _is_positive_action(row: dict[str, Any]) -> bool:
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
-    sign_val = str(
-        details.get("sign")
-        or details.get("result")
-        or details.get("outcome")
-        or ""
-    ).strip().lower()
+    sign_val = (
+        str(
+            details.get("sign")
+            or details.get("result")
+            or details.get("outcome")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
 
     if sign_val in {"+", "plus", "win", "success", "point", "good", "scored"}:
         return True
@@ -79,6 +110,22 @@ def _is_positive_action(row: dict[str, Any]) -> bool:
         return True
 
 
+def _weighted_action_delta(row: dict[str, Any], is_positive: bool) -> float:
+    raw_pts = row.get("points")
+    try:
+        pts = float(raw_pts) if raw_pts is not None else 1.0
+    except (TypeError, ValueError):
+        pts = 1.0
+
+    if pts == 0.0:
+        pts = 1.0
+
+    # Если вес активности задан положительным числом, знак определяется направлением действия (+/-)
+    if pts > 0:
+        return pts if is_positive else -pts
+    return pts if not is_positive else abs(pts)
+
+
 def build_player_stats_rows(
     action_logs: list[dict[str, Any]],
     teams_rows: list[dict[str, Any]],
@@ -91,6 +138,7 @@ def build_player_stats_rows(
             "serve": {"plus": 0, "minus": 0},
         }
     )
+    weighted_score: dict[str, float] = defaultdict(float)
     ordered_players: list[str] = []
 
     for t in teams_rows:
@@ -105,17 +153,31 @@ def build_player_stats_rows(
         if player_name not in ordered_players:
             ordered_players.append(player_name)
 
+        is_pos = _is_positive_action(log)
+        weighted_score[player_name] += _weighted_action_delta(log, is_pos)
+
         bucket = _detect_stat_bucket(log)
         if bucket is None:
             continue
 
-        if _is_positive_action(log):
+        if is_pos:
             per_player[player_name][bucket]["plus"] += 1
         else:
             per_player[player_name][bucket]["minus"] += 1
 
+    sorted_players = sorted(
+        ordered_players,
+        key=lambda name: (
+            weighted_score[name],
+            sum(per_player[name][b]["plus"] for b in ("attack", "drop", "serve"))
+            - sum(per_player[name][b]["minus"] for b in ("attack", "drop", "serve")),
+            name,
+        ),
+        reverse=True,
+    )
+
     rows: list[list[str]] = []
-    for name in ordered_players:
+    for name in sorted_players:
         st = per_player[name]
         atk_p, atk_m = st["attack"]["plus"], st["attack"]["minus"]
         drp_p, drp_m = st["drop"]["plus"], st["drop"]["minus"]
@@ -186,6 +248,58 @@ def _build_team_action_totals(
     return totals
 
 
+def _build_live_header_block(
+    game: dict[str, Any],
+    teams_rows: list[dict[str, Any]],
+    matches_rows: list[dict[str, Any]],
+) -> str:
+    team_names: dict[str, str] = {
+        str(t["id"]): str(t.get("name") or "Команда") for t in teams_rows
+    }
+    game_status = str(game.get("status") or "").strip().lower()
+    is_live = game_status == "live" or any(
+        str(m.get("match_status") or "").strip().lower() == "live"
+        for m in matches_rows
+    )
+
+    live_match = next(
+        (
+            m
+            for m in matches_rows
+            if str(m.get("match_status") or "").strip().lower() == "live"
+        ),
+        None,
+    )
+    target_match = live_match or (matches_rows[-1] if matches_rows else None)
+
+    if target_match:
+        left_name = team_names.get(str(target_match.get("team_a_id") or ""), "Команда А")
+        right_name = team_names.get(str(target_match.get("team_b_id") or ""), "Команда Б")
+        score_a = int(target_match.get("team_a_score") or 0)
+        score_b = int(target_match.get("team_b_score") or 0)
+        match_label = f"{left_name} {score_a}:{score_b} {right_name}"
+    else:
+        match_label = "Ожидание матча"
+
+    status_cell = (
+        '🔴 <marquee behavior="alternate" scrollamount="2" data-live-blink="true">Live</marquee>'
+        if is_live
+        else "⏸ Офлайн"
+    )
+
+    live_table_html = (
+        '<table bordered="true" striped="false">'
+        "<caption>LIVE</caption>"
+        '<tr><th align="center">Статус</th><th align="center">Матч / Счёт</th></tr>'
+        f'<tr bgcolor="#2b1114">'
+        f'<td align="center" bgcolor="#4a1419">{status_cell}</td>'
+        f'<td align="center" bgcolor="#2b1114"><b>{html.escape(match_label)}</b></td>'
+        "</tr>"
+        "</table>"
+    )
+    return live_table_html
+
+
 def format_live_table_rich_html(
     game: dict[str, Any],
     teams_rows: list[dict[str, Any]],
@@ -201,7 +315,10 @@ def format_live_table_rich_html(
     if game_date:
         parts.append(f"<p><b>{html.escape(game_date)}</b></p>")
 
-    # STATISTICS
+    # Верхняя лайв-таблица
+    parts.append(_build_live_header_block(game, teams_rows, matches_rows))
+
+    # STATISTICS (отсортировано по взвешенной сумме активностей)
     stat_rows = list(stats_rows) if stats_rows else []
     if not stat_rows and action_logs:
         stat_rows = build_player_stats_rows(
@@ -218,6 +335,9 @@ def format_live_table_rich_html(
         stat_rows = [[name, "0 / 0", "0 / 0", "0 / 0", "•"] for name in seen_names]
 
     if stat_rows:
+        stat_row_bgs = [
+            "#162a22" if idx == 0 else None for idx in range(len(stat_rows))
+        ]
         parts.append(
             build_rich_table(
                 caption="STATISTICS",
@@ -226,6 +346,7 @@ def format_live_table_rich_html(
                 alignments=["left", "center", "center", "center", "center"],
                 bordered=True,
                 striped=True,
+                row_bgcolors=stat_row_bgs,
             )
         )
 
@@ -289,7 +410,8 @@ def format_live_table_rich_html(
         reverse=True,
     )
     standings_rows: list[list[str]] = []
-    for t in sorted_teams:
+    standings_row_bgs: list[str | None] = []
+    for idx, t in enumerate(sorted_teams):
         tid = str(t["id"])
         st = team_stats.get(tid, {})
         act = team_actions.get(tid, {})
@@ -312,6 +434,7 @@ def format_live_table_rich_html(
                 str(st.get("points", 0)),
             ]
         )
+        standings_row_bgs.append("#162a22" if idx == 0 else None)
 
     if standings_rows:
         parts.append(
@@ -322,29 +445,28 @@ def format_live_table_rich_html(
                 alignments=["left", "center", "center", "center", "center", "center", "right", "center"],
                 bordered=True,
                 striped=True,
+                row_bgcolors=standings_row_bgs,
             )
         )
 
-    # TEAMS
-    if teams_rows:
-        team_headers = [str(t.get("name") or "Команда") for t in teams_rows]
-        cols = [(players_by_team or {}).get(str(t["id"]), []) for t in teams_rows]
-        max_len = max((len(c) for c in cols), default=0)
-        team_rows: list[list[str]] = [
-            [col[r_idx] if r_idx < len(col) else "" for col in cols]
-            for r_idx in range(max_len)
-        ]
-        if team_rows:
-            parts.append(
-                build_rich_table(
-                    caption="TEAMS",
-                    headers=team_headers,
-                    rows=team_rows,
-                    alignments=["center"] * len(team_headers),
-                    bordered=True,
-                    striped=False,
-                )
+    # TEAMS — каждая команда отдельной таблицей
+    team_palette = ["#132238", "#261936", "#142c24", "#2e2112"]
+    for t_idx, t in enumerate(teams_rows):
+        team_name = str(t.get("name") or f"Команда {t_idx + 1}")
+        roster = (players_by_team or {}).get(str(t["id"]), [])
+        roster_rows = [[name] for name in roster] if roster else [["—"]]
+        bg = team_palette[t_idx % len(team_palette)]
+        parts.append(
+            build_rich_table(
+                caption=f"СОСТАВ · {team_name}",
+                headers=["Игрок"],
+                rows=roster_rows,
+                alignments=["left"],
+                bordered=True,
+                striped=False,
+                row_bgcolors=[bg] * len(roster_rows),
             )
+        )
 
     return "".join(parts)
 

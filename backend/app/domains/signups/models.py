@@ -20,6 +20,18 @@ from backend.app.db.session import Base
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.venues.models import Venue as VenueReadModel
 
+NOT_STARTED_GAME_STATUSES: frozenset[str] = frozenset({
+    GameStatus.DRAFT.value,
+    GameStatus.SCHEDULED.value,
+    GameStatus.OPEN.value,
+})
+
+NON_SIGNUP_GAME_STATUSES: frozenset[str] = frozenset({
+    GameStatus.LIVE.value,
+    GameStatus.CLOSED.value,
+    GameStatus.CANCELLED.value,
+})
+
 
 def _utc_now_expr():
     return text("timezone('utc'::text, now())")
@@ -224,6 +236,8 @@ __all__ = [
     "CommunityReadModel",
     "GameReadModel",
     "GameSignupModel",
+    "NON_SIGNUP_GAME_STATUSES",
+    "NOT_STARTED_GAME_STATUSES",
     "PlayerReadModel",
     "UserReadModel",
     "VenueReadModel",

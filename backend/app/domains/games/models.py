@@ -34,6 +34,27 @@ class GameStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
+NOT_STARTED_GAME_STATUSES: frozenset[str] = frozenset({
+    GameStatus.DRAFT.value,
+    GameStatus.SCHEDULED.value,
+    GameStatus.OPEN.value,
+})
+
+CAN_SIGNUP_GAME_STATUSES: frozenset[str] = frozenset({
+    GameStatus.OPEN.value,
+})
+
+
+def is_not_started_game_status(status_value: str | GameStatus | None) -> bool:
+    raw = status_value.value if isinstance(status_value, GameStatus) else str(status_value or "")
+    return raw.strip().lower() in NOT_STARTED_GAME_STATUSES
+
+
+def can_signup_for_game_status(status_value: str | GameStatus | None) -> bool:
+    raw = status_value.value if isinstance(status_value, GameStatus) else str(status_value or "")
+    return raw.strip().lower() in CAN_SIGNUP_GAME_STATUSES
+
+
 class SignupStatus(str, enum.Enum):
     CONFIRMED = "confirmed"
     RESERVE = "reserve"

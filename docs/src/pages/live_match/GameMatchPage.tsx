@@ -7,27 +7,6 @@ import { useMatchTrackerController } from "./useMatchTrackerController";
 
 export type { GameMatchPageProps } from "./matchPage.types";
 
-function resolveLiveTableUrl(
-  controllerUrl: unknown,
-  workspace: Record<string, unknown> | undefined,
-): string | null {
-  const candidate =
-    controllerUrl ??
-    workspace?.liveTableUrl ??
-    workspace?.live_table_url ??
-    (
-      workspace?.live_table as
-        | { live_table_url?: unknown; url?: unknown }
-        | undefined
-    )?.live_table_url ??
-    (workspace?.live_table as { url?: unknown } | undefined)?.url ??
-    null;
-
-  if (typeof candidate !== "string") return null;
-  const trimmed = candidate.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
   communityId,
@@ -48,11 +27,6 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     initialPlayers,
     initialWorkspace,
   });
-
-  const liveTableUrl = resolveLiveTableUrl(
-    c.liveTableUrl,
-    initialWorkspace as Record<string, unknown> | undefined,
-  );
 
   return (
     <div className="container py-3 text-light d-flex flex-column min-vh-100">
@@ -76,37 +50,47 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       </div>
 
-      <div className="d-grid gap-2 mb-3">
+      <div className="d-flex gap-2 align-items-stretch mb-3">
         <button
           type="button"
-          className="btn btn-outline-info w-100 py-2 fw-semibold"
+          className="btn btn-outline-info flex-grow-1 py-2 fw-semibold"
           onClick={onOpenLineups}
         >
           Составы
         </button>
 
-        <div className="d-flex gap-2 align-items-center">
-          <button
-            type="button"
-            className="btn btn-outline-success flex-grow-1 py-2 fw-semibold"
-            disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
-            onClick={() => void c.handlePublishOrUpdateLiveTable()}
-          >
-            {c.isPublishingLiveTable
-              ? "Обновление таблицы..."
-              : "Опубликовать / обновить таблицу в группе"}
-          </button>
-          {liveTableUrl && (
-            <a
-              href={liveTableUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-outline-light py-2 px-3"
+        <button
+          type="button"
+          className="btn btn-outline-success d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0"
+          style={{ width: "42px", height: "42px" }}
+          aria-label="Опубликовать или обновить"
+          disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
+          onClick={() => void c.handlePublishOrUpdateLiveTable()}
+        >
+          {c.isPublishingLiveTable ? (
+            <span
+              className="spinner-border spinner-border-sm"
+              role="status"
+              aria-hidden="true"
+            />
+          ) : (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              Таблица
-            </a>
+              <path d="M22 2 11 13" />
+              <path d="M22 2 15 22 11 13 2 9l20-7z" />
+            </svg>
           )}
-        </div>
+        </button>
       </div>
 
       {c.liveTableStatus && (

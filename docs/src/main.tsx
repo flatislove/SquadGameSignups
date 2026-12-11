@@ -4,12 +4,25 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import { AppProviders } from './app/providers';
 import { AppRouter } from './app/router';
 
-function extractDirectSignupGameId(): string | null {
-  const tgStartParam = (
+type TelegramWebAppLike = {
+  ready?: () => void;
+  expand?: () => void;
+  initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+  };
+};
+
+function getTelegramWebApp(): TelegramWebAppLike | undefined {
+  return (
     window as unknown as {
-      Telegram?: { WebApp?: { initDataUnsafe?: { start_param?: string } } };
+      Telegram?: { WebApp?: TelegramWebAppLike };
     }
-  )?.Telegram?.WebApp?.initDataUnsafe?.start_param;
+  )?.Telegram?.WebApp;
+}
+
+function extractDirectSignupGameId(tgWebApp?: TelegramWebAppLike): string | null {
+  const tgStartParam = tgWebApp?.initDataUnsafe?.start_param;
 
   const searchParams = new URLSearchParams(window.location.search);
   const queryStartParam =
@@ -32,7 +45,16 @@ function extractDirectSignupGameId(): string | null {
   return null;
 }
 
-const directSignupGameId = extractDirectSignupGameId();
+const tgWebApp = getTelegramWebApp();
+tgWebApp?.ready?.();
+tgWebApp?.expand?.();
+
+const initData = tgWebApp?.initData?.trim();
+if (initData) {
+  window.sessionStorage.setItem('tg_init_data', initData);
+}
+
+const directSignupGameId = extractDirectSignupGameId(tgWebApp);
 if (directSignupGameId) {
   window.sessionStorage.setItem('direct_signup_game_id', directSignupGameId);
   const targetHash = `#/signup/${encodeURIComponent(directSignupGameId)}`;

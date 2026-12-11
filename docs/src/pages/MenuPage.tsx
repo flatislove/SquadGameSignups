@@ -53,7 +53,7 @@ const MENU_ITEMS: MenuItemConfig[] = [
 ];
 
 const ACCENT_COLOR = "#d98a00";
-const INK_COLOR = "#0d0f12";
+const DARK_INK_COLOR = "#1e2024";
 const RUSSO_ONE_STYLE: React.CSSProperties = {
   fontFamily: '"Russo One", sans-serif',
   fontWeight: 400,
@@ -85,7 +85,7 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
     className: "flex-shrink-0",
-    style: { color: INK_COLOR },
+    style: { color: DARK_INK_COLOR },
     "aria-hidden": true as const,
   };
 
@@ -166,7 +166,7 @@ export const MenuPage: React.FC<MenuPageProps> = ({
                 paddingBottom: "0.6rem",
                 backgroundColor: ACCENT_COLOR,
                 borderColor: ACCENT_COLOR,
-                color: INK_COLOR,
+                color: DARK_INK_COLOR,
               }}
               onClick={() => onSelectSection(item.section)}
             >
@@ -183,14 +183,14 @@ export const MenuPage: React.FC<MenuPageProps> = ({
                       ...RUSSO_ONE_STYLE,
                       fontWeight: 700,
                       backgroundColor: ACCENT_COLOR,
-                      borderColor: INK_COLOR,
-                      color: INK_COLOR,
+                      borderColor: DARK_INK_COLOR,
+                      color: DARK_INK_COLOR,
                     }}
                   >
                     {item.badgeText}
                   </span>
                 )}
-                <span className="fw-bold" style={{ color: INK_COLOR }} aria-hidden="true">
+                <span className="fw-bold" style={{ color: DARK_INK_COLOR }} aria-hidden="true">
                   ›
                 </span>
               </span>

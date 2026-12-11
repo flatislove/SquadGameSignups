@@ -56,12 +56,21 @@ function buildRequestUrl(baseUrl: string, rawPath: string): string {
   if (/^https?:\/\//i.test(normalizedPath)) {
     return normalizedPath;
   }
+
   const cleanPath = normalizedPath.startsWith('/')
     ? normalizedPath
     : `/${normalizedPath}`;
 
-  if (baseUrl.endsWith('/api') && cleanPath.startsWith('/api/')) {
-    return `${baseUrl}${cleanPath.slice(4)}`;
+  const baseHasApi = /\/api$/i.test(baseUrl);
+  const pathHasApi = /^\/api(\/|$)/i.test(cleanPath);
+
+  if (baseHasApi && pathHasApi) {
+    const rest = cleanPath.slice(4);
+    return `${baseUrl}${rest || '/'}`;
+  }
+
+  if (!baseHasApi && !pathHasApi) {
+    return `${baseUrl}/api${cleanPath}`;
   }
 
   return `${baseUrl}${cleanPath}`;

@@ -11,6 +11,7 @@ from backend.app.db.session import get_db_session
 from backend.app.domains.announcements.schemas import (
     AnnouncementCreateRequest,
     AnnouncementResponse,
+    AnnouncementUpdateRequest,
 )
 from backend.app.domains.announcements.service import AnnouncementsService
 
@@ -41,3 +42,15 @@ async def create_announcement(
 ) -> AnnouncementResponse:
     service = AnnouncementsService(session, bot=_get_bot(request))
     return await service.create_announcement(tg_user_id, payload)
+
+
+@router.patch("/{announcement_id}", response_model=AnnouncementResponse)
+async def update_announcement(
+    announcement_id: UUID,
+    payload: AnnouncementUpdateRequest,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> AnnouncementResponse:
+    service = AnnouncementsService(session, bot=_get_bot(request))
+    return await service.update_announcement(announcement_id, tg_user_id, payload)

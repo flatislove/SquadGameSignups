@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Text, text
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -82,6 +82,9 @@ class Announcement(Base):
         default=AnnouncementPublishMode.IMMEDIATE.value,
         server_default=text(f"'{AnnouncementPublishMode.IMMEDIATE.value}'"),
     )
+    title: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
         JSONB,
         nullable=False,

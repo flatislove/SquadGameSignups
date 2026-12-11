@@ -92,6 +92,9 @@ class AnnouncementsRepository:
         created_by_user_id: UUID | None = None,
         status: str | None = None,
         publish_mode: PublishMode | str | None = None,
+        title: str = "",
+        body: str = "",
+        publish_at: object | None = None,
         published_messages: list[Any] | dict[str, Any] | None = None,
     ) -> Announcement:
         if game_id is None:
@@ -121,6 +124,9 @@ class AnnouncementsRepository:
             "target_chat_id": resolved_target_chat_id,
             "status": normalized_status,
             "publish_mode": normalized_publish_mode,
+            "title": title,
+            "body": body,
+            "publish_at": publish_at,
             "published_messages": normalized_published_messages,
             "created_by_user_id": resolved_author_id,
             "created_at": now,
@@ -135,5 +141,12 @@ class AnnouncementsRepository:
 
         item = Announcement(**model_kwargs)
         self.session.add(item)
+        await self.session.flush()
+        return item
+
+    async def update_announcement(self, item: Announcement, **values: object) -> Announcement:
+        for key, value in values.items():
+            if hasattr(item, key):
+                setattr(item, key, value)
         await self.session.flush()
         return item

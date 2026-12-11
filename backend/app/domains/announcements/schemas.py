@@ -83,6 +83,29 @@ class AnnouncementCreateRequest(BaseModel):
         return self.publish_mode
 
 
+class AnnouncementUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    body: str | None = Field(default=None, max_length=2000)
+    target_chat_id: int | None = None
+    publish_mode: PublishMode | None = None
+    publish_at: datetime | None = None
+
+    @field_validator("title", "body", mode="before")
+    @classmethod
+    def _clean_text_fields(cls, value: object) -> object:
+        return _clean_optional_str(value)
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> AnnouncementUpdateRequest:
+        if self.publish_mode == "scheduled" and self.publish_at is None:
+            raise ValueError("publish_at is required when publish_mode is 'scheduled'")
+        if self.publish_at is not None and self.publish_at.tzinfo is not None:
+            self.publish_at = self.publish_at.astimezone(timezone.utc)
+        return self
+
+
 class AnnouncementResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
@@ -94,6 +117,9 @@ class AnnouncementResponse(BaseModel):
     created_by_user_id: UUID | None = None
     status: AnnouncementStatus | None = None
     publish_mode: str = "immediate"
+    title: str = ""
+    body: str = ""
+    publish_at: datetime | None = None
     published_messages: list[Any] | dict[str, Any] | None = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime | None = None

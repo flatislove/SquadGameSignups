@@ -23,6 +23,14 @@ export interface AnnouncementCreateRequest {
   target_chat_ids?: number[];
 }
 
+export interface AnnouncementUpdateRequest {
+  title?: string;
+  body?: string;
+  target_chat_id?: number;
+  publish_mode?: AnnouncementPublishMode;
+  publish_at?: string | null;
+}
+
 export interface AnnouncementResponse {
   id: string;
   community_id: string;
@@ -68,6 +76,18 @@ export function createAnnouncement(
 ): Promise<AnnouncementResponse> {
   return apiRequest<AnnouncementResponse>('/announcements', {
     method: 'POST',
+    body: payload,
+    token,
+  });
+}
+
+export function updateAnnouncement(
+  announcementId: string,
+  payload: AnnouncementUpdateRequest,
+  token: string,
+): Promise<AnnouncementResponse> {
+  return apiRequest<AnnouncementResponse>(`/announcements/${announcementId}`, {
+    method: 'PATCH',
     body: payload,
     token,
   });

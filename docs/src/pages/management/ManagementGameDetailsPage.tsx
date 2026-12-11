@@ -12,6 +12,8 @@ import {
 import { getSessionToken } from "../../features/auth/session-store";
 import { SubScreen } from "../../components/SubScreen";
 import { formatGameStatus } from "../../shared/game-status";
+import { fetchGameReportDetails, publishGameReport } from "../../features/reports/reports.api";
+import type { GameReportDetailsData } from "../reports/reports.types";
 
 interface Props {
   community: UserCommunity;
@@ -30,6 +32,11 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({ community, gameId, 
     refetchOnMount: "always",
   });
   const data = query.data;
+  const reportQuery = useQuery<GameReportDetailsData, Error>({
+    queryKey: ["game-report", community.id, gameId],
+    queryFn: () => fetchGameReportDetails(String(community.id), gameId, { token: getSessionToken() }),
+    enabled: Boolean(data && (data.status === "closed" || data.status === "cancelled")),
+  });
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [start, setStart] = useState("");
@@ -87,6 +94,10 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({ community, gameId, 
     }).then(() => { setActionId(""); setPlayerId(""); setNote(""); }), "Активность записана");
   };
 
+  const publishReport = () => {
+    void request("report", () => publishGameReport(String(community.id), gameId, getSessionToken()).then(() => undefined), "Статистика поставлена в очередь публикации");
+  };
+
   if (query.isLoading) return <SubScreen title="Игра" onBack={onBack}><div className="py-3 text-body-secondary">Загрузка игры...</div></SubScreen>;
   if (!data) return <SubScreen title="Игра" onBack={onBack}><div className="alert alert-danger small">{query.error?.message ?? "Игра не найдена"}</div></SubScreen>;
   const teamNames = new Map(data.teams.map((team) => [team.id, team.name]));
@@ -123,6 +134,10 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({ community, gameId, 
           <button disabled={busy !== null || !actionId} className="btn btn-info text-dark fw-semibold">{busy === "action" ? "Запись..." : "Записать активность"}</button>
         </form>
       </div></section>
+      {(data.status === "closed" || data.status === "cancelled") && <section className="card bg-body-tertiary border-secondary-subtle"><div className="card-body d-grid gap-2">
+        <div className="d-flex justify-content-between align-items-center"><div className="small text-uppercase text-body-secondary fw-semibold">Статистика игры</div><button type="button" className="btn btn-sm btn-outline-info" disabled={busy !== null} onClick={publishReport}>{busy === "report" ? "…" : "Опубликовать в чат"}</button></div>
+        {reportQuery.isLoading ? <div className="small text-body-secondary">Загрузка статистики...</div> : reportQuery.error ? <div className="small text-danger">{reportQuery.error.message}</div> : <><div className="small text-info">Команды</div>{(reportQuery.data?.standings ?? []).map((row) => <div key={row.teamId} className="small">{row.rank}. {row.teamName}: {row.wins} побед, {row.pointsFor}:{row.pointsAgainst}</div>)}<div className="small text-info mt-2">Игроки</div>{(reportQuery.data?.playerRows ?? []).map((row) => <div key={row.playerId} className="small">{row.playerName} — {row.points} оч. · {row.totalActions} действий</div>)}</>}
+      </div></section>}
     </div>
   </SubScreen>;
 };

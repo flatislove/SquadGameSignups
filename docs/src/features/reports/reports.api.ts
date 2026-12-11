@@ -236,3 +236,14 @@ export async function fetchGameReportDetails(
   );
   return normalizeGameReport(raw, gameId);
 }
+
+export async function publishGameReport(
+  communityId: string,
+  gameId: string,
+  token?: string | null,
+): Promise<{ queued: boolean }> {
+  return apiRequest<{ queued: boolean }>(
+    `/communities/${communityId}/reports/games/${gameId}/publish`,
+    { method: 'POST', token },
+  );
+}

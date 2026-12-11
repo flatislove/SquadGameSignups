@@ -12,6 +12,7 @@ from backend.app.core.config import settings
 from backend.app.core.security import verify_webhook_secret
 from backend.app.core.time import utc_now
 from backend.app.db.session import AsyncSessionLocal
+from backend.app.domains.announcements.service import AnnouncementsService
 from backend.app.domains.notifications.service import NotificationsService
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,12 @@ async def flush_notifications(
     bot = _get_bot(request)
     limit = _normalize_batch_size(batch_size)
     async with AsyncSessionLocal() as session:
+        announcements = AnnouncementsService(session, bot=bot)
+        await announcements.enqueue_due_payment_reminders()
+        events_sent = await announcements.process_due_outbox_events(batch_size=limit)
         service = NotificationsService(session, bot=bot)
         sent = await service.dispatch_pending(bot, batch_size=limit)
-    return {"sent": int(sent)}
+    return {"sent": int(sent), "events_sent": int(events_sent)}
 
 
 @router.post("/telegram/webhook", tags=["telegram"])

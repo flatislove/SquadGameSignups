@@ -4,6 +4,7 @@ from typing import Any
 import uuid
 
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -37,6 +38,19 @@ def _get_bot(request: Request) -> Any | None:
 
 def _build_reports_service(session: AsyncSession, bot: Any | None = None) -> ReportsService:
     return ReportsService(ReportsRepository(session), bot=bot)
+
+
+def _format_report_message(report: GameReportDetailsOut) -> str:
+    lines = [f"<b>Статистика: {report.game_title}</b>", f"Дата: {report.game_date}"]
+    if report.standings:
+        lines.append("")
+        lines.append("<b>Команды</b>")
+        lines.extend(f"{row.rank}. {row.team_name} — {row.wins}П/{row.losses}П, {row.points_for}:{row.points_against}" for row in report.standings)
+    if report.player_rows:
+        lines.append("")
+        lines.append("<b>Игроки</b>")
+        lines.extend(f"{row.player_name} — {row.points:+g} оч. ({row.total_actions} действий)" for row in report.player_rows[:20])
+    return "\n".join(lines)
 
 
 @router.get("", response_model=ReportsOverviewOut)
@@ -87,3 +101,32 @@ async def get_game_report_details(
         game_id=str(valid_game_id),
         game=game,
     )
+
+
+@router.post("/games/{game_id}/publish", response_model=dict[str, bool])
+async def publish_game_report(
+    community_id: str,
+    game_id: str,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, bool]:
+    valid_community_id = _parse_uuid(community_id, "community_id")
+    valid_game_id = _parse_uuid(game_id, "game_id")
+    bot = _get_bot(request)
+    communities = CommunitiesService(session, bot=bot)
+    await communities.ensure_manager(valid_community_id, tg_user_id)
+    service = _build_reports_service(session, bot=bot)
+    game = await service.get_game(str(valid_community_id), str(valid_game_id))
+    if not game:
+        raise NotFoundError("Игра не найдена")
+    report = await service.build_game_details(str(valid_community_id), str(valid_game_id), game)
+    community = await communities.get_community_or_404(valid_community_id)
+    key = f"report.publish:{valid_game_id}"
+    await session.execute(text("""
+        INSERT INTO public.outbox_events (event_type, aggregate_type, aggregate_id, payload, idempotency_key, status, next_retry_at)
+        VALUES ('report.publish', 'game', :game_id, CAST(:payload AS jsonb), :key, 'pending', timezone('utc'::text, now()))
+        ON CONFLICT (idempotency_key) DO NOTHING
+    """), {"game_id": str(valid_game_id), "payload": __import__('json').dumps({"chat_id": int(community.chat_id), "message": _format_report_message(report)}), "key": key})
+    await session.commit()
+    return {"queued": True}

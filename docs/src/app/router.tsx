@@ -93,11 +93,12 @@ function GamesListRoute({ apiBaseUrl, communityId }: RouterProps) {
   );
 }
 
-function GameMatchRoute({ apiBaseUrl }: RouterProps) {
+function GameMatchRoute({ apiBaseUrl, communityId }: RouterProps) {
   const navigate = useNavigate();
   const { gameId } = useParams<{ gameId: string }>();
   const session = useSignupSession();
   const resolvedApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+  const resolvedCommunityId = resolveCommunityId(communityId, session.communityId) ?? undefined;
 
   if (!gameId) {
     return <Navigate to="/games" replace />;
@@ -106,6 +107,7 @@ function GameMatchRoute({ apiBaseUrl }: RouterProps) {
   return (
     <GameMatchPage
       apiBaseUrl={resolvedApiBaseUrl}
+      communityId={resolvedCommunityId}
       gameId={gameId}
       onOpenLineups={() => navigate(`/games/${gameId}/lineups`)}
       onBack={() => navigate("/games")}
@@ -184,7 +186,9 @@ export function AppRouter({ apiBaseUrl, communityId }: RouterProps) {
         />
         <Route
           path="/games/:gameId"
-          element={<GameMatchRoute apiBaseUrl={resolvedApiBaseUrl} />}
+          element={
+            <GameMatchRoute apiBaseUrl={resolvedApiBaseUrl} communityId={communityId} />
+          }
         />
         <Route
           path="/games/:gameId/lineups"

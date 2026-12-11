@@ -71,12 +71,9 @@ export interface PlayerTransaction {
 }
 
 export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
-  return payload.signups.some((entry) => entry.tg_user_id === payload.current_tg_user_id);
-}
-
-function resolvePath(path: string, apiBaseUrl?: string): string {
-  const customBase = apiBaseUrl?.trim().replace(/\/+$/, "");
-  return customBase ? `${customBase}${path}` : path;
+  return (payload.signups ?? []).some(
+    (entry) => entry.tg_user_id === payload.current_tg_user_id
+  );
 }
 
 function resolveToken(explicitToken?: string): string | null {
@@ -104,13 +101,15 @@ export async function getAvailableSignupGames(
   communityId?: string | null,
   token?: string
 ): Promise<SignupGroupGame[]> {
-  const activeCommunityId = communityId !== undefined ? communityId : getSelectedCommunityId();
+  const activeCommunityId =
+    communityId !== undefined ? communityId : getSelectedCommunityId();
   const path = buildQueryPath("/signups/games", {
     community_id: activeCommunityId,
   });
 
-  return apiRequest<SignupGroupGame[]>(resolvePath(path, apiBaseUrl), {
+  return apiRequest<SignupGroupGame[]>(path, {
     method: "GET",
+    apiBaseUrl,
     token: resolveToken(token),
   });
 }
@@ -120,8 +119,9 @@ export async function getSignupGameDetails(
   apiBaseUrl?: string,
   token?: string
 ): Promise<SignupGamePagePayload> {
-  return apiRequest<SignupGamePagePayload>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
+  return apiRequest<SignupGamePagePayload>(`/signups/${gameId}`, {
     method: "GET",
+    apiBaseUrl,
     token: resolveToken(token),
   });
 }
@@ -131,13 +131,11 @@ export async function getCommunityPlayers(
   apiBaseUrl?: string,
   token?: string
 ): Promise<CommunityPlayerOption[]> {
-  const json = await apiRequest<unknown>(
-    resolvePath(`/communities/${communityId}/players`, apiBaseUrl),
-    {
-      method: "GET",
-      token: resolveToken(token),
-    }
-  );
+  const json = await apiRequest<unknown>(`/communities/${communityId}/players`, {
+    method: "GET",
+    apiBaseUrl,
+    token: resolveToken(token),
+  });
 
   const rawItems = Array.isArray(json)
     ? json
@@ -159,7 +157,9 @@ export async function getCommunityPlayers(
             : `Игрок ${idx + 1}`;
     const rawUsername = item.username ?? item.telegram_username;
     const username =
-      typeof rawUsername === "string" && rawUsername.trim() ? rawUsername.trim() : null;
+      typeof rawUsername === "string" && rawUsername.trim()
+        ? rawUsername.trim()
+        : null;
 
     return {
       id: String(item.id ?? item.player_id ?? idx),
@@ -174,8 +174,9 @@ export async function postGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
+  return apiRequest<void>(`/signups/${gameId}`, {
     method: "POST",
+    apiBaseUrl,
     token: resolveToken(token),
   });
 }
@@ -185,8 +186,9 @@ export async function deleteGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(resolvePath(`/signups/${gameId}`, apiBaseUrl), {
+  return apiRequest<void>(`/signups/${gameId}`, {
     method: "DELETE",
+    apiBaseUrl,
     token: resolveToken(token),
   });
 }
@@ -197,8 +199,9 @@ export async function postAdminAddSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(resolvePath(`/signups/${gameId}/entries`, apiBaseUrl), {
+  return apiRequest<void>(`/signups/${gameId}/entries`, {
     method: "POST",
+    apiBaseUrl,
     token: resolveToken(token),
     body: { player_id: playerId },
   });
@@ -210,13 +213,11 @@ export async function deleteAdminSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(
-    resolvePath(`/signups/${gameId}/entries/${signupId}`, apiBaseUrl),
-    {
-      method: "DELETE",
-      token: resolveToken(token),
-    }
-  );
+  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}`, {
+    method: "DELETE",
+    apiBaseUrl,
+    token: resolveToken(token),
+  });
 }
 
 export async function postMarkSignupPaid(
@@ -225,13 +226,11 @@ export async function postMarkSignupPaid(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(
-    resolvePath(`/signups/${gameId}/entries/${signupId}/pay`, apiBaseUrl),
-    {
-      method: "POST",
-      token: resolveToken(token),
-    }
-  );
+  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/pay`, {
+    method: "POST",
+    apiBaseUrl,
+    token: resolveToken(token),
+  });
 }
 
 export async function patchSignupStatus(
@@ -241,14 +240,12 @@ export async function patchSignupStatus(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(
-    resolvePath(`/signups/${gameId}/entries/${signupId}/status`, apiBaseUrl),
-    {
-      method: "PATCH",
-      token: resolveToken(token),
-      body: { signup_status: signupStatus },
-    }
-  );
+  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/status`, {
+    method: "PATCH",
+    apiBaseUrl,
+    token: resolveToken(token),
+    body: { signup_status: signupStatus },
+  });
 }
 
 export async function patchPaymentStatus(
@@ -258,14 +255,12 @@ export async function patchPaymentStatus(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(
-    resolvePath(`/signups/${gameId}/entries/${signupId}/payment`, apiBaseUrl),
-    {
-      method: "PATCH",
-      token: resolveToken(token),
-      body: { payment_status: paymentStatus },
-    }
-  );
+  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/payment`, {
+    method: "PATCH",
+    apiBaseUrl,
+    token: resolveToken(token),
+    body: { payment_status: paymentStatus },
+  });
 }
 
 export async function postPlayerDeposit(
@@ -280,9 +275,10 @@ export async function postPlayerDeposit(
     amount: String(amount),
   });
   return apiRequest<{ new_balance: number; transaction: PlayerTransaction }>(
-    resolvePath(path, apiBaseUrl),
+    path,
     {
       method: "POST",
+      apiBaseUrl,
       token: resolveToken(token),
     }
   );
@@ -297,8 +293,9 @@ export async function fetchPlayerBalance(
   const path = buildQueryPath(`/finance/player/${playerId}/balance`, {
     community_id: communityId,
   });
-  const raw = await apiRequest<number | PlayerBalance>(resolvePath(path, apiBaseUrl), {
+  const raw = await apiRequest<number | PlayerBalance>(path, {
     method: "GET",
+    apiBaseUrl,
     token: resolveToken(token),
   });
   return typeof raw === "number" ? { balance: raw } : raw;
@@ -313,8 +310,17 @@ export async function fetchPlayerTransactions(
   const path = buildQueryPath(`/finance/player/${playerId}/transactions`, {
     community_id: communityId,
   });
-  return apiRequest<PlayerTransaction[]>(resolvePath(path, apiBaseUrl), {
+  const raw = await apiRequest<
+    PlayerTransaction[] | { items?: PlayerTransaction[]; transactions?: PlayerTransaction[] }
+  >(path, {
     method: "GET",
+    apiBaseUrl,
     token: resolveToken(token),
   });
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    if (Array.isArray(raw.items)) return raw.items;
+    if (Array.isArray(raw.transactions)) return raw.transactions;
+  }
+  return [];
 }

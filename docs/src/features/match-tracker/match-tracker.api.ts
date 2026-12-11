@@ -149,6 +149,38 @@ async function handleJson<T>(res: Response, fallback: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+function normalizeDetails(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function normalizeWorkspace(ws: MatchWorkspaceResponse): MatchWorkspaceResponse {
+  return {
+    ...ws,
+    signups: ws.signups ?? [],
+    actions: ws.actions ?? [],
+    teams: ws.teams ?? [],
+    matches: ws.matches ?? [],
+    substitutions: ws.substitutions ?? [],
+    action_logs: (ws.action_logs ?? []).map((entry) => ({
+      ...entry,
+      details: normalizeDetails(entry.details),
+    })),
+  };
+}
+
 function normalizeGamesList(raw: unknown): GameSummaryItem[] {
   if (Array.isArray(raw)) {
     return raw as GameSummaryItem[];
@@ -200,7 +232,11 @@ export async function fetchMatchWorkspace(
     resolveApiUrl(`/games/${gameId}/match-workspace`, options?.apiBaseUrl),
     { headers: buildHeaders(options) },
   );
-  return handleJson<MatchWorkspaceResponse>(res, 'Не удалось загрузить данные матча');
+  const raw = await handleJson<MatchWorkspaceResponse>(
+    res,
+    'Не удалось загрузить данные матча',
+  );
+  return normalizeWorkspace(raw);
 }
 
 export async function saveGameRosters(
@@ -216,7 +252,13 @@ export async function saveGameRosters(
       body: JSON.stringify({ teams }),
     },
   );
-  return handleJson<GameTeamItem[]>(res, 'Не удалось сохранить составы');
+  const raw = await handleJson<GameTeamItem[] | { teams?: GameTeamItem[] }>(
+    res,
+    'Не удалось сохранить составы',
+  );
+  if (Array.isArray(raw)) return raw;
+  if (raw && Array.isArray(raw.teams)) return raw.teams;
+  return [];
 }
 
 export async function saveMatchResult(
@@ -240,7 +282,14 @@ export async function saveMatchResult(
       body: JSON.stringify(payload),
     },
   );
-  return handleJson<GameMatchItem>(res, 'Не удалось сохранить результат матча');
+  const raw = await handleJson<GameMatchItem | { match?: GameMatchItem }>(
+    res,
+    'Не удалось сохранить результат матча',
+  );
+  if (raw && typeof raw === 'object' && 'match' in raw && raw.match) {
+    return raw.match;
+  }
+  return raw as GameMatchItem;
 }
 
 export async function createSubstitution(
@@ -286,7 +335,8 @@ export async function recordGameAction(
       body: JSON.stringify(payload),
     },
   );
-  return handleJson<ActionLogItem>(res, 'Не удалось записать активность');
+  const item = await handleJson<ActionLogItem>(res, 'Не удалось записать активность');
+  return { ...item, details: normalizeDetails(item.details) };
 }
 
 export async function deleteGameActionLog(

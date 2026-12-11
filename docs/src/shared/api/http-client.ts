@@ -17,6 +17,12 @@ export interface ApiRequestOptions {
   timeoutMs?: number;
 }
 
+interface FastApiValidationItem {
+  loc?: unknown;
+  msg?: unknown;
+  type?: unknown;
+}
+
 interface BackendErrorEnvelope {
   error?: {
     code?: unknown;
@@ -76,8 +82,6 @@ function buildRequestUrl(baseUrl: string, rawPath: string): string {
   return `${baseUrl}${cleanPath}`;
 }
 
-const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
-
 export function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -95,6 +99,28 @@ async function parseJsonSafe<T>(response: Response): Promise<T | undefined> {
   } catch {
     return undefined;
   }
+}
+
+function formatFastApiDetailArray(detail: unknown): string | undefined {
+  if (!Array.isArray(detail) || detail.length === 0) {
+    return undefined;
+  }
+  const parts = detail
+    .map((entry) => {
+      if (typeof entry === 'string') return entry.trim();
+      if (entry && typeof entry === 'object') {
+        const item = entry as FastApiValidationItem;
+        const msg = typeof item.msg === 'string' ? item.msg.trim() : '';
+        const loc = Array.isArray(item.loc)
+          ? item.loc.map((part) => String(part)).join('.')
+          : '';
+        return loc && msg ? `${loc}: ${msg}` : msg;
+      }
+      return '';
+    })
+    .filter(Boolean);
+
+  return parts.length > 0 ? parts.join('; ') : undefined;
 }
 
 function parseErrorResponse(
@@ -121,9 +147,10 @@ function parseErrorResponse(
       ? nestedError.message.trim()
       : typeof parsed?.detail === 'string' && parsed.detail.trim()
         ? parsed.detail.trim()
-        : typeof parsed?.message === 'string' && parsed.message.trim()
-          ? parsed.message.trim()
-          : undefined;
+        : formatFastApiDetailArray(parsed?.detail) ??
+          (typeof parsed?.message === 'string' && parsed.message.trim()
+            ? parsed.message.trim()
+            : undefined);
 
   const parsedStatus =
     typeof parsed?.status === 'number' && Number.isFinite(parsed.status)
@@ -135,7 +162,7 @@ function parseErrorResponse(
     status: parsedStatus,
     detail,
     code,
-    details: nestedError?.details,
+    details: nestedError?.details ?? (Array.isArray(parsed?.detail) ? parsed.detail : undefined),
   };
 }
 
@@ -213,10 +240,15 @@ export async function apiRequest<T>(
     headers.set('Idempotency-Key', idempotencyKey.trim());
   }
 
+  const envBase =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? import.meta.env.VITE_API_BASE_URL
+      : undefined;
+
   const effectiveBaseUrl =
     typeof apiBaseUrl === 'string' && apiBaseUrl.trim().length > 0
       ? resolveApiBaseUrl(apiBaseUrl)
-      : API_BASE_URL;
+      : resolveApiBaseUrl(envBase);
 
   const url = buildRequestUrl(effectiveBaseUrl, path);
   const { signal: effectiveSignal, cleanup, timedOut } = createCombinedSignal(

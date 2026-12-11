@@ -1,4 +1,4 @@
-import { apiRequest } from '../../shared/api/http-client';
+import { apiRequest, type ApiRequestOptions } from '../../shared/api/http-client';
 
 export type CommunityRole = 'creator' | 'administrator' | 'member';
 
@@ -16,9 +16,31 @@ export interface UserCommunity {
   role: CommunityRole;
 }
 
-export async function fetchMyCommunities(token: string): Promise<UserCommunity[]> {
-  return apiRequest<UserCommunity[]>('/communities', {
+type UserCommunitiesListResponse =
+  | UserCommunity[]
+  | { items?: UserCommunity[]; communities?: UserCommunity[] };
+
+function normalizeCommunitiesList(
+  raw: UserCommunitiesListResponse | undefined,
+): UserCommunity[] {
+  if (Array.isArray(raw)) {
+    return raw;
+  }
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.items)) return raw.items;
+    if (Array.isArray(raw.communities)) return raw.communities;
+  }
+  return [];
+}
+
+export async function fetchMyCommunities(
+  token: string,
+  options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
+): Promise<UserCommunity[]> {
+  const raw = await apiRequest<UserCommunitiesListResponse>('/communities', {
+    ...options,
     method: 'GET',
-    token,
+    token: token?.trim() || undefined,
   });
+  return normalizeCommunitiesList(raw);
 }

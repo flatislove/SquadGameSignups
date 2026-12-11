@@ -13,7 +13,6 @@ import httpx
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,12 +21,7 @@ from backend.app.core.errors import AppError
 from backend.app.core.time import to_receipt_tz, utc_now
 from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.finance.models import (
-    DepositTransactions,
-    PaymentReceipt,
-    PlayerGroupDeposits,
-    ReceiptStatus,
-)
+from backend.app.domains.finance.models import PaymentReceipt, ReceiptStatus
 from backend.app.domains.finance.repository import FinanceRepository
 from backend.app.domains.games.service import GamesService
 
@@ -46,7 +40,10 @@ AMOUNT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 RECEIPT_NUMBER_PATTERNS = [
-    re.compile(r"(?:чек|receipt|квитанц\w*|№|no\.?|#)\s*[:№#-]?\s*([A-Za-z0-9-]{4,20})", re.IGNORECASE),
+    re.compile(
+        r"(?:чек|receipt|квитанц\w*|№|no\.?|#)\s*[:№#-]?\s*([A-Za-z0-9-]{4,20})",
+        re.IGNORECASE,
+    ),
 ]
 DATE_TIME_PATTERNS = [
     re.compile(r"\b(\d{2}[./-]\d{2}[./-]\d{4})\s+(\d{2}:\d{2}(?::\d{2})?)\b"),
@@ -68,7 +65,10 @@ def _resolve_receipt_tz():
         try:
             return ZoneInfo(tz_name.strip())
         except ZoneInfoNotFoundError:
-            logger.warning("Unknown RECEIPT_TIMEZONE=%s, falling back to to_receipt_tz", tz_name)
+            logger.warning(
+                "Unknown RECEIPT_TIMEZONE=%s, falling back to to_receipt_tz",
+                tz_name,
+            )
     return None
 
 
@@ -188,7 +188,9 @@ class FinanceService:
                     continue
                 if custom_tz is not None:
                     return naive_dt.replace(tzinfo=custom_tz).astimezone(timezone.utc)
-                return to_receipt_tz(naive_dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+                return to_receipt_tz(naive_dt.replace(tzinfo=timezone.utc)).astimezone(
+                    timezone.utc
+                )
         return None
 
     @staticmethod
@@ -210,38 +212,6 @@ class FinanceService:
         matched = any(tok in normalized_text for tok in tokens)
         detected = expected_recipient if matched else None
         return detected, matched
-
-    async def _get_or_lock_deposit(
-        self,
-        community_id: uuid.UUID,
-        player_id: uuid.UUID,
-        *,
-        create_if_missing: bool,
-    ) -> PlayerGroupDeposits | None:
-        stmt = (
-            select(PlayerGroupDeposits)
-            .where(
-                PlayerGroupDeposits.community_id == community_id,
-                PlayerGroupDeposits.player_id == player_id,
-            )
-            .with_for_update()
-        )
-        result = await self.session.execute(stmt)
-        deposit = result.scalar_one_or_none()
-        if deposit is not None:
-            return deposit
-        if not create_if_missing:
-            return None
-
-        deposit = PlayerGroupDeposits(
-            id=uuid.uuid4(),
-            community_id=community_id,
-            player_id=player_id,
-            balance=0.0,
-        )
-        self.session.add(deposit)
-        await self.session.flush()
-        return deposit
 
     async def upload_receipt(
         self,
@@ -333,7 +303,9 @@ class FinanceService:
                 file_sha256,
                 game_id,
             )
-            existing_after_race = await self.repo.get_by_game_and_sha256(game_id, file_sha256)
+            existing_after_race = await self.repo.get_by_game_and_sha256(
+                game_id, file_sha256
+            )
             if existing_after_race is not None:
                 return existing_after_race
             raise
@@ -356,7 +328,7 @@ class FinanceService:
         community_id: uuid.UUID,
         player_id: uuid.UUID,
     ) -> float:
-        return await self.repo.get_player_group_deposits(community_id, player_id)
+        return float(await self.repo.get_player_group_deposits(community_id, player_id) or 0.0)
 
     async def list_player_transactions(
         self,
@@ -381,15 +353,16 @@ class FinanceService:
             )
 
         async with self.session.begin_nested():
-            deposit_row = await self._get_or_lock_deposit(
-                community_id,
-                player_id,
-                create_if_missing=True,
+            current_balance = float(
+                await self.repo.get_player_group_deposits(community_id, player_id) or 0.0
             )
-            assert deposit_row is not None
-            new_balance = round(float(deposit_row.balance or 0.0) + amount, 2)
-            deposit_row.balance = new_balance
-            deposit_row.updated_at = datetime.now(timezone.utc)
+            new_balance = round(current_balance + amount, 2)
+            if hasattr(self.repo, "set_player_group_deposit"):
+                await self.repo.set_player_group_deposit(
+                    community_id=community_id,
+                    player_id=player_id,
+                    balance=new_balance,
+                )
 
             txn_result = await self.repo.create_deposit_transaction(
                 community_id=community_id,
@@ -422,13 +395,10 @@ class FinanceService:
             )
 
         async with self.session.begin_nested():
-            deposit_row = await self._get_or_lock_deposit(
-                community_id,
-                player_id,
-                create_if_missing=False,
+            current_balance = float(
+                await self.repo.get_player_group_deposits(community_id, player_id) or 0.0
             )
-            current_balance = float(deposit_row.balance or 0.0) if deposit_row else 0.0
-            if deposit_row is None or current_balance < amount:
+            if current_balance < amount:
                 raise AppError(
                     "INSUFFICIENT_FUNDS",
                     f"Insufficient balance: {current_balance:.2f} < {amount:.2f}",
@@ -436,8 +406,12 @@ class FinanceService:
                 )
 
             new_balance = round(current_balance - amount, 2)
-            deposit_row.balance = new_balance
-            deposit_row.updated_at = datetime.now(timezone.utc)
+            if hasattr(self.repo, "set_player_group_deposit"):
+                await self.repo.set_player_group_deposit(
+                    community_id=community_id,
+                    player_id=player_id,
+                    balance=new_balance,
+                )
 
             txn_result = await self.repo.create_deposit_transaction(
                 community_id=community_id,
@@ -506,35 +480,42 @@ class FinanceService:
         paid_at = self._parse_paid_at(extracted_text)
 
         async with self.session.begin_nested():
-            stmt = select(DepositTransactions).where(
-                DepositTransactions.community_id == community_id,
-                DepositTransactions.receipt_number == receipt_number,
+            existing_txns = await self.repo.list_player_deposit_transactions(
+                community_id, player_id
             )
-            result = await self.session.execute(stmt)
-            duplicate = result.scalar_one_or_none()
+            duplicate = next(
+                (
+                    row
+                    for row in existing_txns
+                    if isinstance(row, dict)
+                    and str(row.get("receipt_number") or "").strip() == receipt_number
+                ),
+                None,
+            )
             if duplicate is not None:
                 return {
                     "duplicate": True,
                     "existing_transaction": {
-                        "id": str(duplicate.id),
-                        "amount": float(duplicate.amount),
-                        "txn_type": duplicate.txn_type,
-                        "paid_at": duplicate.paid_at.isoformat() if duplicate.paid_at else None,
+                        "id": str(duplicate.get("id", "")),
+                        "amount": float(duplicate.get("amount") or 0.0),
+                        "txn_type": duplicate.get("txn_type"),
+                        "paid_at": duplicate.get("paid_at"),
                     },
                     "message": "Этот чек уже был обработан ранее",
                 }
 
-            deposit_row = await self._get_or_lock_deposit(
-                community_id,
-                player_id,
-                create_if_missing=True,
+            current_balance = float(
+                await self.repo.get_player_group_deposits(community_id, player_id) or 0.0
             )
-            assert deposit_row is not None
-            new_balance = round(float(deposit_row.balance or 0.0) + amount, 2)
-            deposit_row.balance = new_balance
-            deposit_row.updated_at = datetime.now(timezone.utc)
+            new_balance = round(current_balance + amount, 2)
+            if hasattr(self.repo, "set_player_group_deposit"):
+                await self.repo.set_player_group_deposit(
+                    community_id=community_id,
+                    player_id=player_id,
+                    balance=new_balance,
+                )
 
-            txn_model = DepositTransactions(
+            txn_result = await self.repo.create_deposit_transaction(
                 community_id=community_id,
                 player_id=player_id,
                 amount=amount,
@@ -542,21 +523,20 @@ class FinanceService:
                 receipt_number=receipt_number,
                 paid_at=paid_at,
             )
-            self.session.add(txn_model)
-            await self.session.flush()
 
         await self.session.commit()
 
+        txn_dict = txn_result if isinstance(txn_result, dict) else {}
         return {
             "success": True,
             "new_balance": new_balance,
             "transaction": {
-                "id": str(txn_model.id),
-                "txn_type": txn_model.txn_type,
-                "amount": float(txn_model.amount),
-                "receipt_number": txn_model.receipt_number,
-                "paid_at": txn_model.paid_at.isoformat() if txn_model.paid_at else None,
-                "created_at": txn_model.created_at.isoformat() if txn_model.created_at else None,
+                "id": str(txn_dict.get("id", "")),
+                "txn_type": txn_dict.get("txn_type", "deposit"),
+                "amount": float(txn_dict.get("amount") or amount),
+                "receipt_number": txn_dict.get("receipt_number", receipt_number),
+                "paid_at": txn_dict.get("paid_at", paid_at.isoformat() if paid_at else None),
+                "created_at": txn_dict.get("created_at"),
             },
             "receipt_number": receipt_number,
             "extracted_amount": amount,

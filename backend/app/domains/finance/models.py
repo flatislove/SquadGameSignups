@@ -96,3 +96,95 @@ class PaymentReceipt(Base):
         server_default=_utc_now_expr(),
         nullable=False,
     )
+
+
+class PlayerGroupDeposit(Base):
+    __tablename__ = "player_group_deposits"
+    __table_args__ = (
+        UniqueConstraint(
+            "community_id",
+            "player_id",
+            name="uq_player_group_deposits_community_player",
+        ),
+        {"extend_existing": True},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    community_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("communities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    player_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    balance: Mapped[float] = mapped_column(
+        Numeric(12, 2),
+        default=0.0,
+        server_default=text("0"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        nullable=False,
+    )
+
+
+class DepositTransaction(Base):
+    __tablename__ = "deposit_transactions"
+    __table_args__ = (
+        Index("ix_deposit_transactions_community_player", "community_id", "player_id"),
+        {"extend_existing": True},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    community_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("communities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    player_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    txn_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    game_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("games.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    game_signup_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+    )
+    receipt_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        nullable=False,
+    )
+
+
+PlayerGroupDeposits = PlayerGroupDeposit
+DepositTransactions = DepositTransaction

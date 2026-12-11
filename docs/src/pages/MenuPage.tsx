@@ -53,6 +53,9 @@ const MENU_ITEMS: MenuItemConfig[] = [
 ];
 
 const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
+  const iconClass = "flex-shrink-0";
+  const iconStyle: React.CSSProperties = { color: "#343a40" };
+
   switch (name) {
     case "game":
       return (
@@ -65,7 +68,8 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="text-warning-emphasis flex-shrink-0"
+          className={iconClass}
+          style={iconStyle}
           aria-hidden="true"
         >
           <circle cx="12" cy="12" r="10" />
@@ -85,7 +89,8 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="text-warning-emphasis flex-shrink-0"
+          className={iconClass}
+          style={iconStyle}
           aria-hidden="true"
         >
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -105,7 +110,8 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="text-warning-emphasis flex-shrink-0"
+          className={iconClass}
+          style={iconStyle}
           aria-hidden="true"
         >
           <line x1="18" y1="20" x2="18" y2="10" />
@@ -124,7 +130,8 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="text-warning-emphasis flex-shrink-0"
+          className={iconClass}
+          style={iconStyle}
           aria-hidden="true"
         >
           <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -144,7 +151,8 @@ const MenuIcon: React.FC<{ name: MenuIconName }> = ({ name }) => {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="text-warning-emphasis flex-shrink-0"
+          className={iconClass}
+          style={iconStyle}
           aria-hidden="true"
         >
           <circle cx="12" cy="12" r="3" />
@@ -170,7 +178,12 @@ export const MenuPage: React.FC<MenuPageProps> = ({
             <button
               key={item.section}
               type="button"
-              className="btn bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+              className="btn fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center gap-2"
+              style={{
+                backgroundColor: "#b87400",
+                borderColor: "#b87400",
+                color: "#1a1d21",
+              }}
               onClick={() => onSelectSection(item.section)}
             >
               <span className="d-flex align-items-center gap-2 text-truncate">
@@ -180,7 +193,10 @@ export const MenuPage: React.FC<MenuPageProps> = ({
 
               <span className="d-flex align-items-center gap-2 flex-shrink-0">
                 {item.badgeText && (
-                  <span className="badge text-bg-dark text-warning border border-warning-subtle">
+                  <span
+                    className="badge text-bg-dark border border-dark"
+                    style={{ color: "#b87400" }}
+                  >
                     {item.badgeText}
                   </span>
                 )}

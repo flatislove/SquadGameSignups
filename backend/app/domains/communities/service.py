@@ -91,13 +91,26 @@ class CommunitiesService:
             raise ForbiddenError("Insufficient community permissions")
         return role
 
+    async def _flush_or_commit_and_refresh(self, instance: Community) -> Community:
+        if self.session.in_transaction():
+            await self.session.flush()
+            await self.session.refresh(instance)
+            return instance
+
+        await self.session.commit()
+        await self.session.refresh(instance)
+        return instance
+
     async def get_accessible_community_or_404(
         self,
         community_id: UUID,
         tg_user_id: int,
     ) -> AccessibleCommunityResponse:
         community, role = await self._ensure_active_member_community(community_id, tg_user_id)
-        await self.session.commit()
+        if not self.session.in_transaction():
+            await self.session.commit()
+        else:
+            await self.session.flush()
 
         return AccessibleCommunityResponse(
             id=community.id,
@@ -168,7 +181,10 @@ class CommunitiesService:
                 )
             )
 
-        await self.session.commit()
+        if not self.session.in_transaction():
+            await self.session.commit()
+        else:
+            await self.session.flush()
         return items
 
     async def create_community(
@@ -196,13 +212,11 @@ class CommunitiesService:
                 title=cleaned_title,
                 chat_type=cleaned_chat_type,
             )
-            await self.session.commit()
+            return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            await self.session.rollback()
+            if not self.session.in_transaction():
+                await self.session.rollback()
             raise ConflictError("Community with this chat_id already exists") from exc
-
-        await self.session.refresh(community)
-        return community
 
     async def update_community(
         self,
@@ -226,13 +240,11 @@ class CommunitiesService:
                 title=cleaned_title,
                 is_active=data.is_active,
             )
-            await self.session.commit()
+            return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            await self.session.rollback()
+            if not self.session.in_transaction():
+                await self.session.rollback()
             raise ConflictError("Failed to update community") from exc
-
-        await self.session.refresh(community)
-        return community
 
     async def upsert_from_telegram_chat(self, data: TelegramGroupUpsertIn) -> Community:
         title = data.title.strip() or f"Chat {data.telegram_chat_id}"
@@ -254,10 +266,8 @@ class CommunitiesService:
                     chat_type=chat_type,
                     is_active=True,
                 )
-            await self.session.commit()
+            return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            await self.session.rollback()
+            if not self.session.in_transaction():
+                await self.session.rollback()
             raise ConflictError("Failed to upsert community from Telegram chat") from exc
-
-        await self.session.refresh(community)
-        return community

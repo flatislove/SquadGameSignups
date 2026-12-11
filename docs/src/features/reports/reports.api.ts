@@ -196,33 +196,9 @@ async function requestReportsEndpoint(
   path: string,
   options: ReportsRequestOptions
 ): Promise<Record<string, unknown>> {
-  const base = (options.apiBaseUrl ?? '').trim().replace(/\/+$/, '');
-  if (base) {
-    const headers: Record<string, string> = {};
-    if (options.token) {
-      headers.Authorization = `Bearer ${options.token}`;
-    }
-    if (options.initData) {
-      headers['X-Telegram-Init-Data'] = options.initData;
-    }
-    const response = await fetch(`${base}${path}`, { method: 'GET', headers });
-    if (!response.ok) {
-      let detail = '';
-      try {
-        const errBody = (await response.json()) as Record<string, unknown>;
-        if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
-          detail = `: ${errBody.detail.trim()}`;
-        }
-      } catch {
-        // Игнорируем не-JSON тело ошибки
-      }
-      throw new Error(`Ошибка запроса отчётов (${response.status})${detail}`);
-    }
-    return (await response.json()) as Record<string, unknown>;
-  }
-
   return apiRequest<Record<string, unknown>>(path, {
     method: 'GET',
+    apiBaseUrl: options.apiBaseUrl,
     token: options.token,
     initData: options.initData,
   });
@@ -265,6 +241,7 @@ export async function publishGameReport(
     `/communities/${communityId}/reports/games/${gameId}/publish`,
     {
       method: 'POST',
+      apiBaseUrl: options.apiBaseUrl,
       token: options.token,
       initData: options.initData,
     },

@@ -1,5 +1,5 @@
 import { getSessionToken } from '../auth/session-store';
-import { buildApiUrl } from '../../app/providers';
+import { apiRequest } from '../../shared/api/http-client';
 
 export interface GameSummaryItem {
   id: string;
@@ -122,44 +122,18 @@ export interface MatchTrackerApiOptions {
   initDataRaw?: string;
 }
 
-function resolveApiUrl(path: string, explicitBaseUrl?: string): string {
-  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, '');
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  const hasApiPrefix = /^\/api(\/|$)/i.test(cleanPath);
-  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
-
-  const targetPath =
-    explicitEndsWithApi && hasApiPrefix
-      ? cleanPath.slice(4) || '/'
-      : !explicitEndsWithApi && !hasApiPrefix
-        ? `/api${cleanPath}`
-        : cleanPath;
-
-  return buildApiUrl(explicitBaseUrl, targetPath);
-}
-
-function buildHeaders(options?: MatchTrackerApiOptions): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = getSessionToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  if (options?.initDataRaw) {
-    headers['X-Telegram-Init-Data'] = options.initDataRaw;
-  }
-  return headers;
-}
-
-async function ensureOk(res: Response, fallback: string): Promise<void> {
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || fallback);
-  }
-}
-
-async function handleJson<T>(res: Response, fallback: string): Promise<T> {
-  await ensureOk(res, fallback);
-  return res.json() as Promise<T>;
+function toRequestOptions(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  options?: MatchTrackerApiOptions,
+  body?: unknown,
+) {
+  return {
+    method,
+    apiBaseUrl: options?.apiBaseUrl,
+    token: getSessionToken(),
+    initData: options?.initDataRaw,
+    body,
+  };
 }
 
 function normalizeDetails(raw: unknown): Record<string, unknown> {
@@ -226,13 +200,9 @@ export async function fetchCommunityGames(
   communityId: string,
   options?: MatchTrackerApiOptions,
 ): Promise<GameSummaryItem[]> {
-  const res = await fetch(
-    resolveApiUrl(`/communities/${communityId}/games`, options?.apiBaseUrl),
-    { headers: buildHeaders(options) },
-  );
-  const raw = await handleJson<unknown>(
-    res,
-    'Не удалось загрузить игры/анонсы группы',
+  const raw = await apiRequest<unknown>(
+    `/communities/${communityId}/games`,
+    toRequestOptions('GET', options),
   );
   return normalizeGamesList(raw);
 }
@@ -241,13 +211,9 @@ export async function fetchMatchWorkspace(
   gameId: string,
   options?: MatchTrackerApiOptions,
 ): Promise<MatchWorkspaceResponse> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/match-workspace`, options?.apiBaseUrl),
-    { headers: buildHeaders(options) },
-  );
-  const raw = await handleJson<MatchWorkspaceResponse>(
-    res,
-    'Не удалось загрузить данные матча',
+  const raw = await apiRequest<MatchWorkspaceResponse>(
+    `/games/${gameId}/match-workspace`,
+    toRequestOptions('GET', options),
   );
   return normalizeWorkspace(raw);
 }
@@ -257,17 +223,9 @@ export async function saveGameRosters(
   teams: Array<{ id?: string; name: string; player_ids: string[] }>,
   options?: MatchTrackerApiOptions,
 ): Promise<GameTeamItem[]> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/rosters`, options?.apiBaseUrl),
-    {
-      method: 'PUT',
-      headers: buildHeaders(options),
-      body: JSON.stringify({ teams }),
-    },
-  );
-  const raw = await handleJson<GameTeamItem[] | { teams?: GameTeamItem[] }>(
-    res,
-    'Не удалось сохранить составы',
+  const raw = await apiRequest<GameTeamItem[] | { teams?: GameTeamItem[] }>(
+    `/games/${gameId}/rosters`,
+    toRequestOptions('PUT', options, { teams }),
   );
   if (Array.isArray(raw)) return raw;
   if (raw && Array.isArray(raw.teams)) return raw.teams;
@@ -287,17 +245,9 @@ export async function saveMatchResult(
   },
   options?: MatchTrackerApiOptions,
 ): Promise<GameMatchItem> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/matches`, options?.apiBaseUrl),
-    {
-      method: 'POST',
-      headers: buildHeaders(options),
-      body: JSON.stringify(payload),
-    },
-  );
-  const raw = await handleJson<GameMatchItem | { match?: GameMatchItem }>(
-    res,
-    'Не удалось сохранить результат матча',
+  const raw = await apiRequest<GameMatchItem | { match?: GameMatchItem }>(
+    `/games/${gameId}/matches`,
+    toRequestOptions('POST', options, payload),
   );
   if (raw && typeof raw === 'object' && 'match' in raw && raw.match) {
     return raw.match;
@@ -318,15 +268,10 @@ export async function createSubstitution(
   },
   options?: MatchTrackerApiOptions,
 ): Promise<SubstitutionItem> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/substitutions`, options?.apiBaseUrl),
-    {
-      method: 'POST',
-      headers: buildHeaders(options),
-      body: JSON.stringify(payload),
-    },
+  return apiRequest<SubstitutionItem>(
+    `/games/${gameId}/substitutions`,
+    toRequestOptions('POST', options, payload),
   );
-  return handleJson<SubstitutionItem>(res, 'Не удалось зафиксировать замену');
 }
 
 export async function recordGameAction(
@@ -340,15 +285,10 @@ export async function recordGameAction(
   },
   options?: MatchTrackerApiOptions,
 ): Promise<ActionLogItem> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/actions`, options?.apiBaseUrl),
-    {
-      method: 'POST',
-      headers: buildHeaders(options),
-      body: JSON.stringify(payload),
-    },
+  const item = await apiRequest<ActionLogItem>(
+    `/games/${gameId}/actions`,
+    toRequestOptions('POST', options, payload),
   );
-  const item = await handleJson<ActionLogItem>(res, 'Не удалось записать активность');
   return { ...item, details: normalizeDetails(item.details) };
 }
 
@@ -357,29 +297,18 @@ export async function deleteGameActionLog(
   actionLogId: string,
   options?: MatchTrackerApiOptions,
 ): Promise<void> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/actions/${actionLogId}`, options?.apiBaseUrl),
-    {
-      method: 'DELETE',
-      headers: buildHeaders(options),
-    },
+  await apiRequest<void>(
+    `/games/${gameId}/actions/${actionLogId}`,
+    toRequestOptions('DELETE', options),
   );
-  await ensureOk(res, 'Не удалось отменить действие');
 }
 
 export async function publishOrUpdateLiveTable(
   gameId: string,
   options?: MatchTrackerApiOptions,
 ): Promise<LiveTablePublishResult> {
-  const res = await fetch(
-    resolveApiUrl(`/games/${gameId}/match-tracker/live-table`, options?.apiBaseUrl),
-    {
-      method: 'POST',
-      headers: buildHeaders(options),
-    },
-  );
-  return handleJson<LiveTablePublishResult>(
-    res,
-    'Не удалось опубликовать или обновить таблицу в группе',
+  return apiRequest<LiveTablePublishResult>(
+    `/games/${gameId}/match-tracker/live-table`,
+    toRequestOptions('POST', options),
   );
 }

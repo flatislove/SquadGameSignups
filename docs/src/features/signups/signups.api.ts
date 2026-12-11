@@ -1,4 +1,4 @@
-import { getSelectedCommunityId, getSessionToken } from "../auth/session-store";
+import { ensureSessionToken, getSelectedCommunityId } from "../auth/session-store";
 import { apiRequest } from "../../shared/api/http-client";
 import {
   isManagerRole,
@@ -76,8 +76,8 @@ export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
   );
 }
 
-function resolveToken(explicitToken?: string): string | null {
-  return (explicitToken && explicitToken.trim()) || getSessionToken();
+async function resolveToken(explicitToken?: string): Promise<string | null> {
+  return ensureSessionToken(explicitToken);
 }
 
 function buildQueryPath(
@@ -110,7 +110,7 @@ export async function getAvailableSignupGames(
   return apiRequest<SignupGroupGame[]>(path, {
     method: "GET",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -122,7 +122,7 @@ export async function getSignupGameDetails(
   return apiRequest<SignupGamePagePayload>(`/signups/${gameId}`, {
     method: "GET",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -134,7 +134,7 @@ export async function getCommunityPlayers(
   const json = await apiRequest<unknown>(`/communities/${communityId}/players`, {
     method: "GET",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 
   const rawItems = Array.isArray(json)
@@ -177,7 +177,7 @@ export async function postGameSignup(
   return apiRequest<void>(`/signups/${gameId}`, {
     method: "POST",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -189,7 +189,7 @@ export async function deleteGameSignup(
   return apiRequest<void>(`/signups/${gameId}`, {
     method: "DELETE",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -202,7 +202,7 @@ export async function postAdminAddSignupEntry(
   return apiRequest<void>(`/signups/${gameId}/entries`, {
     method: "POST",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
     body: { player_id: playerId },
   });
 }
@@ -216,7 +216,7 @@ export async function deleteAdminSignupEntry(
   return apiRequest<void>(`/signups/${gameId}/entries/${signupId}`, {
     method: "DELETE",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -229,7 +229,7 @@ export async function postMarkSignupPaid(
   return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/pay`, {
     method: "POST",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
 }
 
@@ -243,7 +243,7 @@ export async function patchSignupStatus(
   return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/status`, {
     method: "PATCH",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
     body: { signup_status: signupStatus },
   });
 }
@@ -258,7 +258,7 @@ export async function patchPaymentStatus(
   return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/payment`, {
     method: "PATCH",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
     body: { payment_status: paymentStatus },
   });
 }
@@ -279,7 +279,7 @@ export async function postPlayerDeposit(
     {
       method: "POST",
       apiBaseUrl,
-      token: resolveToken(token),
+      token: await resolveToken(token),
     }
   );
 }
@@ -296,7 +296,7 @@ export async function fetchPlayerBalance(
   const raw = await apiRequest<number | PlayerBalance>(path, {
     method: "GET",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
   return typeof raw === "number" ? { balance: raw } : raw;
 }
@@ -315,7 +315,7 @@ export async function fetchPlayerTransactions(
   >(path, {
     method: "GET",
     apiBaseUrl,
-    token: resolveToken(token),
+    token: await resolveToken(token),
   });
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === "object") {

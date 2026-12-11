@@ -1,3 +1,4 @@
+import { ensureSessionToken } from '../auth/session-store';
 import { apiRequest } from '../../shared/api/http-client';
 
 export interface Venue {
@@ -19,14 +20,18 @@ export interface VenueUpdateInput {
   map_link?: string | null;
 }
 
-export function fetchVenues(communityId: string, token: string): Promise<Venue[]> {
+async function resolveToken(explicitToken?: string): Promise<string | null> {
+  return ensureSessionToken(explicitToken);
+}
+
+export async function fetchVenues(communityId: string, token: string): Promise<Venue[]> {
   return apiRequest<Venue[]>(`/communities/${communityId}/venues`, {
     method: 'GET',
-    token,
+    token: await resolveToken(token),
   });
 }
 
-export function createVenue(
+export async function createVenue(
   communityId: string,
   payload: VenueCreateInput,
   token: string,
@@ -34,11 +39,11 @@ export function createVenue(
   return apiRequest<Venue>(`/communities/${communityId}/venues`, {
     method: 'POST',
     body: payload,
-    token,
+    token: await resolveToken(token),
   });
 }
 
-export function updateVenue(
+export async function updateVenue(
   communityId: string,
   venueId: string,
   payload: VenueUpdateInput,
@@ -47,17 +52,17 @@ export function updateVenue(
   return apiRequest<Venue>(`/communities/${communityId}/venues/${venueId}`, {
     method: 'PATCH',
     body: payload,
-    token,
+    token: await resolveToken(token),
   });
 }
 
-export function deleteVenue(
+export async function deleteVenue(
   communityId: string,
   venueId: string,
   token: string,
 ): Promise<void> {
   return apiRequest<void>(`/communities/${communityId}/venues/${venueId}`, {
     method: 'DELETE',
-    token,
+    token: await resolveToken(token),
   });
 }

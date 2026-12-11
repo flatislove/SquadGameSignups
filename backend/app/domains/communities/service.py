@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import time
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any, TypeVar
 from uuid import UUID
@@ -287,7 +287,23 @@ class CommunitiesService:
             raise ConflictError("Failed to upsert community from Telegram chat") from exc
 
     @staticmethod
+    def _coerce_time(value: Any, fallback: time) -> time:
+        if isinstance(value, time):
+            return value
+        if isinstance(value, datetime):
+            return value.time()
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned:
+                parts = cleaned.split(":")
+                if len(parts) == 2:
+                    cleaned = f"{cleaned}:00"
+                return time.fromisoformat(cleaned)
+        return fallback
+
+    @classmethod
     def _build_preset_params(
+        cls,
         community_id: UUID,
         payload: CommunityPresetUpsertRequest,
         preset_id: UUID | None = None,
@@ -299,8 +315,8 @@ class CommunitiesService:
             "name": (payload.name or "Основной пресет").strip() or "Основной пресет",
             "default_player_limit": int(payload.default_player_limit),
             "default_entry_fee": Decimal(str(payload.default_entry_fee)).quantize(Decimal("0.01")),
-            "default_start_time": (payload.default_start_time or time(19, 0)).strftime("%H:%M:%S"),
-            "default_end_time": (payload.default_end_time or time(22, 0)).strftime("%H:%M:%S"),
+            "default_start_time": cls._coerce_time(payload.default_start_time, time(19, 0)),
+            "default_end_time": cls._coerce_time(payload.default_end_time, time(22, 0)),
             "default_venue_id": payload.default_venue_id,
             "game_day_weekday": payload.game_day_weekday,
             "organizer_name": (payload.organizer_name or "").strip(),
@@ -506,8 +522,8 @@ class CommunitiesService:
                 name=payload.name,
                 default_player_limit=payload.default_player_limit,
                 default_entry_fee=Decimal(str(payload.default_entry_fee)).quantize(Decimal("0.01")),
-                default_start_time=payload.default_start_time or time(19, 0),
-                default_end_time=payload.default_end_time or time(22, 0),
+                default_start_time=self._coerce_time(payload.default_start_time, time(19, 0)),
+                default_end_time=self._coerce_time(payload.default_end_time, time(22, 0)),
                 default_venue_id=payload.default_venue_id,
                 game_day_weekday=payload.game_day_weekday,
                 organizer_name=payload.organizer_name,

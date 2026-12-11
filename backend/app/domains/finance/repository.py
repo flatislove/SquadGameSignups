@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 import uuid
 
@@ -22,6 +23,20 @@ def _normalize_status_value(status: str | ReceiptStatus) -> str:
         return status.value
     cleaned = str(status).strip().lower()
     return cleaned or ReceiptStatus.PENDING.value
+
+
+def _serialize_transaction(row: DepositTransactions) -> dict:
+    return {
+        "id": str(row.id),
+        "txn_type": row.txn_type,
+        "amount": float(row.amount),
+        "game_id": str(row.game_id) if row.game_id else None,
+        "game_signup_id": str(row.game_signup_id) if row.game_signup_id else None,
+        "receipt_number": row.receipt_number,
+        "paid_at": row.paid_at.isoformat() if row.paid_at else None,
+        "notes": row.notes,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
 
 
 class FinanceRepository:
@@ -124,6 +139,54 @@ class FinanceRepository:
         balance = result.scalar_one_or_none()
         return float(balance) if balance is not None else 0.0
 
+    async def set_player_group_deposit(
+        self,
+        *,
+        community_id: uuid.UUID,
+        player_id: uuid.UUID,
+        balance: float,
+    ) -> float:
+        """Create or update player group deposit balance."""
+        stmt = select(PlayerGroupDeposits).where(
+            PlayerGroupDeposits.community_id == community_id,
+            PlayerGroupDeposits.player_id == player_id,
+        )
+        result = await self.session.execute(stmt)
+        record = result.scalar_one_or_none()
+        rounded_balance = round(float(balance), 2)
+        if record is None:
+            record = PlayerGroupDeposits(
+                community_id=community_id,
+                player_id=player_id,
+                balance=rounded_balance,
+            )
+            self.session.add(record)
+        else:
+            record.balance = rounded_balance
+        await self.session.flush()
+        return float(record.balance)
+
+    async def get_transaction_by_receipt_number(
+        self,
+        community_id: uuid.UUID,
+        receipt_number: str,
+    ) -> dict | None:
+        clean_number = (receipt_number or "").strip()
+        if not clean_number:
+            return None
+        stmt = (
+            select(DepositTransactions)
+            .where(
+                DepositTransactions.community_id == community_id,
+                DepositTransactions.receipt_number == clean_number,
+            )
+            .order_by(DepositTransactions.created_at.desc(), DepositTransactions.id.desc())
+            .limit(1)
+        )
+        result = await self.session.execute(stmt)
+        row = result.scalar_one_or_none()
+        return _serialize_transaction(row) if row is not None else None
+
     async def list_player_deposit_transactions(
         self,
         community_id: uuid.UUID,
@@ -140,20 +203,7 @@ class FinanceRepository:
         )
         result = await self.session.execute(stmt)
         rows = result.scalars().all()
-        return [
-            {
-                "id": str(row.id),
-                "txn_type": row.txn_type,
-                "amount": float(row.amount),
-                "game_id": str(row.game_id) if row.game_id else None,
-                "game_signup_id": str(row.game_signup_id) if row.game_signup_id else None,
-                "receipt_number": row.receipt_number,
-                "paid_at": row.paid_at.isoformat() if row.paid_at else None,
-                "notes": row.notes,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
-            }
-            for row in rows
-        ]
+        return [_serialize_transaction(row) for row in rows]
 
     async def create_deposit_transaction(
         self,
@@ -165,6 +215,8 @@ class FinanceRepository:
         game_id: uuid.UUID | None = None,
         game_signup_id: uuid.UUID | None = None,
         receipt_number: str | None = None,
+        paid_at: datetime | None = None,
+        notes: str | None = None,
     ) -> dict:
         """Create a new deposit transaction record."""
         txn = DepositTransactions(
@@ -175,17 +227,9 @@ class FinanceRepository:
             game_id=game_id,
             game_signup_id=game_signup_id,
             receipt_number=receipt_number,
+            paid_at=paid_at,
+            notes=notes,
         )
         self.session.add(txn)
         await self.session.flush()
-        return {
-            "id": str(txn.id),
-            "txn_type": txn.txn_type,
-            "amount": float(txn.amount),
-            "game_id": str(txn.game_id) if txn.game_id else None,
-            "game_signup_id": str(txn.game_signup_id) if txn.game_signup_id else None,
-            "receipt_number": txn.receipt_number,
-            "paid_at": txn.paid_at.isoformat() if txn.paid_at else None,
-            "notes": txn.notes,
-            "created_at": txn.created_at.isoformat() if txn.created_at else None,
-        }
+        return _serialize_transaction(txn)

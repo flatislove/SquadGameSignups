@@ -154,12 +154,27 @@ async def game_charge(
 @router.post("/check-deposit", response_model=dict)
 async def process_check_deposit(
     request: Request,
-    community_id: uuid.UUID = Form(...),
-    player_id: uuid.UUID = Form(...),
     file: UploadFile = File(...),
+    community_id: uuid.UUID | None = Form(default=None),
+    player_id: uuid.UUID | None = Form(default=None),
+    game_id: uuid.UUID | None = Form(default=None),
+    community_id_q: uuid.UUID | None = Query(default=None, alias="community_id"),
+    player_id_q: uuid.UUID | None = Query(default=None, alias="player_id"),
+    game_id_q: uuid.UUID | None = Query(default=None, alias="game_id"),
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict:
+    resolved_community_id = community_id or community_id_q
+    resolved_player_id = player_id or player_id_q
+    resolved_game_id = game_id or game_id_q
+
+    if not resolved_community_id or not resolved_player_id:
+        raise AppError(
+            "MISSING_REQUIRED_FIELDS",
+            "community_id and player_id are required",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
     raw_bytes = await file.read(MAX_RECEIPT_FILE_BYTES + 1)
     if len(raw_bytes) > MAX_RECEIPT_FILE_BYTES:
         max_mb = max(1, MAX_RECEIPT_FILE_BYTES // (1024 * 1024))
@@ -177,8 +192,9 @@ async def process_check_deposit(
 
     service = _build_finance_service(session, bot=_get_bot(request))
     return await service.process_check_deposit(
-        community_id=community_id,
-        player_id=player_id,
+        community_id=resolved_community_id,
+        player_id=resolved_player_id,
+        game_id=resolved_game_id,
         receipt_file_bytes=raw_bytes,
         receipt_file_name=(file.filename or "receipt"),
         receipt_content_type=(file.content_type or "").strip().lower(),

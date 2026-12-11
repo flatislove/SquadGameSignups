@@ -445,11 +445,15 @@ class FinanceService:
         *,
         community_id: uuid.UUID,
         player_id: uuid.UUID,
+        game_id: uuid.UUID | None = None,
         receipt_file_bytes: bytes,
         receipt_file_name: str,
         receipt_content_type: str,
         actor_tg_user_id: int,
     ) -> dict:
+        await self.communities_service.get_community_or_404(community_id)
+        await self.communities_service.ensure_member(community_id, actor_tg_user_id)
+
         normalized_ct = (receipt_content_type or "").lower().split(";", 1)[0].strip()
         if normalized_ct not in ALLOWED_CONTENT_TYPES:
             raise AppError(
@@ -506,6 +510,8 @@ class FinanceService:
             )
             if duplicate is not None:
                 return {
+                    "success": False,
+                    "payment_status": "rejected",
                     "duplicate": True,
                     "existing_transaction": {
                         "id": str(duplicate.get("id", "")),
@@ -513,6 +519,7 @@ class FinanceService:
                         "txn_type": duplicate.get("txn_type"),
                         "paid_at": duplicate.get("paid_at"),
                     },
+                    "reason": "Этот чек уже был обработан ранее",
                     "message": "Этот чек уже был обработан ранее",
                 }
 
@@ -532,6 +539,7 @@ class FinanceService:
                 player_id=player_id,
                 amount=amount,
                 txn_type="deposit",
+                game_id=game_id,
                 receipt_number=receipt_number,
                 paid_at=paid_at,
             )
@@ -541,6 +549,7 @@ class FinanceService:
         txn_dict = txn_result if isinstance(txn_result, dict) else {}
         return {
             "success": True,
+            "payment_status": "approved",
             "new_balance": new_balance,
             "transaction": {
                 "id": str(txn_dict.get("id", "")),

@@ -95,6 +95,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       try {
         const ws = await fetchMatchWorkspace(gameId, {
           apiBaseUrl: resolvedApiBaseUrl,
+          token: resolvedToken,
           initDataRaw: session.initDataRaw,
         });
         setWorkspaceByGame((prev) => ({ ...prev, [gameId]: ws }));
@@ -102,7 +103,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
         // Если workspace пока недоступен, оставляем локальные данные
       }
     },
-    [resolvedApiBaseUrl, session.initDataRaw]
+    [resolvedApiBaseUrl, resolvedToken, session.initDataRaw]
   );
 
   const handleSelectGameForMatch = useCallback(
@@ -110,6 +111,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       try {
         const ws = await fetchMatchWorkspace(game.id, {
           apiBaseUrl: resolvedApiBaseUrl,
+          token: resolvedToken,
           initDataRaw: session.initDataRaw,
         });
         setWorkspaceByGame((prev) => ({ ...prev, [game.id]: ws }));
@@ -126,7 +128,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       setSelectedMatchGame(game);
       setMatchSubView("match");
     },
-    [resolvedApiBaseUrl, session.initDataRaw]
+    [resolvedApiBaseUrl, resolvedToken, session.initDataRaw]
   );
 
   const handlePickLiveMatch = useCallback(
@@ -263,6 +265,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
             </button>
           </div>
           <SignupGamesList
+            apiBaseUrl={resolvedApiBaseUrl}
             communityId={communityId}
             token={resolvedToken}
             onSelectGame={(gameId) => setSelectedGameId(gameId)}

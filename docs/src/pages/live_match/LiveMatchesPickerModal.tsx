@@ -95,7 +95,10 @@ export const LiveMatchesPickerModal: React.FC<LiveMatchesPickerModalProps> = ({
                           {getTeamName(m.team_a_id)} — {getTeamName(m.team_b_id)}
                         </div>
                       </div>
-                      <span className="badge text-bg-secondary fs-6">
+                      <span
+                        className="badge text-bg-secondary fs-6"
+                        style={{ fontVariantNumeric: "tabular-nums" }}
+                      >
                         {m.team_a_score}:{m.team_b_score}
                       </span>
                     </button>

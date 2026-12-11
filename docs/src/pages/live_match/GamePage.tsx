@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useSignupSession } from "../../app/providers";
-import { getSessionToken, setSessionToken } from "../../features/auth/session-store";
+import {
+  ensureSessionToken,
+  getSessionToken,
+  setSessionToken,
+} from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import {
   fetchMatchWorkspace,
@@ -38,13 +42,6 @@ interface PendingLiveSelection {
   game: GameSummaryItem;
   workspace: MatchWorkspaceResponse;
   liveMatches: LiveWorkspaceMatch[];
-}
-
-function resolveAuthApplyUrl(explicitBaseUrl?: string): string {
-  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, "");
-  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
-  const path = explicitEndsWithApi ? "/auth/apply" : "/api/auth/apply";
-  return cleanExplicit ? `${cleanExplicit}${path}` : path;
 }
 
 function buildLineupsFromWorkspace(
@@ -127,33 +124,23 @@ export const GamePage: React.FC<GamePageProps> = ({
     if (!session.initDataRaw) return;
 
     let cancelled = false;
-    const applyInitData = async () => {
+    const resolveToken = async () => {
       try {
-        const url = resolveAuthApplyUrl(resolvedApiBaseUrl);
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ init_data: session.initDataRaw }),
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        const nextToken =
-          typeof data === "string"
-            ? data
-            : data?.token ?? data?.access_token ?? data?.session_token ?? null;
+        const nextToken = await ensureSessionToken(undefined, session.initDataRaw);
         if (!cancelled && typeof nextToken === "string" && nextToken.trim()) {
-          setSessionToken(nextToken.trim());
-          setAuthToken(nextToken.trim());
+          const clean = nextToken.trim();
+          setSessionToken(clean);
+          setAuthToken(clean);
         }
       } catch {
-        // Fallback if /auth/apply is unavailable
+        // Fallback if session token cannot be resolved yet
       }
     };
-    void applyInitData();
+    void resolveToken();
     return () => {
       cancelled = true;
     };
-  }, [resolvedApiBaseUrl, session.initDataRaw]);
+  }, [session.initDataRaw]);
 
   const applyWorkspace = useCallback(
     (gameId: string, ws: MatchWorkspaceResponse) => {
@@ -173,6 +160,7 @@ export const GamePage: React.FC<GamePageProps> = ({
       try {
         const ws = await fetchMatchWorkspace(gameId, {
           apiBaseUrl: resolvedApiBaseUrl,
+          token: authToken,
           initDataRaw: session.initDataRaw,
         });
         applyWorkspace(gameId, ws);
@@ -180,7 +168,7 @@ export const GamePage: React.FC<GamePageProps> = ({
         // Если workspace пока недоступен, оставляем локальные данные
       }
     },
-    [applyWorkspace, resolvedApiBaseUrl, session.initDataRaw]
+    [applyWorkspace, authToken, resolvedApiBaseUrl, session.initDataRaw]
   );
 
   const handleGameSelect = useCallback(
@@ -188,6 +176,7 @@ export const GamePage: React.FC<GamePageProps> = ({
       try {
         const ws = await fetchMatchWorkspace(game.id, {
           apiBaseUrl: resolvedApiBaseUrl,
+          token: authToken,
           initDataRaw: session.initDataRaw,
         });
         const liveMatches = (ws.matches ?? []).filter(
@@ -205,7 +194,7 @@ export const GamePage: React.FC<GamePageProps> = ({
       setSelectedGame(game);
       setViewMode("match");
     },
-    [applyWorkspace, resolvedApiBaseUrl, session.initDataRaw]
+    [applyWorkspace, authToken, resolvedApiBaseUrl, session.initDataRaw]
   );
 
   const handlePickLiveMatch = useCallback(

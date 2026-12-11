@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getSessionToken } from "../../features/auth/session-store";
 import { saveMatchResult } from "../../features/match-tracker/match-tracker.api";
 import { isUuid, type MatchTeam } from "./matchPage.types";
 import type { ScoreAnimState } from "./MatchScoreboardSection";
@@ -120,6 +121,7 @@ export function useLiveMatchSync({
         const targetId = params.knownMatchId ?? latestMatchIdRef.current;
         setLiveSyncCount((c) => c + 1);
         try {
+          const sessionToken = getSessionToken() ?? undefined;
           const saved = await saveMatchResult(
             gameId,
             {
@@ -131,7 +133,7 @@ export function useLiveMatchSync({
               team_b_score: targetRight,
               match_status: "live",
             },
-            { apiBaseUrl }
+            { apiBaseUrl, token: sessionToken }
           );
           const resolvedId = saved?.id ?? targetId ?? null;
           if (resolvedId) {

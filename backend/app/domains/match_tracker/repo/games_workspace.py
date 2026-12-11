@@ -38,6 +38,7 @@ def _parse_optional_int(value: Any) -> int | None:
 
 class GamesWorkspaceRepoMixin:
     _session: AsyncSession
+    _live_table_storage_ready: bool = False
 
     @staticmethod
     def _extract_preset_fields(
@@ -64,6 +65,8 @@ class GamesWorkspaceRepoMixin:
         return player_limit, entry_fee, organizer_name, payment_details
 
     async def _ensure_live_table_storage(self) -> None:
+        if getattr(self, "_live_table_storage_ready", False):
+            return
         await self._session.execute(
             text(
                 """
@@ -77,6 +80,7 @@ class GamesWorkspaceRepoMixin:
                 """
             )
         )
+        self._live_table_storage_ready = True
 
     async def get_game_live_table_meta(self, game_id: UUID) -> dict[str, Any] | None:
         await self._ensure_live_table_storage()

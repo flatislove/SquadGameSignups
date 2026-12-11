@@ -166,7 +166,11 @@ async def publish_or_update_live_table(
 ) -> dict[str, Any]:
     """Publish or update the live match table message for a game."""
     service = MatchTrackerService(session, bot=_get_bot(request))
-    explicit_chat_id = payload.get("chat_id") if isinstance(payload, dict) else None
+    explicit_chat_id = (
+        payload.get("chat_id")
+        if isinstance(payload, dict) and payload.get("chat_id") is not None
+        else None
+    )
     if explicit_chat_id is not None:
         return await service.publish_or_update_live_table(
             game_id=game_id,

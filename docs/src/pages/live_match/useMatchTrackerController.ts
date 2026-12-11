@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ensureSessionToken } from "../../features/auth/session-store";
 import {
   createSubstitution,
   deleteGameActionLog,
@@ -16,12 +17,19 @@ import {
 import { useLiveMatchSync } from "./useLiveMatchSync";
 import { useMatchWorkspaceState } from "./useMatchWorkspaceState";
 
-function resolveAuthToken(explicitToken?: string): string {
-  if (explicitToken && explicitToken.trim()) {
-    return explicitToken.trim();
+async function resolveAuthToken(explicitToken?: string): Promise<string> {
+  const fromStore = await ensureSessionToken(explicitToken);
+  if (fromStore && fromStore.trim()) {
+    return fromStore.trim();
   }
   for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+    for (const key of [
+      "squad_session_token",
+      "auth_token",
+      "access_token",
+      "token",
+      "initData",
+    ]) {
       try {
         const val = storage.getItem(key);
         if (val && val.trim()) {
@@ -167,7 +175,7 @@ export function useMatchTrackerController({
     setIsPublishingLiveTable(true);
     setErrorMessage(null);
     try {
-      const authToken = resolveAuthToken(token);
+      const authToken = await resolveAuthToken(token);
       const resolvedMatchId = await sync.ensureLiveMatchId({
         nextLeft: wsState.scoreLeft,
         nextRight: wsState.scoreRight,
@@ -177,7 +185,10 @@ export function useMatchTrackerController({
       const payload = {
         game_id: gameId,
         community_id: communityId,
-        match_id: resolvedMatchId && isUuid(resolvedMatchId) ? resolvedMatchId : wsState.activeMatchId,
+        match_id:
+          resolvedMatchId && isUuid(resolvedMatchId)
+            ? resolvedMatchId
+            : wsState.activeMatchId,
         match_number: wsState.matchNumber,
         left_team_id: wsState.leftTeamId,
         right_team_id: wsState.rightTeamId,
@@ -186,7 +197,10 @@ export function useMatchTrackerController({
         transport: "editMessageText",
       };
 
-      const url = resolveLiveTableUrl(`/games/${gameId}/match-tracker/live-table`, apiBaseUrl);
+      const url = resolveLiveTableUrl(
+        `/games/${gameId}/match-tracker/live-table`,
+        apiBaseUrl
+      );
       const res = await fetch(url, {
         method: "POST",
         headers: {
@@ -198,13 +212,18 @@ export function useMatchTrackerController({
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
-        throw new Error(errBody || `Ошибка обновления таблицы в группе (${res.status})`);
+        throw new Error(
+          errBody || `Ошибка обновления таблицы в группе (${res.status})`
+        );
       }
 
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (typeof data.url === "string" && data.url.trim()) {
         setLiveTableUrl(data.url.trim());
-      } else if (typeof data.live_table_url === "string" && data.live_table_url.trim()) {
+      } else if (
+        typeof data.live_table_url === "string" &&
+        data.live_table_url.trim()
+      ) {
         setLiveTableUrl(data.live_table_url.trim());
       }
       setLiveTableStatus(
@@ -381,17 +400,19 @@ export function useMatchTrackerController({
       const [lastLocal, ...restLocal] = wsState.logs;
 
       if (lastLocal) {
+        let deletedServerId: string | null = null;
         if (lastLocal.serverLogId && isUuid(lastLocal.serverLogId)) {
           await deleteGameActionLog(gameId, lastLocal.serverLogId, {
             apiBaseUrl,
           });
+          deletedServerId = lastLocal.serverLogId;
         } else if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
           const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl });
           wsState.setWorkspace(ws);
           const matchActions = (ws.action_logs ?? []).filter(
             (entry) => entry.match_id === wsState.activeMatchId
           );
-          if (matchActions[0]) {
+          if (matchActions[0] && matchActions[0].id !== deletedServerId) {
             await deleteGameActionLog(gameId, matchActions[0].id, {
               apiBaseUrl,
             });
@@ -487,6 +508,8 @@ export function useMatchTrackerController({
   };
 
   const openFinishModal = () => {
+    setActivePlayer(null);
+    setSubMode(false);
     setErrorMessage(null);
     setFinalScoreLeft(String(wsState.scoreLeft));
     setFinalScoreRight(String(wsState.scoreRight));

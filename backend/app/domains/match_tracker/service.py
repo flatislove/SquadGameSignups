@@ -167,12 +167,17 @@ class MatchTrackerService:
         *,
         game_id: UUID,
         tg_user_id: int,
+        chat_id: Any | None = None,
     ) -> dict[str, Any]:
         game = await self._get_game_and_check_access(tg_user_id, game_id)
         community = await self._communities.get_accessible_community_or_404(
             game["community_id"],
             tg_user_id,
         )
+
+        target_game = dict(game)
+        if chat_id is not None and str(chat_id).strip():
+            target_game["target_chat_id"] = chat_id
 
         teams_rows = await self._repo.list_game_teams(game_id)
         matches_rows = await self._repo.list_game_matches(game_id)
@@ -202,7 +207,7 @@ class MatchTrackerService:
         delivery = await deliver_live_table_message(
             bot=self._bot,
             game_id=game_id,
-            game=game,
+            game=target_game,
             community=community,
             teams_rows=teams_rows,
             matches_rows=matches_rows,

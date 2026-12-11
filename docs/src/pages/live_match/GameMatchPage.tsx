@@ -46,8 +46,11 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   };
 
   return (
-    <div className="container py-3 text-light d-flex flex-column min-vh-100">
-      <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+    <div
+      className="container py-2 text-light d-flex flex-column overflow-hidden"
+      style={{ height: "100dvh", maxHeight: "100dvh" }}
+    >
+      <div className="d-flex align-items-center justify-content-between gap-2 mb-2 flex-shrink-0">
         <button
           type="button"
           className="btn btn-outline-secondary btn-sm text-light"
@@ -67,7 +70,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       </div>
 
-      <div className="d-flex gap-2 align-items-stretch mb-3">
+      <div className="d-flex gap-2 align-items-stretch mb-2 flex-shrink-0">
         <button
           type="button"
           className="btn btn-outline-info flex-grow-1 py-2 fw-semibold"
@@ -130,40 +133,48 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       </div>
 
       {c.statusMessage && !c.finishModalOpen && (
-        <div className="alert alert-success py-2 small mb-3">{c.statusMessage}</div>
+        <div className="alert alert-success py-1 px-2 small mb-2 flex-shrink-0">
+          {c.statusMessage}
+        </div>
       )}
 
       {c.errorMessage && !c.finishModalOpen && (
-        <div className="alert alert-danger py-2 small mb-3">{c.errorMessage}</div>
+        <div className="alert alert-danger py-1 px-2 small mb-2 flex-shrink-0">
+          {c.errorMessage}
+        </div>
       )}
 
-      <MatchScoreboardSection
-        teams={c.teams}
-        leftTeamId={c.leftTeamId}
-        rightTeamId={c.rightTeamId}
-        scoreLeft={c.scoreLeft}
-        scoreRight={c.scoreRight}
-        animLeft={c.animLeft}
-        animRight={c.animRight}
-        getTeamName={c.getTeamName}
-        onChangeLeftTeam={c.handleChangeLeftTeam}
-        onChangeRightTeam={c.handleChangeRightTeam}
-        onSwipeDelta={c.handleSwipeSide}
-      />
+      <div className="flex-shrink-0">
+        <MatchScoreboardSection
+          teams={c.teams}
+          leftTeamId={c.leftTeamId}
+          rightTeamId={c.rightTeamId}
+          scoreLeft={c.scoreLeft}
+          scoreRight={c.scoreRight}
+          animLeft={c.animLeft}
+          animRight={c.animRight}
+          getTeamName={c.getTeamName}
+          onChangeLeftTeam={c.handleChangeLeftTeam}
+          onChangeRightTeam={c.handleChangeRightTeam}
+          onSwipeDelta={c.handleSwipeSide}
+        />
+      </div>
 
-      <MatchPlayersAndLogSection
-        leftPlayers={c.leftPlayers}
-        rightPlayers={c.rightPlayers}
-        logs={c.logs}
-        isUndoing={c.isUndoing}
-        onSelectPlayer={(player) => {
-          c.setSubMode(false);
-          c.setActivePlayer(player);
-        }}
-        onUndoAction={() => void c.handleUndoAction()}
-        onReset={c.handleReset}
-        onOpenFinishModal={c.openFinishModal}
-      />
+      <div className="flex-grow-1 d-flex flex-column overflow-hidden" style={{ minHeight: 0 }}>
+        <MatchPlayersAndLogSection
+          leftPlayers={c.leftPlayers}
+          rightPlayers={c.rightPlayers}
+          logs={c.logs}
+          isUndoing={c.isUndoing}
+          onSelectPlayer={(player) => {
+            c.setSubMode(false);
+            c.setActivePlayer(player);
+          }}
+          onUndoAction={() => void c.handleUndoAction()}
+          onReset={c.handleReset}
+          onOpenFinishModal={c.openFinishModal}
+        />
+      </div>
 
       <MatchModals
         activePlayer={c.activePlayer}

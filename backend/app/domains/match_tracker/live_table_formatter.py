@@ -143,6 +143,49 @@ def build_player_stats_rows(
     return rows
 
 
+def _build_team_action_totals(
+    action_logs: list[dict[str, Any]] | None,
+    teams_rows: list[dict[str, Any]],
+    players_by_team: dict[str, list[str]] | None = None,
+) -> dict[str, dict[str, dict[str, int]]]:
+    totals: dict[str, dict[str, dict[str, int]]] = {
+        str(t["id"]): {
+            "attack": {"plus": 0, "minus": 0},
+            "drop": {"plus": 0, "minus": 0},
+            "serve": {"plus": 0, "minus": 0},
+        }
+        for t in teams_rows
+    }
+    if not action_logs:
+        return totals
+
+    player_to_team_id: dict[str, str] = {}
+    for tid, names in (players_by_team or {}).items():
+        for pname in names:
+            if pname and pname not in player_to_team_id:
+                player_to_team_id[pname] = str(tid)
+
+    for log in action_logs:
+        bucket = _detect_stat_bucket(log)
+        if bucket is None:
+            continue
+
+        details = log.get("details") if isinstance(log.get("details"), dict) else {}
+        tid = str(details.get("team_id") or "").strip()
+        if not tid or tid not in totals:
+            pname = str(log.get("player_name") or "").strip()
+            tid = player_to_team_id.get(pname, "")
+        if tid not in totals:
+            continue
+
+        if _is_positive_action(log):
+            totals[tid][bucket]["plus"] += 1
+        else:
+            totals[tid][bucket]["minus"] += 1
+
+    return totals
+
+
 def format_live_table_rich_html(
     game: dict[str, Any],
     teams_rows: list[dict[str, Any]],
@@ -230,6 +273,12 @@ def format_live_table_rich_html(
             team_stats[b_id]["points"] += 3 if sb - sa >= 2 else 2
             team_stats[a_id]["points"] += 1 if sa - sb == 1 else 0
 
+    team_actions = _build_team_action_totals(
+        action_logs=action_logs,
+        teams_rows=teams_rows,
+        players_by_team=players_by_team,
+    )
+
     sorted_teams = sorted(
         teams_rows,
         key=lambda t: (
@@ -243,16 +292,22 @@ def format_live_table_rich_html(
     for t in sorted_teams:
         tid = str(t["id"])
         st = team_stats.get(tid, {})
+        act = team_actions.get(tid, {})
         diff = st.get("pts_for", 0) - st.get("pts_against", 0)
         diff_str = f"+{diff}" if diff > 0 else str(diff)
+
+        atk = act.get("attack", {"plus": 0, "minus": 0})
+        drp = act.get("drop", {"plus": 0, "minus": 0})
+        srv = act.get("serve", {"plus": 0, "minus": 0})
+
         standings_rows.append(
             [
                 team_names[tid],
                 str(st.get("played", 0)),
                 f"{st.get('wins', 0)}/{st.get('losses', 0)}",
-                str(st.get("pts_for", 0)),
-                str(st.get("pts_against", 0)),
-                "0/0",
+                f"{atk['plus']}/{atk['minus']}",
+                f"{drp['plus']}/{drp['minus']}",
+                f"{srv['plus']}/{srv['minus']}",
                 diff_str,
                 str(st.get("points", 0)),
             ]

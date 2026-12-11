@@ -369,6 +369,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   }
 
   const { game } = detailQuery.data;
+  const isMainFull = confirmedList.length >= game.player_limit;
   const actionError =
     adminError ||
     (signupMutation.error as Error | null)?.message ||
@@ -580,11 +581,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         {!isUserSignedUp ? (
           <button
             type="button"
-            className="btn btn-primary btn-sm w-100 py-2 fw-semibold"
+            className={`btn ${isMainFull ? "btn-outline-warning" : "btn-primary"} btn-sm w-100 py-2 fw-semibold`}
             disabled={signupMutation.isPending}
             onClick={() => signupMutation.mutate()}
           >
-            {signupMutation.isPending ? "Записываем..." : "Записаться"}
+            {signupMutation.isPending
+              ? "Записываем..."
+              : isMainFull
+                ? "Записаться в резерв"
+                : "Записаться"}
           </button>
         ) : !confirmCancel ? (
           <div className="d-flex flex-column gap-2">

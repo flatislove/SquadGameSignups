@@ -23,9 +23,9 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   onOpenFinishModal,
 }) => {
   const renderPlayerColumn = (items: MatchPlayer[], emptyLabel: string) => (
-    <div className="d-flex flex-column gap-2 h-100">
+    <div className="d-flex flex-column gap-1 h-100" style={{ minHeight: 0 }}>
       {items.length === 0 ? (
-        <div className="card bg-dark text-secondary border border-secondary px-3 py-2 small flex-fill d-flex align-items-center justify-content-center text-center">
+        <div className="card bg-dark text-secondary border border-secondary px-2 py-1 small flex-fill d-flex align-items-center justify-content-center text-center">
           {emptyLabel}
         </div>
       ) : (
@@ -33,7 +33,8 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
           <button
             key={player.id}
             type="button"
-            className="btn btn-outline-info text-start px-3 py-2 d-flex flex-column justify-content-center w-100 flex-fill"
+            className="btn btn-outline-info text-start px-2 py-1 d-flex flex-column justify-content-center w-100 flex-fill"
+            style={{ minHeight: 0 }}
             onClick={() => onSelectPlayer(player)}
           >
             <span className="fw-semibold text-truncate lh-sm">{player.name}</span>
@@ -59,22 +60,34 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   const visibleLogs = activityLogs.slice(0, 3);
 
   return (
-    <div className="d-flex flex-column flex-grow-1">
-      <div className="row g-2 mb-2 flex-grow-1">
-        <div className="col-6 d-flex flex-column">
+    <div
+      className="d-flex flex-column flex-grow-1 overflow-hidden"
+      style={{ minHeight: 0 }}
+    >
+      <div
+        className="row g-2 mb-2 flex-grow-1 overflow-hidden"
+        style={{ minHeight: 0 }}
+      >
+        <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
           {renderPlayerColumn(leftPlayers, "Нет игроков слева")}
         </div>
-        <div className="col-6 d-flex flex-column">
+        <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
           {renderPlayerColumn(rightPlayers, "Нет игроков справа")}
         </div>
       </div>
 
-      <div className="card bg-dark text-light border border-secondary px-3 py-2 mb-2">
+      <div
+        className="card bg-dark text-light border border-secondary px-3 py-2 mb-2 flex-shrink-0 overflow-hidden"
+        style={{ maxHeight: "130px" }}
+      >
         <div className="small fw-semibold text-secondary mb-1">
           Лог активностей ({activityLogs.length})
         </div>
         {visibleLogs.length > 0 ? (
-          <div className="d-flex flex-column gap-1 small">
+          <div
+            className="d-flex flex-column gap-1 overflow-y-auto"
+            style={{ fontSize: "0.95em", minHeight: 0 }}
+          >
             {visibleLogs.map((entry, idx) => (
               <div
                 key={entry.id}
@@ -94,11 +107,13 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
             ))}
           </div>
         ) : (
-          <div className="small text-secondary">Пока нет записей</div>
+          <div className="text-secondary" style={{ fontSize: "0.95em" }}>
+            Пока нет записей
+          </div>
         )}
       </div>
 
-      <div className="mt-auto">
+      <div className="mt-auto flex-shrink-0">
         <button
           type="button"
           className="btn btn-outline-secondary btn-sm text-light w-100 py-1 mb-2"

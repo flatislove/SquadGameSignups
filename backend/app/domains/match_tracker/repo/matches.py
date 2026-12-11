@@ -7,6 +7,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.time import utc_now
+
 logger = logging.getLogger(__name__)
 
 _ALLOWED_MATCH_STATUSES = frozenset({"pending", "scheduled", "live", "finished"})
@@ -123,6 +125,9 @@ class MatchesRepoMixin:
         finished_at: Any,
     ) -> dict[str, Any] | None:
         clean_status = _normalize_match_status(match_status)
+        resolved_finished_at = (
+            utc_now() if clean_status == "finished" and finished_at is None else finished_at
+        )
         row = (
             await self._session.execute(
                 text(
@@ -151,7 +156,7 @@ class MatchesRepoMixin:
                     "team_a_score": max(0, int(team_a_score)),
                     "team_b_score": max(0, int(team_b_score)),
                     "match_status": clean_status,
-                    "finished_at": finished_at,
+                    "finished_at": resolved_finished_at,
                 },
             )
         ).mappings().first()
@@ -169,6 +174,9 @@ class MatchesRepoMixin:
         finished_at: Any,
     ) -> dict[str, Any]:
         clean_status = _normalize_match_status(match_status)
+        resolved_finished_at = (
+            utc_now() if clean_status == "finished" and finished_at is None else finished_at
+        )
         row = (
             await self._session.execute(
                 text(
@@ -194,7 +202,7 @@ class MatchesRepoMixin:
                     "team_a_score": max(0, int(team_a_score)),
                     "team_b_score": max(0, int(team_b_score)),
                     "match_status": clean_status,
-                    "finished_at": finished_at,
+                    "finished_at": resolved_finished_at,
                 },
             )
         ).mappings().first()

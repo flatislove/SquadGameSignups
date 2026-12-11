@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+import html
+import logging
 from typing import Any
 import uuid
 from uuid import UUID
@@ -30,6 +32,8 @@ from backend.app.domains.signups.schemas import (
     SignupGroupGame,
     SignupParticipant,
 )
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
@@ -61,6 +65,21 @@ def _parse_int_or_default(value: Any, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
+def _format_user_mention(
+    *,
+    tg_user_id: int | None,
+    username: str | None,
+    display_name: str | None,
+) -> str:
+    clean_username = (username or "").strip().lstrip("@")
+    if clean_username:
+        return f"@{clean_username}"
+    safe_name = html.escape((display_name or "").strip() or f"tg_{tg_user_id or ''}")
+    if tg_user_id:
+        return f'<a href="tg://user?id={tg_user_id}">{safe_name}</a>'
+    return safe_name
+
+
 class SignupsService:
     def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self.session = session
@@ -71,7 +90,7 @@ class SignupsService:
 
     @staticmethod
     def _extract_preset_fields(
-        preset: dict[str, Any] | None,
+        preset: dict[string, Any] | None,
     ) -> tuple[Decimal, int, str, str]:
         raw_fee = preset.get("default_entry_fee") if preset else None
         raw_limit = preset.get("default_player_limit") if preset else None
@@ -115,6 +134,167 @@ class SignupsService:
             display_name=display_name,
             role=role,
         )
+
+    async def _get_game_player_limit(self, game: Any, community_id: UUID) -> int:
+        preset = await resolve_community_preset(
+            self.session,
+            community_id,
+            game.preset_id,
+            raise_if_missing=False,
+        )
+        _, player_limit, _, _ = self._extract_preset_fields(preset)
+        return player_limit
+
+    async def _count_confirmed_signups(self, game_id: UUID) -> int:
+        if hasattr(self.repo, "count_confirmed_signups"):
+            return int(await self.repo.count_confirmed_signups(game_id))
+        signups = await self.repo.list_game_signups(game_id)
+        return sum(
+            1
+            for item in signups
+            if getattr(item, "signup_status", None) == SignupStatus.CONFIRMED.value
+        )
+
+    async def _create_signup_with_status(
+        self,
+        *,
+        game_id: UUID,
+        community_id: UUID,
+        player_id: UUID,
+        target_status: str,
+    ) -> Any:
+        try:
+            created = await self.repo.create_signup(
+                game_id=game_id,
+                community_id=community_id,
+                player_id=player_id,
+                signup_status=target_status,
+            )
+        except TypeError:
+            created = await self.repo.create_signup(
+                game_id=game_id,
+                community_id=community_id,
+                player_id=player_id,
+            )
+
+        signup_id = getattr(created, "id", None)
+        current_status = getattr(created, "signup_status", None)
+        if signup_id and current_status != target_status:
+            await self.repo.update_signup_status(game_id, signup_id, target_status)
+        return created
+
+    async def _promote_first_reserve_and_notify(
+        self,
+        *,
+        game: Any,
+        community: Any,
+        was_confirmed: bool,
+    ) -> None:
+        if not was_confirmed:
+            return
+
+        player_limit = await self._get_game_player_limit(game, community.id)
+        confirmed_count = await self._count_confirmed_signups(game.id)
+        if confirmed_count >= player_limit:
+            return
+
+        promoted_signup: Any | None = None
+        if hasattr(self.repo, "pop_or_get_first_reserve_signup"):
+            promoted_signup = await self.repo.pop_or_get_first_reserve_signup(game.id)
+        else:
+            # Ищем первую запись со статусом 'reserve' в порядке очереди
+            signups = await self.repo.list_game_signups(game.id)
+            reserve_items = [
+                item
+                for item in signups
+                if getattr(item, "signup_status", None) == SignupStatus.RESERVE.value
+            ]
+            if not reserve_items:
+                return
+            reserve_items.sort(
+                key=lambda item: (
+                    getattr(item, "created_at", None) or datetime.max.replace(tzinfo=timezone.utc),
+                    str(getattr(item, "id", "")),
+                )
+            )
+            promoted_signup = reserve_items[0]
+
+        if not promoted_signup:
+            return
+
+        promoted_signup_id = getattr(promoted_signup, "id", None)
+        if not promoted_signup_id:
+            return
+
+        await self.repo.update_signup_status(
+            game.id,
+            promoted_signup_id,
+            SignupStatus.CONFIRMED.value,
+        )
+
+        promoted_player_id = getattr(promoted_signup, "player_id", None)
+        tg_user_id = getattr(promoted_signup, "tg_user_id", None)
+        username = getattr(promoted_signup, "telegram_username", None)
+        display_name = (
+            getattr(promoted_signup, "player_name", None)
+            or getattr(promoted_signup, "name", None)
+        )
+
+        if (tg_user_id is None or not display_name) and promoted_player_id:
+            player_obj = await self.repo.get_community_player_by_id(
+                community_id=community.id,
+                player_id=promoted_player_id,
+            )
+            if player_obj:
+                tg_user_id = tg_user_id or getattr(player_obj, "telegram_id", None)
+                username = username or getattr(player_obj, "telegram_username", None)
+                display_name = display_name or getattr(player_obj, "display_name", None)
+
+        await self._send_reserve_promotion_message(
+            chat_id=community.chat_id,
+            game=game,
+            tg_user_id=tg_user_id,
+            username=username,
+            display_name=display_name,
+        )
+
+    async def _send_reserve_promotion_message(
+        self,
+        *,
+        chat_id: int | None,
+        game: Any,
+        tg_user_id: int | None,
+        username: str | None,
+        display_name: str | None,
+    ) -> None:
+        if self.bot is None or not chat_id:
+            return
+
+        mention = _format_user_mention(
+            tg_user_id=tg_user_id,
+            username=username,
+            display_name=display_name,
+        )
+        title = html.escape(str(getattr(game, "title", "") or "игру"))
+        game_date = html.escape(str(getattr(game, "game_date", "") or ""))
+        date_part = f" ({game_date})" if game_date else ""
+
+        text = (
+            f"⚡ Освободилось место на игру «{title}»{date_part}!\n"
+            f"{mention}, ты переведён из резерва в основной список."
+        )
+
+        try:
+            await self.bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                parse_mode="HTML",
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось отправить уведомление о переводе из резерва в чат %s",
+                chat_id,
+            )
 
     async def get_or_create_current_user(self, tg_user_id: int) -> User:
         user = await self.auth_repo.get_by_tg_user_id(tg_user_id)
@@ -279,27 +459,25 @@ class SignupsService:
             await self.session.commit()
             return
 
-        preset = await resolve_community_preset(
-            self.session,
-            community.id,
-            game.preset_id,
-            raise_if_missing=False,
+        player_limit = await self._get_game_player_limit(game, community.id)
+        confirmed_count = await self._count_confirmed_signups(game.id)
+        target_status = (
+            SignupStatus.RESERVE.value
+            if confirmed_count >= player_limit
+            else SignupStatus.CONFIRMED.value
         )
-        _, player_limit, _, _ = self._extract_preset_fields(preset)
 
-        active_count = await self.repo.count_active_signups(game.id)
-        if active_count >= player_limit:
-            raise ConflictError("Свободных мест больше нет")
-
-        await self.repo.create_signup(
+        await self._create_signup_with_status(
             game_id=game.id,
             community_id=community.id,
             player_id=player.id,
+            target_status=target_status,
         )
         await self.session.commit()
 
     async def cancel_signup(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -327,7 +505,17 @@ class SignupsService:
             display_name=display_name,
         )
 
+        existing = await self.repo.get_active_signup_by_player(game.id, player.id)
+        was_confirmed = (
+            getattr(existing, "signup_status", None) == SignupStatus.CONFIRMED.value
+        )
+
         await self.repo.cancel_signup(game.id, player.id)
+        await self._promote_first_reserve_and_notify(
+            game=game,
+            community=community,
+            was_confirmed=was_confirmed,
+        )
         await self.session.commit()
 
     async def add_player_to_game(
@@ -359,15 +547,25 @@ class SignupsService:
             await self.session.commit()
             return
 
-        await self.repo.create_signup(
+        player_limit = await self._get_game_player_limit(game, community.id)
+        confirmed_count = await self._count_confirmed_signups(game.id)
+        target_status = (
+            SignupStatus.RESERVE.value
+            if confirmed_count >= player_limit
+            else SignupStatus.CONFIRMED.value
+        )
+
+        await self._create_signup_with_status(
             game_id=game.id,
             community_id=community.id,
             player_id=player.id,
+            target_status=target_status,
         )
         await self.session.commit()
 
     async def remove_signup_entry(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
@@ -386,11 +584,21 @@ class SignupsService:
         if not signup:
             raise NotFoundError("Запись участника не найдена")
 
+        was_confirmed = (
+            getattr(signup, "signup_status", None) == SignupStatus.CONFIRMED.value
+        )
+
         await self.repo.cancel_signup(game.id, signup.player_id)
+        await self._promote_first_reserve_and_notify(
+            game=game,
+            community=community,
+            was_confirmed=was_confirmed,
+        )
         await self.session.commit()
 
     async def mark_signup_paid(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
@@ -482,7 +690,8 @@ class SignupsService:
         }
 
     async def change_signup_status(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         signup_status: str,
@@ -512,7 +721,8 @@ class SignupsService:
         await self.session.commit()
 
     async def change_payment_status(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         payment_status: str,

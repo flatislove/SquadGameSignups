@@ -119,6 +119,7 @@ export interface MatchWorkspaceResponse {
 
 export interface MatchTrackerApiOptions {
   apiBaseUrl?: string;
+  token?: string | null;
   initDataRaw?: string;
 }
 
@@ -127,10 +128,11 @@ function toRequestOptions(
   options?: MatchTrackerApiOptions,
   body?: unknown,
 ) {
+  const resolvedToken = options?.token?.trim() || getSessionToken();
   return {
     method,
     apiBaseUrl: options?.apiBaseUrl,
-    token: getSessionToken(),
+    token: resolvedToken,
     initData: options?.initDataRaw,
     body,
   };

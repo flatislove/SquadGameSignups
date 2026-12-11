@@ -102,6 +102,7 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     inputMode="numeric"
                     disabled={isSubmitting}
                     className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreLeft}
                     onChange={(e) => onChangeFinalScoreLeft(e.target.value)}
                   />
@@ -117,6 +118,7 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     inputMode="numeric"
                     disabled={isSubmitting}
                     className="form-control form-control-lg bg-dark text-light border-secondary text-center fw-bold"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreRight}
                     onChange={(e) => onChangeFinalScoreRight(e.target.value)}
                   />

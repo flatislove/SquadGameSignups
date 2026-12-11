@@ -46,6 +46,8 @@ export function useMatchWorkspaceState({
   | "initialPlayers"
   | "initialWorkspace"
 >) {
+  const effectiveToken = token?.trim() || getSessionToken() || undefined;
+
   const [workspace, setWorkspace] = useState<MatchWorkspaceResponse | undefined>(
     initialWorkspace
   );
@@ -105,7 +107,10 @@ export function useMatchWorkspaceState({
     const loadWorkspaceIfNeeded = async () => {
       try {
         const base = apiBaseUrl.replace(/\/+$/, "");
-        const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl: base });
+        const ws = await fetchMatchWorkspace(gameId, {
+          apiBaseUrl: base,
+          token: effectiveToken,
+        });
         if (cancelled) return;
         setWorkspace(ws);
         setFetchedTeams(
@@ -153,7 +158,7 @@ export function useMatchWorkspaceState({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, gameId]);
+  }, [apiBaseUrl, effectiveToken, gameId]);
 
   const teams = useMemo<MatchTeam[]>(() => {
     if (workspace && workspace.teams.length > 0) {
@@ -230,8 +235,6 @@ export function useMatchWorkspaceState({
     }
   }, [workspace?.actions]);
 
-  const effectiveToken = token?.trim() || getSessionToken() || undefined;
-
   const authHeaders = useMemo<Record<string, string>>(() => {
     const headers: Record<string, string> = {};
     if (effectiveToken) {
@@ -251,7 +254,9 @@ export function useMatchWorkspaceState({
           headers: authHeaders,
         });
         if (!res.ok) {
-          if (!cancelled && !workspace?.actions?.length) setActions([]);
+          if (!cancelled) {
+            setActions((prev) => (prev.length > 0 ? prev : workspace?.actions ?? []));
+          }
           return;
         }
         const data = await res.json();
@@ -270,7 +275,9 @@ export function useMatchWorkspaceState({
           );
         }
       } catch {
-        if (!cancelled && !workspace?.actions?.length) setActions([]);
+        if (!cancelled) {
+          setActions((prev) => (prev.length > 0 ? prev : workspace?.actions ?? []));
+        }
       } finally {
         if (!cancelled) setActionsLoading(false);
       }
@@ -279,7 +286,7 @@ export function useMatchWorkspaceState({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, authHeaders, communityId, workspace?.actions?.length]);
+  }, [apiBaseUrl, authHeaders, communityId, workspace?.actions]);
 
   return {
     workspace,

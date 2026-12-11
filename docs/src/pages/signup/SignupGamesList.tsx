@@ -51,40 +51,62 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
       )}
 
       <div className="d-flex flex-column gap-3">
-        {games.map((game) => (
-          <div
-            key={game.id}
-            role="button"
-            tabIndex={0}
-            className="card bg-body-tertiary border shadow-sm"
-            onClick={() => onSelectGame(game.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSelectGame(game.id);
-              }
-            }}
-          >
-            <div className="card-body">
-              <div className="d-flex justify-content-between align-items-start gap-2">
-                <div>
-                  <div className="fw-bold fs-6">{game.title || game.community_name}</div>
-                  <div className="small text-body-secondary mt-1">
-                    {game.community_name} · {game.venue_name}
+        {games.map((game) => {
+          const confirmedCount = Math.min(game.signups_count, game.player_limit);
+          const reserveCount = Math.max(0, game.signups_count - game.player_limit);
+          const isMainFull = game.signups_count >= game.player_limit;
+
+          return (
+            <div
+              key={game.id}
+              role="button"
+              tabIndex={0}
+              className="card bg-body-tertiary border shadow-sm"
+              onClick={() => onSelectGame(game.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectGame(game.id);
+                }
+              }}
+            >
+              <div className="card-body">
+                <div className="d-flex justify-content-between align-items-start gap-2">
+                  <div>
+                    <div className="fw-bold fs-6">{game.title || game.community_name}</div>
+                    <div className="small text-body-secondary mt-1">
+                      {game.community_name} · {game.venue_name}
+                    </div>
+                  </div>
+                  <div className="d-flex flex-column align-items-end gap-1">
+                    <span
+                      className={`badge rounded-pill ${
+                        isMainFull ? "text-bg-warning" : "text-bg-primary"
+                      }`}
+                    >
+                      {confirmedCount}/{game.player_limit}
+                    </span>
+                    {reserveCount > 0 && (
+                      <span className="badge text-bg-secondary rounded-pill">
+                        Резерв: +{reserveCount}
+                      </span>
+                    )}
                   </div>
                 </div>
-                <span className="badge text-bg-primary rounded-pill">
-                  {game.signups_count}/{game.player_limit}
-                </span>
-              </div>
 
-              <div className="small fw-semibold mt-2">
-                {game.game_date} · {game.start_time.slice(0, 5)} – {game.end_time.slice(0, 5)} ·{" "}
-                {game.entry_fee}
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 small fw-semibold mt-2">
+                  <span>
+                    {game.game_date} · {game.start_time.slice(0, 5)} – {game.end_time.slice(0, 5)} ·{" "}
+                    {game.entry_fee}
+                  </span>
+                  {isMainFull && (
+                    <span className="text-warning">Основа набрана — запись в резерв</span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

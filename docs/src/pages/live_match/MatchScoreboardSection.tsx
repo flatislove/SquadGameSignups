@@ -36,18 +36,18 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   onSwipeDelta,
 }) => {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const startYRef = useRef<number | null>(null);
+  const startXRef = useRef<number | null>(null);
   const triggeredRef = useRef<boolean>(false);
   const cleanupPointerListenersRef = useRef<(() => void) | null>(null);
   const threshold = 16;
 
   const tryStep = useCallback(
-    (dy: number) => {
-      if (startYRef.current === null || triggeredRef.current) return;
-      if (dy <= -threshold) {
+    (dx: number) => {
+      if (startXRef.current === null || triggeredRef.current) return;
+      if (dx >= threshold) {
         triggeredRef.current = true;
         onSwipeDelta(side, 1);
-      } else if (dy >= threshold) {
+      } else if (dx <= -threshold) {
         triggeredRef.current = true;
         onSwipeDelta(side, -1);
       }
@@ -63,22 +63,22 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length > 0) {
-        startYRef.current = e.touches[0].clientY;
+        startXRef.current = e.touches[0].clientX;
         triggeredRef.current = false;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (startYRef.current === null || e.touches.length === 0) return;
-      const dy = e.touches[0].clientY - startYRef.current;
-      if (Math.abs(dy) >= 6 && e.cancelable) {
+      if (startXRef.current === null || e.touches.length === 0) return;
+      const dx = e.touches[0].clientX - startXRef.current;
+      if (Math.abs(dx) >= 6 && e.cancelable) {
         e.preventDefault();
       }
-      tryStep(dy);
+      tryStep(dx);
     };
 
     const onTouchEnd = () => {
-      startYRef.current = null;
+      startXRef.current = null;
       triggeredRef.current = false;
     };
 
@@ -106,16 +106,16 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     if (e.pointerType === "touch") return;
     cleanupPointerListenersRef.current?.();
 
-    startYRef.current = e.clientY;
+    startXRef.current = e.clientX;
     triggeredRef.current = false;
 
     const onWindowPointerMove = (ev: PointerEvent) => {
-      if (startYRef.current === null) return;
-      tryStep(ev.clientY - startYRef.current);
+      if (startXRef.current === null) return;
+      tryStep(ev.clientX - startXRef.current);
     };
 
     const cleanup = () => {
-      startYRef.current = null;
+      startXRef.current = null;
       triggeredRef.current = false;
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", cleanup);
@@ -130,10 +130,10 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowUp") {
+    if (e.key === "ArrowRight") {
       e.preventDefault();
       onSwipeDelta(side, 1);
-    } else if (e.key === "ArrowDown") {
+    } else if (e.key === "ArrowLeft") {
       e.preventDefault();
       onSwipeDelta(side, -1);
     }

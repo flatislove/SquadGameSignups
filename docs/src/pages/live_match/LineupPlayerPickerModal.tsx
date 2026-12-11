@@ -52,7 +52,10 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
         >
           <div className="modal-content bg-dark text-light border border-secondary">
             <div className="modal-header border-secondary">
-              <h5 className="modal-title fs-6 fw-bold mb-0">
+              <h5
+                className="modal-title fs-6 fw-bold mb-0"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
                 Игроки для «{team.name}» ({selectedIds.length})
               </h5>
               <button
@@ -90,10 +93,10 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                           checked={checked}
                           onChange={() => onTogglePlayer(player.id)}
                         />
-                        <div>
-                          <div className="fw-semibold">{player.name}</div>
+                        <div className="min-w-0">
+                          <div className="fw-semibold text-truncate">{player.name}</div>
                           {player.username && (
-                            <div className="small text-secondary">
+                            <div className="small text-secondary text-truncate">
                               {player.username}
                             </div>
                           )}
@@ -115,6 +118,7 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                 <button
                   type="button"
                   className="btn btn-primary flex-fill py-2 fw-semibold"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
                   onClick={onConfirm}
                 >
                   Сохранить ({selectedIds.length})

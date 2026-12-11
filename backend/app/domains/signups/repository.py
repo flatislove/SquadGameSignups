@@ -302,6 +302,44 @@ class SignupsRepository:
         )
         return int((await self.session.execute(stmt)).scalar_one() or 0)
 
+    async def count_confirmed_signups(self, game_id: UUID) -> int:
+        stmt = select(func.count(GameSignupModel.id)).where(
+            GameSignupModel.game_id == game_id,
+            GameSignupModel.signup_status == SignupStatus.CONFIRMED.value,
+        )
+        return int((await self.session.execute(stmt)).scalar_one() or 0)
+
+    async def get_first_reserve_signup(
+        self,
+        game_id: UUID,
+    ) -> tuple[GameSignupModel, int | None, str | None, str] | None:
+        stmt = (
+            select(
+                GameSignupModel,
+                func.coalesce(PlayerReadModel.telegram_id, UserReadModel.telegram_id).label(
+                    "tg_user_id"
+                ),
+                func.coalesce(PlayerReadModel.telegram_username, UserReadModel.username).label(
+                    "telegram_username"
+                ),
+                PlayerReadModel.name.label("player_name"),
+            )
+            .select_from(GameSignupModel)
+            .join(PlayerReadModel, PlayerReadModel.id == GameSignupModel.player_id)
+            .outerjoin(UserReadModel, UserReadModel.id == PlayerReadModel.user_id)
+            .where(
+                GameSignupModel.game_id == game_id,
+                GameSignupModel.signup_status == SignupStatus.RESERVE.value,
+            )
+            .order_by(GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
+            .limit(1)
+            .with_for_update(of=GameSignupModel)
+        )
+        row = (await self.session.execute(stmt)).first()
+        if not row:
+            return None
+        return row[0], row[1], row[2], row[3]
+
     async def get_active_signup_by_player(
         self,
         game_id: UUID,
@@ -331,6 +369,7 @@ class SignupsRepository:
         game_id: UUID,
         community_id: UUID,
         player_id: UUID,
+        signup_status: str = SignupStatus.CONFIRMED.value,
     ) -> GameSignupModel:
         now = utc_now()
         signup = GameSignupModel(
@@ -338,7 +377,7 @@ class SignupsRepository:
             game_id=game_id,
             community_id=community_id,
             player_id=player_id,
-            signup_status=SignupStatus.CONFIRMED.value,
+            signup_status=signup_status,
             payment_status=PaymentStatus.UNPAID.value,
             created_at=now,
             updated_at=now,

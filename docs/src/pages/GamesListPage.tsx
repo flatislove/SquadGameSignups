@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SubScreen } from '../components/SubScreen';
-import { getSessionToken, getSelectedCommunityId } from '../features/auth/session-store';
+import { ensureSessionToken, getSelectedCommunityId } from '../features/auth/session-store';
 import {
   fetchCommunityGames,
   type GameSummaryItem,
 } from '../features/match-tracker/match-tracker.api';
+import { apiRequest } from '../shared/api/http-client';
 import {
   formatGameStatus,
   isClosedGameStatus,
@@ -34,11 +35,6 @@ function formatTimeRange(startTime: string, endTime: string): string {
   const start = startTime ? startTime.slice(0, 5) : '--:--';
   const end = endTime ? endTime.slice(0, 5) : '--:--';
   return `${start}–${end}`;
-}
-
-function resolveAuthHeaders(explicitToken?: string): Record<string, string> {
-  const token = explicitToken?.trim() || getSessionToken() || '';
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export const GamesListPage: React.FC<GamesListPageProps> = ({
@@ -134,7 +130,6 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     setEditError(null);
     setEditSuccess(null);
 
-    const base = (apiBaseUrl ?? '').replace(/\/+$/, '');
     const payload = {
       title: editDraft.title.trim() || `Игра ${editDraft.game_date}`,
       game_date: editDraft.game_date.trim(),
@@ -146,25 +141,13 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     };
 
     try {
-      const headers = {
-        'Content-Type': 'application/json',
-        ...resolveAuthHeaders(),
-      };
-      let res = await fetch(`${base}/games/${gameId}`, {
+      const token = await ensureSessionToken();
+      await apiRequest<unknown>(`/games/${gameId}`, {
         method: 'PATCH',
-        headers,
-        body: JSON.stringify(payload),
+        apiBaseUrl,
+        token,
+        body: payload,
       });
-      if (res.status === 404 || res.status === 405) {
-        res = await fetch(`${base}/api/games/${gameId}`, {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify(payload),
-        });
-      }
-      if (!res.ok) {
-        throw new Error(`Ошибка сохранения игры (${res.status})`);
-      }
 
       setEditingGameId(null);
       setEditSuccess('Игровой день обновлён');

@@ -156,8 +156,15 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     if (!isBalanceModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsBalanceModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isBalanceModalOpen]);
 
@@ -178,7 +185,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
                 token: effectiveToken,
               })
             : Promise.resolve(null),
-          fetchMatchWorkspace(gameId, { apiBaseUrl }),
+          fetchMatchWorkspace(gameId, { apiBaseUrl, token: effectiveToken }),
         ]);
 
         if (cancelled) return;
@@ -323,7 +330,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           name: t.name.trim() || "Команда",
           player_ids: t.playerIds.filter((pid) => isUuid(pid)),
         })),
-        { apiBaseUrl }
+        { apiBaseUrl, token: effectiveToken }
       );
       const normalized: LineupTeam[] = saved.map((s) => ({
         id: s.id,
@@ -667,8 +674,16 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       {isBalanceModalOpen && balanceVariants.length > 0 && (
         <>
           <div className="modal-backdrop show" />
-          <div className="modal show d-block" tabIndex={-1} role="dialog">
-            <div className="modal-dialog modal-dialog-centered modal-lg">
+          <div
+            className="modal show d-block"
+            tabIndex={-1}
+            role="dialog"
+            onClick={() => setIsBalanceModalOpen(false)}
+          >
+            <div
+              className="modal-dialog modal-dialog-centered modal-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="modal-content bg-dark text-light border-secondary">
                 <div className="modal-header border-secondary">
                   <h5 className="modal-title">Варианты составов</h5>

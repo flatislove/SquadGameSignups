@@ -60,7 +60,8 @@ async def deliver_live_table_message(
     )
 
     chat_id = (
-        game.get("chat_id")
+        game.get("target_chat_id")
+        or game.get("chat_id")
         or live_table_meta.get("chat_id")
         or settings_obj.get("chat_id")
         or community_chat_id

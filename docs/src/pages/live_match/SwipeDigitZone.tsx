@@ -54,6 +54,9 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     if (startXRef.current === null || firedRef.current) return;
     e.stopPropagation();
     const dx = e.clientX - startXRef.current;
+    if (Math.abs(dx) >= 8 && e.cancelable) {
+      e.preventDefault();
+    }
     if (Math.abs(dx) >= SWIPE_THRESHOLD) {
       firedRef.current = true;
       onSwipeDelta(dx > 0 ? 1 : -1);
@@ -93,7 +96,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
       onKeyDown={handleKeyDown}
-      style={{ touchAction: "pan-y" }}
+      style={{ touchAction: "pan-y", fontVariantNumeric: "tabular-nums" }}
       className="py-3 px-2 user-select-none"
     >
       <div ref={digitRef} className="fw-bold display-4 lh-1">

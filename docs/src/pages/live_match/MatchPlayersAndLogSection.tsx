@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import type { MatchLogEntry, MatchPlayer } from "./matchPage.types";
 
 export interface MatchPlayersAndLogSectionProps {
@@ -40,7 +40,17 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
     </div>
   );
 
-  const visibleLogs = logs.slice(0, 3);
+  const activityLogs = useMemo(
+    () =>
+      logs.filter(
+        (entry) =>
+          (entry.kind === "activity" || !entry.kind) &&
+          Boolean(entry.actionTitle && entry.actionTitle.trim())
+      ),
+    [logs]
+  );
+
+  const visibleLogs = activityLogs.slice(0, 3);
 
   return (
     <div className="d-flex flex-column flex-grow-1">
@@ -51,14 +61,16 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
 
       <div className="card bg-dark text-light border border-secondary px-3 py-2 mb-2">
         <div className="small fw-semibold text-secondary mb-1">
-          Лог активностей ({logs.length})
+          Лог активностей ({activityLogs.length})
         </div>
         {visibleLogs.length > 0 && (
           <div className="d-flex flex-column gap-1 small">
-            {visibleLogs.map((entry) => (
+            {visibleLogs.map((entry, idx) => (
               <div
                 key={entry.id}
-                className="d-flex justify-content-between align-items-center border-bottom border-secondary pb-1"
+                className={`d-flex justify-content-between align-items-center pb-1 ${
+                  idx < visibleLogs.length - 1 ? "border-bottom border-secondary" : ""
+                }`}
               >
                 <span className="text-truncate">
                   <span className="text-secondary me-1">{entry.timestamp}</span>

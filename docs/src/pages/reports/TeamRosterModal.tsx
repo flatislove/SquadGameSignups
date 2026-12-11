@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { TeamRosterMember } from "./reports.types";
 
 export interface TeamRosterModalProps {
@@ -12,71 +12,87 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
   members,
   onClose,
 }) => {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   return (
-    <div
-      className="modal fade show d-block bg-dark bg-opacity-75"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
+    <>
+      <div className="modal-backdrop show" />
       <div
-        className="modal-dialog modal-dialog-centered px-2"
-        onClick={(e) => e.stopPropagation()}
+        className="modal fade show d-block"
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
+        onClick={onClose}
       >
-        <div className="modal-content bg-dark text-light border border-secondary">
-          <div className="modal-header border-secondary">
-            <div>
-              <h5 className="modal-title fs-6 fw-bold mb-0">
-                Состав команды «{teamName}»
-              </h5>
-              <div className="small text-secondary">
-                Игроков в составе: {members.length}
+        <div
+          className="modal-dialog modal-dialog-centered px-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="modal-content bg-dark text-light border border-secondary">
+            <div className="modal-header border-secondary">
+              <div>
+                <h5 className="modal-title fs-6 fw-bold mb-0">
+                  Состав команды «{teamName}»
+                </h5>
+                <div className="small text-secondary">
+                  Игроков в составе: {members.length}
+                </div>
               </div>
+              <button
+                type="button"
+                className="btn-close btn-close-white"
+                aria-label="Закрыть"
+                onClick={onClose}
+              />
             </div>
-            <button
-              type="button"
-              className="btn-close btn-close-white"
-              aria-label="Закрыть"
-              onClick={onClose}
-            />
-          </div>
 
-          <div className="modal-body">
-            {members.length === 0 ? (
-              <div className="small text-secondary py-2">
-                Состав команды за этот день не указан.
-              </div>
-            ) : (
-              <div className="list-group list-group-flush mb-3">
-                {members.map((member, idx) => (
-                  <div
-                    key={member.id}
-                    className="list-group-item bg-dark text-light border-secondary px-2 py-2 d-flex justify-content-between align-items-center"
-                  >
-                    <div>
-                      <span className="text-secondary small me-2">{idx + 1}.</span>
-                      <span className="fw-semibold">{member.name}</span>
-                      {member.username && (
-                        <span className="small text-secondary ms-2">
-                          @{member.username.replace(/^@/, "")}
+            <div className="modal-body">
+              {members.length === 0 ? (
+                <div className="small text-secondary py-2">
+                  Состав команды за этот день не указан.
+                </div>
+              ) : (
+                <div className="list-group list-group-flush mb-3">
+                  {members.map((member, idx) => (
+                    <div
+                      key={member.id}
+                      className="list-group-item bg-dark text-light border-secondary px-2 py-2 d-flex justify-content-between align-items-center"
+                    >
+                      <div>
+                        <span className="text-secondary small me-2">
+                          {idx + 1}.
                         </span>
-                      )}
+                        <span className="fw-semibold">{member.name}</span>
+                        {member.username && (
+                          <span className="small text-secondary ms-2">
+                            @{member.username.replace(/^@/, "")}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
 
-            <button
-              type="button"
-              className="btn btn-outline-secondary text-light w-100 py-2"
-              onClick={onClose}
-            >
-              Закрыть
-            </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary text-light w-100 py-2"
+                onClick={onClose}
+              >
+                Закрыть
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };

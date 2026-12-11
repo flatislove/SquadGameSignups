@@ -16,6 +16,28 @@ import {
 import { useLiveMatchSync } from "./useLiveMatchSync";
 import { useMatchWorkspaceState } from "./useMatchWorkspaceState";
 
+function resolveAuthToken(explicitToken?: string): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+      try {
+        const val = storage.getItem(key);
+        if (val && val.trim()) {
+          return val.trim();
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+  const tgInitData = (
+    window as unknown as { Telegram?: { WebApp?: { initData?: string } } }
+  ).Telegram?.WebApp?.initData;
+  return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
+}
+
 export function useMatchTrackerController({
   gameId,
   communityId,
@@ -52,6 +74,9 @@ export function useMatchTrackerController({
   const [finalScoreRight, setFinalScoreRight] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isUndoing, setIsUndoing] = useState<boolean>(false);
+  const [isPublishingLiveTable, setIsPublishingLiveTable] = useState<boolean>(false);
+  const [liveTableStatus, setLiveTableStatus] = useState<string | null>(null);
+  const [liveTableUrl, setLiveTableUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -70,6 +95,14 @@ export function useMatchTrackerController({
     }, 3000);
     return () => window.clearTimeout(timer);
   }, [statusMessage]);
+
+  useEffect(() => {
+    if (!liveTableStatus) return;
+    const timer = window.setTimeout(() => {
+      setLiveTableStatus(null);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [liveTableStatus]);
 
   const sync = useLiveMatchSync({
     gameId,
@@ -112,6 +145,79 @@ export function useMatchTrackerController({
       wsState.teams.find((t) => t.id === teamId)?.name ?? teamId,
     [wsState.teams]
   );
+
+  const handlePublishOrUpdateLiveTable = useCallback(async () => {
+    if (isPublishingLiveTable) return;
+    setIsPublishingLiveTable(true);
+    setErrorMessage(null);
+    try {
+      const base = apiBaseUrl.replace(/\/+$/, "");
+      const authToken = resolveAuthToken(token);
+      const resolvedMatchId = await sync.ensureLiveMatchId({
+        nextLeft: wsState.scoreLeft,
+        nextRight: wsState.scoreRight,
+        knownMatchId: wsState.activeMatchId ?? undefined,
+      });
+
+      const payload = {
+        game_id: gameId,
+        community_id: communityId,
+        match_id: resolvedMatchId && isUuid(resolvedMatchId) ? resolvedMatchId : wsState.activeMatchId,
+        match_number: wsState.matchNumber,
+        left_team_id: wsState.leftTeamId,
+        right_team_id: wsState.rightTeamId,
+        score_left: wsState.scoreLeft,
+        score_right: wsState.scoreRight,
+        transport: "editMessageText",
+      };
+
+      const res = await fetch(`${base}/api/games/${gameId}/match-tracker/live-table`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Ошибка обновления таблицы в группе (${res.status})`);
+      }
+
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof data.url === "string" && data.url.trim()) {
+        setLiveTableUrl(data.url.trim());
+      } else if (typeof data.live_table_url === "string" && data.live_table_url.trim()) {
+        setLiveTableUrl(data.live_table_url.trim());
+      }
+      setLiveTableStatus(
+        typeof data.message === "string" && data.message.trim()
+          ? data.message.trim()
+          : "Таблица в группе опубликована / обновлена (editMessageText)"
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Не удалось опубликовать или обновить таблицу в группе"
+      );
+    } finally {
+      setIsPublishingLiveTable(false);
+    }
+  }, [
+    apiBaseUrl,
+    communityId,
+    gameId,
+    isPublishingLiveTable,
+    sync,
+    token,
+    wsState.activeMatchId,
+    wsState.leftTeamId,
+    wsState.matchNumber,
+    wsState.rightTeamId,
+    wsState.scoreLeft,
+    wsState.scoreRight,
+  ]);
 
   const handleSelectAction = async (action: CommunityActionItem) => {
     if (!activePlayer) return;
@@ -458,6 +564,9 @@ export function useMatchTrackerController({
     isSubmitting,
     isUndoing,
     isSyncingLiveMatch: sync.isSyncingLiveMatch,
+    isPublishingLiveTable,
+    liveTableStatus,
+    liveTableUrl,
     errorMessage,
     statusMessage,
     setActivePlayer,
@@ -469,6 +578,7 @@ export function useMatchTrackerController({
     handleChangeLeftTeam: sync.handleChangeLeftTeam,
     handleChangeRightTeam: sync.handleChangeRightTeam,
     handleSwipeSide: sync.handleSwipeSide,
+    handlePublishOrUpdateLiveTable,
     handleSelectAction,
     handleSubstitute,
     handleUndoAction,

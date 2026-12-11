@@ -23,10 +23,11 @@ export const MenuPage: React.FC<MenuPageProps> = ({
       <div data-bs-theme="dark" className="d-grid gap-2">
         <button
           type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
+          className="btn btn-info text-dark fw-semibold text-start py-2 px-3 d-flex justify-content-between align-items-center"
           onClick={() => onSelectSection("game")}
         >
-          Игра
+          <span>Игра</span>
+          <span className="badge text-bg-dark text-info">Live-матч</span>
         </button>
         <button
           type="button"

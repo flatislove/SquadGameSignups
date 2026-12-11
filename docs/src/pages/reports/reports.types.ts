@@ -12,6 +12,7 @@ export interface ReportGameSummary {
   endTime?: string;
   status?: string;
   participated: boolean;
+  liveTableUrl?: string | null;
 }
 
 export interface PlayerMatchActionRow {
@@ -48,6 +49,7 @@ export interface GameReportDetailsData {
   gameId: string;
   gameTitle: string;
   gameDate: string;
+  liveTableUrl?: string | null;
   actionColumns: string[];
   playerRows: PlayerMatchActionRow[];
   standings: DayTeamStandingRow[];

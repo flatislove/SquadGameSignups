@@ -40,6 +40,10 @@ export function useMatchWorkspaceState({
   useEffect(() => {
     if (initialWorkspace) {
       setWorkspace(initialWorkspace);
+      setFetchedTeams(
+        (initialWorkspace.teams ?? []).map((t) => ({ id: t.id, name: t.name }))
+      );
+      setFetchedPlayers(buildPlayersFromWorkspace(initialWorkspace));
     }
   }, [initialWorkspace]);
 
@@ -230,13 +234,15 @@ export function useMatchWorkspaceState({
         const list = Array.isArray(data) ? data : data?.items ?? [];
         if (!cancelled) {
           setActions(
-            list.map((item: Record<string, unknown>, idx: number) => ({
-              id: String(item.id ?? item.action_id ?? idx),
-              title: String(item.title ?? item.name ?? item.label ?? ""),
-              points: Number(item.points ?? 0) || 0,
-              deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
-              deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
-            }))
+            list
+              .map((item: Record<string, unknown>, idx: number) => ({
+                id: String(item.id ?? item.action_id ?? idx),
+                title: String(item.title ?? item.name ?? item.label ?? "").trim(),
+                points: Number(item.points ?? 0) || 0,
+                deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
+                deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
+              }))
+              .filter((act: CommunityActionItem) => Boolean(act.title))
           );
         }
       } catch {

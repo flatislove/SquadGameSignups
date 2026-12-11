@@ -271,11 +271,20 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
       );
     }
     if (view === "reports") {
+      const activeGameId =
+        selectedMatchGame?.id ??
+        Object.keys(workspaceByGame)[0] ??
+        null;
+      const activeWorkspace = activeGameId
+        ? workspaceByGame[activeGameId]
+        : undefined;
       return (
         <ReportsPage
           community={community}
           apiBaseUrl={resolvedApiBaseUrl}
           token={resolvedToken}
+          activeGameId={activeGameId}
+          activeWorkspace={activeWorkspace}
           onBack={() => setView("menu")}
         />
       );

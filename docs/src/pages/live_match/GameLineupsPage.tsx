@@ -345,10 +345,20 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     const chosen = balanceVariants[variantIndex];
     if (!chosen) return;
 
-    const nextTeams = teams.map((team, idx) => ({
-      ...team,
-      playerIds: Array.from(new Set(chosen.teams[idx] ?? [])),
-    }));
+    const assigned = new Set<string>();
+    const nextTeams = teams.map((team, idx) => {
+      const uniqueForTeam: string[] = [];
+      for (const pid of chosen.teams[idx] ?? []) {
+        if (!assigned.has(pid)) {
+          assigned.add(pid);
+          uniqueForTeam.push(pid);
+        }
+      }
+      return {
+        ...team,
+        playerIds: uniqueForTeam,
+      };
+    });
 
     setSelectedBalanceVariant(variantIndex);
     setTeams(nextTeams);
@@ -390,9 +400,16 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const confirmAddPlayers = async () => {
     if (!pickerTeamId) return;
     const uniqueSelected = Array.from(new Set(selectedIds));
-    const next = teams.map((t) =>
-      t.id === pickerTeamId ? { ...t, playerIds: uniqueSelected } : t
-    );
+    const selectedSet = new Set(uniqueSelected);
+    const next = teams.map((t) => {
+      if (t.id === pickerTeamId) {
+        return { ...t, playerIds: uniqueSelected };
+      }
+      return {
+        ...t,
+        playerIds: t.playerIds.filter((pid) => !selectedSet.has(pid)),
+      };
+    });
     setTeams(next);
     setPickerTeamId(null);
     setSelectedIds([]);
@@ -416,7 +433,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const colClass = teams.length === 2 ? "col-6" : "col-12 col-sm-6";
 
   return (
-    <div className="container py-3 text-light" style={{ maxWidth: 540 }}>
+    <div data-bs-theme="dark" className="container py-3 text-light">
       <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
         <button
           type="button"
@@ -581,99 +598,104 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
       {/* Попап с вариантами автоделения по TrueSkill */}
       {isBalanceModalOpen && balanceVariants.length > 0 && (
-        <div
-          className="modal show d-block"
-          tabIndex={-1}
-          role="dialog"
-          style={{ backgroundColor: "rgba(0, 0, 0, 0.7)" }}
-        >
-          <div className="modal-dialog modal-dialog-centered modal-lg">
-            <div className="modal-content bg-dark text-light border-secondary">
-              <div className="modal-header border-secondary">
-                <h5 className="modal-title">Варианты составов</h5>
-                <button
-                  type="button"
-                  className="btn-close btn-close-white"
-                  aria-label="Закрыть"
-                  onClick={() => setIsBalanceModalOpen(false)}
-                />
-              </div>
-              <div className="modal-body">
-                {balanceVariants.map((variant, idx) => {
-                  const isSelected = selectedBalanceVariant === idx;
-                  return (
-                    <div
-                      key={idx}
-                      className={`p-3 mb-3 rounded border ${
-                        isSelected
-                          ? "border-info bg-body-tertiary"
-                          : "border-secondary"
-                      }`}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => void applyBalanceVariant(idx)}
-                    >
-                      <div className="d-flex justify-content-between align-items-center mb-2">
-                        <span className="fw-semibold">Вариант {idx + 1}</span>
-                        <span className="badge text-bg-info text-dark">
-                          Разброс: {variant.rating_spread.toFixed(1)}
-                        </span>
-                      </div>
-                      <div className="row">
-                        {variant.teams.map((group, tIdx) => {
-                          const teamLabel =
-                            teams[tIdx]?.name?.trim() || `Команда ${tIdx + 1}`;
-                          const ratingLabel =
-                            variant.team_ratings[tIdx] !== undefined
-                              ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
-                              : "";
-                          return (
-                            <div key={tIdx} className={`${colClass} mb-2`}>
-                              <div className="small text-secondary mb-1">
-                                {teamLabel}
-                                {ratingLabel}
+        <>
+          <div className="modal-backdrop show" />
+          <div className="modal show d-block" tabIndex={-1} role="dialog">
+            <div className="modal-dialog modal-dialog-centered modal-lg">
+              <div className="modal-content bg-dark text-light border-secondary">
+                <div className="modal-header border-secondary">
+                  <h5 className="modal-title">Варианты составов</h5>
+                  <button
+                    type="button"
+                    className="btn-close btn-close-white"
+                    aria-label="Закрыть"
+                    onClick={() => setIsBalanceModalOpen(false)}
+                  />
+                </div>
+                <div className="modal-body">
+                  {balanceVariants.map((variant, idx) => {
+                    const isSelected = selectedBalanceVariant === idx;
+                    return (
+                      <div
+                        key={idx}
+                        role="button"
+                        tabIndex={0}
+                        className={`p-3 mb-3 rounded border ${
+                          isSelected
+                            ? "border-info bg-body-tertiary"
+                            : "border-secondary"
+                        }`}
+                        onClick={() => void applyBalanceVariant(idx)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            void applyBalanceVariant(idx);
+                          }
+                        }}
+                      >
+                        <div className="d-flex justify-content-between align-items-center mb-2">
+                          <span className="fw-semibold">Вариант {idx + 1}</span>
+                          <span className="badge text-bg-info text-dark">
+                            Разброс: {variant.rating_spread.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="row">
+                          {variant.teams.map((group, tIdx) => {
+                            const teamLabel =
+                              teams[tIdx]?.name?.trim() || `Команда ${tIdx + 1}`;
+                            const ratingLabel =
+                              variant.team_ratings[tIdx] !== undefined
+                                ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
+                                : "";
+                            return (
+                              <div key={tIdx} className={`${colClass} mb-2`}>
+                                <div className="small text-secondary mb-1">
+                                  {teamLabel}
+                                  {ratingLabel}
+                                </div>
+                                <div className="d-flex flex-wrap gap-1">
+                                  {group.map((pid) => {
+                                    const p = playerMap.get(pid);
+                                    return (
+                                      <span
+                                        key={pid}
+                                        className="badge bg-secondary"
+                                      >
+                                        {p ? p.name : pid}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
                               </div>
-                              <div className="d-flex flex-wrap gap-1">
-                                {group.map((pid) => {
-                                  const p = playerMap.get(pid);
-                                  return (
-                                    <span
-                                      key={pid}
-                                      className="badge bg-secondary"
-                                    >
-                                      {p ? p.name : pid}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="modal-footer border-secondary">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void applyBalanceVariant(selectedBalanceVariant)}
-                  disabled={isBalancing || isSaving}
-                >
-                  Применить выбранный вариант
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setIsBalanceModalOpen(false)}
-                  disabled={isBalancing || isSaving}
-                >
-                  Отмена
-                </button>
+                    );
+                  })}
+                </div>
+                <div className="modal-footer border-secondary">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void applyBalanceVariant(selectedBalanceVariant)}
+                    disabled={isBalancing || isSaving}
+                  >
+                    Применить выбранный вариант
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setIsBalanceModalOpen(false)}
+                    disabled={isBalancing || isSaving}
+                  >
+                    Отмена
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );

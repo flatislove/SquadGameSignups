@@ -39,13 +39,17 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.stopPropagation();
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
     startXRef.current = e.clientX;
     firedRef.current = false;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (startXRef.current === null || firedRef.current) return;
+    e.stopPropagation();
     const dx = e.clientX - startXRef.current;
     if (Math.abs(dx) >= SWIPE_THRESHOLD) {
       firedRef.current = true;
@@ -54,11 +58,22 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     startXRef.current = null;
     firedRef.current = false;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      onSwipeDelta(1);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      onSwipeDelta(-1);
+    }
   };
 
   return (
@@ -70,6 +85,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
+      onKeyDown={handleKeyDown}
       className="py-3 px-2 user-select-none"
     >
       <div ref={digitRef} className="fw-bold display-4 lh-1">

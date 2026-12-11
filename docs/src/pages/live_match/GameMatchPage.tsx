@@ -28,6 +28,12 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     initialWorkspace,
   });
 
+  const liveTableUrl =
+    c.liveTableUrl ??
+    initialWorkspace?.liveTableUrl ??
+    initialWorkspace?.live_table_url ??
+    null;
+
   return (
     <div className="container py-3 text-light d-flex flex-column min-vh-100">
       <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
@@ -50,13 +56,46 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       </div>
 
-      <button
-        type="button"
-        className="btn btn-outline-info w-100 py-2 fw-semibold mb-3"
-        onClick={onOpenLineups}
-      >
-        Составы
-      </button>
+      <div className="d-grid gap-2 mb-3">
+        <button
+          type="button"
+          className="btn btn-outline-info w-100 py-2 fw-semibold"
+          onClick={onOpenLineups}
+        >
+          Составы
+        </button>
+
+        <div className="d-flex gap-2 align-items-center">
+          <button
+            type="button"
+            className="btn btn-outline-success flex-grow-1 py-2 fw-semibold"
+            disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
+            onClick={() => void c.handlePublishOrUpdateLiveTable()}
+          >
+            {c.isPublishingLiveTable
+              ? "Обновление таблицы..."
+              : "Опубликовать / обновить таблицу в группе"}
+          </button>
+          {liveTableUrl && (
+            <a
+              href={liveTableUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-outline-light py-2 px-3"
+            >
+              Таблица
+            </a>
+          )}
+        </div>
+      </div>
+
+      {c.liveTableStatus && (
+        <div className="alert alert-info py-2 small mb-3">{c.liveTableStatus}</div>
+      )}
+
+      {c.statusMessage && !c.finishModalOpen && (
+        <div className="alert alert-success py-2 small mb-3">{c.statusMessage}</div>
+      )}
 
       {c.errorMessage && !c.finishModalOpen && (
         <div className="alert alert-danger py-2 small mb-3">{c.errorMessage}</div>

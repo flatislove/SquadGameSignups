@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { getSessionToken } from "../../features/auth/session-store";
 import type { UserCommunity } from "../../features/communities/communities.api";
+import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
 import type {
   PersonalReportStats,
@@ -12,7 +13,9 @@ import type {
 export interface ReportsPageProps {
   community: UserCommunity;
   apiBaseUrl?: string;
-  token?: string;
+  token?: string | null;
+  activeGameId?: string | null;
+  activeWorkspace?: MatchWorkspaceResponse;
   onBack: () => void;
 }
 
@@ -68,20 +71,67 @@ function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverview
   return { personalStats, games };
 }
 
+function extractWorkspaceLiveBanner(
+  activeGameId: string | null | undefined,
+  activeWorkspace: MatchWorkspaceResponse | undefined
+): LiveMatchBannerInfo | null {
+  if (!activeWorkspace) return null;
+  const wsRecord = activeWorkspace as unknown as Record<string, unknown>;
+  const tableUrl = String(
+    wsRecord.live_table_url ?? wsRecord.liveTableUrl ?? ""
+  ).trim();
+  const liveMatch = (activeWorkspace.matches ?? []).find(
+    (m) => m.match_status !== "finished"
+  );
+  if (!tableUrl && !liveMatch) return null;
+
+  const teamNameMap = new Map(
+    (activeWorkspace.teams ?? []).map((t) => [t.id, t.name])
+  );
+  const opponent = liveMatch
+    ? `${teamNameMap.get(liveMatch.team_a_id) ?? "Команда А"} — ${
+        teamNameMap.get(liveMatch.team_b_id) ?? "Команда Б"
+      }`
+    : "активным составом";
+  const resolvedGameId = activeGameId ?? "";
+  const link =
+    tableUrl ||
+    (resolvedGameId
+      ? `#/live-match/${encodeURIComponent(resolvedGameId)}`
+      : "#/live-match");
+
+  return {
+    gameId: resolvedGameId,
+    opponent,
+    link,
+  };
+}
+
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   community,
   apiBaseUrl = "",
   token,
+  activeGameId,
+  activeWorkspace,
   onBack,
 }) => {
   const [overview, setOverview] = useState<ReportsOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [liveMatchInfo, setLiveMatchInfo] = useState<LiveMatchBannerInfo | null>(null);
+  const [liveMatchInfo, setLiveMatchInfo] = useState<LiveMatchBannerInfo | null>(
+    () => extractWorkspaceLiveBanner(activeGameId, activeWorkspace)
+  );
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
 
   const loadedCommunityIdRef = useRef<string | null>(null);
   const communityId = String(community.id);
+
+  useEffect(() => {
+    const wsBanner = extractWorkspaceLiveBanner(activeGameId, activeWorkspace);
+    if (wsBanner) {
+      setLiveMatchInfo((prev) => prev ?? wsBanner);
+    }
+  }, [activeGameId, activeWorkspace]);
 
   useEffect(() => {
     if (selectedGameId) return;
@@ -154,7 +204,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         }
         const data = (await res.json()) as Record<string, unknown>;
         if (!cancelled && Boolean(data?.inLiveMatch ?? data?.in_live_match)) {
-          const gameIdVal = String(data.gameId ?? data.game_id ?? "");
+          const gameIdVal = String(
+            data.gameId ?? data.game_id ?? activeGameId ?? ""
+          );
           const opponentVal = String(
             data.opponentName ?? data.opponent_name ?? "соперником"
           );
@@ -178,7 +230,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, communityId, selectedGameId, token]);
+  }, [activeGameId, apiBaseUrl, communityId, selectedGameId, token]);
 
   if (selectedGameId) {
     return (
@@ -186,7 +238,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         gameId={selectedGameId}
         communityId={communityId}
         apiBaseUrl={apiBaseUrl}
-        token={token}
+        token={token ?? undefined}
         onBack={() => setSelectedGameId(null)}
       />
     );

@@ -56,7 +56,7 @@ export const MatchModals: React.FC<MatchModalsProps> = ({
 }) => {
   return (
     <>
-      {activePlayer && (
+      {activePlayer && !finishModalOpen && (
         <PlayerActionOrSubModal
           activePlayer={activePlayer}
           subMode={subMode}

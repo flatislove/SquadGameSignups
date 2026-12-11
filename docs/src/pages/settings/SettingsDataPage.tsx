@@ -10,7 +10,6 @@ interface SettingsDataPageProps {
 }
 
 interface PresetFormState {
-  name: string;
   default_player_limit: string;
   default_entry_fee: string;
   default_start_time: string;
@@ -18,11 +17,15 @@ interface PresetFormState {
   game_day_weekday: string;
   organizer_name: string;
   payment_details: string;
+}
+
+interface PreservedPresetMeta {
+  name: string;
   use_scoreboard: boolean;
+  extraSettings: Record<string, unknown>;
 }
 
 const INITIAL_FORM: PresetFormState = {
-  name: "Основной пресет",
   default_player_limit: "18",
   default_entry_fee: "0",
   default_start_time: "19:00",
@@ -30,7 +33,12 @@ const INITIAL_FORM: PresetFormState = {
   game_day_weekday: "",
   organizer_name: "",
   payment_details: "",
+};
+
+const INITIAL_META: PreservedPresetMeta = {
+  name: "Основной пресет",
   use_scoreboard: false,
+  extraSettings: {},
 };
 
 function resolveAuthToken(): string {
@@ -64,6 +72,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
   const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
+  const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
   const [presetId, setPresetId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
@@ -92,9 +101,18 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           data.settings && typeof data.settings === "object"
             ? (data.settings as Record<string, unknown>)
             : {};
+        const { use_scoreboard: _ignoredUseScoreboard, ...restSettings } = settingsObj;
+
         setPresetId(typeof data.id === "string" ? data.id : null);
-        setForm({
+        setMeta({
           name: typeof data.name === "string" && data.name.trim() ? data.name : "Основной пресет",
+          use_scoreboard:
+            typeof data.use_scoreboard === "boolean"
+              ? data.use_scoreboard
+              : Boolean(settingsObj.use_scoreboard),
+          extraSettings: restSettings,
+        });
+        setForm({
           default_player_limit: String(data.default_player_limit ?? 18),
           default_entry_fee: String(data.default_entry_fee ?? 0),
           default_start_time: normalizeTimeInput(data.default_start_time, "19:00"),
@@ -105,10 +123,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               : String(data.game_day_weekday),
           organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
           payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
-          use_scoreboard:
-            typeof data.use_scoreboard === "boolean"
-              ? data.use_scoreboard
-              : Boolean(settingsObj.use_scoreboard),
         });
       } catch (err) {
         if (!cancelled) {
@@ -142,7 +156,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     const payload = {
       id: presetId,
       community_id: communityId,
-      name: form.name.trim() || "Основной пресет",
+      name: meta.name,
       default_player_limit: playerLimit,
       default_entry_fee: entryFee,
       default_start_time: form.default_start_time || "19:00",
@@ -150,8 +164,11 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       game_day_weekday: Number.isNaN(weekday as number) ? null : weekday,
       organizer_name: form.organizer_name.trim(),
       payment_details: form.payment_details.trim(),
-      use_scoreboard: form.use_scoreboard,
-      settings: { use_scoreboard: form.use_scoreboard },
+      use_scoreboard: meta.use_scoreboard,
+      settings: {
+        ...meta.extraSettings,
+        use_scoreboard: meta.use_scoreboard,
+      },
       is_default: true,
     };
 
@@ -215,17 +232,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         <form onSubmit={(e) => void handleSubmit(e)} className="d-grid gap-3">
           <div className="card bg-body-tertiary border-secondary-subtle p-3">
             <div className="d-grid gap-2">
-              <div>
-                <label className="form-label small mb-1">Название пресета</label>
-                <input
-                  type="text"
-                  className="form-control form-control-sm"
-                  disabled={!isManager}
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
-              </div>
-
               <div className="row g-2">
                 <div className="col-6">
                   <label className="form-label small mb-1">Лимит игроков</label>
@@ -310,20 +316,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                   value={form.payment_details}
                   onChange={(e) => setForm({ ...form, payment_details: e.target.value })}
                 />
-              </div>
-
-              <div className="form-check mt-1">
-                <input
-                  id="preset-use-scoreboard"
-                  type="checkbox"
-                  className="form-check-input"
-                  disabled={!isManager}
-                  checked={form.use_scoreboard}
-                  onChange={(e) => setForm({ ...form, use_scoreboard: e.target.checked })}
-                />
-                <label htmlFor="preset-use-scoreboard" className="form-check-label small">
-                  Использовать табло (`use_scoreboard`)
-                </label>
               </div>
             </div>
           </div>

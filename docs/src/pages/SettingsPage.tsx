@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -11,6 +11,7 @@ type SettingsSection = "participants" | "venues" | "activities" | "data";
 
 interface SettingsPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
@@ -19,7 +20,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onBack,
 }) => {
   const [section, setSection] = useState<SettingsSection | null>(null);
+  const communityId = String(community.id);
   const isManager = isManagerRole(community.role);
+
+  useEffect(() => {
+    setSection(null);
+  }, [communityId]);
 
   if (!isManager) {
     return (

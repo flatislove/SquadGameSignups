@@ -10,7 +10,7 @@ export interface GameReportDetailsPageProps {
   gameId: string;
   communityId: string;
   apiBaseUrl?: string;
-  token?: string;
+  token?: string | null;
   onBack: () => void;
 }
 
@@ -113,10 +113,15 @@ function normalizeGameReport(
     }
   );
 
+  const liveTableRaw = String(
+    raw.live_table_url ?? raw.liveTableUrl ?? ""
+  ).trim();
+
   return {
     gameId: String(raw.game_id ?? raw.id ?? fallbackGameId),
     gameTitle: String(raw.game_title ?? raw.title ?? "Отчёт по игре"),
     gameDate: String(raw.game_date ?? raw.gameDate ?? raw.date ?? ""),
+    liveTableUrl: liveTableRaw || null,
     actionColumns: Array.from(columnSet),
     playerRows,
     standings,
@@ -193,9 +198,21 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
           >
             ← К отчётам
           </button>
-          {report?.gameDate && (
-            <span className="badge text-bg-secondary">{report.gameDate}</span>
-          )}
+          <div className="d-flex align-items-center gap-2">
+            {report?.liveTableUrl && (
+              <a
+                href={report.liveTableUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm btn-outline-info"
+              >
+                Лайв-таблица
+              </a>
+            )}
+            {report?.gameDate && (
+              <span className="badge text-bg-secondary">{report.gameDate}</span>
+            )}
+          </div>
         </div>
 
         <h1 className="h5 fw-bold mb-3">

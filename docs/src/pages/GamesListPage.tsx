@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SubScreen } from '../components/SubScreen';
-import { getSelectedCommunityId } from '../features/auth/session-store';
+import { getSessionToken, getSelectedCommunityId } from '../features/auth/session-store';
 import {
   fetchCommunityGames,
   type GameSummaryItem,
@@ -18,6 +18,16 @@ interface GamesListPageProps {
   onSelectGame: (game: GameSummaryItem) => void | Promise<void>;
 }
 
+interface GameEditDraft {
+  title: string;
+  game_date: string;
+  start_time: string;
+  end_time: string;
+  player_limit: string;
+  entry_fee: string;
+  status: string;
+}
+
 type StatusFilter = 'all' | 'active' | 'closed';
 
 function formatTimeRange(startTime: string, endTime: string): string {
@@ -26,15 +36,35 @@ function formatTimeRange(startTime: string, endTime: string): string {
   return `${start}–${end}`;
 }
 
+function resolveAuthHeaders(explicitToken?: string): Record<string, string> {
+  const token = explicitToken?.trim() || getSessionToken() || '';
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export const GamesListPage: React.FC<GamesListPageProps> = ({
   apiBaseUrl,
   communityId,
   onBack,
   onSelectGame,
 }) => {
+  const queryClient = useQueryClient();
   const activeCommunityId = communityId ?? getSelectedCommunityId();
   const [openingGameId, setOpeningGameId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+
+  const [editingGameId, setEditingGameId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<GameEditDraft>({
+    title: '',
+    game_date: '',
+    start_time: '19:00',
+    end_time: '22:00',
+    player_limit: '18',
+    entry_fee: '0',
+    status: 'scheduled',
+  });
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
     queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
@@ -76,21 +106,100 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     }
   };
 
+  const startEditGame = (game: GameSummaryItem) => {
+    setEditError(null);
+    setEditSuccess(null);
+    setEditingGameId(game.id);
+    const raw = game as unknown as Record<string, unknown>;
+    setEditDraft({
+      title: game.title || '',
+      game_date: game.game_date || '',
+      start_time: game.start_time ? game.start_time.slice(0, 5) : '19:00',
+      end_time: game.end_time ? game.end_time.slice(0, 5) : '22:00',
+      player_limit: String(game.player_limit ?? 18),
+      entry_fee: String(raw.entry_fee ?? raw.default_entry_fee ?? 0),
+      status: game.status || 'scheduled',
+    });
+  };
+
+  const cancelEditGame = () => {
+    setEditingGameId(null);
+    setEditError(null);
+  };
+
+  const handleSaveGameEdit = async (e: React.FormEvent, gameId: string) => {
+    e.preventDefault();
+    if (isSavingEdit) return;
+    setIsSavingEdit(true);
+    setEditError(null);
+    setEditSuccess(null);
+
+    const base = (apiBaseUrl ?? '').replace(/\/+$/, '');
+    const payload = {
+      title: editDraft.title.trim() || `Игра ${editDraft.game_date}`,
+      game_date: editDraft.game_date.trim(),
+      start_time: editDraft.start_time || '19:00',
+      end_time: editDraft.end_time || '22:00',
+      player_limit: Math.max(1, Math.min(100, Number(editDraft.player_limit) || 18)),
+      entry_fee: Math.max(0, Number(editDraft.entry_fee) || 0),
+      status: editDraft.status || 'scheduled',
+    };
+
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...resolveAuthHeaders(),
+      };
+      let res = await fetch(`${base}/games/${gameId}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 404 || res.status === 405) {
+        res = await fetch(`${base}/api/games/${gameId}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(payload),
+        });
+      }
+      if (!res.ok) {
+        throw new Error(`Ошибка сохранения игры (${res.status})`);
+      }
+
+      setEditingGameId(null);
+      setEditSuccess('Игровой день обновлён');
+      await queryClient.invalidateQueries({
+        queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
+      });
+      await gamesQuery.refetch();
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : 'Не удалось сохранить изменения игры'
+      );
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
   const renderGameCard = (g: GameSummaryItem) => {
     const isOpening = openingGameId === g.id;
+    const isEditing = editingGameId === g.id;
     const closed = isClosedGameStatus(g.status);
+
     return (
-      <button
+      <div
         key={g.id}
-        type="button"
-        disabled={Boolean(openingGameId)}
-        onClick={() => void handleGameClick(g)}
-        className={`btn card bg-body-tertiary text-light border border-secondary-subtle text-start p-3 ${
+        className={`card bg-body-tertiary text-light border border-secondary-subtle p-3 ${
           closed ? 'opacity-75' : ''
         }`}
       >
         <div className="d-flex justify-content-between align-items-start gap-2">
-          <div>
+          <button
+            type="button"
+            disabled={Boolean(openingGameId) || isEditing}
+            onClick={() => void handleGameClick(g)}
+            className="btn btn-link text-decoration-none text-light text-start p-0 flex-grow-1"
+          >
             <div className="fw-semibold fs-6">
               {g.title || `Игра ${g.game_date}`}
             </div>
@@ -101,7 +210,8 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
               Записано: {g.confirmed_count}/{g.player_limit}
               {g.reserve_count > 0 ? ` · Резерв: ${g.reserve_count}` : ''}
             </div>
-          </div>
+          </button>
+
           <div className="d-flex flex-column align-items-end gap-1">
             {isOpening ? (
               <span
@@ -110,7 +220,13 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                 aria-label="Открытие игры"
               />
             ) : (
-              <span className={`badge ${closed ? 'text-bg-dark border border-secondary' : 'text-bg-secondary'}`}>
+              <span
+                className={`badge ${
+                  closed
+                    ? 'text-bg-dark border border-secondary'
+                    : 'text-bg-secondary'
+                }`}
+              >
                 {formatGameStatus(g.status)}
               </span>
             )}
@@ -119,9 +235,139 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                 Анонс: {g.announcement_status}
               </span>
             )}
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary text-light py-0 px-2 mt-1"
+              disabled={isSavingEdit}
+              onClick={() =>
+                isEditing ? cancelEditGame() : startEditGame(g)
+              }
+            >
+              {isEditing ? 'Отмена' : 'Редактировать'}
+            </button>
           </div>
         </div>
-      </button>
+
+        {isEditing && (
+          <form
+            onSubmit={(e) => void handleSaveGameEdit(e, g.id)}
+            className="mt-3 pt-3 border-top border-secondary d-grid gap-2"
+          >
+            <div>
+              <label className="form-label small mb-1">Название</label>
+              <input
+                type="text"
+                className="form-control form-control-sm bg-dark text-light border-secondary"
+                value={editDraft.title}
+                onChange={(e) =>
+                  setEditDraft({ ...editDraft, title: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="row g-2">
+              <div className="col-12 col-sm-4">
+                <label className="form-label small mb-1">Дата</label>
+                <input
+                  type="date"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  value={editDraft.game_date}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, game_date: e.target.value })
+                  }
+                />
+              </div>
+              <div className="col-6 col-sm-4">
+                <label className="form-label small mb-1">Начало</label>
+                <input
+                  type="time"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  value={editDraft.start_time}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, start_time: e.target.value })
+                  }
+                />
+              </div>
+              <div className="col-6 col-sm-4">
+                <label className="form-label small mb-1">Окончание</label>
+                <input
+                  type="time"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  value={editDraft.end_time}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, end_time: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="row g-2">
+              <div className="col-6 col-sm-4">
+                <label className="form-label small mb-1">Лимит игроков</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  value={editDraft.player_limit}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      player_limit: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="col-6 col-sm-4">
+                <label className="form-label small mb-1">Взнос</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  value={editDraft.entry_fee}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, entry_fee: e.target.value })
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-4">
+                <label className="form-label small mb-1">Статус</label>
+                <select
+                  className="form-select form-select-sm bg-dark text-light border-secondary"
+                  value={editDraft.status}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, status: e.target.value })
+                  }
+                >
+                  <option value="scheduled">Запланирована</option>
+                  <option value="live">Идёт матч</option>
+                  <option value="completed">Завершена</option>
+                  <option value="cancelled">Отменена</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="d-flex justify-content-end gap-2 mt-1">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary text-light"
+                disabled={isSavingEdit}
+                onClick={cancelEditGame}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="btn btn-sm btn-info text-dark fw-semibold"
+                disabled={isSavingEdit}
+              >
+                {isSavingEdit ? 'Сохранение...' : 'Сохранить'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     );
   };
 
@@ -131,6 +377,18 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
         {!activeCommunityId && (
           <div className="alert alert-warning py-2 px-3 small">
             Выберите группу в главном меню.
+          </div>
+        )}
+
+        {editSuccess && (
+          <div className="alert alert-success py-2 px-3 small">
+            {editSuccess}
+          </div>
+        )}
+
+        {editError && (
+          <div className="alert alert-danger py-2 px-3 small">
+            {editError}
           </div>
         )}
 
@@ -154,84 +412,100 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
           </div>
         )}
 
-        {activeCommunityId && !gamesQuery.isLoading && !gamesQuery.error && games.length === 0 && (
-          <div className="card bg-body-tertiary border-secondary-subtle">
-            <div className="card-body py-3 text-center small text-body-secondary">
-              Игр и анонсов в группе пока нет.
+        {activeCommunityId &&
+          !gamesQuery.isLoading &&
+          !gamesQuery.error &&
+          games.length === 0 && (
+            <div className="card bg-body-tertiary border-secondary-subtle">
+              <div className="card-body py-3 text-center small text-body-secondary">
+                Игр и анонсов в группе пока нет.
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeCommunityId && !gamesQuery.isLoading && !gamesQuery.error && games.length > 0 && (
-          <>
-            <div className="btn-group w-100 mb-3" role="group" aria-label="Фильтр игр по статусу">
-              <button
-                type="button"
-                className={`btn btn-sm ${
-                  statusFilter === 'all' ? 'btn-info text-dark fw-semibold' : 'btn-outline-secondary text-light'
-                }`}
-                onClick={() => setStatusFilter('all')}
+        {activeCommunityId &&
+          !gamesQuery.isLoading &&
+          !gamesQuery.error &&
+          games.length > 0 && (
+            <>
+              <div
+                className="btn-group w-100 mb-3"
+                role="group"
+                aria-label="Фильтр игр по статусу"
               >
-                Все ({games.length})
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${
-                  statusFilter === 'active' ? 'btn-info text-dark fw-semibold' : 'btn-outline-secondary text-light'
-                }`}
-                onClick={() => setStatusFilter('active')}
-              >
-                Активные ({activeGames.length})
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${
-                  statusFilter === 'closed' ? 'btn-info text-dark fw-semibold' : 'btn-outline-secondary text-light'
-                }`}
-                onClick={() => setStatusFilter('closed')}
-              >
-                Завершённые ({closedGames.length})
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    statusFilter === 'all'
+                      ? 'btn-info text-dark fw-semibold'
+                      : 'btn-outline-secondary text-light'
+                  }`}
+                  onClick={() => setStatusFilter('all')}
+                >
+                  Все ({games.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    statusFilter === 'active'
+                      ? 'btn-info text-dark fw-semibold'
+                      : 'btn-outline-secondary text-light'
+                  }`}
+                  onClick={() => setStatusFilter('active')}
+                >
+                  Активные ({activeGames.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    statusFilter === 'closed'
+                      ? 'btn-info text-dark fw-semibold'
+                      : 'btn-outline-secondary text-light'
+                  }`}
+                  onClick={() => setStatusFilter('closed')}
+                >
+                  Завершённые ({closedGames.length})
+                </button>
+              </div>
 
-            {visibleGames.length === 0 ? (
-              <div className="card bg-body-tertiary border-secondary-subtle">
-                <div className="card-body py-3 text-center small text-body-secondary">
-                  {statusFilter === 'active'
-                    ? 'Активных игр нет.'
-                    : 'Завершённых игр нет.'}
+              {visibleGames.length === 0 ? (
+                <div className="card bg-body-tertiary border-secondary-subtle">
+                  <div className="card-body py-3 text-center small text-body-secondary">
+                    {statusFilter === 'active'
+                      ? 'Активных игр нет.'
+                      : 'Завершённых игр нет.'}
+                  </div>
                 </div>
-              </div>
-            ) : statusFilter === 'all' ? (
-              <div className="d-grid gap-3">
-                {activeGames.length > 0 && (
-                  <div>
-                    <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
-                      Незавершённые ({activeGames.length})
+              ) : statusFilter === 'all' ? (
+                <div className="d-grid gap-3">
+                  {activeGames.length > 0 && (
+                    <div>
+                      <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
+                        Незавершённые ({activeGames.length})
+                      </div>
+                      <div className="d-grid gap-2">
+                        {activeGames.map(renderGameCard)}
+                      </div>
                     </div>
-                    <div className="d-grid gap-2">
-                      {activeGames.map(renderGameCard)}
+                  )}
+                  {closedGames.length > 0 && (
+                    <div>
+                      <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
+                        Завершённые ({closedGames.length})
+                      </div>
+                      <div className="d-grid gap-2">
+                        {closedGames.map(renderGameCard)}
+                      </div>
                     </div>
-                  </div>
-                )}
-                {closedGames.length > 0 && (
-                  <div>
-                    <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
-                      Завершённые ({closedGames.length})
-                    </div>
-                    <div className="d-grid gap-2">
-                      {closedGames.map(renderGameCard)}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="d-grid gap-2">
-                {visibleGames.map(renderGameCard)}
-              </div>
-            )}
-          </>
-        )}
+                  )}
+                </div>
+              ) : (
+                <div className="d-grid gap-2">
+                  {visibleGames.map(renderGameCard)}
+                </div>
+              )}
+            </>
+          )}
       </div>
     </SubScreen>
   );

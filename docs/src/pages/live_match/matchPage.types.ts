@@ -34,6 +34,11 @@ export interface MatchLogEntry {
   scoreSnapshot: { left: number; right: number };
 }
 
+export interface LiveTableWorkspaceFields {
+  live_table_url?: string | null;
+  liveTableUrl?: string | null;
+}
+
 export interface GameMatchPageProps {
   gameId: string;
   communityId?: string;
@@ -41,7 +46,7 @@ export interface GameMatchPageProps {
   token?: string;
   initialTeams?: MatchTeam[];
   initialPlayers?: MatchPlayer[];
-  initialWorkspace?: MatchWorkspaceResponse;
+  initialWorkspace?: MatchWorkspaceResponse & LiveTableWorkspaceFields;
   onOpenLineups: () => void;
   onBack: () => void;
 }
@@ -83,33 +88,40 @@ export function mapWorkspaceLogsForMatch(
   fallbackRight: number
 ): MatchLogEntry[] {
   const source = ws.action_logs ?? [];
+  const teamNameById = new Map((ws.teams ?? []).map((t) => [t.id, t.name]));
   const filtered = matchId
     ? source.filter((item) => item.match_id === matchId)
     : source;
 
-  return filtered.map((item) => {
-    const details = (item.details ?? {}) as Record<string, unknown>;
-    const leftVal = Number(details.score_left);
-    const rightVal = Number(details.score_right);
-    return {
-      id: item.id,
-      serverLogId: item.id,
-      timestamp: new Date(item.created_at).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }),
-      playerId: item.player_id ?? "",
-      playerName: item.player_name ?? "Игрок",
-      teamId: String(details.team_id ?? ""),
-      teamName: String(details.team_name ?? ""),
-      actionId: item.action_id,
-      actionTitle: item.action_title,
-      kind: "activity",
-      scoreSnapshot: {
-        left: Number.isFinite(leftVal) ? Math.max(0, leftVal) : fallbackLeft,
-        right: Number.isFinite(rightVal) ? Math.max(0, rightVal) : fallbackRight,
-      },
-    };
-  });
+  return filtered
+    .filter((item) => Boolean(item.action_title && item.action_title.trim()))
+    .map((item) => {
+      const details = (item.details ?? {}) as Record<string, unknown>;
+      const leftVal = Number(details.score_left);
+      const rightVal = Number(details.score_right);
+      const teamId = String(details.team_id ?? "");
+      const teamName =
+        String(details.team_name ?? "").trim() || teamNameById.get(teamId) || "";
+
+      return {
+        id: item.id,
+        serverLogId: item.id,
+        timestamp: new Date(item.created_at).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }),
+        playerId: item.player_id ?? "",
+        playerName: item.player_name ?? "Игрок",
+        teamId,
+        teamName,
+        actionId: item.action_id,
+        actionTitle: item.action_title.trim(),
+        kind: "activity",
+        scoreSnapshot: {
+          left: Number.isFinite(leftVal) ? Math.max(0, leftVal) : fallbackLeft,
+          right: Number.isFinite(rightVal) ? Math.max(0, rightVal) : fallbackRight,
+        },
+      };
+    });
 }

@@ -49,12 +49,22 @@ export function useLiveMatchSync({
   const isSyncingLiveMatch = liveSyncCount > 0;
   const syncQueueRef = useRef<Promise<string | null>>(Promise.resolve(null));
   const latestMatchIdRef = useRef<string | null>(activeMatchId);
+  const leftTeamIdRef = useRef<string>(leftTeamId);
+  const rightTeamIdRef = useRef<string>(rightTeamId);
   const scoreLeftRef = useRef<number>(scoreLeft);
   const scoreRightRef = useRef<number>(scoreRight);
 
   useEffect(() => {
     latestMatchIdRef.current = activeMatchId;
   }, [activeMatchId]);
+
+  useEffect(() => {
+    leftTeamIdRef.current = leftTeamId;
+  }, [leftTeamId]);
+
+  useEffect(() => {
+    rightTeamIdRef.current = rightTeamId;
+  }, [rightTeamId]);
 
   useEffect(() => {
     scoreLeftRef.current = scoreLeft;
@@ -66,8 +76,8 @@ export function useLiveMatchSync({
 
   const resolvePairTeamIds = useCallback(
     (overrideLeft?: string, overrideRight?: string): [string, string] | null => {
-      const candidateLeft = overrideLeft || leftTeamId;
-      const candidateRight = overrideRight || rightTeamId;
+      const candidateLeft = overrideLeft || leftTeamIdRef.current;
+      const candidateRight = overrideRight || rightTeamIdRef.current;
       const validIds = teams.map((t) => t.id).filter((id) => isUuid(id));
 
       let resolvedLeft = isUuid(candidateLeft)
@@ -85,7 +95,7 @@ export function useLiveMatchSync({
       }
       return [resolvedLeft, resolvedRight];
     },
-    [leftTeamId, rightTeamId, teams]
+    [teams]
   );
 
   const ensureLiveMatchId = useCallback(
@@ -105,6 +115,8 @@ export function useLiveMatchSync({
       const [teamAId, teamBId] = pair;
       const runTask = async (): Promise<string | null> => {
         const targetId = params.knownMatchId ?? latestMatchIdRef.current;
+        const payloadLeft = Math.max(0, scoreLeftRef.current);
+        const payloadRight = Math.max(0, scoreRightRef.current);
         setLiveSyncCount((c) => c + 1);
         try {
           const saved = await saveMatchResult(
@@ -115,8 +127,10 @@ export function useLiveMatchSync({
               team_b_id: teamBId,
               match_order: matchNumber,
               set_number: 1,
-              team_a_score: Math.max(0, params.nextLeft),
-              team_b_score: Math.max(0, params.nextRight),
+              team_a_score:
+                params.nextLeft === payloadLeft ? payloadLeft : Math.max(0, params.nextLeft),
+              team_b_score:
+                params.nextRight === payloadRight ? payloadRight : Math.max(0, params.nextRight),
               match_status: "live",
             },
             { apiBaseUrl }
@@ -124,11 +138,7 @@ export function useLiveMatchSync({
           const resolvedId = saved?.id ?? targetId ?? null;
           if (resolvedId) {
             latestMatchIdRef.current = resolvedId;
-          }
-          if (saved?.id && saved.id !== latestMatchIdRef.current) {
-            setActiveMatchId(saved.id);
-          } else if (saved?.id) {
-            setActiveMatchId(saved.id);
+            setActiveMatchId(resolvedId);
           }
           return resolvedId;
         } finally {
@@ -145,34 +155,60 @@ export function useLiveMatchSync({
 
   const handleChangeLeftTeam = useCallback(
     (nextLeftTeamId: string) => {
+      leftTeamIdRef.current = nextLeftTeamId;
       setLeftTeamId(nextLeftTeamId);
+
+      let nextRight = rightTeamIdRef.current;
+      if (nextRight === nextLeftTeamId) {
+        const altRight = teams.find((t) => t.id !== nextLeftTeamId)?.id;
+        if (altRight) {
+          nextRight = altRight;
+          rightTeamIdRef.current = altRight;
+          setRightTeamId(altRight);
+        }
+      }
+
       const currentId = latestMatchIdRef.current;
       if (currentId && isUuid(currentId)) {
         void ensureLiveMatchId({
           nextLeft: scoreLeftRef.current,
           nextRight: scoreRightRef.current,
           overrideLeftTeamId: nextLeftTeamId,
+          overrideRightTeamId: nextRight,
           knownMatchId: currentId,
         });
       }
     },
-    [ensureLiveMatchId, setLeftTeamId]
+    [ensureLiveMatchId, setLeftTeamId, setRightTeamId, teams]
   );
 
   const handleChangeRightTeam = useCallback(
     (nextRightTeamId: string) => {
+      rightTeamIdRef.current = nextRightTeamId;
       setRightTeamId(nextRightTeamId);
+
+      let nextLeft = leftTeamIdRef.current;
+      if (nextLeft === nextRightTeamId) {
+        const altLeft = teams.find((t) => t.id !== nextRightTeamId)?.id;
+        if (altLeft) {
+          nextLeft = altLeft;
+          leftTeamIdRef.current = altLeft;
+          setLeftTeamId(altLeft);
+        }
+      }
+
       const currentId = latestMatchIdRef.current;
       if (currentId && isUuid(currentId)) {
         void ensureLiveMatchId({
           nextLeft: scoreLeftRef.current,
           nextRight: scoreRightRef.current,
+          overrideLeftTeamId: nextLeft,
           overrideRightTeamId: nextRightTeamId,
           knownMatchId: currentId,
         });
       }
     },
-    [ensureLiveMatchId, setRightTeamId]
+    [ensureLiveMatchId, setLeftTeamId, setRightTeamId, teams]
   );
 
   const handleSwipeSide = useCallback(

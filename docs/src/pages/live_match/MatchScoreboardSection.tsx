@@ -55,6 +55,8 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     const el = boxRef.current;
     if (!el) return;
 
+    el.style.touchAction = "none";
+
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length > 0) {
         startYRef.current = e.touches[0].clientY;
@@ -93,17 +95,33 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     if (e.pointerType === "touch") return;
     startYRef.current = e.clientY;
     triggeredRef.current = false;
+
+    const onWindowPointerMove = (ev: PointerEvent) => {
+      if (startYRef.current === null) return;
+      tryStep(ev.clientY - startYRef.current);
+    };
+
+    const onWindowPointerUp = () => {
+      startYRef.current = null;
+      triggeredRef.current = false;
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerUp);
+    };
+
+    window.addEventListener("pointermove", onWindowPointerMove);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerUp);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch" || startYRef.current === null) return;
-    tryStep(e.clientY - startYRef.current);
-  };
-
-  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch") return;
-    startYRef.current = null;
-    triggeredRef.current = false;
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      onSwipeDelta(side, 1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      onSwipeDelta(side, -1);
+    }
   };
 
   const animClass =
@@ -120,9 +138,7 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
       tabIndex={0}
       aria-label={`${label}: ${value}`}
       onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
+      onKeyDown={handleKeyDown}
       className="card bg-dark text-light border border-secondary text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
     >
       <div

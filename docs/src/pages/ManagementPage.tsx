@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -15,11 +15,12 @@ type ManagementSection = "games" | "announcements" | "signup" | "settings" | "ga
 
 interface ManagementPageProps {
   community: UserCommunity;
-  token?: string;
+  token?: string | null;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
-function resolveAuthToken(explicitToken?: string): string {
+function resolveAuthToken(explicitToken?: string | null): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
   }
@@ -53,6 +54,7 @@ function resolveAuthToken(explicitToken?: string): string {
 export const ManagementPage: React.FC<ManagementPageProps> = ({
   community,
   token,
+  apiBaseUrl,
   onBack,
 }) => {
   const [section, setSection] = useState<ManagementSection | null>(null);
@@ -60,6 +62,11 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   const resolvedToken = resolveAuthToken(token);
   const communityId = String(community.id);
   const isManager = isManagerRole(community.role);
+
+  useEffect(() => {
+    setSection(null);
+    setSelectedGameId(null);
+  }, [communityId]);
 
   if (!isManager) {
     return (
@@ -72,7 +79,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   }
 
   const openSection = (nextSection: ManagementSection) => {
-    if (nextSection === "signup") {
+    if (nextSection === "signup" || nextSection === "games") {
       setSelectedGameId(null);
     }
     setSection(nextSection);
@@ -120,6 +127,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
         >
           <div data-bs-theme="dark">
             <SignupGameDetails
+              apiBaseUrl={apiBaseUrl}
               communityId={communityId}
               gameId={selectedGameId}
               token={resolvedToken}

@@ -6,6 +6,7 @@ import { getSelectedCommunityId } from "../../features/auth/session-store";
 
 interface ManagementSettingsPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
@@ -34,12 +35,20 @@ function resolveAuthToken(): string {
   return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
 }
 
+function resolveApiPrefix(apiBaseUrl?: string): string {
+  const cleaned = (apiBaseUrl ?? "").trim().replace(/\/+$/, "");
+  if (!cleaned) return "/api";
+  return cleaned.endsWith("/api") ? cleaned : `${cleaned}/api`;
+}
+
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   community,
+  apiBaseUrl,
   onBack,
 }) => {
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
+  const apiPrefix = resolveApiPrefix(apiBaseUrl);
 
   const [form, setForm] = useState<SettingsFormState>({
     is_active: community.is_active ?? true,
@@ -55,6 +64,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      is_active: community.is_active ?? true,
+    }));
+  }, [community.id, community.is_active]);
+
+  useEffect(() => {
     if (!communityId) return;
     let cancelled = false;
 
@@ -63,7 +79,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       setError(null);
       try {
         const token = resolveAuthToken();
-        const res = await fetch(`/api/communities/${communityId}/presets/default`, {
+        const res = await fetch(`${apiPrefix}/communities/${communityId}/presets/default`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!res.ok) {
@@ -104,7 +120,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [communityId]);
+  }, [apiPrefix, communityId]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!communityId || saving || !isManager) return;
@@ -114,7 +131,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
     const token = resolveAuthToken();
     try {
-      const commRes = await fetch(`/api/communities/${communityId}`, {
+      const commRes = await fetch(`${apiPrefix}/communities/${communityId}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -151,7 +168,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         is_default: true,
       };
 
-      const presetRes = await fetch(`/api/communities/${communityId}/presets/default`, {
+      const presetRes = await fetch(`${apiPrefix}/communities/${communityId}/presets/default`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -167,6 +184,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       if (typeof savedPreset.id === "string") {
         setPresetId(savedPreset.id);
       }
+      setPresetRaw({ ...presetPayload, ...savedPreset });
       setSavedMessage("Настройки сообщества и игр успешно сохранены");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сохранить настройки");
@@ -174,6 +192,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       setSaving(false);
     }
   };
+
   return (
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">

@@ -34,8 +34,13 @@ export interface UpsertCommunityPresetRequest {
   is_default: boolean;
 }
 
+function withApiPrefix(path: string): string {
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  return /^\/api(\/|$)/i.test(clean) ? clean : `/api${clean}`;
+}
+
 function presetsCollectionPath(communityId: string): string {
-  return `/communities/${encodeURIComponent(communityId.trim())}/presets`;
+  return withApiPrefix(`/communities/${encodeURIComponent(communityId.trim())}/presets`);
 }
 
 function presetItemPath(communityId: string, presetId: string): string {

@@ -33,11 +33,16 @@ function normalizeCommunitiesList(
   return [];
 }
 
+function withApiPrefix(path: string): string {
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  return /^\/api(\/|$)/i.test(clean) ? clean : `/api${clean}`;
+}
+
 export async function fetchMyCommunities(
   token: string,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<UserCommunity[]> {
-  const raw = await apiRequest<UserCommunitiesListResponse>('/communities', {
+  const raw = await apiRequest<UserCommunitiesListResponse>(withApiPrefix('/communities'), {
     ...options,
     method: 'GET',
     token: token?.trim() || undefined,

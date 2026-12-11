@@ -78,7 +78,11 @@ export interface AnnouncementResponse {
 
 function resolveAnnouncementsUrl(path: string, apiBaseUrl?: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  return buildApiUrl(apiBaseUrl, cleanPath);
+  const base = (apiBaseUrl ?? '').trim().replace(/\/+$/, '');
+  const hasApiInBase = /\/api$/i.test(base);
+  const hasApiInPath = /^\/api(\/|$)/i.test(cleanPath);
+  const normalizedPath = hasApiInBase || hasApiInPath ? cleanPath : `/api${cleanPath}`;
+  return buildApiUrl(apiBaseUrl, normalizedPath);
 }
 
 function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {

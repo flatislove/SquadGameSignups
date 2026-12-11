@@ -71,6 +71,7 @@ class VenuesService:
         venue_id: UUID,
         payload: VenueUpdateRequest,
     ) -> Venue:
+        await self._communities.get_community_or_404(community_id)
         await self._communities.ensure_manager(community_id, tg_user_id)
         venue = await self._get_venue_or_404(community_id, venue_id)
 
@@ -119,6 +120,7 @@ class VenuesService:
         community_id: UUID,
         venue_id: UUID,
     ) -> None:
+        await self._communities.get_community_or_404(community_id)
         await self._communities.ensure_manager(community_id, tg_user_id)
         venue = await self._get_venue_or_404(community_id, venue_id)
         try:

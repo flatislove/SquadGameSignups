@@ -18,6 +18,7 @@ export interface AnnouncementCreateRequest {
   price?: number | string | null;
   organizer?: string | null;
   payment_details?: string | null;
+  open_signup?: boolean;
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
   target_chat_id?: number | null;
@@ -63,12 +64,40 @@ function resolveAnnouncementsUrl(path: string, apiBaseUrl?: string): string {
   return buildApiUrl(apiBaseUrl, `/api${cleanPath}`);
 }
 
-export function fetchCommunityAnnouncements(
+function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
+  if (Array.isArray(raw)) {
+    return raw as AnnouncementResponse[];
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.items)) {
+      return obj.items as AnnouncementResponse[];
+    }
+    if (Array.isArray(obj.announcements)) {
+      return obj.announcements as AnnouncementResponse[];
+    }
+    if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) {
+      const nested = obj.data as Record<string, unknown>;
+      if (Array.isArray(nested.items)) {
+        return nested.items as AnnouncementResponse[];
+      }
+      if (Array.isArray(nested.announcements)) {
+        return nested.announcements as AnnouncementResponse[];
+      }
+    }
+    if (Array.isArray(obj.data)) {
+      return obj.data as AnnouncementResponse[];
+    }
+  }
+  return [];
+}
+
+export async function fetchCommunityAnnouncements(
   communityId: string,
   token: string,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse[]> {
-  return (apiRequest as <T>(
+  const raw = await (apiRequest as <T>(
     url: string,
     init: Record<string, unknown>,
   ) => Promise<T>)(
@@ -79,6 +108,7 @@ export function fetchCommunityAnnouncements(
       ...(apiBaseUrl ? { apiBaseUrl } : {}),
     },
   );
+  return normalizeAnnouncementsList(raw);
 }
 
 export function createAnnouncement(

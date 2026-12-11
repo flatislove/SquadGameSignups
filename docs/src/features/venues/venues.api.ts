@@ -15,7 +15,7 @@ export interface VenueCreateInput {
 }
 
 export interface VenueUpdateInput {
-  name: string;
+  name?: string;
   map_link?: string | null;
 }
 

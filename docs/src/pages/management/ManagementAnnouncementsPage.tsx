@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { getSessionToken } from "../../features/auth/session-store";
@@ -10,7 +10,10 @@ import {
   type AnnouncementResponse,
   type AnnouncementUpdateRequest,
 } from "../../features/announcements/announcements.api";
-import { fetchCommunityGames, type GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
+import {
+  fetchCommunityGames,
+  type GameSummaryItem,
+} from "../../features/match-tracker/match-tracker.api";
 import { SubScreen } from "../../components/SubScreen";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
 
@@ -21,8 +24,170 @@ interface Props {
   onBack: () => void;
 }
 
+interface CommunityPresetItem {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  title?: string;
+  body?: string;
+  targetChatId?: number | null;
+  openSignup?: boolean;
+  publishMode?: "immediate" | "scheduled";
+  publishAt?: string;
+  gameId?: string;
+}
+
 const tokenOf = (token?: string) => token?.trim() || getSessionToken() || "";
 const formatTime = (value?: string | null) => (value || "").slice(0, 5);
+
+function unwrapJsonObject(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) {
+    return obj.data as Record<string, unknown>;
+  }
+  return obj;
+}
+
+function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const settings =
+    item.settings && typeof item.settings === "object" && !Array.isArray(item.settings)
+      ? (item.settings as Record<string, unknown>)
+      : item;
+
+  const rawChat =
+    settings.target_chat_id ??
+    settings.targetChatId ??
+    settings.chat_id ??
+    settings.chatId ??
+    item.target_chat_id ??
+    item.chat_id ??
+    null;
+  const parsedChat =
+    typeof rawChat === "number"
+      ? rawChat
+      : typeof rawChat === "string" && rawChat.trim()
+        ? Number(rawChat.trim())
+        : null;
+
+  const rawMode = String(
+    settings.publish_mode ?? settings.publishMode ?? settings.mode ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const publishMode: "immediate" | "scheduled" | undefined =
+    rawMode === "scheduled" ? "scheduled" : rawMode === "immediate" ? "immediate" : undefined;
+
+  const rawPublishAt = String(
+    settings.publish_at ?? settings.publishAt ?? ""
+  ).trim();
+
+  const rawOpenSignup =
+    settings.open_signup ?? settings.openSignup ?? item.open_signup ?? undefined;
+
+  const name = String(
+    item.name ?? item.preset_name ?? settings.preset_name ?? settings.name ?? `Пресет #${index + 1}`
+  ).trim();
+
+  const title =
+    typeof (settings.title ?? settings.announcement_title ?? item.title) === "string"
+      ? String(settings.title ?? settings.announcement_title ?? item.title)
+      : undefined;
+
+  const body =
+    typeof (settings.body ?? settings.announcement_body ?? settings.text ?? item.body) === "string"
+      ? String(settings.body ?? settings.announcement_body ?? settings.text ?? item.body)
+      : undefined;
+
+  const gameId =
+    typeof (settings.game_id ?? settings.gameId ?? item.game_id) === "string"
+      ? String(settings.game_id ?? settings.gameId ?? item.game_id)
+      : undefined;
+
+  return {
+    id: String(item.id ?? item.preset_id ?? `preset-${index}`),
+    name,
+    isDefault: Boolean(
+      item.is_default ?? item.isDefault ?? settings.is_default ?? settings.isDefault ?? index === 0
+    ),
+    title,
+    body,
+    targetChatId:
+      parsedChat !== null && Number.isSafeInteger(parsedChat) && parsedChat !== 0
+        ? parsedChat
+        : null,
+    openSignup: typeof rawOpenSignup === "boolean" ? rawOpenSignup : undefined,
+    publishMode,
+    publishAt: rawPublishAt ? rawPublishAt.slice(0, 16) : undefined,
+    gameId,
+  };
+}
+
+function applyGamePlaceholders(template: string, game?: GameSummaryItem): string {
+  if (!template) return "";
+  if (!game) return template;
+  return template
+    .replace(/\{title\}/gi, game.title || "")
+    .replace(/\{game_title\}/gi, game.title || "")
+    .replace(/\{date\}/gi, game.game_date || "")
+    .replace(/\{game_date\}/gi, game.game_date || "")
+    .replace(/\{time\}/gi, formatTime(game.start_time))
+    .replace(/\{start_time\}/gi, formatTime(game.start_time));
+}
+
+async function fetchCommunityPresets(
+  baseUrl: string,
+  communityId: string,
+  authToken: string
+): Promise<CommunityPresetItem[]> {
+  const headers: Record<string, string> = {};
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
+  const candidatePaths = [
+    `/communities/${communityId}/presets`,
+    `/communities/${communityId}/game-presets`,
+    `/communities/${communityId}/settings`,
+  ];
+
+  for (const path of candidatePaths) {
+    const res = await fetch(`${baseUrl}${path}`, { headers });
+    if (res.status === 404) {
+      continue;
+    }
+    if (!res.ok) {
+      throw new Error(`Не удалось загрузить пресеты (${res.status})`);
+    }
+
+    const json = await res.json();
+    const root = unwrapJsonObject(json);
+    const listCandidate = Array.isArray(json)
+      ? json
+      : Array.isArray(root.presets)
+        ? root.presets
+        : Array.isArray(root.items)
+          ? root.items
+          : Array.isArray(root.game_presets)
+            ? root.game_presets
+            : [];
+
+    if (listCandidate.length > 0) {
+      return listCandidate
+        .map((item, idx) => parsePresetItem(item, idx))
+        .filter((p): p is CommunityPresetItem => p !== null);
+    }
+
+    if (root.settings && typeof root.settings === "object") {
+      const single = parsePresetItem(root, 0);
+      return single ? [single] : [];
+    }
+  }
+
+  return [];
+}
 
 export const ManagementAnnouncementsPage: React.FC<Props> = ({
   community,
@@ -44,11 +209,25 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
   const announcementsQuery = useQuery<AnnouncementResponse[], Error>({
     queryKey: ["announcements", communityId, effectiveBaseUrl],
-    queryFn: () => fetchCommunityAnnouncements(communityId, authToken),
+    queryFn: () => fetchCommunityAnnouncements(communityId, authToken, effectiveBaseUrl),
     enabled: Boolean(communityId && authToken),
     refetchOnMount: "always",
   });
 
+  const presetsQuery = useQuery<CommunityPresetItem[], Error>({
+    queryKey: ["community-game-presets", communityId, effectiveBaseUrl],
+    queryFn: () => fetchCommunityPresets(effectiveBaseUrl, communityId, authToken),
+    enabled: Boolean(communityId),
+    refetchOnMount: "always",
+  });
+
+  const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
+  const defaultPreset = useMemo(
+    () => presets.find((p) => p.isDefault) ?? presets[0] ?? null,
+    [presets]
+  );
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [gameId, setGameId] = useState("");
   const [chatId, setChatId] = useState(String(community.chat_id || ""));
   const [title, setTitle] = useState("");
@@ -61,28 +240,92 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const games = gamesQuery.data ?? [];
+  const appliedDefaultCommunityRef = useRef<string | null>(null);
+  const games = useMemo(() => gamesQuery.data ?? [], [gamesQuery.data]);
+  const selectedGame = useMemo(
+    () => games.find((game) => game.id === gameId),
+    [games, gameId]
+  );
+
+  const applyPresetToForm = (preset: CommunityPresetItem, targetGame?: GameSummaryItem) => {
+    setSelectedPresetId(preset.id);
+    if (preset.gameId && games.some((g) => g.id === preset.gameId)) {
+      setGameId(preset.gameId);
+    }
+    if (preset.targetChatId) {
+      setChatId(String(preset.targetChatId));
+    } else if (community.chat_id) {
+      setChatId(String(community.chat_id));
+    }
+    if (typeof preset.title === "string") {
+      setTitle(applyGamePlaceholders(preset.title, targetGame));
+    }
+    if (typeof preset.body === "string") {
+      setBody(applyGamePlaceholders(preset.body, targetGame));
+    }
+    if (typeof preset.openSignup === "boolean") {
+      setOpenSignup(preset.openSignup);
+    }
+    if (preset.publishMode) {
+      setMode(preset.publishMode);
+    }
+    if (typeof preset.publishAt === "string") {
+      setPublishAt(preset.publishAt);
+    }
+  };
+
   useEffect(() => {
-    if (!gameId && games.length) setGameId(games[0].id);
-  }, [gameId, games]);
+    appliedDefaultCommunityRef.current = null;
+    setSelectedPresetId("");
+  }, [communityId]);
+
   useEffect(() => {
-    if (community.chat_id && !chatId) setChatId(String(community.chat_id));
+    if (!gameId && games.length) {
+      const preferredId =
+        defaultPreset?.gameId && games.some((g) => g.id === defaultPreset.gameId)
+          ? defaultPreset.gameId
+          : games[0].id;
+      setGameId(preferredId);
+    }
+  }, [defaultPreset, gameId, games]);
+
+  useEffect(() => {
+    if (community.chat_id && !chatId) {
+      setChatId(String(community.chat_id));
+    }
   }, [chatId, community.chat_id]);
 
-  const selected = games.find((game) => game.id === gameId);
+  useEffect(() => {
+    if (editing) return;
+    if (!defaultPreset) return;
+    if (appliedDefaultCommunityRef.current === communityId) return;
+
+    appliedDefaultCommunityRef.current = communityId;
+    const initialGame =
+      (defaultPreset.gameId && games.find((g) => g.id === defaultPreset.gameId)) ||
+      games.find((g) => g.id === gameId) ||
+      games[0];
+    applyPresetToForm(defaultPreset, initialGame);
+  }, [communityId, defaultPreset, editing, gameId, games]);
+
   const reset = () => {
     setEditing(null);
-    setTitle("");
-    setBody("");
-    setOpenSignup(true);
-    setMode("immediate");
-    setPublishAt("");
+    if (defaultPreset) {
+      applyPresetToForm(defaultPreset, selectedGame ?? games[0]);
+    } else {
+      setTitle("");
+      setBody("");
+      setOpenSignup(true);
+      setMode("immediate");
+      setPublishAt("");
+    }
   };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
     setNotice(null);
+
     const parsedChat = Number(chatId);
     if (!Number.isSafeInteger(parsedChat) || !parsedChat) {
       setError("Укажите корректный target_chat_id.");
@@ -96,10 +339,13 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
       setError("Укажите время публикации.");
       return;
     }
+
     setBusy(true);
     try {
       const publish_at = mode === "scheduled" ? new Date(publishAt).toISOString() : null;
-      const resolvedTitle = title.trim() || selected?.title || "Игра";
+      const resolvedTitle = title.trim() || selectedGame?.title || "Игра";
+      const activePresetId = selectedPresetId || defaultPreset?.id || null;
+
       if (editing) {
         const updatePayload: AnnouncementUpdateRequest = {
           title: title.trim() || undefined,
@@ -108,24 +354,27 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
           publish_mode: mode,
           publish_at,
         };
-        await updateAnnouncement(editing.id, updatePayload, authToken);
+        await updateAnnouncement(editing.id, updatePayload, authToken, effectiveBaseUrl);
       } else {
-        const createPayload = {
+        const createPayload: AnnouncementCreateRequest = {
           community_id: communityId,
           game_id: gameId,
+          preset_id: activePresetId,
           title: resolvedTitle,
           body,
           target_chat_id: parsedChat,
           publish_mode: mode,
           publish_at,
           ...(openSignup ? { open_signup: true } : {}),
-        } as AnnouncementCreateRequest;
-        await createAnnouncement(createPayload, authToken);
+        };
+        await createAnnouncement(createPayload, authToken, effectiveBaseUrl);
       }
+
+      const wasEditing = Boolean(editing);
       await Promise.all([announcementsQuery.refetch(), gamesQuery.refetch()]);
       reset();
       setNotice(
-        editing
+        wasEditing
           ? "Анонс обновлён."
           : openSignup
             ? mode === "scheduled"
@@ -152,11 +401,15 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     setPublishAt(item.publish_at ? item.publish_at.slice(0, 16) : "");
   };
 
+  const announcements = announcementsQuery.data ?? [];
+
   return (
     <SubScreen title="Анонсы" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
-        {error && <div className="alert alert-danger py-2 small">{error}</div>}
-        {notice && <div className="alert alert-success py-2 small">{notice}</div>}
+        {error && <div className="alert alert-danger py-2 small mb-0">{error}</div>}
+        {notice && <div className="alert alert-success py-2 small mb-0">{notice}</div>}
+
+        {/* Блок 1: Форма создания / редактирования анонса */}
         <form onSubmit={submit} className="card bg-body-tertiary border-secondary-subtle">
           <div className="card-body d-grid gap-2">
             <div className="d-flex justify-content-between align-items-center">
@@ -173,6 +426,33 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 </button>
               )}
             </div>
+
+            {!editing && presets.length > 0 && (
+              <div className="d-grid gap-1">
+                <label className="small text-body-secondary">
+                  Пресет настроек по умолчанию
+                </label>
+                <select
+                  className="form-select form-select-sm"
+                  value={selectedPresetId || defaultPreset?.id || ""}
+                  onChange={(e) => {
+                    const chosen = presets.find((p) => p.id === e.target.value);
+                    if (chosen) {
+                      applyPresetToForm(chosen, selectedGame);
+                    }
+                  }}
+                  disabled={busy || presetsQuery.isLoading}
+                >
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                      {preset.isDefault ? " (по умолчанию)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {!editing && (
               <select
                 className="form-select form-select-sm"
@@ -181,8 +461,15 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   const nextId = e.target.value;
                   setGameId(nextId);
                   const nextGame = games.find((g) => g.id === nextId);
-                  if (!title.trim() && nextGame?.title) {
+                  const activePreset =
+                    presets.find((p) => p.id === selectedPresetId) ?? defaultPreset;
+                  if (activePreset?.title) {
+                    setTitle(applyGamePlaceholders(activePreset.title, nextGame));
+                  } else if (!title.trim() && nextGame?.title) {
                     setTitle(nextGame.title);
+                  }
+                  if (activePreset?.body) {
+                    setBody(applyGamePlaceholders(activePreset.body, nextGame));
                   }
                 }}
                 disabled={busy || gamesQuery.isLoading}
@@ -195,6 +482,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 ))}
               </select>
             )}
+
             <input
               className="form-control form-control-sm"
               placeholder="Заголовок"
@@ -202,6 +490,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               onChange={(e) => setTitle(e.target.value)}
               disabled={busy}
             />
+
             <textarea
               className="form-control form-control-sm"
               rows={4}
@@ -210,6 +499,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               onChange={(e) => setBody(e.target.value)}
               disabled={busy}
             />
+
             <input
               type="number"
               className="form-control form-control-sm"
@@ -218,6 +508,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               onChange={(e) => setChatId(e.target.value)}
               disabled={busy}
             />
+
             {!editing && (
               <div className="form-check form-switch my-1">
                 <input
@@ -233,8 +524,9 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 </label>
               </div>
             )}
+
             <div className="row g-2">
-              <div className="col-6">
+              <div className={mode === "scheduled" ? "col-6" : "col-12"}>
                 <select
                   className="form-select form-select-sm"
                   value={mode}
@@ -257,6 +549,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 </div>
               )}
             </div>
+
             <button disabled={busy} className="btn btn-info text-dark fw-semibold">
               {busy
                 ? "Сохранение..."
@@ -266,32 +559,52 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
             </button>
           </div>
         </form>
+
+        {/* Блок 2: Карточки прошлых анонсов */}
         <section className="card bg-body-tertiary border-secondary-subtle">
           <div className="card-body">
             <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
-              Анонсы
+              Прошлые анонсы
             </div>
             {announcementsQuery.isLoading ? (
               <div className="small text-body-secondary">Загрузка...</div>
-            ) : (announcementsQuery.data ?? []).length === 0 ? (
-              <div className="small text-body-secondary">Анонсов пока нет.</div>
+            ) : announcements.length === 0 ? (
+              <div className="small text-body-secondary">Прошлых анонсов пока нет.</div>
             ) : (
               <div className="d-grid gap-2">
-                {(announcementsQuery.data ?? []).map((item) => (
-                  <button
+                {announcements.map((item) => (
+                  <div
                     key={item.id}
-                    type="button"
-                    className="btn text-start border border-secondary-subtle text-light"
+                    role="button"
+                    tabIndex={0}
+                    className="card bg-dark border-secondary-subtle text-light"
+                    style={{ cursor: "pointer" }}
                     onClick={() => beginEdit(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        beginEdit(item);
+                      }
+                    }}
                   >
-                    <div className="fw-semibold">{item.title || "Анонс"}</div>
-                    <div className="small text-body-secondary">
-                      {item.status} · chat {item.target_chat_id ?? "—"}
-                      {item.publish_at
-                        ? ` · ${new Date(item.publish_at).toLocaleString("ru-RU")}`
-                        : ""}
+                    <div className="card-body py-2 px-3">
+                      <div className="d-flex justify-content-between align-items-start gap-2">
+                        <div className="fw-semibold">{item.title || "Анонс"}</div>
+                        <span className="badge text-bg-secondary">{item.status}</span>
+                      </div>
+                      {item.body && (
+                        <div className="small text-body-secondary mt-1 text-break">
+                          {item.body}
+                        </div>
+                      )}
+                      <div className="small text-body-secondary mt-1">
+                        chat {item.target_chat_id ?? "—"}
+                        {item.publish_at
+                          ? ` · ${new Date(item.publish_at).toLocaleString("ru-RU")}`
+                          : ""}
+                      </div>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

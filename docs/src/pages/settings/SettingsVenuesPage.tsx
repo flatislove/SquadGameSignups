@@ -22,12 +22,32 @@ const normalizeMapLink = (value: string): string | null => {
   return trimmed ? trimmed : null;
 };
 
+function resolveToken(): string {
+  const stored = getSessionToken();
+  if (stored && stored.trim()) {
+    return stored.trim();
+  }
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of ['squad_session_token', 'auth_token', 'access_token', 'token', 'initData']) {
+      try {
+        const val = storage.getItem(key);
+        if (val && val.trim()) {
+          return val.trim();
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+  }
+  return '';
+}
+
 export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   community,
   onBack,
 }) => {
   const queryClient = useQueryClient();
-  const token = getSessionToken();
+  const token = resolveToken();
   const queryKey = ['venues', community.id] as const;
 
   const [name, setName] = useState('');
@@ -48,7 +68,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
 
   const venuesQuery = useQuery<Venue[], ProblemDetails>({
     queryKey,
-    queryFn: () => fetchVenues(community.id, token!),
+    queryFn: () => fetchVenues(community.id, token),
     enabled: Boolean(token),
   });
 
@@ -60,7 +80,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     ProblemDetails,
     { name: string; map_link: string | null }
   >({
-    mutationFn: (payload) => createVenue(community.id, payload, token!),
+    mutationFn: (payload) => createVenue(community.id, payload, token),
     onSuccess: async () => {
       setActionError(null);
       setName('');
@@ -80,7 +100,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         community.id,
         venueId,
         { name: nextName, map_link: nextMapLink },
-        token!,
+        token,
       ),
     onSuccess: async () => {
       setActionError(null);
@@ -95,7 +115,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const deleteMutation = useMutation<void, ProblemDetails, string>({
     mutationFn: async (venueId) => {
       setDeletingId(venueId);
-      await deleteVenue(community.id, venueId, token!);
+      await deleteVenue(community.id, venueId, token);
     },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
@@ -254,7 +274,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
             {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
             <button
               type="button"
-              className="btn btn-sm btn-outline-danger mt-2"
+              className="btn btn-sm btn-outline-light mt-2"
               onClick={() => venuesQuery.refetch()}
             >
               Повторить

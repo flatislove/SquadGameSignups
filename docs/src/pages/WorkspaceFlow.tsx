@@ -294,12 +294,17 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
         <ManagementPage
           community={community}
           token={resolvedToken}
+          apiBaseUrl={resolvedApiBaseUrl}
           onBack={() => setView("menu")}
         />
       );
     }
     return (
-      <SettingsPage community={community} onBack={() => setView("menu")} />
+      <SettingsPage
+        community={community}
+        apiBaseUrl={resolvedApiBaseUrl}
+        onBack={() => setView("menu")}
+      />
     );
   };
 

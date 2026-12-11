@@ -159,6 +159,16 @@ class GameResponse(BaseModel):
 
     @computed_field
     @property
+    def confirmed_count(self) -> int:
+        return min(self.signups_count, self.player_limit)
+
+    @computed_field
+    @property
+    def reserve_count(self) -> int:
+        return max(0, self.signups_count - self.player_limit)
+
+    @computed_field
+    @property
     def starts_at(self) -> datetime:
         return datetime.combine(self.game_date, self.start_time, tzinfo=timezone.utc)
 

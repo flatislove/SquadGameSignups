@@ -108,7 +108,12 @@ export interface MatchTrackerApiOptions {
 }
 
 function resolveApiUrl(path: string, explicitBaseUrl?: string): string {
-  const normalizedPath = path.startsWith('/api/') ? path : `/api${path.startsWith('/') ? path : `/${path}`}`;
+  const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, '');
+  const trimmedPath = path.startsWith('/') ? path : `/${path}`;
+  const normalizedPath =
+    cleanExplicit?.endsWith('/api') || trimmedPath.startsWith('/api/')
+      ? trimmedPath
+      : `/api${trimmedPath}`;
   return buildApiUrl(explicitBaseUrl, normalizedPath);
 }
 
@@ -132,6 +137,34 @@ async function handleJson<T>(res: Response, fallback: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+function normalizeGamesList(raw: unknown): GameSummaryItem[] {
+  if (Array.isArray(raw)) {
+    return raw as GameSummaryItem[];
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.items)) {
+      return obj.items as GameSummaryItem[];
+    }
+    if (Array.isArray(obj.games)) {
+      return obj.games as GameSummaryItem[];
+    }
+    if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) {
+      const nested = obj.data as Record<string, unknown>;
+      if (Array.isArray(nested.items)) {
+        return nested.items as GameSummaryItem[];
+      }
+      if (Array.isArray(nested.games)) {
+        return nested.games as GameSummaryItem[];
+      }
+    }
+    if (Array.isArray(obj.data)) {
+      return obj.data as GameSummaryItem[];
+    }
+  }
+  return [];
+}
+
 export async function fetchCommunityGames(
   communityId: string,
   options?: MatchTrackerApiOptions,
@@ -140,7 +173,11 @@ export async function fetchCommunityGames(
     resolveApiUrl(`/communities/${communityId}/games`, options?.apiBaseUrl),
     { headers: buildHeaders(options) },
   );
-  return handleJson<GameSummaryItem[]>(res, 'Не удалось загрузить игры/анонсы группы');
+  const raw = await handleJson<unknown>(
+    res,
+    'Не удалось загрузить игры/анонсы группы',
+  );
+  return normalizeGamesList(raw);
 }
 
 export async function fetchMatchWorkspace(

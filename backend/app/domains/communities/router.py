@@ -17,6 +17,8 @@ from backend.app.domains.communities.schemas import (
     CommunityUpdateRequest,
 )
 from backend.app.domains.communities.service import CommunitiesService
+from backend.app.domains.games.schemas import GameResponse
+from backend.app.domains.games.service import GamesService
 
 router = APIRouter(prefix="/communities", tags=["communities"])
 
@@ -69,6 +71,20 @@ async def update_community(
     service = CommunitiesService(session, bot=_get_bot(request))
     community = await service.update_community(tg_user_id, community_id, payload)
     return CommunityResponse.model_validate(community)
+
+
+@router.get("/{community_id}/games", response_model=list[GameResponse])
+async def list_community_games(
+    community_id: UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[GameResponse]:
+    service = GamesService(session, bot=_get_bot(request))
+    return await service.list_community_games(
+        community_id=community_id,
+        tg_user_id=tg_user_id,
+    )
 
 
 @router.get("/{community_id}/presets/default", response_model=CommunityPresetResponse)

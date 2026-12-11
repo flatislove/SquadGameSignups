@@ -45,6 +45,44 @@ def _normalize_details(raw_details: Any) -> dict[str, Any]:
     return {}
 
 
+def _format_live_table_text(
+    game: dict[str, Any],
+    teams_rows: list[dict[str, Any]],
+    matches_rows: list[dict[str, Any]],
+) -> str:
+    team_names: dict[str, str] = {
+        str(t["id"]): str(t.get("name") or "Команда") for t in teams_rows
+    }
+    title = str(game.get("title") or "Матч")
+    game_date = str(game.get("game_date") or "")
+    start_time = str(game.get("start_time") or "")
+
+    header_parts = [p for p in (title, game_date, start_time) if p]
+    lines: list[str] = [f"<b>{' · '.join(header_parts)}</b>"]
+
+    if matches_rows:
+        lines.append("")
+        lines.append("<b>Матчи:</b>")
+        for m in matches_rows:
+            order = m.get("match_order", "")
+            left_name = team_names.get(str(m.get("team_a_id")), "Команда А")
+            right_name = team_names.get(str(m.get("team_b_id")), "Команда Б")
+            score_a = m.get("team_a_score", 0)
+            score_b = m.get("team_b_score", 0)
+            status_mark = "✅" if m.get("match_status") == "finished" else "🏐"
+            prefix = f"№{order} " if order != "" else ""
+            lines.append(
+                f"{status_mark} {prefix}{left_name} <b>{score_a}:{score_b}</b> {right_name}"
+            )
+    elif teams_rows:
+        lines.append("")
+        lines.append("<b>Команды:</b>")
+        for idx, t in enumerate(teams_rows, start=1):
+            lines.append(f"{idx}. {t.get('name') or 'Команда'}")
+
+    return "\n".join(lines)
+
+
 class MatchTrackerService:
     def __init__(self, session: AsyncSession, bot: Any | None = None) -> None:
         self._session = session
@@ -160,6 +198,71 @@ class MatchTrackerService:
             substitutions=[SubstitutionItem(**r) for r in subs_rows],
             action_logs=[ActionLogItem(**r) for r in logs_rows],
         )
+
+    async def publish_or_update_live_table(
+        self,
+        *,
+        game_id: UUID,
+        tg_user_id: int,
+    ) -> dict[str, Any]:
+        game = await self._get_game_and_check_access(tg_user_id, game_id)
+        teams_rows = await self._repo.list_game_teams(game_id)
+        matches_rows = await self._repo.list_game_matches(game_id)
+
+        text = _format_live_table_text(game, teams_rows, matches_rows)
+        settings_obj = game.get("settings") if isinstance(game.get("settings"), dict) else {}
+        live_table_meta = (
+            settings_obj.get("live_table")
+            if isinstance(settings_obj.get("live_table"), dict)
+            else {}
+        )
+
+        chat_id = (
+            game.get("chat_id")
+            or live_table_meta.get("chat_id")
+            or settings_obj.get("chat_id")
+        )
+        message_id = live_table_meta.get("message_id")
+        live_table_url = live_table_meta.get("url") or live_table_meta.get("live_table_url")
+
+        delivered = False
+        if self._bot is not None and chat_id is not None:
+            try:
+                if message_id is not None and hasattr(self._bot, "edit_message_text"):
+                    await self._bot.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=message_id,
+                        text=text,
+                        parse_mode="HTML",
+                    )
+                    delivered = True
+                elif hasattr(self._bot, "send_message"):
+                    sent = await self._bot.send_message(
+                        chat_id=chat_id,
+                        text=text,
+                        parse_mode="HTML",
+                    )
+                    sent_id = getattr(sent, "message_id", None)
+                    if sent_id is not None:
+                        message_id = sent_id
+                    delivered = True
+            except Exception as exc:
+                logger.warning(
+                    "Failed to publish/update live table for game_id=%s chat_id=%s",
+                    game_id,
+                    chat_id,
+                    exc_info=exc,
+                )
+
+        return {
+            "game_id": str(game_id),
+            "status": "published" if delivered else "prepared",
+            "delivered": delivered,
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "live_table_url": live_table_url,
+            "matches_count": len(matches_rows),
+        }
 
     async def update_rosters(
         self,

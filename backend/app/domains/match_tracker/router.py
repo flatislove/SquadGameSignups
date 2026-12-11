@@ -151,3 +151,21 @@ async def balance_game_lineups(
     """
     service = MatchTrackerService(session, bot=_get_bot(request))
     return await service.balance_lineups(game_id=game_id, tg_user_id=tg_user_id)
+
+
+@router.post(
+    "/games/{game_id}/match-tracker/live-table",
+    response_model=dict[str, Any],
+)
+async def publish_or_update_live_table(
+    game_id: UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Publish or update the live match table message for a game."""
+    service = MatchTrackerService(session, bot=_get_bot(request))
+    return await service.publish_or_update_live_table(
+        game_id=game_id,
+        tg_user_id=tg_user_id,
+    )

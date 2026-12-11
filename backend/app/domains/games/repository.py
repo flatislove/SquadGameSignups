@@ -48,11 +48,12 @@ class GamesRepository:
         venue_id: uuid.UUID | None = None,
         status: str = GameStatus.OPEN.value,
     ) -> Game:
+        clean_title = (title or "").strip() or "Game"
         game = Game(
             community_id=community_id,
             preset_id=preset_id,
             venue_id=venue_id,
-            title=title.strip(),
+            title=clean_title,
             game_date=game_date,
             start_time=start_time,
             end_time=end_time,
@@ -102,7 +103,7 @@ class GamesRepository:
                 GameSignup.game_id == game_id,
                 GameSignup.signup_status != "cancelled",
             )
-            .order_by(GameSignup.created_at.asc())
+            .order_by(GameSignup.created_at.asc(), GameSignup.id.asc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

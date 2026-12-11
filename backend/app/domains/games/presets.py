@@ -27,7 +27,7 @@ _PRESET_COLUMNS = """
 
 
 def _as_uuid(value: Any) -> UUID:
-    return value if isinstance(value, UUID) else UUID(str(value))
+    return value if isinstance(value, UUID) else UUID(str(value).strip())
 
 
 def _parse_settings(raw: Any) -> dict[str, Any]:
@@ -45,11 +45,11 @@ def _parse_settings(raw: Any) -> dict[str, Any]:
 
 def _normalize_preset_row(row: Any) -> dict[str, Any]:
     item = dict(row)
-    if "id" in item and item["id"] is not None:
+    if item.get("id") is not None:
         item["id"] = _as_uuid(item["id"])
-    if "community_id" in item and item["community_id"] is not None:
+    if item.get("community_id") is not None:
         item["community_id"] = _as_uuid(item["community_id"])
-    if "default_venue_id" in item and item["default_venue_id"] is not None:
+    if item.get("default_venue_id") is not None:
         item["default_venue_id"] = _as_uuid(item["default_venue_id"])
 
     settings = _parse_settings(item.get("settings"))
@@ -92,7 +92,7 @@ async def resolve_community_preset(
                 SELECT {_PRESET_COLUMNS}
                 FROM public.community_game_presets
                 WHERE community_id = :community_id
-                ORDER BY is_default DESC, created_at ASC
+                ORDER BY is_default DESC, name ASC, id ASC
                 LIMIT 1
                 """
             ),
@@ -118,12 +118,10 @@ async def load_presets_by_community(
         await session.execute(
             text(
                 f"""
-                SELECT
-                    {_PRESET_COLUMNS},
-                    created_at
+                SELECT {_PRESET_COLUMNS}
                 FROM public.community_game_presets
                 WHERE community_id = ANY(:community_ids)
-                ORDER BY is_default DESC, created_at ASC
+                ORDER BY is_default DESC, name ASC, id ASC
                 """
             ),
             {"community_ids": unique_community_ids},

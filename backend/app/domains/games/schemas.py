@@ -43,15 +43,15 @@ class GameCreateRequest(BaseModel):
             raise ValueError("title must not be empty")
 
         if self.starts_at is not None:
-            local_dt = (
-                self.starts_at.astimezone()
+            dt_val = (
+                self.starts_at.astimezone(timezone.utc)
                 if self.starts_at.tzinfo is not None
                 else self.starts_at
             )
             if self.game_date is None:
-                self.game_date = local_dt.date()
+                self.game_date = dt_val.date()
             if self.start_time is None:
-                self.start_time = local_dt.time().replace(tzinfo=None)
+                self.start_time = dt_val.time().replace(tzinfo=None)
 
         if self.player_limit is None and self.max_players is not None:
             self.player_limit = self.max_players
@@ -96,15 +96,15 @@ class GameUpdateRequest(BaseModel):
             raise ValueError("title must not be empty")
 
         if self.starts_at is not None:
-            local_dt = (
-                self.starts_at.astimezone()
+            dt_val = (
+                self.starts_at.astimezone(timezone.utc)
                 if self.starts_at.tzinfo is not None
                 else self.starts_at
             )
             if self.game_date is None:
-                self.game_date = local_dt.date()
+                self.game_date = dt_val.date()
             if self.start_time is None:
-                self.start_time = local_dt.time().replace(tzinfo=None)
+                self.start_time = dt_val.time().replace(tzinfo=None)
 
         if self.payment_details is None and self.payment_recipient is not None:
             self.payment_details = self.payment_recipient

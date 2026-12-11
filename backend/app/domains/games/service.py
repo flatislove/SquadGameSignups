@@ -216,13 +216,11 @@ class GamesService:
         await self.communities_service.ensure_member(community_id, tg_user_id)
         games = await self.repo.list_by_community(community_id)
         counts = await self.repo.count_signups_by_games([g.id for g in games])
-        presets_by_id = await load_presets_by_community(self.session, community_id)
-        default_preset = await resolve_community_preset(
+        presets_by_id, default_by_community = await load_presets_by_community(
             self.session,
-            community_id,
-            None,
-            raise_if_missing=False,
+            [community_id],
         )
+        fallback_preset = default_by_community.get(community_id)
         return [
             await self.to_game_response(
                 g,
@@ -230,7 +228,7 @@ class GamesService:
                 preset=(
                     presets_by_id.get(g.preset_id)
                     if g.preset_id is not None
-                    else default_preset
+                    else fallback_preset
                 ),
             )
             for g in games

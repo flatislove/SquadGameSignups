@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 PublishMode = Literal["immediate", "now", "scheduled"]
 
+_ALLOWED_PUBLISH_MODES = frozenset({"immediate", "scheduled"})
+_ALLOWED_STATUSES = frozenset({"draft", "scheduled", "published", "cancelled"})
+
 
 def _normalize_publish_mode(publish_mode: PublishMode | str | None) -> str:
     if publish_mode is None:
@@ -24,12 +27,16 @@ def _normalize_publish_mode(publish_mode: PublishMode | str | None) -> str:
     cleaned = str(publish_mode).strip().lower()
     if cleaned == "now":
         return "immediate"
-    return cleaned or "immediate"
+    if cleaned in _ALLOWED_PUBLISH_MODES:
+        return cleaned
+    return "immediate"
 
 
 def _normalize_status(status: str | None, *, publish_mode: str) -> str:
     if status is not None and status.strip():
-        return status.strip().lower()
+        cleaned = status.strip().lower()
+        if cleaned in _ALLOWED_STATUSES:
+            return cleaned
     return "scheduled" if publish_mode == "scheduled" else "published"
 
 
@@ -153,6 +160,11 @@ class AnnouncementsRepository:
 
     async def update_announcement(self, item: Announcement, **values: object) -> Announcement:
         merged = dict(values)
+        if "publish_mode" in merged and merged["publish_mode"] is not None:
+            merged["publish_mode"] = _normalize_publish_mode(str(merged["publish_mode"]))
+        if "status" in merged and merged["status"] is not None:
+            mode_val = str(merged.get("publish_mode") or item.publish_mode or "immediate")
+            merged["status"] = _normalize_status(str(merged["status"]), publish_mode=mode_val)
         if "publish_at" in merged:
             merged["publish_at"] = _normalize_publish_at(merged["publish_at"])
         if "updated_at" not in merged and hasattr(item, "updated_at"):

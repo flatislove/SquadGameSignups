@@ -61,15 +61,19 @@ def _parse_optional_decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _to_utc_aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc)
+    return dt.replace(tzinfo=timezone.utc)
+
+
 def _is_due_now(publish_at: datetime | None, now_dt: datetime) -> bool:
-    if publish_at is None:
+    aware_target = _to_utc_aware(publish_at)
+    if aware_target is None:
         return False
-    aware_now = now_dt if now_dt.tzinfo is not None else now_dt.replace(tzinfo=timezone.utc)
-    aware_target = (
-        publish_at.astimezone(timezone.utc)
-        if publish_at.tzinfo is not None
-        else publish_at.replace(tzinfo=timezone.utc)
-    )
+    aware_now = _to_utc_aware(now_dt) or now_dt
     return aware_target <= aware_now
 
 
@@ -155,26 +159,37 @@ class AnnouncementsService:
         self,
         *,
         event_type: str,
+        aggregate_type: str = "announcement",
         aggregate_id: UUID,
         payload: dict[str, Any],
         run_at: datetime | None = None,
-        idempotency_key: str | None = None,
     ) -> None:
-        key = idempotency_key or f"{event_type}:{aggregate_id}"
+        utc_run_at = _to_utc_aware(run_at)
         await self.session.execute(
             text("""
-                INSERT INTO public.outbox_events (event_type, aggregate_type, aggregate_id, payload, idempotency_key, status, next_retry_at)
-                VALUES (:event_type, 'announcement', :aggregate_id, CAST(:payload AS jsonb), :key, 'pending', COALESCE(:run_at, timezone('utc'::text, now())))
-                ON CONFLICT (idempotency_key) DO UPDATE
-                SET payload = EXCLUDED.payload, next_retry_at = EXCLUDED.next_retry_at, status = 'pending', last_error = NULL
-                WHERE public.outbox_events.status IN ('pending', 'failed')
+                INSERT INTO public.outbox_events (
+                    event_type,
+                    aggregate_type,
+                    aggregate_id,
+                    payload,
+                    status,
+                    next_retry_at
+                )
+                VALUES (
+                    :event_type,
+                    :aggregate_type,
+                    :aggregate_id,
+                    CAST(:payload AS jsonb),
+                    'pending',
+                    COALESCE(:run_at, timezone('utc'::text, now()))
+                )
             """),
             {
                 "event_type": event_type,
+                "aggregate_type": aggregate_type,
                 "aggregate_id": str(aggregate_id),
                 "payload": json.dumps(payload),
-                "key": key,
-                "run_at": run_at,
+                "run_at": utc_run_at,
             },
         )
 
@@ -186,7 +201,7 @@ class AnnouncementsService:
     ) -> None:
         if not reminders:
             return
-        for idx, item in enumerate(reminders):
+        for item in reminders:
             remind_at = getattr(item, "remind_at", None)
             if remind_at is None and isinstance(item, dict):
                 remind_at = item.get("remind_at")
@@ -194,14 +209,15 @@ class AnnouncementsService:
                 continue
             if isinstance(remind_at, str):
                 remind_at = datetime.fromisoformat(remind_at)
-            if remind_at.tzinfo is not None:
-                remind_at = remind_at.astimezone(timezone.utc)
+            aware_remind_at = _to_utc_aware(remind_at)
+            if aware_remind_at is None:
+                continue
             await self._enqueue_event(
                 event_type="payment.reminder",
+                aggregate_type="game",
                 aggregate_id=game_id,
-                payload={"game_id": str(game_id), "remind_at": remind_at.isoformat()},
-                run_at=remind_at,
-                idempotency_key=f"payment.reminder:{game_id}:{idx}:{remind_at.isoformat()}",
+                payload={"game_id": str(game_id), "remind_at": aware_remind_at.isoformat()},
+                run_at=aware_remind_at,
             )
 
     async def _send_or_edit(self, announcement: Announcement, text_value: str) -> list[dict[str, int]]:
@@ -335,10 +351,11 @@ class AnnouncementsService:
         normalized_mode = (
             "immediate" if payload.publish_mode == "now" else payload.publish_mode
         )
-        publish_at = getattr(payload, "publish_at", None)
+        publish_at = _to_utc_aware(getattr(payload, "publish_at", None))
         now_dt = utc_now()
         publish_now = normalized_mode != "scheduled" or _is_due_now(publish_at, now_dt)
         description_text = _extract_description(payload)
+        clean_title = (getattr(payload, "title", None) or "").strip()
 
         try:
             async with self.session.begin_nested():
@@ -347,6 +364,11 @@ class AnnouncementsService:
                     payload=payload,
                     preset=preset,
                 )
+
+                if clean_title and clean_title != (game.title or "").strip() and hasattr(game, "title"):
+                    game.title = clean_title
+                if publish_at is not None and hasattr(game, "publish_at"):
+                    game.publish_at = publish_at
 
                 if preset is None and getattr(game, "preset_id", None) is not None:
                     preset = await resolve_community_preset(
@@ -363,9 +385,6 @@ class AnnouncementsService:
                     created_by_user_id=author.id,
                     status="draft" if publish_now else "scheduled",
                     publish_mode=normalized_mode,
-                    title=(getattr(payload, "title", None) or game.title or "").strip(),
-                    body=description_text,
-                    publish_at=publish_at,
                 )
 
                 venue_name, _ = await self._get_venue_info(
@@ -401,7 +420,7 @@ class AnnouncementsService:
                     or getattr(community, "name", None)
                     or "Group"
                 )
-                announcement_title = (getattr(payload, "title", None) or game.title or community_title).strip()
+                announcement_title = (clean_title or game.title or community_title).strip()
                 announcement_text = _build_announcement_text(
                     community_title=community_title,
                     title=announcement_title,
@@ -420,8 +439,17 @@ class AnnouncementsService:
                 else:
                     await self._enqueue_event(
                         event_type="announcement.publish",
+                        aggregate_type="announcement",
                         aggregate_id=announcement.id,
-                        payload={"announcement_id": str(announcement.id)},
+                        payload={
+                            "announcement_id": str(announcement.id),
+                            "title": announcement_title,
+                            "body": description_text,
+                            "player_limit": player_limit,
+                            "entry_fee": str(entry_fee) if entry_fee is not None else None,
+                            "organizer_name": organizer_name,
+                            "payment_details": payment_details,
+                        },
                         run_at=publish_at,
                     )
 
@@ -443,6 +471,10 @@ class AnnouncementsService:
 
         await self.session.refresh(announcement)
         setattr(announcement, "community_id", payload.community_id)
+        setattr(announcement, "title", announcement_title)
+        setattr(announcement, "body", description_text)
+        setattr(announcement, "description", description_text or None)
+        setattr(announcement, "publish_at", publish_at)
         return announcement
 
     async def update_announcement(
@@ -459,22 +491,22 @@ class AnnouncementsService:
             raise NotFoundError("Game not found")
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
-        mode = payload.publish_mode or announcement.publish_mode
-        mode = "immediate" if mode == "now" else mode
+        raw_mode = payload.publish_mode or announcement.publish_mode
+        mode = "immediate" if raw_mode == "now" else str(raw_mode)
+        publish_at = _to_utc_aware(
+            payload.publish_at if payload.publish_at is not None else getattr(game, "publish_at", None)
+        )
+
         values: dict[str, Any] = {"publish_mode": mode}
-        if payload.title is not None:
-            values["title"] = payload.title
-        next_desc = getattr(payload, "description", None)
-        if next_desc is not None:
-            values["body"] = next_desc
-        elif payload.body is not None:
-            values["body"] = payload.body
         if payload.target_chat_id is not None:
             values["target_chat_id"] = payload.target_chat_id
-        if payload.publish_at is not None:
-            values["publish_at"] = payload.publish_at
-        if mode == "scheduled" and payload.publish_at is not None:
+        if mode == "scheduled":
             values["status"] = "scheduled"
+
+        if payload.title is not None and payload.title.strip() and hasattr(game, "title"):
+            game.title = payload.title.strip()
+        if publish_at is not None and hasattr(game, "publish_at"):
+            game.publish_at = publish_at
 
         await self.repo.update_announcement(announcement, **values)
         await self._schedule_payment_reminders(
@@ -482,26 +514,39 @@ class AnnouncementsService:
             reminders=getattr(payload, "payment_reminders", None),
         )
 
+        description_text = _extract_description(payload)
         community = await self.communities_service.get_community_or_404(game.community_id)
         venue_id = getattr(payload, "venue_id", None) or game.venue_id
         venue_name, _ = await self._get_venue_info(game.community_id, venue_id)
+        announcement_title = ((payload.title or game.title or community.title) or "").strip()
         text_value = _build_announcement_text(
             community_title=community.title,
-            title=announcement.title or game.title,
+            title=announcement_title,
             game=game,
             player_limit=getattr(payload, "slots_count", None),
             entry_fee=_parse_optional_decimal(getattr(payload, "price", None)),
             organizer_name=getattr(payload, "organizer", None),
             payment_details=getattr(payload, "payment_details", None),
             venue_name=venue_name,
-            body=announcement.body,
+            body=description_text,
         )
-        if mode == "scheduled" and not _is_due_now(announcement.publish_at, utc_now()):
+        if mode == "scheduled" and not _is_due_now(publish_at, utc_now()):
             await self._enqueue_event(
                 event_type="announcement.publish",
+                aggregate_type="announcement",
                 aggregate_id=announcement.id,
-                payload={"announcement_id": str(announcement.id)},
-                run_at=announcement.publish_at,
+                payload={
+                    "announcement_id": str(announcement.id),
+                    "title": announcement_title,
+                    "body": description_text,
+                    "player_limit": getattr(payload, "slots_count", None),
+                    "entry_fee": str(_parse_optional_decimal(getattr(payload, "price", None)))
+                    if getattr(payload, "price", None) is not None
+                    else None,
+                    "organizer_name": getattr(payload, "organizer", None),
+                    "payment_details": getattr(payload, "payment_details", None),
+                },
+                run_at=publish_at,
             )
         else:
             announcement.published_messages = await self._send_or_edit(announcement, text_value)
@@ -509,6 +554,10 @@ class AnnouncementsService:
         await self.session.commit()
         await self.session.refresh(announcement)
         setattr(announcement, "community_id", game.community_id)
+        setattr(announcement, "title", announcement_title)
+        setattr(announcement, "body", description_text)
+        setattr(announcement, "description", description_text or None)
+        setattr(announcement, "publish_at", publish_at)
         return announcement
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:
@@ -527,6 +576,7 @@ class AnnouncementsService:
         for row in rows:
             await self._enqueue_event(
                 event_type="payment.reminder",
+                aggregate_type="game",
                 aggregate_id=row["id"],
                 payload={"game_id": str(row["id"]), "hours_before": max(1, int(hours_before))},
             )
@@ -539,7 +589,7 @@ class AnnouncementsService:
         rows = (
             await self.session.execute(
                 text("""
-                    SELECT id, event_type, aggregate_id, payload, attempts
+                    SELECT id, event_type, aggregate_type, aggregate_id, payload, attempts
                     FROM public.outbox_events
                     WHERE status IN ('pending', 'failed') AND next_retry_at <= timezone('utc'::text, now())
                     ORDER BY created_at, id
@@ -567,10 +617,14 @@ class AnnouncementsService:
                     venue_name, _ = await self._get_venue_info(game.community_id, game.venue_id)
                     message = _build_announcement_text(
                         community_title=community.title,
-                        title=announcement.title or game.title,
+                        title=str(payload.get("title") or game.title or community.title),
                         game=game,
+                        player_limit=payload.get("player_limit"),
+                        entry_fee=_parse_optional_decimal(payload.get("entry_fee")),
+                        organizer_name=payload.get("organizer_name"),
+                        payment_details=payload.get("payment_details"),
                         venue_name=venue_name,
-                        body=announcement.body,
+                        body=str(payload.get("body") or ""),
                     )
                     announcement.published_messages = await self._send_or_edit(announcement, message)
                     announcement.status = "published"

@@ -1,220 +1,127 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
-from decimal import Decimal
-from typing import Any, Literal
-from uuid import UUID
+import enum
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from sqlalchemy import BigInteger, DateTime, ForeignKey, text
+from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
 
-PublishMode = Literal["immediate", "now", "scheduled"]
-NormalizedPublishMode = Literal["immediate", "scheduled"]
-AnnouncementStatus = Literal["draft", "scheduled", "published", "cancelled"]
-
-_ALLOWED_STATUSES = frozenset({"draft", "scheduled", "published", "cancelled"})
-
-
-def _clean_optional_str(value: object) -> object:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        cleaned = value.strip()
-        return cleaned if cleaned else None
-    return value
+from backend.app.db.session import Base
 
 
-class PaymentReminderInput(BaseModel):
-    remind_at: datetime
-
-    @field_validator("remind_at", mode="after")
-    @classmethod
-    def _normalize_remind_at(cls, value: datetime) -> datetime:
-        if value.tzinfo is not None:
-            return value.astimezone(timezone.utc)
-        return value
+class AnnouncementStatus(str, enum.Enum):
+    DRAFT = "draft"
+    SCHEDULED = "scheduled"
+    PUBLISHED = "published"
+    CANCELLED = "cancelled"
 
 
-class AnnouncementCreateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+class AnnouncementPublishMode(str, enum.Enum):
+    IMMEDIATE = "immediate"
+    SCHEDULED = "scheduled"
 
-    community_id: UUID
-    game_id: UUID | None = None
-    preset_id: UUID | None = None
-    venue_id: UUID | None = None
-    title: str | None = Field(default=None, max_length=160)
-    description: str | None = Field(default=None, max_length=1000)
-    body: str | None = Field(default=None, max_length=2000)
-    game_date: date | None = None
-    start_time: time | None = None
-    end_time: time | None = None
-    slots_count: int | None = Field(default=None, ge=1, le=100)
-    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    organizer: str | None = Field(default=None, max_length=120)
-    payment_details: str | None = Field(default=None, max_length=256)
-    payment_reminders: list[PaymentReminderInput] | None = None
-    target_chat_id: int | None = None
-    target_chat_ids: list[int] | None = None
-    publish_mode: PublishMode = "immediate"
-    publish_at: datetime | None = None
 
-    @field_validator(
-        "title",
-        "description",
-        "body",
-        "organizer",
-        "payment_details",
-        mode="before",
+announcement_status_enum = PG_ENUM(
+    AnnouncementStatus.DRAFT.value,
+    AnnouncementStatus.SCHEDULED.value,
+    AnnouncementStatus.PUBLISHED.value,
+    AnnouncementStatus.CANCELLED.value,
+    name="announcement_status",
+    schema="public",
+    create_type=False,
+)
+
+announcement_publish_mode_enum = PG_ENUM(
+    AnnouncementPublishMode.IMMEDIATE.value,
+    AnnouncementPublishMode.SCHEDULED.value,
+    name="announcement_publish_mode",
+    schema="public",
+    create_type=False,
+)
+
+
+def _utc_now_expr():
+    return text("timezone('utc'::text, now())")
+
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    __table_args__ = {"extend_existing": True}
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
     )
-    @classmethod
-    def _clean_text_fields(cls, value: object) -> object:
-        return _clean_optional_str(value)
-
-    @field_validator("publish_mode", mode="before")
-    @classmethod
-    def _normalize_publish_mode_input(cls, value: object) -> object:
-        if isinstance(value, str):
-            cleaned = value.strip().lower()
-            if cleaned in ("immediate", "now", "scheduled"):
-                return cleaned
-        return value
-
-    @model_validator(mode="after")
-    def normalize_fields(self) -> AnnouncementCreateRequest:
-        if self.body is None and self.description is not None:
-            self.body = self.description
-        elif self.description is None and self.body is not None:
-            self.description = self.body
-
-        if self.target_chat_id is None and self.target_chat_ids:
-            for chat_id in self.target_chat_ids:
-                if chat_id:
-                    self.target_chat_id = int(chat_id)
-                    break
-        if self.publish_mode == "scheduled" and self.publish_at is None:
-            raise ValueError("publish_at is required when publish_mode is 'scheduled'")
-        if self.publish_at is not None and self.publish_at.tzinfo is not None:
-            self.publish_at = self.publish_at.astimezone(timezone.utc)
-        if (
-            self.start_time is not None
-            and self.end_time is not None
-            and self.end_time <= self.start_time
-        ):
-            raise ValueError("end_time must be after start_time")
-        return self
-
-    def normalized_publish_mode(self) -> NormalizedPublishMode:
-        if self.publish_mode == "now":
-            return "immediate"
-        return self.publish_mode
-
-
-class AnnouncementUpdateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    title: str | None = Field(default=None, max_length=160)
-    description: str | None = Field(default=None, max_length=1000)
-    body: str | None = Field(default=None, max_length=2000)
-    venue_id: UUID | None = None
-    game_date: date | None = None
-    start_time: time | None = None
-    end_time: time | None = None
-    slots_count: int | None = Field(default=None, ge=1, le=100)
-    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    organizer: str | None = Field(default=None, max_length=120)
-    payment_details: str | None = Field(default=None, max_length=256)
-    payment_reminders: list[PaymentReminderInput] | None = None
-    target_chat_id: int | None = None
-    publish_mode: PublishMode | None = None
-    publish_at: datetime | None = None
-
-    @field_validator(
-        "title",
-        "description",
-        "body",
-        "organizer",
-        "payment_details",
-        mode="before",
+    game_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("games.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
     )
-    @classmethod
-    def _clean_text_fields(cls, value: object) -> object:
-        return _clean_optional_str(value)
+    target_chat_id: Mapped[int] = mapped_column(
+        BigInteger,
+        index=True,
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        announcement_status_enum,
+        nullable=False,
+        default=AnnouncementStatus.DRAFT.value,
+        server_default=text(f"'{AnnouncementStatus.DRAFT.value}'"),
+    )
+    publish_mode: Mapped[str] = mapped_column(
+        announcement_publish_mode_enum,
+        nullable=False,
+        default=AnnouncementPublishMode.IMMEDIATE.value,
+        server_default=text(f"'{AnnouncementPublishMode.IMMEDIATE.value}'"),
+    )
+    published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=_utc_now_expr(),
+        onupdate=_utc_now_expr(),
+        nullable=False,
+    )
 
-    @model_validator(mode="after")
-    def normalize_fields(self) -> AnnouncementUpdateRequest:
-        if self.body is None and self.description is not None:
-            self.body = self.description
-        elif self.description is None and self.body is not None:
-            self.description = self.body
-
-        if self.publish_mode == "scheduled" and self.publish_at is None:
-            raise ValueError("publish_at is required when publish_mode is 'scheduled'")
-        if self.publish_at is not None and self.publish_at.tzinfo is not None:
-            self.publish_at = self.publish_at.astimezone(timezone.utc)
-        if (
-            self.start_time is not None
-            and self.end_time is not None
-            and self.end_time <= self.start_time
-        ):
-            raise ValueError("end_time must be after start_time")
-        return self
-
-
-class AnnouncementResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
-
-    id: UUID
-    community_id: UUID | None = None
-    game_id: UUID | None = None
-    target_chat_id: int | None = None
-    author_user_id: UUID | None = None
-    created_by_user_id: UUID | None = None
-    status: AnnouncementStatus | None = None
-    publish_mode: str = "immediate"
-    title: str = ""
-    body: str = ""
-    publish_at: datetime | None = None
-    published_messages: list[Any] | dict[str, Any] | None = Field(default_factory=list)
-    created_at: datetime
-    updated_at: datetime | None = None
-
-    @computed_field
     @property
-    def description(self) -> str | None:
-        cleaned = (self.body or "").strip()
-        return cleaned if cleaned else None
+    def author_user_id(self) -> UUID | None:
+        return self.created_by_user_id
 
-    @field_validator("status", mode="before")
-    @classmethod
-    def _normalize_status(cls, value: object) -> object:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            cleaned = value.strip().lower()
-            if cleaned in _ALLOWED_STATUSES:
-                return cleaned
-        return value
+    @author_user_id.setter
+    def author_user_id(self, value: UUID | None) -> None:
+        self.created_by_user_id = value
 
-    @field_validator("published_messages", mode="before")
-    @classmethod
-    def _default_published_messages(cls, value: object) -> object:
-        if value is None:
-            return []
-        return value
+    @property
+    def normalized_status(self) -> str:
+        return self.status.value if isinstance(self.status, enum.Enum) else str(self.status)
 
-    @model_validator(mode="before")
-    @classmethod
-    def sync_author_fields(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            if data.get("author_user_id") is None and data.get("created_by_user_id") is not None:
-                data["author_user_id"] = data["created_by_user_id"]
-            elif data.get("created_by_user_id") is None and data.get("author_user_id") is not None:
-                data["created_by_user_id"] = data["author_user_id"]
-            return data
-
-        author_id = getattr(data, "author_user_id", None)
-        created_by_id = getattr(data, "created_by_user_id", None)
-        if author_id is None and created_by_id is not None:
-            setattr(data, "author_user_id", created_by_id)
-        elif created_by_id is None and author_id is not None:
-            setattr(data, "created_by_user_id", author_id)
-        return data
+    @property
+    def normalized_publish_mode(self) -> str:
+        return (
+            self.publish_mode.value
+            if isinstance(self.publish_mode, enum.Enum)
+            else str(self.publish_mode)
+        )

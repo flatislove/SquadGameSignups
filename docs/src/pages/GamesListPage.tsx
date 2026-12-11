@@ -151,9 +151,13 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
 
       setEditingGameId(null);
       setEditSuccess('Игровой день обновлён');
-      await queryClient.invalidateQueries({
-        queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['signup-game-details', gameId] }),
+        queryClient.invalidateQueries({ queryKey: ['signup-group-games'] }),
+      ]);
       await gamesQuery.refetch();
     } catch (err) {
       setEditError(

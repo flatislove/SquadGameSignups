@@ -4,10 +4,13 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from backend.app.domains.communities.models import CommunityRole
 from backend.app.domains.games.models import PaymentStatus, SignupStatus
+
+_PAYMENT_STATUS_VALUES = frozenset(item.value for item in PaymentStatus)
+_SIGNUP_STATUS_VALUES = frozenset(item.value for item in SignupStatus)
 
 
 def _ensure_finite_decimal(value: Decimal, field_name: str) -> None:
@@ -68,14 +71,33 @@ class SignupParticipant(BaseModel):
     def _coerce_signup_status(cls, value: object) -> object:
         if value is None:
             return SignupStatus.CONFIRMED.value
-        return str(value).strip().lower()
+        if isinstance(value, SignupStatus):
+            return value
+        cleaned = str(value).strip().lower()
+        return SignupStatus(cleaned) if cleaned in _SIGNUP_STATUS_VALUES else cleaned
 
     @field_validator("payment_status", mode="before")
     @classmethod
     def _coerce_payment_status(cls, value: object) -> object:
         if value is None:
             return PaymentStatus.UNPAID.value
-        return str(value).strip().lower()
+        if isinstance(value, PaymentStatus):
+            return value
+        cleaned = str(value).strip().lower()
+        return PaymentStatus(cleaned) if cleaned in _PAYMENT_STATUS_VALUES else cleaned
+
+    @model_validator(mode="after")
+    def _sync_paid_flag(self) -> SignupParticipant:
+        status_val = (
+            self.payment_status.value
+            if isinstance(self.payment_status, PaymentStatus)
+            else str(self.payment_status).strip().lower()
+        )
+        if status_val == PaymentStatus.APPROVED.value:
+            self.is_paid = True
+        elif self.is_paid and status_val == PaymentStatus.UNPAID.value:
+            self.payment_status = PaymentStatus.APPROVED.value
+        return self
 
 
 class SignupGamePagePayload(BaseModel):

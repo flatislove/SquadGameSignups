@@ -2,13 +2,18 @@ import React from "react";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
 
 export interface ReceiptCheckResponse {
+  success?: boolean;
+  duplicate?: boolean;
   status?: PaymentStatus | string;
   payment_status?: PaymentStatus | string;
   auto_approved?: boolean;
   reason?: string;
   message?: string;
+  receipt_number?: string | null;
+  extracted_amount?: number | string | null;
   recognized_amount?: number | string | null;
   expected_amount?: number | string | null;
+  new_balance?: number | null;
 }
 
 interface SignupParticipantsListProps {
@@ -73,7 +78,9 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     index: number,
     inReserve: boolean
   ) => {
-    const rowClasses = participant.is_paid
+    const isPaid =
+      Boolean(participant.is_paid) || participant.payment_status === "approved";
+    const rowClasses = isPaid
       ? "bg-warning text-dark border border-warning fw-semibold"
       : "bg-body-secondary border border-secondary-subtle text-body";
     const isRowBusy = busyEntryId === participant.id;
@@ -116,6 +123,8 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-secondary dropdown-toggle split-border-right py-0"
+                  data-bs-toggle="dropdown"
+                  aria-expanded="false"
                   aria-label={formatPaymentLabel(participant.payment_status)}
                   disabled={isPaymentBusy || isPaymentPending}
                 >

@@ -4,7 +4,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,13 +56,35 @@ class AnnouncementsService:
             send_or_edit=self.publisher.send_or_edit,
         )
 
-    async def _count_active_signups(self, game_id: UUID) -> int:
-        stmt = select(func.count(GameSignup.id)).where(
+    async def _count_signup_breakdown(self, game_id: UUID) -> tuple[int, int]:
+        stmt = select(
+            func.coalesce(
+                func.sum(case((GameSignup.signup_status == "confirmed", 1), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((GameSignup.signup_status == "reserve", 1), else_=0)),
+                0,
+            ),
+        ).where(
             GameSignup.game_id == game_id,
             GameSignup.signup_status != "cancelled",
         )
         result = await self.session.execute(stmt)
-        count = int(result.scalar_one() or 0)
+        confirmed_raw, reserve_raw = result.one()
+        confirmed_count = int(confirmed_raw or 0)
+        reserve_count = int(reserve_raw or 0)
+        logger.debug(
+            "Signup breakdown for game_id=%s: confirmed=%s reserve=%s",
+            game_id,
+            confirmed_count,
+            reserve_count,
+        )
+        return confirmed_count, reserve_count
+
+    async def _count_active_signups(self, game_id: UUID) -> int:
+        confirmed_count, reserve_count = await self._count_signup_breakdown(game_id)
+        count = confirmed_count + reserve_count
         logger.debug("Active signups count for game_id=%s: %s", game_id, count)
         return count
 
@@ -278,7 +300,8 @@ class AnnouncementsService:
                         else None
                     )
                 )
-                signups_count = await self._count_active_signups(game.id)
+                confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
+                signups_count = confirmed_count + reserve_count
 
                 entry_fee = parse_optional_decimal(getattr(payload, "price", None))
                 if entry_fee is None and preset is not None:
@@ -313,6 +336,9 @@ class AnnouncementsService:
                         announcement,
                         announcement_text,
                         reply_markup=reply_markup,
+                        confirmed_count=confirmed_count,
+                        player_limit=player_limit,
+                        reserve_count=reserve_count,
                     )
                     announcement.status = "published"
                 else:
@@ -430,7 +456,8 @@ class AnnouncementsService:
                 else None
             )
         )
-        signups_count = await self._count_active_signups(game.id)
+        confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
+        signups_count = confirmed_count + reserve_count
 
         entry_fee = parse_optional_decimal(getattr(payload, "price", None))
         if entry_fee is None and preset is not None:
@@ -486,6 +513,9 @@ class AnnouncementsService:
                 announcement,
                 text_value,
                 reply_markup=reply_markup,
+                confirmed_count=confirmed_count,
+                player_limit=player_limit,
+                reserve_count=reserve_count,
             )
             announcement.status = "published"
         await self.session.commit()
@@ -530,7 +560,8 @@ class AnnouncementsService:
         organizer_name = str(preset.get("organizer_name") or "") if preset else None
         payment_details = str(preset.get("payment_details") or "") if preset else None
         venue_name, venue_map_link = await self._get_venue_info(game.community_id, game.venue_id)
-        signups_count = await self._count_active_signups(game.id)
+        confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
+        signups_count = confirmed_count + reserve_count
 
         message = build_announcement_text(
             title=(game.title or "").strip(),
@@ -544,15 +575,20 @@ class AnnouncementsService:
             venue_map_link=venue_map_link,
         )
         logger.info(
-            "Refreshing announcement signups for game_id=%s announcement_id=%s signups_count=%s",
+            "Refreshing announcement signups for game_id=%s announcement_id=%s signups_count=%s (confirmed=%s, reserve=%s)",
             game_id,
             announcement.id,
             signups_count,
+            confirmed_count,
+            reserve_count,
         )
         announcement.published_messages = await self.publisher.send_or_edit(
             announcement,
             message,
             reply_markup=build_signup_keyboard(game),
+            confirmed_count=confirmed_count,
+            player_limit=player_limit,
+            reserve_count=reserve_count,
         )
         await self.session.flush()
 

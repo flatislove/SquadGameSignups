@@ -161,6 +161,29 @@ async def delete_game_signup_entry(
     )
 
 
+@router.patch("/{game_id}/entries/{entry_id}/payment", status_code=status.HTTP_204_NO_CONTENT)
+async def update_signup_entry_payment(
+    game_id: UUID,
+    entry_id: UUID,
+    payload: PaymentStatusChangeRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    payment_val = (
+        payload.payment_status.value
+        if hasattr(payload.payment_status, "value")
+        else str(payload.payment_status)
+    )
+    await service.change_payment_status(
+        game_id=game_id,
+        signup_id=entry_id,
+        payment_status=payment_val,
+        actor_tg_user_id=current_user.telegram_id,
+    )
+
+
 @router.patch("/{game_id}/entries/{entry_id}/status", status_code=status.HTTP_204_NO_CONTENT)
 async def update_signup_entry_status(
     game_id: UUID,

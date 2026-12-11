@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import hashlib
 import io
 import logging
@@ -36,6 +37,7 @@ ALLOWED_CONTENT_TYPES = {
     "image/png",
     "image/webp",
 }
+AMOUNT_TOLERANCE = Decimal("0.01")
 
 AMOUNT_PATTERN = re.compile(
     r"(?<!\d)(\d{2,7}(?:[.,]\d{1,2})?)\s*(?:₸|kzt|тг|тенге)?",
@@ -72,6 +74,18 @@ def _resolve_receipt_tz():
                 tz_name,
             )
     return None
+
+
+def _to_decimal_amount(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        dec = Decimal(str(value).replace(",", ".").strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not dec.is_finite() or dec <= 0:
+        return None
+    return dec.quantize(Decimal("0.01"))
 
 
 class FinanceService:
@@ -222,6 +236,16 @@ class FinanceService:
         matched = any(tok in normalized_text for tok in tokens)
         detected = expected_recipient if matched else None
         return detected, matched
+
+    async def _resolve_expected_game_amount(self, game_id: uuid.UUID | None) -> Decimal | None:
+        if game_id is None:
+            return None
+        game = await self.games_service.get_game_or_404(game_id)
+        for attr in ("entry_fee", "price", "fee", "cost"):
+            parsed = _to_decimal_amount(getattr(game, attr, None))
+            if parsed is not None:
+                return parsed
+        return None
 
     async def upload_receipt(
         self,
@@ -477,72 +501,115 @@ class FinanceService:
         else:
             extracted_text = await self._ocr_image(receipt_file_bytes, normalized_ct)
 
-        amount = self._parse_amount(extracted_text)
-        if amount is None:
+        amount_float = self._parse_amount(extracted_text)
+        parsed_amount = _to_decimal_amount(amount_float)
+        if parsed_amount is None:
             raise AppError(
                 "UNRECOGNIZED_AMOUNT",
-                "Could not recognize check amount. Please ensure the check has a clear amount.",
+                "Не удалось распознать сумму в чеке.",
                 status_code=422,
             )
+
+        expected_amount = await self._resolve_expected_game_amount(game_id)
+        if expected_amount is not None and abs(parsed_amount - expected_amount) > AMOUNT_TOLERANCE:
+            reason = (
+                f"Сумма в чеке ({parsed_amount:.2f}) не совпадает со стоимостью игры ({expected_amount:.2f})"
+            )
+            return {
+                "success": False,
+                "payment_status": "rejected",
+                "duplicate": False,
+                "extracted_amount": float(parsed_amount),
+                "expected_amount": float(expected_amount),
+                "reason": reason,
+                "message": reason,
+            }
 
         receipt_number = self._extract_receipt_number(extracted_text)
         if not receipt_number:
             raise AppError(
                 "MISSING_RECEIPT_NUMBER",
-                "Could not extract receipt/check number from the document. Please ensure the receipt number is visible.",
+                "Не удалось распознать номер чека.",
                 status_code=422,
             )
 
+        clean_receipt_number = receipt_number.strip()
         paid_at = self._parse_paid_at(extracted_text)
 
-        async with self.session.begin_nested():
-            existing_txns = await self.repo.list_player_deposit_transactions(
-                community_id, player_id
-            )
-            duplicate = next(
-                (
-                    row
-                    for row in existing_txns
-                    if isinstance(row, dict)
-                    and str(row.get("receipt_number") or "").strip() == receipt_number
-                ),
-                None,
-            )
-            if duplicate is not None:
-                return {
-                    "success": False,
-                    "payment_status": "rejected",
-                    "duplicate": True,
-                    "existing_transaction": {
-                        "id": str(duplicate.get("id", "")),
-                        "amount": float(duplicate.get("amount") or 0.0),
-                        "txn_type": duplicate.get("txn_type"),
-                        "paid_at": duplicate.get("paid_at"),
-                    },
-                    "reason": "Этот чек уже был обработан ранее",
-                    "message": "Этот чек уже был обработан ранее",
-                }
+        try:
+            async with self.session.begin_nested():
+                duplicate = None
+                if hasattr(self.repo, "get_transaction_by_receipt_number"):
+                    duplicate = await self.repo.get_transaction_by_receipt_number(
+                        community_id, clean_receipt_number
+                    )
+                if duplicate is None:
+                    existing_txns = await self.repo.list_player_deposit_transactions(
+                        community_id, player_id
+                    )
+                    duplicate = next(
+                        (
+                            row
+                            for row in existing_txns
+                            if isinstance(row, dict)
+                            and str(row.get("receipt_number") or "").strip() == clean_receipt_number
+                        ),
+                        None,
+                    )
 
-            current_balance = float(
-                await self.repo.get_player_group_deposits(community_id, player_id) or 0.0
-            )
-            new_balance = round(current_balance + amount, 2)
-            if hasattr(self.repo, "set_player_group_deposit"):
-                await self.repo.set_player_group_deposit(
+                if duplicate is not None:
+                    return {
+                        "success": False,
+                        "payment_status": "rejected",
+                        "duplicate": True,
+                        "receipt_number": clean_receipt_number,
+                        "existing_transaction": {
+                            "id": str(duplicate.get("id", "")),
+                            "amount": float(duplicate.get("amount") or 0.0),
+                            "txn_type": duplicate.get("txn_type"),
+                            "paid_at": duplicate.get("paid_at"),
+                        },
+                        "reason": "Чек с таким номером уже был использован ранее",
+                        "message": "Чек с таким номером уже был использован ранее",
+                    }
+
+                current_balance = _to_decimal_amount(
+                    await self.repo.get_player_group_deposits(community_id, player_id)
+                ) or Decimal("0.00")
+                new_balance = float((current_balance + parsed_amount).quantize(Decimal("0.01")))
+
+                if hasattr(self.repo, "set_player_group_deposit"):
+                    await self.repo.set_player_group_deposit(
+                        community_id=community_id,
+                        player_id=player_id,
+                        balance=new_balance,
+                    )
+
+                txn_result = await self.repo.create_deposit_transaction(
                     community_id=community_id,
                     player_id=player_id,
-                    balance=new_balance,
+                    amount=float(parsed_amount),
+                    txn_type="deposit",
+                    game_id=game_id,
+                    receipt_number=clean_receipt_number,
+                    paid_at=paid_at,
                 )
-
-            txn_result = await self.repo.create_deposit_transaction(
-                community_id=community_id,
-                player_id=player_id,
-                amount=amount,
-                txn_type="deposit",
-                game_id=game_id,
-                receipt_number=receipt_number,
-                paid_at=paid_at,
+        except IntegrityError as exc:
+            await self.session.rollback()
+            logger.warning(
+                "Duplicate receipt_number=%s in community_id=%s hit IntegrityError: %s",
+                clean_receipt_number,
+                community_id,
+                exc,
             )
+            return {
+                "success": False,
+                "payment_status": "rejected",
+                "duplicate": True,
+                "receipt_number": clean_receipt_number,
+                "reason": "Чек с таким номером уже был использован ранее",
+                "message": "Чек с таким номером уже был использован ранее",
+            }
 
         await self.session.commit()
 
@@ -550,17 +617,19 @@ class FinanceService:
         return {
             "success": True,
             "payment_status": "approved",
+            "duplicate": False,
             "new_balance": new_balance,
             "transaction": {
                 "id": str(txn_dict.get("id", "")),
                 "txn_type": txn_dict.get("txn_type", "deposit"),
-                "amount": float(txn_dict.get("amount") or amount),
-                "receipt_number": txn_dict.get("receipt_number", receipt_number),
+                "amount": float(txn_dict.get("amount") or parsed_amount),
+                "game_id": str(game_id) if game_id else txn_dict.get("game_id"),
+                "receipt_number": txn_dict.get("receipt_number", clean_receipt_number),
                 "paid_at": txn_dict.get(
                     "paid_at", paid_at.isoformat() if paid_at else None
                 ),
                 "created_at": txn_dict.get("created_at"),
             },
-            "receipt_number": receipt_number,
-            "extracted_amount": amount,
+            "receipt_number": clean_receipt_number,
+            "extracted_amount": float(parsed_amount),
         }

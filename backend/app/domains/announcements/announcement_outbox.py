@@ -32,6 +32,7 @@ class AnnouncementOutboxService:
         venues_repo: Any,
         count_signups: Any,
         send_or_edit: Any,
+        count_signup_breakdown: Any | None = None,
     ) -> None:
         self.session = session
         self.bot = bot
@@ -40,6 +41,7 @@ class AnnouncementOutboxService:
         self.venues_repo = venues_repo
         self._count_active_signups = count_signups
         self._send_or_edit = send_or_edit
+        self._count_signup_breakdown = count_signup_breakdown
 
     async def enqueue_event(
         self,
@@ -187,11 +189,22 @@ class AnnouncementOutboxService:
                     )
                     venue_name = (getattr(venue, "name", None) or "").strip() or None if venue else None
                     venue_map_link = (getattr(venue, "map_link", None) or "").strip() or None if venue else None
-                    signups_count = await self._count_active_signups(game.id)
+
+                    if self._count_signup_breakdown is not None:
+                        confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
+                        signups_count = confirmed_count + reserve_count
+                    else:
+                        signups_count = await self._count_active_signups(game.id)
+                        confirmed_count = signups_count
+                        reserve_count = 0
+
+                    player_limit_raw = payload.get("player_limit")
+                    player_limit = int(player_limit_raw) if player_limit_raw is not None else None
+
                     message = build_announcement_text(
                         title=str(payload.get("title") or game.title or ""),
                         game=game,
-                        player_limit=payload.get("player_limit"),
+                        player_limit=player_limit,
                         signups_count=signups_count,
                         entry_fee=parse_optional_decimal(payload.get("entry_fee")),
                         organizer_name=payload.get("organizer_name"),
@@ -204,6 +217,9 @@ class AnnouncementOutboxService:
                         announcement,
                         message,
                         reply_markup=build_signup_keyboard(game),
+                        confirmed_count=confirmed_count,
+                        player_limit=player_limit,
+                        reserve_count=reserve_count,
                     )
                     announcement.status = "published"
                 elif row["event_type"] == "payment.reminder":

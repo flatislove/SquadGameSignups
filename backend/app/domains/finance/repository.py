@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 import uuid
 
@@ -154,15 +154,19 @@ class FinanceRepository:
         result = await self.session.execute(stmt)
         record = result.scalar_one_or_none()
         rounded_balance = round(float(balance), 2)
+        now_utc = datetime.now(timezone.utc)
         if record is None:
             record = PlayerGroupDeposits(
                 community_id=community_id,
                 player_id=player_id,
                 balance=rounded_balance,
+                updated_at=now_utc,
             )
             self.session.add(record)
         else:
             record.balance = rounded_balance
+            if hasattr(record, "updated_at"):
+                record.updated_at = now_utc
         await self.session.flush()
         return float(record.balance)
 
@@ -219,6 +223,7 @@ class FinanceRepository:
         notes: str | None = None,
     ) -> dict:
         """Create a new deposit transaction record."""
+        clean_receipt_number = (receipt_number or "").strip() or None
         txn = DepositTransactions(
             community_id=community_id,
             player_id=player_id,
@@ -226,10 +231,11 @@ class FinanceRepository:
             txn_type=txn_type,
             game_id=game_id,
             game_signup_id=game_signup_id,
-            receipt_number=receipt_number,
+            receipt_number=clean_receipt_number,
             paid_at=paid_at,
             notes=notes,
         )
-        self.session.add(txn)
-        await self.session.flush()
+        async with self.session.begin_nested():
+            self.session.add(txn)
+            await self.session.flush()
         return _serialize_transaction(txn)

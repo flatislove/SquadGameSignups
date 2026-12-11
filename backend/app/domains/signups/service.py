@@ -6,10 +6,8 @@ from decimal import Decimal, InvalidOperation
 import html
 import logging
 from typing import Any
-import uuid
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -21,11 +19,11 @@ from backend.app.domains.communities.telegram_roles import (
     normalize_telegram_role,
     resolve_telegram_group_role,
 )
-from backend.app.domains.finance.models import PlayerGroupDeposits
-from backend.app.domains.finance.service import FinanceService
-from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
+from backend.app.domains.games.models import GameStatus, SignupStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
+from backend.app.domains.signups.admin_service import SignupAdminService
+from backend.app.domains.signups.payment_service import SignupPaymentService
 from backend.app.domains.signups.repository import SignupsRepository
 from backend.app.domains.signups.schemas import (
     SignupGamePagePayload,
@@ -93,6 +91,15 @@ class SignupsService:
         self.repo = SignupsRepository(session)
         self.auth_repo = AuthRepository(session)
         self.communities_service = CommunitiesService(session, bot=bot)
+        self.admin_service = SignupAdminService(
+            session,
+            bot=bot,
+            on_promote_reserve=self._promote_first_reserve_and_notify,
+            get_player_limit=self._get_game_player_limit,
+            count_confirmed=self._count_confirmed_signups,
+            create_signup_with_status=self._create_signup_with_status,
+        )
+        self.payment_service = SignupPaymentService(session, bot=bot)
 
     @staticmethod
     def _extract_preset_fields(
@@ -531,75 +538,39 @@ class SignupsService:
         player_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> None:
-        loaded = await self.repo.get_game_context(game_id, for_update=True)
-        if not loaded:
-            raise NotFoundError("Игра не найдена")
-
-        game, community, _ = loaded
-        await self._require_community_admin(
-            community_id=community.id,
+        return await self.admin_service.add_player_to_game(
+            game_id=game_id,
+            player_id=player_id,
             actor_tg_user_id=actor_tg_user_id,
         )
 
-        player = await self.repo.get_community_player_by_id(
-            community_id=community.id,
-            player_id=player_id,
-        )
-        if not player:
-            raise NotFoundError("Игрок не найден в сообществе")
-
-        existing = await self.repo.get_active_signup_by_player(game.id, player.id)
-        if existing:
-            await self.session.commit()
-            return
-
-        player_limit = await self._get_game_player_limit(game, community.id)
-        confirmed_count = await self._count_confirmed_signups(game.id)
-        target_status = (
-            SignupStatus.RESERVE.value
-            if confirmed_count >= player_limit
-            else SignupStatus.CONFIRMED.value
-        )
-
-        await self._create_signup_with_status(
-            game_id=game.id,
-            community_id=community.id,
-            player_id=player.id,
-            target_status=target_status,
-        )
-        await self.session.commit()
-
     async def remove_signup_entry(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> None:
-        loaded = await self.repo.get_game_context(game_id, for_update=True)
-        if not loaded:
-            raise NotFoundError("Игра не найдена")
-
-        game, community, _ = loaded
-        await self._require_community_admin(
-            community_id=community.id,
+        return await self.admin_service.remove_signup_entry(
+            game_id=game_id,
+            signup_id=signup_id,
             actor_tg_user_id=actor_tg_user_id,
         )
 
-        signup = await self.repo.get_signup_by_id(game.id, signup_id)
-        if not signup:
-            raise NotFoundError("Запись участника не найдена")
-
-        was_confirmed = (
-            getattr(signup, "signup_status", None) == SignupStatus.CONFIRMED.value
+    async def change_signup_status(
+        self,
+        *,
+        game_id: UUID,
+        signup_id: UUID,
+        signup_status: str,
+        actor_tg_user_id: int | None = None,
+    ) -> None:
+        return await self.admin_service.change_signup_status(
+            game_id=game_id,
+            signup_id=signup_id,
+            signup_status=signup_status,
+            actor_tg_user_id=actor_tg_user_id,
         )
-
-        await self.repo.cancel_signup(game.id, signup.player_id)
-        await self._promote_first_reserve_and_notify(
-            game=game,
-            community=community,
-            was_confirmed=was_confirmed,
-        )
-        await self.session.commit()
 
     async def mark_signup_paid(
         self,
@@ -607,11 +578,10 @@ class SignupsService:
         game_id: UUID,
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
-    ) -> None:
-        await self.change_payment_status(
+    ) -> dict[str, Any]:
+        return await self.payment_service.mark_signup_paid(
             game_id=game_id,
             signup_id=signup_id,
-            payment_status=PaymentStatus.APPROVED.value,
             actor_tg_user_id=actor_tg_user_id,
         )
 
@@ -622,115 +592,11 @@ class SignupsService:
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> dict:
-        """Refund game payment to player balance."""
-        loaded = await self.repo.get_game_context(game_id, for_update=True)
-        if not loaded:
-            raise NotFoundError("Игра не найдена")
-        game, community, _ = loaded
-
-        await self._require_community_admin(
-            community_id=community.id,
+        return await self.payment_service.refund_to_balance(
+            game_id=game_id,
+            signup_id=signup_id,
             actor_tg_user_id=actor_tg_user_id,
         )
-
-        signup = await self.repo.get_signup_by_id(game.id, signup_id)
-        if not signup:
-            raise NotFoundError("Запись участника не найдена")
-
-        preset = await resolve_community_preset(
-            self.session,
-            community.id,
-            game.preset_id,
-            raise_if_missing=False,
-        )
-        entry_fee, _, _, _ = self._extract_preset_fields(preset)
-        amount = float(entry_fee)
-        if amount <= 0:
-            raise ConflictError("Сумма взноса для возврата отсутствует")
-
-        finance_service = FinanceService(self.session, bot=self.bot)
-
-        async with self.session.begin_nested():
-            stmt = (
-                select(PlayerGroupDeposits)
-                .where(
-                    PlayerGroupDeposits.community_id == community.id,
-                    PlayerGroupDeposits.player_id == signup.player_id,
-                )
-                .with_for_update()
-            )
-            result = await self.session.execute(stmt)
-            deposit = result.scalar_one_or_none()
-            current_balance = float(deposit.balance or 0.0) if deposit else 0.0
-            new_balance = round(current_balance + amount, 2)
-
-            if deposit:
-                deposit.balance = new_balance
-                deposit.updated_at = datetime.now(timezone.utc)
-            else:
-                self.session.add(
-                    PlayerGroupDeposits(
-                        id=uuid.uuid4(),
-                        community_id=community.id,
-                        player_id=signup.player_id,
-                        balance=new_balance,
-                    )
-                )
-
-            txn_result = await finance_service.repo.create_deposit_transaction(
-                community_id=community.id,
-                player_id=signup.player_id,
-                amount=amount,
-                txn_type="refund",
-                game_id=game.id,
-                game_signup_id=signup_id,
-            )
-
-        await self.session.commit()
-
-        return {
-            "new_balance": new_balance,
-            "transaction": txn_result,
-            "refunded_amount": amount,
-        }
-
-    async def change_signup_status(
-        self,
-        *,
-        game_id: UUID,
-        signup_id: UUID,
-        signup_status: str,
-        actor_tg_user_id: int | None = None,
-    ) -> None:
-        loaded = await self.repo.get_game_context(game_id, for_update=True)
-        if not loaded:
-            raise NotFoundError("Игра не найдена")
-
-        game, community, _ = loaded
-        await self._require_community_admin(
-            community_id=community.id,
-            actor_tg_user_id=actor_tg_user_id,
-        )
-
-        signup = await self.repo.get_signup_by_id(game.id, signup_id)
-        if not signup:
-            raise NotFoundError("Запись участника не найдена")
-
-        if signup.signup_status == SignupStatus.CANCELLED.value:
-            raise ConflictError("Нельзя изменить статус отменённой записи")
-
-        if signup_status not in {SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value}:
-            raise ConflictError("Статус записи может быть только 'confirmed' или 'reserve'")
-
-        was_confirmed = signup.signup_status == SignupStatus.CONFIRMED.value
-        await self.repo.update_signup_status(game.id, signup_id, signup_status)
-        if was_confirmed and signup_status == SignupStatus.RESERVE.value:
-            await self._promote_first_reserve_and_notify(
-                game=game,
-                community=community,
-                was_confirmed=True,
-            )
-        await self.session.commit()
 
     async def change_payment_status(
         self,
@@ -740,27 +606,9 @@ class SignupsService:
         payment_status: str,
         actor_tg_user_id: int | None = None,
     ) -> None:
-        loaded = await self.repo.get_game_context(game_id, for_update=True)
-        if not loaded:
-            raise NotFoundError("Игра не найдена")
-
-        game, community, _ = loaded
-        await self._require_community_admin(
-            community_id=community.id,
+        return await self.payment_service.change_payment_status(
+            game_id=game_id,
+            signup_id=signup_id,
+            payment_status=payment_status,
             actor_tg_user_id=actor_tg_user_id,
         )
-
-        signup = await self.repo.get_signup_by_id(game.id, signup_id)
-        if not signup:
-            raise NotFoundError("Запись участника не найдена")
-
-        if payment_status not in {
-            PaymentStatus.UNPAID.value,
-            PaymentStatus.PENDING.value,
-            PaymentStatus.APPROVED.value,
-            PaymentStatus.REJECTED.value,
-        }:
-            raise ConflictError("Неизвестный статус оплаты")
-
-        await self.repo.update_payment_status(game.id, signup_id, payment_status)
-        await self.session.commit()

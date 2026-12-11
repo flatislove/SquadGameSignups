@@ -14,6 +14,8 @@ interface SignupGameItem {
   entry_fee: string | number;
   player_limit: number;
   signups_count: number;
+  confirmed_count?: number;
+  reserve_count?: number;
   status?: string | null;
   is_started?: boolean;
 }
@@ -90,9 +92,15 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
 
       <div className="d-flex flex-column gap-3">
         {games.map((game) => {
-          const confirmedCount = Math.min(game.signups_count, game.player_limit);
-          const reserveCount = Math.max(0, game.signups_count - game.player_limit);
-          const isMainFull = game.signups_count >= game.player_limit;
+          const confirmedCount =
+            typeof game.confirmed_count === "number"
+              ? game.confirmed_count
+              : Math.min(game.signups_count, game.player_limit);
+          const reserveCount =
+            typeof game.reserve_count === "number"
+              ? game.reserve_count
+              : Math.max(0, game.signups_count - game.player_limit);
+          const isMainFull = confirmedCount >= game.player_limit;
 
           return (
             <div

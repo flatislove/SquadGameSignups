@@ -1,12 +1,52 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from backend.app.core.errors import AppError
 from backend.app.domains.announcements.models import Announcement
 
 logger = logging.getLogger(__name__)
+
+_SIGNUP_LINE_RE = re.compile(
+    r"^Основной список:\s*\d+/\d+;\s*Резерв:\s*\d+\s*$",
+    re.MULTILINE,
+)
+
+
+def format_signup_summary_line(
+    *,
+    confirmed_count: int,
+    player_limit: int,
+    reserve_count: int,
+) -> str:
+    return (
+        f"Основной список: {max(0, int(confirmed_count))}/{max(0, int(player_limit))}; "
+        f"Резерв: {max(0, int(reserve_count))}"
+    )
+
+
+def inject_signup_summary(
+    text_value: str,
+    *,
+    confirmed_count: int | None = None,
+    player_limit: int | None = None,
+    reserve_count: int | None = None,
+) -> str:
+    if confirmed_count is None or player_limit is None or reserve_count is None:
+        return text_value
+
+    summary_line = format_signup_summary_line(
+        confirmed_count=confirmed_count,
+        player_limit=player_limit,
+        reserve_count=reserve_count,
+    )
+    if _SIGNUP_LINE_RE.search(text_value):
+        return _SIGNUP_LINE_RE.sub(summary_line, text_value, count=1)
+
+    base = text_value.rstrip()
+    return f"{base}\n\n{summary_line}" if base else summary_line
 
 
 class AnnouncementPublisher:
@@ -18,6 +58,10 @@ class AnnouncementPublisher:
         announcement: Announcement,
         text_value: str,
         reply_markup: Any | None = None,
+        *,
+        confirmed_count: int | None = None,
+        player_limit: int | None = None,
+        reserve_count: int | None = None,
     ) -> list[dict[str, int]]:
         if self.bot is None:
             logger.error(
@@ -26,6 +70,13 @@ class AnnouncementPublisher:
                 announcement.target_chat_id,
             )
             raise AppError("BOT_UNAVAILABLE", "Telegram bot instance is not configured", status_code=503)
+
+        rendered_text = inject_signup_summary(
+            text_value,
+            confirmed_count=confirmed_count,
+            player_limit=player_limit,
+            reserve_count=reserve_count,
+        )
 
         saved = announcement.published_messages if isinstance(announcement.published_messages, list) else []
         messages = [item for item in saved if isinstance(item, dict)]
@@ -43,7 +94,7 @@ class AnnouncementPublisher:
                 await self.bot.edit_message_text(
                     chat_id=int(first["chat_id"]),
                     message_id=int(first["message_id"]),
-                    text=text_value,
+                    text=rendered_text,
                     parse_mode="HTML",
                     reply_markup=reply_markup,
                 )
@@ -69,13 +120,13 @@ class AnnouncementPublisher:
                 "Sending announcement message announcement_id=%s target_chat_id=%s text_len=%s has_markup=%s",
                 announcement.id,
                 target_chat_id,
-                len(text_value),
+                len(rendered_text),
                 reply_markup is not None,
             )
-            logger.debug("Announcement HTML text for announcement_id=%s: %s", announcement.id, text_value)
+            logger.debug("Announcement HTML text for announcement_id=%s: %s", announcement.id, rendered_text)
             sent = await self.bot.send_message(
                 chat_id=target_chat_id,
-                text=text_value,
+                text=rendered_text,
                 parse_mode="HTML",
                 reply_markup=reply_markup,
             )

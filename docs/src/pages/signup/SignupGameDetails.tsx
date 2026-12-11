@@ -39,6 +39,12 @@ const ALLOWED_RECEIPT_TYPES = new Set([
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 const STARTED_GAME_STATUSES = new Set(["live", "started", "in_progress"]);
 const CLOSED_GAME_STATUSES = new Set(["closed", "cancelled", "canceled", "finished"]);
+const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
+  "unpaid",
+  "pending",
+  "approved",
+  "rejected",
+];
 
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
@@ -244,6 +250,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     const isAllowed =
       ALLOWED_RECEIPT_TYPES.has(mime) || file.name.toLowerCase().endsWith(".pdf");
     if (!isAllowed) {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF");
@@ -251,6 +258,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     }
 
     if (file.size > MAX_RECEIPT_BYTES) {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Файл слишком большой. Максимальный размер: 10 МБ");
@@ -258,6 +266,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     }
 
     if (!userSignup?.player_id || effectiveCommunityId === "all") {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Не удалось определить игрока или сообщество для загрузки чека");
@@ -290,20 +299,16 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         }
       );
 
-      const resolvedStatus = String(
-        resp?.payment_status ?? resp?.status ?? "pending"
-      )
+      const rawStatus = String(resp?.payment_status ?? resp?.status ?? "")
         .trim()
         .toLowerCase() as PaymentStatus;
-      const validStatuses: PaymentStatus[] = ["unpaid", "pending", "approved", "rejected"];
-      const nextPaymentStatus: PaymentStatus = validStatuses.includes(resolvedStatus)
-        ? resolvedStatus
-        : "pending";
+      const nextPaymentStatus: PaymentStatus | null = VALID_PAYMENT_STATUSES.includes(
+        rawStatus
+      )
+        ? rawStatus
+        : null;
 
-      await paymentMutation.mutateAsync({
-        signupId: userSignup.id,
-        paymentStatus: nextPaymentStatus,
-      });
+      await refreshState();
 
       if (nextPaymentStatus === "rejected") {
         setCheckUploadStatus("error");
@@ -312,12 +317,10 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         );
       } else if (nextPaymentStatus === "approved") {
         setCheckUploadStatus("success");
-        setCheckUploadInfo("Чек распознан и оплата подтверждена (approved).");
+        setCheckUploadInfo("Чек распознан и оплата подтверждена.");
       } else {
         setCheckUploadStatus("success");
-        setCheckUploadInfo(
-          resp?.message || "Чек загружен. Статус оплаты: на проверке (pending)."
-        );
+        setCheckUploadInfo(resp?.message || "Чек обработан.");
       }
     } catch (err: unknown) {
       setCheckUploadStatus("error");
@@ -426,6 +429,11 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     (statusMutation.error as Error | null)?.message ||
     (paymentMutation.error as Error | null)?.message;
 
+  const displayTitle =
+    game.title && game.title.trim() && game.title.trim() !== game.community_name?.trim()
+      ? game.title
+      : "Игра";
+
   return (
     <div className="container py-2" style={{ fontVariantNumeric: "tabular-nums" }}>
       <div className="d-flex align-items-center justify-content-between mb-2">
@@ -445,7 +453,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       {/* Верхний блок: компактная информация об игре */}
       <div className="card bg-body-tertiary border mb-2">
         <div className="card-body p-3">
-          <div className="fw-bold mb-2">{game.title || "Игра"}</div>
+          <div className="fw-bold mb-2">{displayTitle}</div>
           <div className="row g-2 small">
             <div className="col-6">
               <div className="text-body-secondary">Группа</div>

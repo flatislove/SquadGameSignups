@@ -57,6 +57,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     const isAllowed =
       ALLOWED_RECEIPT_TYPES.has(mime) || file.name.toLowerCase().endsWith(".pdf");
     if (!isAllowed) {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF");
@@ -64,6 +65,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     }
 
     if (file.size > MAX_RECEIPT_BYTES) {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Файл слишком большой. Максимальный размер: 10 МБ");
@@ -71,6 +73,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     }
 
     if (!userSignup.player_id || communityId === "all") {
+      setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError("Не удалось определить игрока или сообщество для загрузки чека");
@@ -123,11 +126,11 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         );
       } else if (nextPaymentStatus === "approved") {
         setCheckUploadStatus("success");
-        setCheckUploadInfo("Чек распознан и оплата подтверждена (approved).");
+        setCheckUploadInfo("Чек распознан и оплата подтверждена.");
       } else {
         setCheckUploadStatus("success");
         setCheckUploadInfo(
-          resp?.message || "Чек загружен. Статус оплаты: на проверке (pending)."
+          resp?.message || "Чек загружен. Статус оплаты: на проверке."
         );
       }
     } catch (err: unknown) {

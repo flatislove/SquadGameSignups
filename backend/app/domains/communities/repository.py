@@ -143,7 +143,7 @@ class CommunitiesRepository:
         self,
         community_id: UUID,
         *,
-        name: str = "Основной пресет",
+        name: str | None = "Основной пресет",
         default_player_limit: int = 18,
         default_entry_fee: Decimal = Decimal("0.00"),
         default_start_time: time | None = time(19, 0),
@@ -157,7 +157,7 @@ class CommunitiesRepository:
         is_default: bool = True,
     ) -> CommunityGamePreset:
         now = utc_now()
-        clean_name = name.strip() or "Основной пресет"
+        clean_name = name.strip() if isinstance(name, str) and name.strip() else None
         clean_organizer = organizer_name.strip()
         clean_payment = payment_details.strip()
         merged_settings: dict[str, Any] = dict(settings or {})
@@ -168,7 +168,7 @@ class CommunitiesRepository:
             preset = CommunityGamePreset(
                 id=uuid4(),
                 community_id=community_id,
-                name=clean_name,
+                name=clean_name or "Основной пресет",
                 default_player_limit=default_player_limit,
                 default_entry_fee=default_entry_fee,
                 default_start_time=default_start_time,
@@ -184,7 +184,8 @@ class CommunitiesRepository:
             )
             self.session.add(preset)
         else:
-            preset.name = clean_name
+            if clean_name is not None:
+                preset.name = clean_name
             preset.default_player_limit = default_player_limit
             preset.default_entry_fee = default_entry_fee
             preset.default_start_time = default_start_time

@@ -221,7 +221,7 @@ class CommunitiesService:
             )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            if not self.session.in_transaction():
+            if self.session.in_transaction():
                 await self.session.rollback()
             raise ConflictError("Community with this chat_id already exists") from exc
 
@@ -249,7 +249,7 @@ class CommunitiesService:
             )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            if not self.session.in_transaction():
+            if self.session.in_transaction():
                 await self.session.rollback()
             raise ConflictError("Failed to update community") from exc
 
@@ -275,7 +275,7 @@ class CommunitiesService:
                 )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
-            if not self.session.in_transaction():
+            if self.session.in_transaction():
                 await self.session.rollback()
             raise ConflictError("Failed to upsert community from Telegram chat") from exc
 
@@ -324,6 +324,6 @@ class CommunitiesService:
             persisted = await self._flush_or_commit_and_refresh(preset)
             return CommunityPresetResponse.model_validate(persisted)
         except IntegrityError as exc:
-            if not self.session.in_transaction():
+            if self.session.in_transaction():
                 await self.session.rollback()
             raise ConflictError("Failed to save community preset") from exc

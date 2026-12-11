@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
@@ -85,6 +85,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const [presetId, setPresetId] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
+  const initializedForCommunityRef = useRef<string | null>(null);
 
   const applyPresetToState = (data: CommunityPreset) => {
     const settingsObj =
@@ -117,6 +118,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   };
 
   useEffect(() => {
+    initializedForCommunityRef.current = null;
     setForm(INITIAL_FORM);
     setMeta(INITIAL_META);
     setPresetId(null);
@@ -131,18 +133,20 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   });
 
   useEffect(() => {
-    if (presetQuery.data) {
-      applyPresetToState(presetQuery.data);
-    }
-  }, [presetQuery.data]);
+    if (!presetQuery.data) return;
+    if (initializedForCommunityRef.current === communityId) return;
+    initializedForCommunityRef.current = communityId;
+    applyPresetToState(presetQuery.data);
+  }, [presetQuery.data, communityId]);
 
   const saveMutation = useMutation<CommunityPreset, ProblemDetails, UpsertCommunityPresetRequest>({
     mutationFn: (payload) => upsertDefaultCommunityPreset(communityId, payload, token!),
     onSuccess: async (saved) => {
       setActionError(null);
+      initializedForCommunityRef.current = communityId;
       applyPresetToState(saved);
+      queryClient.setQueryData(queryKey, saved);
       setSavedMessage("Предустановки сохранены");
-      await queryClient.invalidateQueries({ queryKey });
     },
     onError: (err) => {
       setSavedMessage(null);

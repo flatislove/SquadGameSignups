@@ -133,7 +133,7 @@ class CommunityPresetUpsertRequest(BaseModel):
 
     id: UUID | str | None = None
     community_id: UUID | None = None
-    name: str = Field(default="Основной пресет", min_length=1, max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
     default_player_limit: int = Field(default=18, ge=1, le=100)
     default_entry_fee: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
     default_start_time: time | None = time(19, 0)
@@ -171,10 +171,8 @@ class CommunityPresetUpsertRequest(BaseModel):
             raise ValueError("default_end_time must be greater than default_start_time")
 
         merged = dict(self.settings)
-        if "use_scoreboard" in merged and not isinstance(merged["use_scoreboard"], bool):
+        if "use_scoreboard" in merged:
             self.use_scoreboard = bool(merged["use_scoreboard"])
-        elif "use_scoreboard" in merged:
-            self.use_scoreboard = merged["use_scoreboard"]
         merged["use_scoreboard"] = bool(self.use_scoreboard)
         self.settings = merged
         return self

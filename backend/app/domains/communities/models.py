@@ -12,13 +12,13 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
-    JSON,
     Numeric,
     SmallInteger,
     String,
     Time,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB as PG_JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -138,9 +138,9 @@ class CommunityGamePreset(Base):
         nullable=False,
     )
     settings: Mapped[dict[str, Any]] = mapped_column(
-        JSON,
+        PG_JSONB,
         default=dict,
-        server_default=text("'{\"use_scoreboard\": false}'::json"),
+        server_default=text("'{\"use_scoreboard\": false}'::jsonb"),
         nullable=False,
     )
     is_default: Mapped[bool] = mapped_column(

@@ -161,6 +161,8 @@ export function useAnnouncementForm({
   const selectPreset = (presetId: string) => {
     const chosen = presets.find((p) => p.id === presetId);
     if (chosen) {
+      setError(null);
+      setNotice(null);
       applyPresetToForm(chosen);
     }
   };
@@ -184,6 +186,7 @@ export function useAnnouncementForm({
   const reset = () => {
     setEditing(null);
     setReminderAt("");
+    setError(null);
     if (defaultPreset) {
       applyPresetToForm(defaultPreset);
     } else {
@@ -204,6 +207,8 @@ export function useAnnouncementForm({
 
   const beginEdit = (item: AnnouncementResponse) => {
     const raw = item as AnnouncementResponse & Record<string, unknown>;
+    setError(null);
+    setNotice(null);
     setEditing(item);
     setVenueId(item.venue_id || "");
     setChatId(String(item.target_chat_id || defaultChatId || ""));

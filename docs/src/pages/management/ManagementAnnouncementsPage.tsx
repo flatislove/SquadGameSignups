@@ -57,7 +57,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   const presetsQuery = useQuery<CommunityPresetItem[], Error>({
     queryKey: ["community-game-presets", communityId, effectiveBaseUrl],
     queryFn: () => fetchCommunityPresets(effectiveBaseUrl, communityId, authToken),
-    enabled: Boolean(communityId),
+    enabled: Boolean(communityId && authToken),
     refetchOnMount: "always",
   });
 

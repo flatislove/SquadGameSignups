@@ -15,6 +15,17 @@ interface SettingsPageProps {
   onBack: () => void;
 }
 
+const SECTION_ITEMS: Array<{
+  key: SettingsSection;
+  label: string;
+  icon: string;
+}> = [
+  { key: "participants", label: "Участники", icon: "👥" },
+  { key: "venues", label: "Площадки", icon: "📍" },
+  { key: "activities", label: "Активности", icon: "⚡" },
+  { key: "data", label: "Предустановки", icon: "⚙️" },
+];
+
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   community,
   onBack,
@@ -73,34 +84,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="d-grid gap-2">
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("participants")}
-        >
-          Участники
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("venues")}
-        >
-          Площадки
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("activities")}
-        >
-          Активности
-        </button>
-        <button
-          type="button"
-          className="btn btn-info text-dark fw-semibold text-start py-2 px-3"
-          onClick={() => setSection("data")}
-        >
-          Предустановки
-        </button>
+        {SECTION_ITEMS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="btn btn-info text-dark fw-semibold d-flex align-items-center justify-content-between py-2 px-3"
+            onClick={() => setSection(item.key)}
+          >
+            <span className="d-flex align-items-center gap-2">
+              <span aria-hidden="true">{item.icon}</span>
+              <span>{item.label}</span>
+            </span>
+            <span aria-hidden="true">→</span>
+          </button>
+        ))}
       </div>
     </SubScreen>
   );

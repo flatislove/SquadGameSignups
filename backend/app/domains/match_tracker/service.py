@@ -25,8 +25,6 @@ from backend.app.domains.match_tracker.schemas import (
     ScoreboardInfo,
     SignedUpPlayerItem,
     SubstitutionItem,
-    TeamBalanceResult,
-    TeamBalanceVariant,
     UpdateRostersRequest,
     UpsertMatchResultRequest,
 )

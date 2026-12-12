@@ -28,12 +28,17 @@ from backend.app.domains.signups.schemas import SignupParticipant
 from backend.app.domains.signups.service import SignupsService
 from backend.app.domains.trueskill.repository import TrueSkillRepository
 from backend.app.domains.trueskill.schemas import (
+    GameRatingRecalculateRequest,
     RatingPlayer,
     SetMatchOutcome,
     TeamBalanceResult,
     UpdatedRating,
 )
-from backend.app.domains.trueskill.service import TrueSkillBalancer
+from backend.app.domains.trueskill.service import (
+    DEFAULT_MU,
+    DEFAULT_SIGMA,
+    TrueSkillBalancer,
+)
 from backend.app.domains.venues.repository import VenuesRepository
 
 
@@ -56,8 +61,10 @@ def _to_updated_rating(updated: Any) -> UpdatedRating:
     if isinstance(updated, UpdatedRating):
         return updated
     return UpdatedRating(
+        user_id=updated.user_id,
         mu=float(updated.mu),
         sigma=float(updated.sigma),
+        delta_mu=float(getattr(updated, "delta_mu", 0.0)),
     )
 
 
@@ -98,6 +105,30 @@ class GamesService:
     async def _resolve_actor_user_id(self, tg_user_id: int) -> uuid.UUID | None:
         user = await self.auth_repo.get_by_tg_user_id(tg_user_id)
         return getattr(user, "id", None) if user is not None else None
+
+    async def _validate_lineup_and_score(
+        self,
+        community_id: uuid.UUID,
+        team_a_user_ids: list[UUID],
+        team_b_user_ids: list[UUID],
+        score_a: int,
+        score_b: int,
+    ) -> list[UUID]:
+        if not team_a_user_ids or not team_b_user_ids:
+            raise AppError("INVALID_LINEUP", "Both teams must have at least one player")
+        if set(team_a_user_ids) & set(team_b_user_ids):
+            raise AppError("INVALID_LINEUP", "Player cannot belong to both teams in the same set")
+        if score_a == score_b:
+            raise AppError("INVALID_SCORE", "Set cannot end in a tie")
+
+        all_uids = list(dict.fromkeys(team_a_user_ids + team_b_user_ids))
+        players_in_community = await self.repo.get_players_by_ids(community_id, all_uids)
+        if len(players_in_community) != len(all_uids):
+            raise AppError(
+                "INVALID_LINEUP",
+                "All lineup players must belong to the game's community",
+            )
+        return all_uids
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
         game = (
@@ -148,10 +179,10 @@ class GamesService:
         data = GameResponse.model_validate(game)
         data.signups_count = resolved_count
         if resolved_preset is not None:
-            if resolved_preset.get("default_player_limit") is not None:
+            if getattr(game, "player_limit", None) is None and resolved_preset.get("default_player_limit") is not None:
                 data.player_limit = int(resolved_preset["default_player_limit"])
             parsed_fee = _parse_optional_decimal(resolved_preset.get("default_entry_fee"))
-            if parsed_fee is not None:
+            if getattr(game, "entry_fee", None) is None and parsed_fee is not None:
                 data.entry_fee = parsed_fee
             data.organizer_name = str(resolved_preset.get("organizer_name") or "")
             data.payment_details = str(resolved_preset.get("payment_details") or "")
@@ -240,7 +271,7 @@ class GamesService:
         tg_user_id: int,
         payload: GameUpdateRequest,
     ) -> GameResponse:
-        game = await self.get_game_or_404(game_id)
+        game = await self.get_game_or_404(game_id, for_update=True)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         updates: dict[str, Any] = {}
@@ -328,20 +359,13 @@ class GamesService:
         if game.status == GameStatus.CLOSED.value:
             raise ConflictError("Game is already closed and results have been recorded")
 
-        if not payload.team_a_user_ids or not payload.team_b_user_ids:
-            raise AppError("INVALID_LINEUP", "Both teams must have at least one player")
-        if set(payload.team_a_user_ids) & set(payload.team_b_user_ids):
-            raise AppError("INVALID_LINEUP", "Player cannot belong to both teams in the same set")
-        if payload.score_a == payload.score_b:
-            raise AppError("INVALID_SCORE", "Set cannot end in a tie")
-
-        all_uids = list(dict.fromkeys(payload.team_a_user_ids + payload.team_b_user_ids))
-        players_in_community = await self.repo.get_players_by_ids(game.community_id, all_uids)
-        if len(players_in_community) != len(all_uids):
-            raise AppError(
-                "INVALID_LINEUP",
-                "All lineup players must belong to the game's community",
-            )
+        all_uids = await self._validate_lineup_and_score(
+            community_id=game.community_id,
+            team_a_user_ids=payload.team_a_user_ids,
+            team_b_user_ids=payload.team_b_user_ids,
+            score_a=payload.score_a,
+            score_b=payload.score_b,
+        )
 
         defaults = await self.ratings_repo.ensure_defaults(game.community_id, all_uids)
         players_by_id = {
@@ -385,6 +409,93 @@ class GamesService:
             close_updates["closed_by_user_id"] = actor_id
 
         await self.repo.update_game(game, **close_updates)
+        await self.session.commit()
+        await self.session.refresh(game)
+        return await self.to_game_response(game)
+
+    async def recalculate_game_ratings(
+        self,
+        game_id: uuid.UUID,
+        tg_user_id: int,
+        payload: GameRatingRecalculateRequest | None = None,
+    ) -> GameResponse:
+        game = await self.get_game_or_404(game_id, for_update=True)
+        await self.communities_service.ensure_manager(game.community_id, tg_user_id)
+
+        outcomes = payload.outcomes if payload is not None else []
+        reset_before_replay = bool(payload.reset_before_replay) if payload is not None else False
+        matched_at = (
+            payload.matched_at
+            if (payload is not None and payload.matched_at is not None)
+            else utc_now()
+        )
+
+        participant_ids: list[UUID] = []
+        for outcome in outcomes:
+            await self._validate_lineup_and_score(
+                community_id=game.community_id,
+                team_a_user_ids=outcome.team_a_user_ids,
+                team_b_user_ids=outcome.team_b_user_ids,
+                score_a=outcome.score_a,
+                score_b=outcome.score_b,
+            )
+            participant_ids.extend(outcome.team_a_user_ids)
+            participant_ids.extend(outcome.team_b_user_ids)
+
+        if not participant_ids:
+            signups = await self.repo.list_signups(game_id)
+            participant_ids = [s.player_id for s in signups]
+
+        unique_pids = list(dict.fromkeys(participant_ids))
+        if unique_pids and (outcomes or reset_before_replay):
+            existing_rows = await self.ratings_repo.get_by_community_and_players(
+                game.community_id,
+                unique_pids,
+            )
+            defaults = await self.ratings_repo.ensure_defaults(game.community_id, unique_pids)
+
+            players_by_id = {
+                pid: (
+                    RatingPlayer(user_id=pid, mu=DEFAULT_MU, sigma=DEFAULT_SIGMA)
+                    if reset_before_replay
+                    else RatingPlayer(
+                        user_id=pid,
+                        mu=defaults[pid][0],
+                        sigma=defaults[pid][1],
+                    )
+                )
+                for pid in unique_pids
+            }
+
+            replayed = self.balancer.recalculate_outcomes(players_by_id, outcomes)
+
+            set_payload: dict[UUID, tuple[float, float, int]] = {}
+            for pid in unique_pids:
+                existing_row = existing_rows.get(pid)
+                base_games = (
+                    0
+                    if reset_before_replay or existing_row is None
+                    else max(0, int(existing_row.games_played or 0))
+                )
+                step_count = sum(
+                    1
+                    for o in outcomes
+                    if o.score_a != o.score_b
+                    and (pid in o.team_a_user_ids or pid in o.team_b_user_ids)
+                )
+                upd = replayed.get(pid)
+                if upd is not None:
+                    set_payload[pid] = (upd.mu, upd.sigma, base_games + step_count)
+                elif reset_before_replay:
+                    set_payload[pid] = (DEFAULT_MU, DEFAULT_SIGMA, 0)
+
+            if set_payload:
+                await self.ratings_repo.set_ratings(
+                    game.community_id,
+                    set_payload,
+                    matched_at=matched_at,
+                )
+
         await self.session.commit()
         await self.session.refresh(game)
         return await self.to_game_response(game)

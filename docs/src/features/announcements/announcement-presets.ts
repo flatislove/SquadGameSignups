@@ -11,6 +11,7 @@ export interface CommunityPresetItem {
   targetChatId?: number | null;
   publishAt?: string;
   venueId?: string;
+  gameDayWeekday?: number | null;
   slotsCount?: number;
   price?: string;
   startTime?: string;
@@ -35,7 +36,14 @@ export const formatAnnouncementTime = (value?: string | null): string =>
 
 export function resolveWeekdayFromDateInput(dateValue?: string): number | null {
   if (!dateValue) return null;
-  const parsed = new Date(dateValue);
+  const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim());
+  const parsed = isoDateMatch
+    ? new Date(
+        Number(isoDateMatch[1]),
+        Number(isoDateMatch[2]) - 1,
+        Number(isoDateMatch[3])
+      )
+    : new Date(dateValue);
   if (Number.isNaN(parsed.getTime())) return null;
   return (parsed.getDay() + 6) % 7;
 }
@@ -80,6 +88,21 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
   const rawPublishAt = String(
     item.publish_at ?? settings.publish_at ?? settings.publishAt ?? ""
   ).trim();
+
+  const weekdayRaw =
+    item.game_day_weekday ??
+    settings.game_day_weekday ??
+    settings.gameDayWeekday ??
+    null;
+  const parsedWeekday =
+    typeof weekdayRaw === "number" && Number.isInteger(weekdayRaw) && weekdayRaw >= 0 && weekdayRaw <= 6
+      ? weekdayRaw
+      : typeof weekdayRaw === "string" && weekdayRaw.trim() !== ""
+        ? (() => {
+            const n = Number(weekdayRaw.trim());
+            return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
+          })()
+        : null;
 
   const slotsRaw =
     item.default_player_limit ??
@@ -181,6 +204,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
         : null,
     publishAt: rawPublishAt ? rawPublishAt.slice(0, 16) : undefined,
     venueId: cleanVenue || undefined,
+    gameDayWeekday: parsedWeekday,
     slotsCount:
       parsedSlots !== undefined && Number.isFinite(parsedSlots) && parsedSlots > 0
         ? parsedSlots

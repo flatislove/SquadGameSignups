@@ -238,9 +238,8 @@ class CommunitiesService:
         community_id: UUID,
         data: CommunityUpdateRequest,
     ) -> Community:
-        await self.get_community_or_404(community_id)
-        await self.ensure_manager(community_id, tg_user_id)
         community = await self.get_community_or_404(community_id)
+        await self.ensure_manager(community_id, tg_user_id)
 
         cleaned_title: str | None = None
         if "title" in data.model_fields_set and data.title is not None:
@@ -274,12 +273,21 @@ class CommunitiesService:
                     is_active=True,
                 )
             else:
+                old_title = community.title
                 community = await self.repo.update_telegram_chat(
                     community,
                     title=title,
                     chat_type=chat_type,
                     is_active=True,
                 )
+                if old_title != title:
+                    logger.info(
+                        "COMMUNITY_TITLE_UPDATED | community_id=%s chat_id=%s %r -> %r",
+                        community.id,
+                        data.telegram_chat_id,
+                        old_title,
+                        title,
+                    )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
             if self.session.in_transaction():
@@ -321,6 +329,7 @@ class CommunitiesService:
             "game_day_weekday": payload.game_day_weekday,
             "organizer_name": (payload.organizer_name or "").strip(),
             "payment_details": (payload.payment_details or "").strip(),
+            "use_scoreboard": bool(payload.use_scoreboard),
             "settings": json.dumps(merged_settings),
             "is_default": bool(payload.is_default),
         }
@@ -511,6 +520,7 @@ class CommunitiesService:
         tg_user_id: int,
         payload: CommunityPresetUpsertRequest,
     ) -> CommunityPresetResponse:
+        await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
         merged_settings = dict(payload.settings or {})

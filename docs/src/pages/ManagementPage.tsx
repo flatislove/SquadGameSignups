@@ -4,11 +4,9 @@ import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
 import { ManagementGameDetailsPage } from "./management/ManagementGameDetailsPage";
-import {
-  ManagementAnnouncementsPage,
-} from "./management/ManagementAnnouncementsPage";
+import { ManagementAnnouncementsPage } from "./management/ManagementAnnouncementsPage";
 import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
-import { SignupGameDetails } from "./signup/SignupGameDetails";
+import { ManagementSignupDetailsPage } from "./management/ManagementSignupDetailsPage";
 import { SignupGamesList } from "./signup/SignupGamesList";
 import {
   ACCENT_COLOR,
@@ -60,18 +58,18 @@ const ChevronRightIcon: React.FC = () => (
 );
 
 const ManagementIcon: React.FC<{ name: ManagementIconName }> = ({ name }) => {
-  const iconProps = {
+  const iconProps: React.SVGProps<SVGSVGElement> = {
     width: 20,
     height: 20,
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
     strokeWidth: 2.8,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
     className: "flex-shrink-0",
     style: { color: DARK_INK_COLOR },
-    "aria-hidden": true as const,
+    "aria-hidden": true,
   };
 
   switch (name) {
@@ -183,6 +181,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementGamesPage
         community={community}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
         onSelectGame={(gameId) => {
           setSelectedGameId(gameId);
@@ -196,6 +195,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
       <ManagementGameDetailsPage
         community={community}
         gameId={selectedGameId}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => {
           setSelectedGameId(null);
           setSection("games");
@@ -207,7 +207,6 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementAnnouncementsPage
         community={community}
-        token={resolvedToken}
         onBack={() => setSection(null)}
       />
     );
@@ -215,21 +214,13 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   if (section === "signup") {
     if (selectedGameId) {
       return (
-        <SubScreen
-          title={`Запись · ${community.title}`}
+        <ManagementSignupDetailsPage
+          community={community}
+          apiBaseUrl={apiBaseUrl}
+          gameId={selectedGameId}
+          token={resolvedToken}
           onBack={() => setSelectedGameId(null)}
-        >
-          <div data-bs-theme="dark" className="text-light">
-            <SignupGameDetails
-              apiBaseUrl={apiBaseUrl}
-              communityId={communityId}
-              gameId={selectedGameId}
-              token={resolvedToken}
-              isAdmin={isManager}
-              onBack={() => setSelectedGameId(null)}
-            />
-          </div>
-        </SubScreen>
+        />
       );
     }
 
@@ -285,3 +276,5 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     </SubScreen>
   );
 };
+
+export default ManagementPage;

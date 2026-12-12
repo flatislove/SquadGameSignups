@@ -34,6 +34,10 @@ export interface UpsertCommunityPresetRequest {
   is_default: boolean;
 }
 
+type PresetsListResponse =
+  | CommunityPreset[]
+  | { items?: CommunityPreset[]; presets?: CommunityPreset[] };
+
 function presetsCollectionPath(communityId: string): string {
   return `/communities/${encodeURIComponent(communityId.trim())}/presets`;
 }
@@ -76,7 +80,7 @@ export async function fetchCommunityPresets(
   token: string,
 ): Promise<CommunityPreset[]> {
   try {
-    const response = await apiRequest<CommunityPreset[] | { items?: CommunityPreset[] }>(
+    const response = await apiRequest<PresetsListResponse>(
       presetsCollectionPath(communityId),
       {
         method: 'GET',
@@ -88,6 +92,9 @@ export async function fetchCommunityPresets(
     }
     if (response && Array.isArray(response.items)) {
       return response.items;
+    }
+    if (response && Array.isArray(response.presets)) {
+      return response.presets;
     }
     return [];
   } catch (err: unknown) {
@@ -175,6 +182,7 @@ export function deleteCommunityPreset(
     {
       method: 'DELETE',
       token,
+      idempotencyKey: createIdempotencyKey(),
     },
   );
 }

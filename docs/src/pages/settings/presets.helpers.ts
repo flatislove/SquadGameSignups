@@ -109,6 +109,84 @@ export function resolveVenueName(
   return fallback?.name ?? "Не выбрана";
 }
 
+export function extractPresetFormAndMeta(
+  preset: CommunityPreset,
+): { form: PresetFormState; meta: PreservedPresetMeta } {
+  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const rawSettings =
+    rec.settings && typeof rec.settings === "object" && !Array.isArray(rec.settings)
+      ? { ...(rec.settings as Record<string, unknown>) }
+      : {};
+
+  const weekdayRaw = rec.game_day_weekday ?? rawSettings.game_day_weekday ?? null;
+  const parsedWeekday =
+    typeof weekdayRaw === "number" && Number.isInteger(weekdayRaw) && weekdayRaw >= 0 && weekdayRaw <= 6
+      ? weekdayRaw
+      : null;
+
+  const useScoreboard = Boolean(rec.use_scoreboard ?? rawSettings.use_scoreboard ?? false);
+  delete rawSettings.use_scoreboard;
+  delete rawSettings.game_day_weekday;
+
+  const limitNum = Number(preset.default_player_limit);
+  const validLimit =
+    Number.isFinite(limitNum) && limitNum >= 1 && limitNum <= 100
+      ? Math.trunc(limitNum)
+      : 18;
+
+  return {
+    form: {
+      name: String(preset.name || "Основной пресет").trim() || "Основной пресет",
+      default_venue_id: preset.default_venue_id ? String(preset.default_venue_id) : "",
+      default_start_time: normalizeTimeInput(preset.default_start_time, "19:00"),
+      default_end_time: normalizeTimeInput(preset.default_end_time, "22:00"),
+      default_entry_fee:
+        preset.default_entry_fee !== undefined && preset.default_entry_fee !== null
+          ? String(preset.default_entry_fee)
+          : "0",
+      default_player_limit: String(validLimit),
+      organizer_name: String(preset.organizer_name || ""),
+      payment_details: String(preset.payment_details || ""),
+      is_default: Boolean(preset.is_default),
+    },
+    meta: {
+      game_day_weekday: parsedWeekday,
+      use_scoreboard: useScoreboard,
+      extraSettings: rawSettings,
+    },
+  };
+}
+
+export function buildPresetPayload(
+  form: PresetFormState,
+  meta: PreservedPresetMeta,
+): UpsertCommunityPresetRequest {
+  const parsedLimit = Number(form.default_player_limit);
+  const safeLimit =
+    Number.isFinite(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 100
+      ? Math.trunc(parsedLimit)
+      : 18;
+
+  const mergedSettings: Record<string, unknown> = {
+    ...meta.extraSettings,
+    use_scoreboard: meta.use_scoreboard,
+  };
+
+  return {
+    name: form.name.trim() || "Основной пресет",
+    default_venue_id: form.default_venue_id.trim() || null,
+    default_start_time: normalizeTimeInput(form.default_start_time, "19:00"),
+    default_end_time: normalizeTimeInput(form.default_end_time, "22:00"),
+    default_entry_fee: parseEntryFee(form.default_entry_fee),
+    default_player_limit: safeLimit,
+    organizer_name: form.organizer_name.trim(),
+    payment_details: form.payment_details.trim(),
+    game_day_weekday: meta.game_day_weekday,
+    is_default: Boolean(form.is_default),
+    settings: mergedSettings,
+  } as UpsertCommunityPresetRequest;
+}
+
 export async function fetchCommunityPresetsList(
   communityId: string,
   token: string,
@@ -140,10 +218,12 @@ export async function saveCommunityPresetItem(
   payload: UpsertCommunityPresetRequest,
   token: string,
 ): Promise<CommunityPreset> {
+  const encodedCommunityId = encodeURIComponent(communityId.trim());
+
   if (presetId) {
     try {
       return await apiRequest<CommunityPreset>(
-        `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
+        `/communities/${encodedCommunityId}/presets/${encodeURIComponent(presetId)}`,
         {
           method: "PATCH",
           body: payload,
@@ -160,12 +240,10 @@ export async function saveCommunityPresetItem(
         throw err;
       }
     }
-  }
-
-  if (!presetId && payload.is_default === false) {
+  } else {
     try {
       return await apiRequest<CommunityPreset>(
-        `/communities/${encodeURIComponent(communityId.trim())}/presets`,
+        `/communities/${encodedCommunityId}/presets`,
         {
           method: "POST",
           body: payload,

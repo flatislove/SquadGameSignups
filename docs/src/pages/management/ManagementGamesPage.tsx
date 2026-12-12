@@ -70,7 +70,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   onSelectGame,
 }) => {
   const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
-  const effectiveBaseUrl = apiBaseUrl || sessionApiBaseUrl;
+  const effectiveBaseUrl = (apiBaseUrl || sessionApiBaseUrl || "").trim().replace(/\/+$/, "");
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const [closingGameId, setClosingGameId] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<{
@@ -82,9 +82,17 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
+  useEffect(() => {
+    setClosingGameId(null);
+    setCloseError(null);
+  }, [communityId]);
+
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
     queryKey: ["management-games", communityId, effectiveBaseUrl],
-    queryFn: () => fetchCommunityGames(communityId),
+    queryFn: () =>
+      fetchCommunityGames(communityId, {
+        ...(effectiveBaseUrl ? { apiBaseUrl: effectiveBaseUrl } : {}),
+      }),
     enabled: Boolean(communityId),
     refetchOnMount: "always",
   });
@@ -94,11 +102,11 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
 
   const unfinishedGames = useMemo(
     () => [...games].filter((g) => !isClosedGameStatus(g.status)).sort(gameComparator),
-    [games]
+    [games],
   );
   const finishedGames = useMemo(
     () => [...games].filter((g) => isClosedGameStatus(g.status)).sort(gameComparator),
-    [games]
+    [games],
   );
 
   const closeGame = async (game: GameSummaryItem) => {
@@ -108,7 +116,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     const token = resolveAuthToken();
     try {
       const res = await fetch(
-        buildApiUrl(effectiveBaseUrl, `/api/games/${game.id}`),
+        buildApiUrl(effectiveBaseUrl, `/games/${game.id}`),
         {
           method: "PATCH",
           headers: {
@@ -116,7 +124,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({ status: "closed" }),
-        }
+        },
       );
       if (!res.ok) {
         throw new Error(`Ошибка закрытия игры (${res.status})`);
@@ -279,34 +287,32 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             {unfinishedGames.length > 0 && (
               <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 mb-4">
                 <div className="card-body py-2">
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <div
-                      className="small text-uppercase text-body-secondary"
-                      style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
-                    >
-                      Незавершённые игры ({unfinishedGames.length})
-                    </div>
-                    {closeError && (
-                      <div className="alert alert-danger py-2 px-3 small mb-0">
-                        {closeError.message}
-                        <button
-                          type="button"
-                          className="btn btn-sm text-uppercase ms-2"
-                          style={PRIMARY_BTN_STYLE}
-                          onClick={() => setCloseError(null)}
-                        >
-                          Закрыть
-                        </button>
-                      </div>
-                    )}
+                  <div
+                    className="small text-uppercase text-body-secondary mb-2"
+                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                  >
+                    Незавершённые игры ({unfinishedGames.length})
                   </div>
+                  {closeError && (
+                    <div className="alert alert-danger py-2 px-3 small mb-2 d-flex justify-content-between align-items-center gap-2">
+                      <span>{closeError.message}</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm text-uppercase"
+                        style={PRIMARY_BTN_STYLE}
+                        onClick={() => setCloseError(null)}
+                      >
+                        Закрыть
+                      </button>
+                    </div>
+                  )}
                   {groupByDate(unfinishedGames).map(([date, items]) => (
                     <div key={date} className="mb-3">
                       <div
                         className="small text-body-secondary mb-2"
                         style={{ fontVariantNumeric: "tabular-nums" }}
                       >
-                        {formatDateLabel(date)}
+                        {formatDateLabel(date) || date}
                       </div>
                       <div className="d-grid gap-2">
                         {items.map(renderUnfinishedGameCard)}
@@ -319,13 +325,11 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             {finishedGames.length > 0 && (
               <div className="card bg-body-tertiary border border-secondary-subtle rounded-3">
                 <div className="card-body py-2">
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <div
-                      className="small text-uppercase text-body-secondary"
-                      style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
-                    >
-                      Завершённые игры ({finishedGames.length})
-                    </div>
+                  <div
+                    className="small text-uppercase text-body-secondary mb-2"
+                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                  >
+                    Завершённые игры ({finishedGames.length})
                   </div>
                   {groupByDate(finishedGames).map(([date, items]) => (
                     <div key={date} className="mb-3">
@@ -333,7 +337,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                         className="small text-body-secondary mb-2"
                         style={{ fontVariantNumeric: "tabular-nums" }}
                       >
-                        {formatDateLabel(date)}
+                        {formatDateLabel(date) || date}
                       </div>
                       <div className="d-grid gap-2">
                         {items.map(renderFinishedGameCard)}
@@ -365,7 +369,7 @@ function gameComparator(a: GameSummaryItem, b: GameSummaryItem): number {
 }
 
 function groupByDate(
-  items: GameSummaryItem[]
+  items: GameSummaryItem[],
 ): [string, GameSummaryItem[]][] {
   const map = new Map<string, GameSummaryItem[]>();
   for (const item of items) {

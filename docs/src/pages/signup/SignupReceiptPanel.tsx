@@ -35,6 +35,26 @@ const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
   "rejected",
 ];
 
+function formatRecognizedAmount(resp?: ReceiptCheckResponse): string | null {
+  const rawAmount = resp?.extracted_amount ?? resp?.recognized_amount;
+  if (rawAmount === null || rawAmount === undefined || rawAmount === "") {
+    return null;
+  }
+  return `Сумма в чеке: ${rawAmount}`;
+}
+
+function formatReceiptMeta(resp?: ReceiptCheckResponse): string | null {
+  const parts: string[] = [];
+  const amountLabel = formatRecognizedAmount(resp);
+  if (amountLabel) {
+    parts.push(amountLabel);
+  }
+  if (resp?.receipt_number && String(resp.receipt_number).trim()) {
+    parts.push(`№ ${String(resp.receipt_number).trim()}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   apiBaseUrl,
   communityId,
@@ -56,6 +76,20 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  useEffect(() => {
+    setCheckFile(null);
+    setCheckUploadError(null);
+    setCheckUploadInfo(null);
+    setCheckUploadStatus("idle");
+  }, [gameId, userSignup.id]);
+
+  const resetLocalState = () => {
+    setCheckFile(null);
+    setCheckUploadStatus("idle");
+    setCheckUploadError(null);
+    setCheckUploadInfo(null);
+  };
 
   const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -112,34 +146,47 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           token,
           initData,
           body: formData,
-        }
+        },
       );
 
       const resolvedStatus = String(
-        resp?.payment_status ?? resp?.status ?? "pending"
+        resp?.payment_status ?? resp?.status ?? "pending",
       )
         .trim()
         .toLowerCase() as PaymentStatus;
       const nextPaymentStatus: PaymentStatus = VALID_PAYMENT_STATUSES.includes(
-        resolvedStatus
+        resolvedStatus,
       )
         ? resolvedStatus
         : "pending";
 
-      await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
+      try {
+        await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
+      } catch {
+        // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
+      }
+
+      const metaLabel = formatReceiptMeta(resp);
 
       if (nextPaymentStatus === "rejected") {
         setCheckUploadStatus("error");
         setCheckUploadError(
-          resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."
+          resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек.",
         );
       } else if (nextPaymentStatus === "approved") {
         setCheckUploadStatus("success");
-        setCheckUploadInfo("Чек распознан и оплата подтверждена.");
+        setCheckUploadInfo(
+          metaLabel
+            ? `Чек распознан и оплата подтверждена (${metaLabel}).`
+            : "Чек распознан и оплата подтверждена.",
+        );
       } else {
         setCheckUploadStatus("success");
         setCheckUploadInfo(
-          resp?.message || "Чек загружен. Статус оплаты: на проверке."
+          resp?.message ||
+            (metaLabel
+              ? `Чек загружен (${metaLabel}). Статус оплаты: на проверке.`
+              : "Чек загружен. Статус оплаты: на проверке."),
         );
       }
     } catch (err: unknown) {
@@ -186,12 +233,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
             type="button"
             className="btn btn-link btn-sm p-0 text-decoration-none"
             style={{ color: ACCENT_COLOR }}
-            onClick={() => {
-              setCheckFile(null);
-              setCheckUploadStatus("idle");
-              setCheckUploadError(null);
-              setCheckUploadInfo(null);
-            }}
+            onClick={resetLocalState}
           >
             Сбросить
           </button>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import time
 from decimal import Decimal
 from typing import Any
@@ -15,6 +16,13 @@ from backend.app.domains.communities.models import (
     CommunityRole,
 )
 from backend.app.domains.players.models import Player
+
+logger = logging.getLogger(__name__)
+
+
+def _apply_preset_scoreboard(preset: CommunityGamePreset, use_scoreboard: bool) -> None:
+    if hasattr(preset, "use_scoreboard"):
+        setattr(preset, "use_scoreboard", bool(use_scoreboard))
 
 
 class CommunitiesRepository:
@@ -94,6 +102,7 @@ class CommunitiesRepository:
         chat_type: str,
         is_active: bool = True,
     ) -> Community:
+        prev_title = community.title
         clean_title = title.strip() or f"Chat {community.chat_id}"
         clean_chat_type = chat_type.strip() or community.chat_type
         community.title = clean_title
@@ -102,6 +111,14 @@ class CommunitiesRepository:
         if hasattr(community, "updated_at"):
             community.updated_at = utc_now()
         await self.session.flush()
+        if prev_title != clean_title:
+            logger.info(
+                "REPO_COMMUNITY_TITLE_FLUSHED | community_id=%s chat_id=%s %r -> %r",
+                community.id,
+                community.chat_id,
+                prev_title,
+                clean_title,
+            )
         return community
 
     async def sync_player_role_if_exists(
@@ -211,6 +228,7 @@ class CommunitiesRepository:
             created_at=now,
             updated_at=now,
         )
+        _apply_preset_scoreboard(preset, bool(use_scoreboard))
         self.session.add(preset)
         await self.session.flush()
         return preset
@@ -255,6 +273,7 @@ class CommunitiesRepository:
         preset.settings = merged_settings
         preset.is_default = bool(is_default)
         preset.updated_at = now
+        _apply_preset_scoreboard(preset, bool(use_scoreboard))
 
         await self.session.flush()
         return preset
@@ -263,7 +282,12 @@ class CommunitiesRepository:
         await self.session.delete(preset)
         await self.session.flush()
 
-    async def get_default_preset(self, community_id: UUID) -> CommunityGamePreset | None:
+    async def get_default_preset(
+        self,
+        community_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> CommunityGamePreset | None:
         stmt = (
             select(CommunityGamePreset)
             .where(CommunityGamePreset.community_id == community_id)
@@ -274,6 +298,8 @@ class CommunitiesRepository:
             )
             .limit(1)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -301,10 +327,13 @@ class CommunitiesRepository:
         merged_settings: dict[str, Any] = dict(settings or {})
         merged_settings["use_scoreboard"] = bool(use_scoreboard)
 
+        preset = await self.get_default_preset(community_id, for_update=True)
         if is_default:
-            await self._clear_other_defaults(community_id)
+            await self._clear_other_defaults(
+                community_id,
+                exclude_preset_id=preset.id if preset is not None else None,
+            )
 
-        preset = await self.get_default_preset(community_id)
         if preset is None:
             preset = CommunityGamePreset(
                 id=uuid4(),
@@ -323,6 +352,7 @@ class CommunitiesRepository:
                 created_at=now,
                 updated_at=now,
             )
+            _apply_preset_scoreboard(preset, bool(use_scoreboard))
             self.session.add(preset)
         else:
             if clean_name is not None:
@@ -338,6 +368,7 @@ class CommunitiesRepository:
             preset.settings = merged_settings
             preset.is_default = bool(is_default)
             preset.updated_at = now
+            _apply_preset_scoreboard(preset, bool(use_scoreboard))
 
         await self.session.flush()
         return preset

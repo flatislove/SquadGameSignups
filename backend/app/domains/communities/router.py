@@ -4,7 +4,7 @@ from datetime import datetime, time
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -28,25 +28,41 @@ def _get_bot(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
 
 
-def _normalize_payload_times(payload: CommunityPresetUpsertRequest) -> CommunityPresetUpsertRequest:
-    def _to_time(value: Any, fallback: time) -> time:
-        if isinstance(value, time):
-            return value
-        if isinstance(value, datetime):
-            return value.time()
-        if isinstance(value, str):
-            cleaned = value.strip()
-            if cleaned:
-                parts = cleaned.split(":")
-                if len(parts) == 2:
-                    cleaned = f"{cleaned}:00"
-                return time.fromisoformat(cleaned)
-        return fallback
+def _to_time(value: Any, fallback: time, field_name: str) -> time:
+    if isinstance(value, time):
+        return value
+    if isinstance(value, datetime):
+        return value.time()
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return fallback
+        parts = cleaned.split(":")
+        if len(parts) == 2:
+            cleaned = f"{cleaned}:00"
+        try:
+            return time.fromisoformat(cleaned)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid time format for {field_name}",
+            ) from exc
+    return fallback
 
+
+def _normalize_payload_times(payload: CommunityPresetUpsertRequest) -> CommunityPresetUpsertRequest:
     return payload.model_copy(
         update={
-            "default_start_time": _to_time(payload.default_start_time, time(19, 0)),
-            "default_end_time": _to_time(payload.default_end_time, time(22, 0)),
+            "default_start_time": _to_time(
+                payload.default_start_time,
+                time(19, 0),
+                "default_start_time",
+            ),
+            "default_end_time": _to_time(
+                payload.default_end_time,
+                time(22, 0),
+                "default_end_time",
+            ),
         }
     )
 

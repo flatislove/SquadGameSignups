@@ -123,6 +123,10 @@ export interface MatchTrackerApiOptions {
   initDataRaw?: string;
 }
 
+function encodeSegment(value: string): string {
+  return encodeURIComponent(value.trim());
+}
+
 function toRequestOptions(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   options?: MatchTrackerApiOptions,
@@ -203,7 +207,7 @@ export async function fetchCommunityGames(
   options?: MatchTrackerApiOptions,
 ): Promise<GameSummaryItem[]> {
   const raw = await apiRequest<unknown>(
-    `/communities/${communityId}/games`,
+    `/communities/${encodeSegment(communityId)}/games`,
     toRequestOptions('GET', options),
   );
   return normalizeGamesList(raw);
@@ -214,7 +218,7 @@ export async function fetchMatchWorkspace(
   options?: MatchTrackerApiOptions,
 ): Promise<MatchWorkspaceResponse> {
   const raw = await apiRequest<MatchWorkspaceResponse>(
-    `/games/${gameId}/match-workspace`,
+    `/games/${encodeSegment(gameId)}/match-workspace`,
     toRequestOptions('GET', options),
   );
   return normalizeWorkspace(raw);
@@ -226,7 +230,7 @@ export async function saveGameRosters(
   options?: MatchTrackerApiOptions,
 ): Promise<GameTeamItem[]> {
   const raw = await apiRequest<GameTeamItem[] | { teams?: GameTeamItem[] }>(
-    `/games/${gameId}/rosters`,
+    `/games/${encodeSegment(gameId)}/rosters`,
     toRequestOptions('PUT', options, { teams }),
   );
   if (Array.isArray(raw)) return raw;
@@ -248,13 +252,47 @@ export async function saveMatchResult(
   options?: MatchTrackerApiOptions,
 ): Promise<GameMatchItem> {
   const raw = await apiRequest<GameMatchItem | { match?: GameMatchItem }>(
-    `/games/${gameId}/matches`,
+    `/games/${encodeSegment(gameId)}/matches`,
     toRequestOptions('POST', options, payload),
   );
   if (raw && typeof raw === 'object' && 'match' in raw && raw.match) {
     return raw.match;
   }
   return raw as GameMatchItem;
+}
+
+export async function updateGameMatch(
+  gameId: string,
+  matchId: string,
+  payload: {
+    team_a_id?: string;
+    team_b_id?: string;
+    match_order?: number;
+    team_a_score?: number;
+    team_b_score?: number;
+    match_status?: 'pending' | 'scheduled' | 'live' | 'finished';
+  },
+  options?: MatchTrackerApiOptions,
+): Promise<GameMatchItem> {
+  const raw = await apiRequest<GameMatchItem | { match?: GameMatchItem }>(
+    `/games/${encodeSegment(gameId)}/matches/${encodeSegment(matchId)}`,
+    toRequestOptions('PATCH', options, payload),
+  );
+  if (raw && typeof raw === 'object' && 'match' in raw && raw.match) {
+    return raw.match;
+  }
+  return raw as GameMatchItem;
+}
+
+export async function deleteGameMatch(
+  gameId: string,
+  matchId: string,
+  options?: MatchTrackerApiOptions,
+): Promise<void> {
+  await apiRequest<void>(
+    `/games/${encodeSegment(gameId)}/matches/${encodeSegment(matchId)}`,
+    toRequestOptions('DELETE', options),
+  );
 }
 
 export async function createSubstitution(
@@ -271,7 +309,7 @@ export async function createSubstitution(
   options?: MatchTrackerApiOptions,
 ): Promise<SubstitutionItem> {
   return apiRequest<SubstitutionItem>(
-    `/games/${gameId}/substitutions`,
+    `/games/${encodeSegment(gameId)}/substitutions`,
     toRequestOptions('POST', options, payload),
   );
 }
@@ -288,10 +326,25 @@ export async function recordGameAction(
   options?: MatchTrackerApiOptions,
 ): Promise<ActionLogItem> {
   const item = await apiRequest<ActionLogItem>(
-    `/games/${gameId}/actions`,
+    `/games/${encodeSegment(gameId)}/actions`,
     toRequestOptions('POST', options, payload),
   );
   return { ...item, details: normalizeDetails(item.details) };
+}
+
+export async function updateGameAction(
+  gameId: string,
+  actionId: string,
+  payload: {
+    title?: string;
+    points?: number;
+  },
+  options?: MatchTrackerApiOptions,
+): Promise<CommunityActionItem> {
+  return apiRequest<CommunityActionItem>(
+    `/games/${encodeSegment(gameId)}/actions/${encodeSegment(actionId)}`,
+    toRequestOptions('PATCH', options, payload),
+  );
 }
 
 export async function deleteGameActionLog(
@@ -300,7 +353,7 @@ export async function deleteGameActionLog(
   options?: MatchTrackerApiOptions,
 ): Promise<void> {
   await apiRequest<void>(
-    `/games/${gameId}/actions/${actionLogId}`,
+    `/games/${encodeSegment(gameId)}/actions/${encodeSegment(actionLogId)}`,
     toRequestOptions('DELETE', options),
   );
 }
@@ -310,7 +363,7 @@ export async function publishOrUpdateLiveTable(
   options?: MatchTrackerApiOptions,
 ): Promise<LiveTablePublishResult> {
   return apiRequest<LiveTablePublishResult>(
-    `/games/${gameId}/match-tracker/live-table`,
+    `/games/${encodeSegment(gameId)}/match-tracker/live-table`,
     toRequestOptions('POST', options),
   );
 }

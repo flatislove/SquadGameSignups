@@ -30,6 +30,15 @@ def _as_uuid(value: Any) -> UUID:
     return value if isinstance(value, UUID) else UUID(str(value).strip())
 
 
+def _as_optional_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_settings(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return dict(raw)
@@ -52,6 +61,10 @@ def _normalize_preset_row(row: Any) -> dict[str, Any]:
     if item.get("default_venue_id") is not None:
         item["default_venue_id"] = _as_uuid(item["default_venue_id"])
 
+    item["default_player_limit"] = _as_optional_int(item.get("default_player_limit"))
+    weekday = _as_optional_int(item.get("game_day_weekday"))
+    item["game_day_weekday"] = weekday if weekday is not None and 0 <= weekday <= 6 else None
+
     raw_name = item.get("name")
     item["name"] = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "Основной пресет"
     item["organizer_name"] = str(item.get("organizer_name") or "").strip()
@@ -62,6 +75,26 @@ def _normalize_preset_row(row: Any) -> dict[str, Any]:
     item["settings"] = settings
     item["use_scoreboard"] = bool(settings.get("use_scoreboard", False))
     return item
+
+
+async def list_community_presets(
+    session: AsyncSession,
+    community_id: UUID,
+) -> list[dict[str, Any]]:
+    rows = (
+        await session.execute(
+            text(
+                f"""
+                SELECT {_PRESET_COLUMNS}
+                FROM public.community_game_presets
+                WHERE community_id = :community_id
+                ORDER BY is_default DESC, name ASC, id ASC
+                """
+            ),
+            {"community_id": community_id},
+        )
+    ).mappings().all()
+    return [_normalize_preset_row(row) for row in rows]
 
 
 async def resolve_community_preset(

@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import date, time
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.time import utc_now
-from backend.app.domains.games.models import Game, GameSignup, GameStatus
+from backend.app.domains.games.models import Game, GameSignup, GameStatus, SignupStatus
 from backend.app.domains.players.models import Player
 
+logger = logging.getLogger(__name__)
 _UNSET = object()
 
 
@@ -77,7 +80,7 @@ class GamesRepository:
     async def count_signups(self, game_id: uuid.UUID) -> int:
         stmt = select(func.count(GameSignup.id)).where(
             GameSignup.game_id == game_id,
-            GameSignup.signup_status != "cancelled",
+            GameSignup.signup_status != SignupStatus.CANCELLED.value,
         )
         result = await self.session.execute(stmt)
         return int(result.scalar_one() or 0)
@@ -89,7 +92,7 @@ class GamesRepository:
             select(GameSignup.game_id, func.count(GameSignup.id))
             .where(
                 GameSignup.game_id.in_(game_ids),
-                GameSignup.signup_status != "cancelled",
+                GameSignup.signup_status != SignupStatus.CANCELLED.value,
             )
             .group_by(GameSignup.game_id)
         )
@@ -101,12 +104,52 @@ class GamesRepository:
             select(GameSignup)
             .where(
                 GameSignup.game_id == game_id,
-                GameSignup.signup_status != "cancelled",
+                GameSignup.signup_status != SignupStatus.CANCELLED.value,
             )
             .order_by(GameSignup.created_at.asc(), GameSignup.id.asc())
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_confirmed_signups(self, game_id: uuid.UUID) -> list[GameSignup]:
+        stmt = (
+            select(GameSignup)
+            .where(
+                GameSignup.game_id == game_id,
+                GameSignup.signup_status == SignupStatus.CONFIRMED.value,
+            )
+            .order_by(GameSignup.created_at.asc(), GameSignup.id.asc())
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_finished_matches_for_game(self, game_id: uuid.UUID) -> list[dict[str, Any]]:
+        try:
+            async with self.session.begin_nested():
+                rows = (
+                    await self.session.execute(
+                        text(
+                            """
+                            SELECT
+                                id,
+                                team_a_id,
+                                team_b_id,
+                                team_a_score,
+                                team_b_score,
+                                match_order
+                            FROM public.game_matches
+                            WHERE game_id = :game_id
+                              AND COALESCE(match_status, 'finished') = 'finished'
+                            ORDER BY match_order ASC NULLS LAST, created_at ASC, id ASC
+                            """
+                        ),
+                        {"game_id": game_id},
+                    )
+                ).mappings().all()
+                return [dict(r) for r in rows]
+        except Exception as exc:
+            logger.debug("Could not load finished matches for game %s: %s", game_id, exc)
+            return []
 
     async def get_players_by_ids(
         self,

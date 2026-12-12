@@ -197,6 +197,17 @@ class Game(Base):
         nullable=True,
     )
 
+    @property
+    def is_closed_or_cancelled(self) -> bool:
+        return str(self.status).strip().lower() in {
+            GameStatus.CLOSED.value,
+            GameStatus.CANCELLED.value,
+        }
+
+    @property
+    def can_edit_details(self) -> bool:
+        return not bool(self.is_editing_closed) and not self.is_closed_or_cancelled
+
 
 class GameSignup(Base):
     __tablename__ = "game_signups"

@@ -141,6 +141,9 @@ export function useAnnouncementForm({
   useEffect(() => {
     appliedDefaultCommunityRef.current = null;
     setSelectedPresetId("");
+    setEditing(null);
+    setError(null);
+    setNotice(null);
   }, [communityId]);
 
   useEffect(() => {
@@ -187,6 +190,7 @@ export function useAnnouncementForm({
     setEditing(null);
     setReminderAt("");
     setError(null);
+    setNotice(null);
     if (defaultPreset) {
       applyPresetToForm(defaultPreset);
     } else {
@@ -271,6 +275,11 @@ export function useAnnouncementForm({
       return;
     }
 
+    if (startTime && endTime && endTime <= startTime) {
+      setError("Время окончания должно быть позже времени начала.");
+      return;
+    }
+
     if (publishMode === "scheduled" && !publishAt) {
       setError("Укажите день и время публикации для запланированного анонса.");
       return;
@@ -280,6 +289,17 @@ export function useAnnouncementForm({
     if (!Number.isFinite(parsedSlots) || parsedSlots <= 0) {
       setError("Укажите корректный лимит игроков.");
       return;
+    }
+
+    const normalizedPaymentReminders: { remind_at: string }[] = [];
+    for (const r of reminders) {
+      if (!r.remindAt) continue;
+      const parsedDate = new Date(r.remindAt);
+      if (Number.isNaN(parsedDate.getTime())) {
+        setError("Одно из напоминаний об оплате содержит некорректную дату.");
+        return;
+      }
+      normalizedPaymentReminders.push({ remind_at: parsedDate.toISOString() });
     }
 
     setBusy(true);
@@ -292,11 +312,6 @@ export function useAnnouncementForm({
         : "immediate";
       const activePresetId = selectedPresetId || defaultPreset?.id || null;
       const cleanDescription = description.trim();
-      const normalizedPaymentReminders = reminders
-        .filter((r) => Boolean(r.remindAt))
-        .map((r) => ({
-          remind_at: new Date(r.remindAt).toISOString(),
-        }));
 
       if (editing) {
         const updatePayload: AnnouncementUpdateRequest = {

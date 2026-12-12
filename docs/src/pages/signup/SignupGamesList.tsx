@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
 import { getAvailableSignupGames } from "../../features/signups/signups.api";
+import { formatGameStatus } from "../../shared/game-status";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -30,6 +31,7 @@ interface SignupGamesListProps {
   apiBaseUrl?: string;
   communityId?: string | null;
   token?: string;
+  managementMode?: boolean;
   onSelectGame: (gameId: string) => void;
 }
 
@@ -60,22 +62,25 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   apiBaseUrl,
   communityId,
   token,
+  managementMode = false,
   onSelectGame,
 }) => {
   const effectiveCommunityId =
     (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
-  const effectiveToken = (token && token.trim()) || getSessionToken() || "anon";
+  const resolvedToken = (token && token.trim()) || getSessionToken() || undefined;
+  const cacheTokenKey = resolvedToken || "anon";
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
   const gamesQuery = useQuery({
-    queryKey: ["signup-group-games", effectiveCommunityId, effectiveToken],
-    queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, token),
+    queryKey: ["signup-group-games", effectiveCommunityId, cacheTokenKey],
+    queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, resolvedToken),
   });
 
-  const games = ((gamesQuery.data ?? []) as SignupGameItem[]).filter(isGameAvailableForSignup);
+  const rawGames = (gamesQuery.data ?? []) as SignupGameItem[];
+  const games = managementMode ? rawGames : rawGames.filter(isGameAvailableForSignup);
 
   return (
     <div
@@ -85,7 +90,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
     >
       <div className="d-flex align-items-center justify-content-between mb-3">
         <h4 className="text-uppercase mb-0" style={RUSSO_ONE_STYLE}>
-          Игры для записи
+          {managementMode ? "Управление записью" : "Игры для записи"}
         </h4>
         <span
           className="badge rounded-pill border"
@@ -127,6 +132,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
               ? game.reserve_count
               : Math.max(0, game.signups_count - game.player_limit);
           const isMainFull = confirmedCount >= game.player_limit;
+          const normalizedStatus = String(game.status ?? "").trim().toLowerCase();
 
           return (
             <div
@@ -178,6 +184,19 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
                         }}
                       >
                         Резерв: +{reserveCount}
+                      </span>
+                    )}
+                    {managementMode && normalizedStatus && (
+                      <span
+                        className="badge border text-uppercase"
+                        style={{
+                          ...RUSSO_ONE_STYLE,
+                          backgroundColor: DARK_INK_COLOR,
+                          borderColor: "#6c757d",
+                          color: "#adb5bd",
+                        }}
+                      >
+                        {formatGameStatus(normalizedStatus)}
                       </span>
                     )}
                   </div>

@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
-import { getSelectedCommunityId } from "../../features/auth/session-store";
+import {
+  getSelectedCommunityId,
+  getSessionToken,
+} from "../../features/auth/session-store";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
 import {
   ACCENT_COLOR,
@@ -18,12 +21,19 @@ interface ManagementSettingsPageProps {
 }
 
 interface SettingsFormState {
-  is_active: boolean;
-  use_scoreboard: boolean;
   auto_reserve: boolean;
+  auto_promote_from_reserve: boolean;
+  use_scoreboard: boolean;
+  update_score_from_actions: boolean;
+  trueskill_include_substitutes: boolean;
+  restrict_visibility_to_members: boolean;
 }
 
 function resolveAuthToken(): string {
+  const sessionToken = getSessionToken();
+  if (sessionToken) {
+    return sessionToken.trim();
+  }
   for (const storage of [window.sessionStorage, window.localStorage]) {
     for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
       try {
@@ -57,9 +67,12 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   }, []);
 
   const [form, setForm] = useState<SettingsFormState>({
-    is_active: community.is_active ?? true,
-    use_scoreboard: false,
     auto_reserve: true,
+    auto_promote_from_reserve: true,
+    use_scoreboard: false,
+    update_score_from_actions: false,
+    trueskill_include_substitutes: true,
+    restrict_visibility_to_members: false,
   });
 
   const [presetId, setPresetId] = useState<string | null>(null);
@@ -68,13 +81,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    setForm((prev) => ({
-      ...prev,
-      is_active: community.is_active ?? true,
-    }));
-  }, [community.id, community.is_active]);
 
   useEffect(() => {
     if (!communityId) return;
@@ -105,17 +111,35 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             ? (data.settings as Record<string, unknown>)
             : {};
 
-        setForm((prev) => ({
-          ...prev,
+        const loadedAutoReserve =
+          typeof settingsObj.auto_reserve === "boolean"
+            ? settingsObj.auto_reserve
+            : true;
+        const loadedAutoPromote =
+          typeof settingsObj.auto_promote_from_reserve === "boolean"
+            ? settingsObj.auto_promote_from_reserve
+            : true;
+
+        setForm({
+          auto_reserve: loadedAutoReserve,
+          auto_promote_from_reserve: loadedAutoReserve ? loadedAutoPromote : false,
           use_scoreboard:
             typeof data.use_scoreboard === "boolean"
               ? data.use_scoreboard
               : Boolean(settingsObj.use_scoreboard),
-          auto_reserve:
-            typeof settingsObj.auto_reserve === "boolean"
-              ? Boolean(settingsObj.auto_reserve)
+          update_score_from_actions:
+            typeof settingsObj.update_score_from_actions === "boolean"
+              ? settingsObj.update_score_from_actions
+              : false,
+          trueskill_include_substitutes:
+            typeof settingsObj.trueskill_include_substitutes === "boolean"
+              ? settingsObj.trueskill_include_substitutes
               : true,
-        }));
+          restrict_visibility_to_members:
+            typeof settingsObj.restrict_visibility_to_members === "boolean"
+              ? settingsObj.restrict_visibility_to_members
+              : false,
+        });
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Не удалось загрузить настройки");
@@ -131,6 +155,14 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     };
   }, [effectiveBaseUrl, communityId]);
 
+  const handleAutoReserveChange = (enabled: boolean) => {
+    setForm((prev) => ({
+      ...prev,
+      auto_reserve: enabled,
+      auto_promote_from_reserve: enabled ? prev.auto_promote_from_reserve : false,
+    }));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!communityId || saving || !isManager) return;
@@ -140,32 +172,24 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
     const token = resolveAuthToken();
     try {
-      const commRes = await fetch(
-        buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}`),
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ is_active: form.is_active }),
-        }
-      );
-      if (!commRes.ok) {
-        throw new Error(`Ошибка сохранения статуса сообщества (${commRes.status})`);
-      }
-
       const basePreset = presetRaw ?? {};
+      const resolvedPresetId =
+        presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
+      const effectiveAutoPromote = form.auto_reserve && form.auto_promote_from_reserve;
       const mergedSettings = {
         ...(typeof basePreset.settings === "object" && basePreset.settings !== null
           ? (basePreset.settings as Record<string, unknown>)
           : {}),
-        use_scoreboard: form.use_scoreboard,
         auto_reserve: form.auto_reserve,
+        auto_promote_from_reserve: effectiveAutoPromote,
+        use_scoreboard: form.use_scoreboard,
+        update_score_from_actions: form.update_score_from_actions,
+        trueskill_include_substitutes: form.trueskill_include_substitutes,
+        restrict_visibility_to_members: form.restrict_visibility_to_members,
       };
 
       const presetPayload = {
-        id: presetId,
+        id: resolvedPresetId,
         community_id: communityId,
         name: typeof basePreset.name === "string" ? basePreset.name : "Основной пресет",
         default_player_limit: Number(basePreset.default_player_limit ?? 18),
@@ -192,7 +216,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         }
       );
       if (!presetRes.ok) {
-        throw new Error(`Ошибка сохранения настроек игр (${presetRes.status})`);
+        throw new Error(`Ошибка сохранения настроек (${presetRes.status})`);
       }
 
       const savedPreset = (await presetRes.json()) as Record<string, unknown>;
@@ -200,7 +224,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         setPresetId(savedPreset.id);
       }
       setPresetRaw({ ...presetPayload, ...savedPreset });
-      setSavedMessage("Настройки сообщества и игр успешно сохранены");
+      setSavedMessage("Настройки успешно сохранены");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сохранить настройки");
     } finally {
@@ -212,7 +236,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
         <div className="small text-body-secondary mb-3">
-          Управление настройками сообщества:{" "}
+          Сообщество:{" "}
           <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
         </div>
 
@@ -250,23 +274,49 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
               className="small text-uppercase mb-3"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              Поведение сообщества и игр
+              Запись и резерв
             </div>
             <div className="d-grid gap-3">
               <div className="form-check form-switch">
                 <input
-                  id="setting-is-active"
+                  id="setting-auto-reserve"
                   type="checkbox"
                   className="form-check-input"
                   disabled={!isManager || loading}
-                  checked={form.is_active}
-                  onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
+                  checked={form.auto_reserve}
+                  onChange={(e) => handleAutoReserveChange(e.target.checked)}
                 />
-                <label htmlFor="setting-is-active" className="form-check-label small">
-                  Сообщество активно (<code>is_active</code>)
+                <label htmlFor="setting-auto-reserve" className="form-check-label small">
+                  Логика резерва при заполнении состава
                 </label>
               </div>
 
+              <div className="form-check form-switch">
+                <input
+                  id="setting-auto-promote-reserve"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={!isManager || loading || !form.auto_reserve}
+                  checked={form.auto_reserve && form.auto_promote_from_reserve}
+                  onChange={(e) =>
+                    setForm({ ...form, auto_promote_from_reserve: e.target.checked })
+                  }
+                />
+                <label htmlFor="setting-auto-promote-reserve" className="form-check-label small">
+                  Автоперевод из резерва при освобождении места
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
+            <div
+              className="small text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
+              Матчи, табло и рейтинг
+            </div>
+            <div className="d-grid gap-3">
               <div className="form-check form-switch">
                 <input
                   id="setting-use-scoreboard"
@@ -277,23 +327,68 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   onChange={(e) => setForm({ ...form, use_scoreboard: e.target.checked })}
                 />
                 <label htmlFor="setting-use-scoreboard" className="form-check-label small">
-                  Использовать табло (<code>use_scoreboard</code>)
+                  Использование табло
                 </label>
               </div>
 
               <div className="form-check form-switch">
                 <input
-                  id="setting-auto-reserve"
+                  id="setting-update-score-from-actions"
                   type="checkbox"
                   className="form-check-input"
                   disabled={!isManager || loading}
-                  checked={form.auto_reserve}
-                  onChange={(e) => setForm({ ...form, auto_reserve: e.target.checked })}
+                  checked={form.update_score_from_actions}
+                  onChange={(e) =>
+                    setForm({ ...form, update_score_from_actions: e.target.checked })
+                  }
                 />
-                <label htmlFor="setting-auto-reserve" className="form-check-label small">
-                  Автоматический резерв (<code>auto_reserve</code>)
+                <label
+                  htmlFor="setting-update-score-from-actions"
+                  className="form-check-label small"
+                >
+                  Обновлять счёт от активностей
                 </label>
               </div>
+
+              <div className="form-check form-switch">
+                <input
+                  id="setting-trueskill-subs"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={!isManager || loading}
+                  checked={form.trueskill_include_substitutes}
+                  onChange={(e) =>
+                    setForm({ ...form, trueskill_include_substitutes: e.target.checked })
+                  }
+                />
+                <label htmlFor="setting-trueskill-subs" className="form-check-label small">
+                  Учитывать замены при расчёте TrueSkill
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
+            <div
+              className="small text-uppercase mb-3"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
+              Видимость публикаций
+            </div>
+            <div className="form-check form-switch">
+              <input
+                id="setting-restrict-visibility"
+                type="checkbox"
+                className="form-check-input"
+                disabled={!isManager || loading}
+                checked={form.restrict_visibility_to_members}
+                onChange={(e) =>
+                  setForm({ ...form, restrict_visibility_to_members: e.target.checked })
+                }
+              />
+              <label htmlFor="setting-restrict-visibility" className="form-check-label small">
+                Показывать анонсы и матчи только участникам сообщества
+              </label>
             </div>
           </div>
 

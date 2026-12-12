@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 import math
 from typing import Any
 import uuid
@@ -101,3 +102,13 @@ class UpdatedRating(_TrueSkillBaseSchema):
     def _check_finite_fields(cls, value: Any, info: Any) -> float:
         field_label = getattr(info, "field_name", "rating")
         return _validate_finite_float(value, field_label)
+
+    @property
+    def conservative_rating(self) -> float:
+        return round(self.mu - 3.0 * self.sigma, 4)
+
+
+class GameRatingRecalculateRequest(_TrueSkillBaseSchema):
+    outcomes: list[SetMatchOutcome] = Field(default_factory=list)
+    reset_before_replay: bool = False
+    matched_at: datetime | None = None

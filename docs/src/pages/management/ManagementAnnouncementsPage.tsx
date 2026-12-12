@@ -32,6 +32,17 @@ interface Props {
 
 const tokenOf = (token?: string) => token?.trim() || getSessionToken() || "";
 
+function formatPublishTimestamp(raw?: string | null): string {
+  if (!raw) {
+    return "Без даты публикации";
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return raw;
+  }
+  return parsed.toLocaleString("ru-RU");
+}
+
 export const ManagementAnnouncementsPage: React.FC<Props> = ({
   community,
   token,
@@ -111,6 +122,11 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
       now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
       form.setPublishAt(now.toISOString().slice(0, 16));
     }
+  };
+
+  const handleEditAnnouncement = (item: AnnouncementResponse) => {
+    form.beginEdit(item);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   return (
@@ -395,11 +411,11 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                       tabIndex={0}
                       className="card bg-dark border-secondary-subtle text-light rounded-3"
                       style={{ cursor: "pointer" }}
-                      onClick={() => form.beginEdit(item)}
+                      onClick={() => handleEditAnnouncement(item)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          form.beginEdit(item);
+                          handleEditAnnouncement(item);
                         }
                       }}
                     >
@@ -429,9 +445,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                           className="small text-body-secondary mt-1"
                           style={{ fontVariantNumeric: "tabular-nums" }}
                         >
-                          {item.publish_at
-                            ? new Date(item.publish_at).toLocaleString("ru-RU")
-                            : "Без даты публикации"}
+                          {formatPublishTimestamp(item.publish_at)}
                         </div>
                       </div>
                     </div>

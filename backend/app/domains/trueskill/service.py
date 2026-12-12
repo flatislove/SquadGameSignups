@@ -4,6 +4,7 @@ import itertools
 import logging
 import math
 import uuid
+from typing import Iterable
 
 from backend.app.domains.trueskill.schemas import (
     RatingPlayer,
@@ -113,7 +114,7 @@ class TrueSkillBalancer:
         )
         n = len(ordered)
 
-        if n > _EXACT_SEARCH_MAX_PLAYERS:
+        if n < 3 or n > _EXACT_SEARCH_MAX_PLAYERS:
             return self._snake_draft(ordered)
 
         best_split: tuple[list[RatingPlayer], list[RatingPlayer], list[RatingPlayer]] | None = None
@@ -240,3 +241,30 @@ class TrueSkillBalancer:
             )
 
         return updated
+
+    def recalculate_outcomes(
+        self,
+        players_by_id: dict[uuid.UUID, RatingPlayer],
+        outcomes: Iterable[SetMatchOutcome],
+    ) -> dict[uuid.UUID, UpdatedRating]:
+        """Последовательно пересчитывает рейтинги по списку исходов матчей/сетов."""
+        working_players = dict(players_by_id)
+        final_updates: dict[uuid.UUID, UpdatedRating] = {}
+
+        for outcome in outcomes:
+            step_updates = self.update_after_set(working_players, outcome)
+            for uid, upd in step_updates.items():
+                current = working_players[uid]
+                working_players[uid] = RatingPlayer(
+                    user_id=current.user_id,
+                    mu=upd.mu,
+                    sigma=upd.sigma,
+                )
+                final_updates[uid] = UpdatedRating(
+                    user_id=uid,
+                    mu=upd.mu,
+                    sigma=upd.sigma,
+                    delta_mu=round(upd.mu - float(players_by_id[uid].mu), 4),
+                )
+
+        return final_updates

@@ -73,6 +73,12 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
+  useEffect(() => {
+    setEditingGameId(null);
+    setEditError(null);
+    setEditSuccess(null);
+  }, [activeCommunityId]);
+
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
     queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
     queryFn: () => fetchCommunityGames(activeCommunityId!, { apiBaseUrl }),
@@ -367,6 +373,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                   <option value="scheduled">Запланирована</option>
                   <option value="live">Идёт матч</option>
                   <option value="completed">Завершена</option>
+                  <option value="closed">Закрыта</option>
                   <option value="cancelled">Отменена</option>
                 </select>
               </div>

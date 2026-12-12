@@ -72,3 +72,7 @@ class PlayerRating(Base):
         onupdate=_utc_now_expr(),
         nullable=False,
     )
+
+    @property
+    def conservative_rating(self) -> float:
+        return round(float(self.mu) - 3.0 * float(self.sigma), 4)

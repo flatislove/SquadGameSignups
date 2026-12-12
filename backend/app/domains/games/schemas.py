@@ -83,6 +83,7 @@ class GameUpdateRequest(BaseModel):
     organizer_name: str | None = Field(default=None, max_length=120)
     payment_details: str | None = Field(default=None, max_length=256)
     status: GameStatus | None = None
+    is_editing_closed: bool | None = None
 
     # Совместимость со старым контрактом
     starts_at: datetime | None = None
@@ -193,3 +194,11 @@ class SetResultRequest(BaseModel):
     team_b_user_ids: list[uuid.UUID] = Field(..., min_length=1)
     score_a: int = Field(..., ge=0)
     score_b: int = Field(..., ge=0)
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> SetResultRequest:
+        if set(self.team_a_user_ids) & set(self.team_b_user_ids):
+            raise ValueError("team_a_user_ids and team_b_user_ids must not overlap")
+        if self.score_a == self.score_b:
+            raise ValueError("score_a and score_b must not be equal")
+        return self

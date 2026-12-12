@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
 import {
   ACCENT_COLOR,
@@ -27,15 +27,17 @@ interface SignupParticipantsListProps {
   reserveList: SignupParticipant[];
   playerLimit: number;
   canManage: boolean;
-  busyEntryId: string | null;
-  busyPaymentId: string | null;
-  isStatusPending: boolean;
-  isPaymentPending: boolean;
-  isRemovePending: boolean;
-  onToggleStatus: (participant: SignupParticipant) => void;
-  onChangePayment: (participant: SignupParticipant, nextStatus: PaymentStatus) => void;
-  onRemoveParticipant: (participant: SignupParticipant) => void;
+  busyEntryId?: string | null;
+  busyPaymentId?: string | null;
+  isStatusPending?: boolean;
+  isPaymentPending?: boolean;
+  isRemovePending?: boolean;
+  onToggleStatus?: (participant: SignupParticipant) => void;
+  onChangePayment?: (participant: SignupParticipant, nextStatus: PaymentStatus) => void;
+  onRemoveParticipant?: (participant: SignupParticipant) => void;
 }
+
+const PAYMENT_STATUSES: PaymentStatus[] = ["unpaid", "pending", "approved", "rejected"];
 
 const formatPaymentLabel = (status: PaymentStatus): string => {
   switch (status) {
@@ -85,28 +87,90 @@ const paymentBadgeStyle = (status: PaymentStatus): React.CSSProperties => {
   }
 };
 
+const MoveRosterIcon: React.FC<{ toReserve: boolean }> = ({ toReserve }) => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {toReserve ? (
+      <>
+        <line x1="12" y1="5" x2="12" y2="19" />
+        <polyline points="19 12 12 19 5 12" />
+      </>
+    ) : (
+      <>
+        <line x1="12" y1="19" x2="12" y2="5" />
+        <polyline points="5 12 12 5 19 12" />
+      </>
+    )}
+  </svg>
+);
+
+const RemoveIcon: React.FC = () => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+);
+
 export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   confirmedList,
   reserveList,
   playerLimit,
   canManage,
-  busyEntryId,
-  busyPaymentId,
-  isStatusPending,
-  isPaymentPending,
-  isRemovePending,
+  busyEntryId = null,
+  busyPaymentId = null,
+  isStatusPending = false,
+  isPaymentPending = false,
+  isRemovePending = false,
   onToggleStatus,
   onChangePayment,
   onRemoveParticipant,
 }) => {
+  const [openPaymentMenuId, setOpenPaymentMenuId] = useState<string | null>(null);
+
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
+  useEffect(() => {
+    if (busyPaymentId) {
+      setOpenPaymentMenuId(null);
+    }
+  }, [busyPaymentId]);
+
+  useEffect(() => {
+    if (!openPaymentMenuId) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenPaymentMenuId(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [openPaymentMenuId]);
+
   const renderParticipantRow = (
     participant: SignupParticipant,
     index: number,
-    inReserve: boolean
+    inReserve: boolean,
   ) => {
     const isPaid =
       Boolean(participant.is_paid) || participant.payment_status === "approved";
@@ -122,6 +186,8 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
       : undefined;
     const isRowBusy = busyEntryId === participant.id;
     const isPaymentBusy = busyPaymentId === participant.id;
+    const isConfirmed = participant.signup_status === "confirmed";
+    const isMenuOpen = openPaymentMenuId === participant.id;
 
     return (
       <div
@@ -159,66 +225,75 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             <>
               <button
                 type="button"
-                className={`btn btn-sm ${participant.signup_status === "confirmed" ? "btn-outline-success" : "btn-outline-primary"} border py-0 px-2`}
-                title={
-                  participant.signup_status === "confirmed"
-                    ? "Переместить в резерв"
-                    : "Переместить в основу"
-                }
-                aria-label={
-                  participant.signup_status === "confirmed"
-                    ? "Переместить в резерв"
-                    : "Переместить в основу"
-                }
-                disabled={isRowBusy || isStatusPending}
-                onClick={() => onToggleStatus(participant)}
+                className={`btn btn-sm ${
+                  isConfirmed ? "btn-outline-secondary" : "btn-outline-info"
+                } ${isPaid ? "bg-dark" : ""} border py-0 px-2 d-inline-flex align-items-center`}
+                title={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
+                aria-label={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
+                disabled={isRowBusy || isStatusPending || !onToggleStatus}
+                onClick={() => onToggleStatus?.(participant)}
               >
-                {participant.signup_status === "confirmed" ? "📋" : "⭐"}
+                <MoveRosterIcon toReserve={isConfirmed} />
               </button>
 
-              <div className="dropdown d-inline-block">
+              <div className="position-relative d-inline-block">
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-secondary dropdown-toggle split-border-right py-0"
-                  data-bs-toggle="dropdown"
-                  aria-expanded="false"
-                  aria-label={formatPaymentLabel(participant.payment_status)}
-                  disabled={isPaymentBusy || isPaymentPending}
+                  className={`btn btn-sm btn-outline-secondary ${isPaid ? "bg-dark" : ""} dropdown-toggle py-0 px-1`}
+                  aria-expanded={isMenuOpen}
+                  aria-label={`Оплата: ${formatPaymentLabel(participant.payment_status)}`}
+                  disabled={isPaymentBusy || isPaymentPending || !onChangePayment}
+                  onClick={() =>
+                    setOpenPaymentMenuId((prev) =>
+                      prev === participant.id ? null : participant.id,
+                    )
+                  }
                 >
                   <span
                     className="badge text-uppercase"
                     style={paymentBadgeStyle(participant.payment_status)}
                   >
-                    {formatPaymentLabel(participant.payment_status)}
+                    {isPaymentBusy ? "..." : formatPaymentLabel(participant.payment_status)}
                   </span>
                 </button>
-                <ul className="dropdown-menu dropdown-menu-end bg-dark border-secondary-subtle p-2">
-                  {(["unpaid", "pending", "approved", "rejected"] as PaymentStatus[]).map(
-                    (status) => (
-                      <li key={status}>
-                        <button
-                          type="button"
-                          className="dropdown-item text-light py-1"
-                          disabled={status === participant.payment_status || isPaymentBusy}
-                          onClick={() => onChangePayment(participant, status)}
-                        >
-                          {formatPaymentLabel(status)}
-                        </button>
-                      </li>
-                    )
-                  )}
-                </ul>
+
+                {isMenuOpen && (
+                  <div
+                    className="position-absolute end-0 mt-1 rounded-2 bg-dark border border-secondary-subtle shadow p-1"
+                    style={{ zIndex: 20, minWidth: "150px" }}
+                  >
+                    {PAYMENT_STATUSES.map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        className="btn btn-sm w-100 text-start text-light py-1 px-2"
+                        disabled={status === participant.payment_status || isPaymentBusy}
+                        onClick={() => {
+                          setOpenPaymentMenuId(null);
+                          onChangePayment?.(participant, status);
+                        }}
+                      >
+                        {formatPaymentLabel(status)}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button
                 type="button"
-                className="btn btn-sm btn-outline-danger py-0 px-2"
+                className={`btn btn-sm btn-outline-danger ${isPaid ? "bg-dark" : ""} py-0 px-2 d-inline-flex align-items-center`}
                 title="Удалить игрока из списка"
                 aria-label="Удалить игрока из списка"
-                disabled={isRowBusy || isRemovePending}
-                onClick={() => onRemoveParticipant(participant)}
+                disabled={isRowBusy || isRemovePending || !onRemoveParticipant}
+                onClick={() => {
+                  if (openPaymentMenuId === participant.id) {
+                    setOpenPaymentMenuId(null);
+                  }
+                  onRemoveParticipant?.(participant);
+                }}
               >
-                ×
+                <RemoveIcon />
               </button>
             </>
           ) : (
@@ -269,7 +344,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
           ) : (
             <div className="d-flex flex-column gap-1">
               {reserveList.map((participant, idx) =>
-                renderParticipantRow(participant, confirmedList.length + idx, true)
+                renderParticipantRow(participant, confirmedList.length + idx, true),
               )}
             </div>
           )}

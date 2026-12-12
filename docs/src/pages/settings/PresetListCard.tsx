@@ -23,6 +23,16 @@ interface PresetListCardProps {
   onCancelDelete: () => void;
 }
 
+const WEEKDAY_LABELS: Record<number, string> = {
+  0: "Понедельник",
+  1: "Вторник",
+  2: "Среда",
+  3: "Четверг",
+  4: "Пятница",
+  5: "Суббота",
+  6: "Воскресенье",
+};
+
 const EditIcon: React.FC = () => (
   <svg
     width="16"
@@ -59,6 +69,28 @@ const DeleteIcon: React.FC = () => (
     <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
   </svg>
 );
+
+function resolvePresetWeekdayLabel(preset: CommunityPreset): string | null {
+  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const settings =
+    rec.settings && typeof rec.settings === "object"
+      ? (rec.settings as Record<string, unknown>)
+      : undefined;
+  const raw = rec.game_day_weekday ?? settings?.game_day_weekday;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw in WEEKDAY_LABELS) {
+    return WEEKDAY_LABELS[raw];
+  }
+  return null;
+}
+
+function resolvePresetUseScoreboard(preset: CommunityPreset): boolean {
+  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const settings =
+    rec.settings && typeof rec.settings === "object"
+      ? (rec.settings as Record<string, unknown>)
+      : undefined;
+  return Boolean(rec.use_scoreboard ?? settings?.use_scoreboard);
+}
 
 export const PresetListCard: React.FC<PresetListCardProps> = ({
   presets,
@@ -97,6 +129,8 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
             );
             const startFormatted = normalizeTimeInput(preset.default_start_time, "19:00");
             const endFormatted = normalizeTimeInput(preset.default_end_time, "22:00");
+            const weekdayLabel = resolvePresetWeekdayLabel(preset);
+            const usesScoreboard = resolvePresetUseScoreboard(preset);
             const isSelected = editingPresetId === preset.id;
             const isConfirmingDelete = confirmDeleteId === preset.id;
             const isDeletingThis = deletingPresetId === preset.id;
@@ -110,7 +144,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
               >
                 <div className="d-flex align-items-start justify-content-between gap-2">
                   <div>
-                    <div className="d-flex align-items-center gap-2">
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
                       <span className="text-uppercase" style={RUSSO_ONE_STYLE}>
                         {preset.name || "Без названия"}
                       </span>
@@ -127,12 +161,18 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                           По умолчанию
                         </span>
                       )}
+                      {usesScoreboard && (
+                        <span className="badge text-bg-dark border border-secondary-subtle text-uppercase">
+                          Табло
+                        </span>
+                      )}
                     </div>
                     <div
                       className="small text-body-secondary mt-1"
                       style={{ fontVariantNumeric: "tabular-nums" }}
                     >
-                      Площадка: {venueName} · Время начала: {startFormatted} · Время окончания: {endFormatted} · Стоимость: {preset.default_entry_fee} · Лимит игроков: {preset.default_player_limit}
+                      Площадка: {venueName}
+                      {weekdayLabel ? ` · День недели: ${weekdayLabel}` : ""} · Время начала: {startFormatted} · Время окончания: {endFormatted} · Стоимость: {preset.default_entry_fee} · Лимит игроков: {preset.default_player_limit}
                     </div>
                     {(preset.organizer_name || preset.payment_details) && (
                       <div className="small text-body-secondary">

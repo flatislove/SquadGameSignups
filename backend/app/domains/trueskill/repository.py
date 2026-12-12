@@ -116,6 +116,67 @@ class TrueSkillRepository:
         await self.session.flush()
         return saved
 
+    async def set_ratings(
+        self,
+        community_id: uuid.UUID,
+        ratings_by_player_id: dict[uuid.UUID, tuple[float, float, int]],
+        *,
+        matched_at: datetime | None = None,
+    ) -> dict[uuid.UUID, PlayerRating]:
+        """Устанавливает итоговые (mu, sigma, games_played) для игроков при полном пересчёте."""
+        if not ratings_by_player_id:
+            return {}
+
+        ordered_ids = sorted(ratings_by_player_id.keys(), key=str)
+        existing = await self.get_by_community_and_players(
+            community_id,
+            ordered_ids,
+            for_update=True,
+        )
+        now_ts = matched_at or utc_now()
+        saved: dict[uuid.UUID, PlayerRating] = {}
+
+        for player_id in ordered_ids:
+            mu_val, sigma_val, games_count = ratings_by_player_id[player_id]
+            clean_games = max(0, int(games_count))
+            row = existing.get(player_id)
+            if row is None:
+                row = PlayerRating(
+                    community_id=community_id,
+                    player_id=player_id,
+                    mu=float(mu_val),
+                    sigma=float(sigma_val),
+                    games_played=clean_games,
+                    last_match_at=now_ts if clean_games > 0 else None,
+                )
+                try:
+                    async with self.session.begin_nested():
+                        self.session.add(row)
+                        await self.session.flush()
+                except IntegrityError:
+                    refetched = await self.get_by_community_and_players(
+                        community_id,
+                        [player_id],
+                        for_update=True,
+                    )
+                    row = refetched[player_id]
+                    row.mu = float(mu_val)
+                    row.sigma = float(sigma_val)
+                    row.games_played = clean_games
+                    row.last_match_at = now_ts if clean_games > 0 else row.last_match_at
+                    row.updated_at = utc_now()
+            else:
+                row.mu = float(mu_val)
+                row.sigma = float(sigma_val)
+                row.games_played = clean_games
+                if clean_games > 0:
+                    row.last_match_at = now_ts
+                row.updated_at = utc_now()
+            saved[player_id] = row
+
+        await self.session.flush()
+        return saved
+
     async def ensure_defaults(
         self,
         community_id: uuid.UUID,

@@ -4,17 +4,10 @@ import { useSignupSession } from "../../app/providers";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
 import { apiRequest } from "../../shared/api/http-client";
 import {
-  deleteAdminSignupEntry,
   deleteGameSignup,
-  getCommunityPlayers,
   getSignupGameDetails,
-  patchPaymentStatus,
-  patchSignupStatus,
-  postAdminAddSignupEntry,
   postGameSignup,
   type PaymentStatus,
-  type SignupParticipant,
-  type SignupStatus,
 } from "../../features/signups/signups.api";
 import {
   SignupParticipantsList,
@@ -33,7 +26,6 @@ interface SignupGameDetailsProps {
   communityId?: string | null;
   gameId: string;
   token?: string;
-  isAdmin?: boolean;
   onBack: () => void;
 }
 
@@ -58,7 +50,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   communityId,
   gameId,
   token,
-  isAdmin = false,
   onBack,
 }) => {
   const queryClient = useQueryClient();
@@ -66,11 +57,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
-  const [playerSearch, setPlayerSearch] = useState("");
-  const [adminError, setAdminError] = useState<string | null>(null);
-  const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
-  const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
 
   const [checkFile, setCheckFile] = useState<File | null>(null);
   const [checkUploadError, setCheckUploadError] = useState<string | null>(null);
@@ -95,19 +81,12 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     enabled: Boolean(gameId) && (Boolean(effectiveToken) || Boolean(effectiveInitData)),
   });
 
-  const role = detailQuery.data?.current_player_role;
-  const canManage = isAdmin || role === "creator" || role === "administrator";
-
-  const playersQuery = useQuery({
-    queryKey: ["community-players", effectiveCommunityId, effectiveToken ?? ""],
-    queryFn: () =>
-      getCommunityPlayers(effectiveCommunityId, effectiveApiBaseUrl, effectiveToken),
-    enabled:
-      canManage &&
-      Boolean(effectiveCommunityId) &&
-      effectiveCommunityId !== "all" &&
-      Boolean(effectiveToken),
-  });
+  const resetReceiptState = () => {
+    setCheckFile(null);
+    setCheckUploadStatus("idle");
+    setCheckUploadError(null);
+    setCheckUploadInfo(null);
+  };
 
   const refreshState = async () => {
     await Promise.all([
@@ -120,6 +99,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     mutationFn: () => postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
+      resetReceiptState();
       await refreshState();
     },
   });
@@ -128,91 +108,12 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     mutationFn: () => deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
+      resetReceiptState();
       await refreshState();
-    },
-  });
-
-  const addPlayersMutation = useMutation({
-    mutationFn: async (playerIds: string[]) => {
-      for (const playerId of playerIds) {
-        await postAdminAddSignupEntry(gameId, playerId, effectiveApiBaseUrl, effectiveToken);
-      }
-    },
-    onSuccess: async () => {
-      setAdminError(null);
-      setSelectedPlayerIds([]);
-      setPlayerSearch("");
-      await refreshState();
-    },
-    onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка добавления игроков");
-    },
-  });
-
-  const statusMutation = useMutation({
-    mutationFn: async ({
-      signupId,
-      signupStatus,
-    }: {
-      signupId: string;
-      signupStatus: SignupStatus;
-    }) => {
-      await patchSignupStatus(
-        gameId,
-        signupId,
-        signupStatus,
-        effectiveApiBaseUrl,
-        effectiveToken,
-      );
-    },
-    onSuccess: async () => {
-      setAdminError(null);
-      await refreshState();
-    },
-    onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка изменения статуса записи");
-    },
-  });
-
-  const paymentMutation = useMutation({
-    mutationFn: async ({
-      signupId,
-      paymentStatus,
-    }: {
-      signupId: string;
-      paymentStatus: PaymentStatus;
-    }) => {
-      await patchPaymentStatus(
-        gameId,
-        signupId,
-        paymentStatus,
-        effectiveApiBaseUrl,
-        effectiveToken,
-      );
-    },
-    onSuccess: async () => {
-      setAdminError(null);
-      await refreshState();
-    },
-    onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка изменения статуса оплаты");
-    },
-  });
-
-  const removeEntryMutation = useMutation({
-    mutationFn: (signupId: string) =>
-      deleteAdminSignupEntry(gameId, signupId, effectiveApiBaseUrl, effectiveToken),
-    onSuccess: async () => {
-      setAdminError(null);
-      await refreshState();
-    },
-    onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка удаления игрока");
     },
   });
 
   const allSignups = detailQuery.data?.signups ?? [];
-  const communityPlayers = playersQuery.data ?? [];
   const currentTgUserId = detailQuery.data?.current_tg_user_id ?? null;
 
   const userSignup = useMemo(
@@ -340,73 +241,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     }
   };
 
-  const availablePlayers = useMemo(() => {
-    const signedUpPlayerIds = new Set(allSignups.map((entry) => String(entry.player_id)));
-    const q = playerSearch.trim().toLowerCase();
-    return communityPlayers.filter((player) => {
-      if (signedUpPlayerIds.has(player.id)) return false;
-      if (!q) return true;
-      const nameMatch = player.name.toLowerCase().includes(q);
-      const userMatch = player.username ? player.username.toLowerCase().includes(q) : false;
-      return nameMatch || userMatch;
-    });
-  }, [communityPlayers, allSignups, playerSearch]);
-
-  const togglePlayerSelection = (playerId: string) => {
-    setSelectedPlayerIds((prev) =>
-      prev.includes(playerId) ? prev.filter((id) => id !== playerId) : [...prev, playerId]
-    );
-  };
-
-  const handleAddPlayersManual = async () => {
-    if (selectedPlayerIds.length === 0 || !canManage) return;
-    setAdminError(null);
-    await addPlayersMutation.mutateAsync(selectedPlayerIds);
-  };
-
-  const handleAdminToggleStatus = async (participant: SignupParticipant) => {
-    if (!canManage) return;
-    setAdminError(null);
-    setBusyEntryId(participant.id);
-    try {
-      await statusMutation.mutateAsync({
-        signupId: participant.id,
-        signupStatus:
-          participant.signup_status === "confirmed" ? "reserve" : "confirmed",
-      });
-    } finally {
-      setBusyEntryId(null);
-    }
-  };
-
-  const handleAdminChangePayment = async (
-    participant: SignupParticipant,
-    nextStatus: PaymentStatus
-  ) => {
-    if (!canManage) return;
-    setAdminError(null);
-    setBusyPaymentId(participant.id);
-    try {
-      await paymentMutation.mutateAsync({
-        signupId: participant.id,
-        paymentStatus: nextStatus,
-      });
-    } finally {
-      setBusyPaymentId(null);
-    }
-  };
-
-  const handleAdminRemoveParticipant = async (participant: SignupParticipant) => {
-    if (!canManage) return;
-    setAdminError(null);
-    setBusyEntryId(participant.id);
-    try {
-      await removeEntryMutation.mutateAsync(participant.id);
-    } finally {
-      setBusyEntryId(null);
-    }
-  };
-
   if (detailQuery.isLoading) {
     return (
       <div
@@ -452,11 +286,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const { game } = detailQuery.data;
   const isMainFull = confirmedList.length >= game.player_limit;
   const actionError =
-    adminError ||
     (signupMutation.error as Error | null)?.message ||
-    (cancelMutation.error as Error | null)?.message ||
-    (statusMutation.error as Error | null)?.message ||
-    (paymentMutation.error as Error | null)?.message;
+    (cancelMutation.error as Error | null)?.message;
 
   const displayTitle =
     game.title && game.title.trim() && game.title.trim() !== game.community_name?.trim()
@@ -531,8 +362,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         </div>
       </div>
 
-      {/* Статус текущего пользователя (пользовательский режим) */}
-      {!canManage && userSignupStatus && (
+      {/* Статус текущего пользователя */}
+      {userSignupStatus && (
         <div className="small text-body-secondary mb-1">
           Ваш статус:{" "}
           <span
@@ -639,12 +470,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                   type="button"
                   className="btn btn-link btn-sm p-0 text-decoration-none"
                   style={{ color: ACCENT_COLOR }}
-                  onClick={() => {
-                    setCheckFile(null);
-                    setCheckUploadStatus("idle");
-                    setCheckUploadError(null);
-                    setCheckUploadInfo(null);
-                  }}
+                  onClick={resetReceiptState}
                 >
                   Сбросить
                 </button>
@@ -690,105 +516,12 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         )}
       </div>
 
-      {/* Блок ручного добавления нескольких игроков из базы — только для админа */}
-      {canManage && (
-        <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
-          <div className="card-body p-3">
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <div
-                className="small text-uppercase"
-                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-              >
-                Добавить игроков из базы
-              </div>
-              {selectedPlayerIds.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-link btn-sm p-0 small text-decoration-none"
-                  style={{ color: ACCENT_COLOR }}
-                  disabled={addPlayersMutation.isPending}
-                  onClick={() => setSelectedPlayerIds([])}
-                >
-                  Сбросить ({selectedPlayerIds.length})
-                </button>
-              )}
-            </div>
-
-            <input
-              type="search"
-              className="form-control form-control-sm bg-dark text-light border-secondary-subtle mb-2"
-              placeholder="Поиск по имени или @username..."
-              aria-label="Поиск игроков из базы"
-              value={playerSearch}
-              disabled={playersQuery.isLoading || addPlayersMutation.isPending}
-              onChange={(e) => setPlayerSearch(e.target.value)}
-            />
-
-            <div
-              className="border border-secondary-subtle rounded-2 bg-dark p-2 mb-2 d-flex flex-column gap-1"
-              style={{ maxHeight: "180px", overflowY: "auto" }}
-            >
-              {playersQuery.isLoading ? (
-                <div className="small text-body-secondary">Загрузка игроков...</div>
-              ) : availablePlayers.length === 0 ? (
-                <div className="small text-body-secondary">Нет доступных игроков</div>
-              ) : (
-                availablePlayers.map((player) => {
-                  const checked = selectedPlayerIds.includes(player.id);
-                  return (
-                    <label
-                      key={player.id}
-                      className="form-check small d-flex align-items-center gap-2 mb-0 py-1 px-1 rounded-1"
-                      style={{ cursor: "pointer" }}
-                    >
-                      <input
-                        type="checkbox"
-                        className="form-check-input mt-0"
-                        checked={checked}
-                        disabled={addPlayersMutation.isPending}
-                        onChange={() => togglePlayerSelection(player.id)}
-                      />
-                      <span className="text-truncate">
-                        {player.name}
-                        {player.username ? ` (${player.username})` : ""}
-                      </span>
-                    </label>
-                  );
-                })
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-sm w-100 py-2 text-uppercase"
-              style={PRIMARY_BTN_STYLE}
-              disabled={selectedPlayerIds.length === 0 || addPlayersMutation.isPending}
-              onClick={handleAddPlayersManual}
-            >
-              {addPlayersMutation.isPending
-                ? "Добавляем..."
-                : selectedPlayerIds.length > 0
-                  ? `Добавить (${selectedPlayerIds.length})`
-                  : "Добавить"}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Второй блок: список записанных и резерв */}
       <SignupParticipantsList
         confirmedList={confirmedList}
         reserveList={reserveList}
         playerLimit={game.player_limit}
-        canManage={canManage}
-        busyEntryId={busyEntryId}
-        busyPaymentId={busyPaymentId}
-        isStatusPending={statusMutation.isPending}
-        isPaymentPending={paymentMutation.isPending}
-        isRemovePending={removeEntryMutation.isPending}
-        onToggleStatus={handleAdminToggleStatus}
-        onChangePayment={handleAdminChangePayment}
-        onRemoveParticipant={handleAdminRemoveParticipant}
+        canManage={false}
       />
     </div>
   );

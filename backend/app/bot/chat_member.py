@@ -3,8 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiogram import Router
-from aiogram.types import ChatMemberUpdated
+from aiogram import F, Router
+from aiogram.types import ChatMemberUpdated, Message
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.db.session import AsyncSessionLocal
@@ -26,8 +26,44 @@ def _normalize_chat_title(title: str | None, chat_id: int) -> str:
     return cleaned[:128]
 
 
-def _get_bot_from_event(event: ChatMemberUpdated) -> Any:
+def _get_bot_from_event(event: ChatMemberUpdated | Message) -> Any:
     return getattr(event, "bot", None)
+
+
+async def _sync_group_title(
+    *,
+    chat_id: int,
+    raw_title: str | None,
+    chat_type: str,
+    bot: Any,
+    reason: str,
+) -> None:
+    payload = TelegramGroupUpsertIn(
+        telegram_chat_id=chat_id,
+        title=_normalize_chat_title(raw_title, chat_id),
+        chat_type=chat_type,
+    )
+    logger.info(
+        "BOT_SYNC_GROUP_TITLE (%s) | chat_id=%s title=%r type=%s",
+        reason,
+        chat_id,
+        payload.title,
+        payload.chat_type,
+    )
+    try:
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                service = CommunitiesService(session, bot=bot)
+                await service.upsert_from_telegram_chat(payload)
+    except SQLAlchemyError as exc:
+        logger.error(
+            "Failed to sync community title for chat_id=%s (%s): %s",
+            chat_id,
+            reason,
+            exc,
+            exc_info=True,
+        )
+        raise
 
 
 @router.my_chat_member()
@@ -37,33 +73,46 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
 
     old_status = (event.old_chat_member.status or "").strip().lower()
     new_status = (event.new_chat_member.status or "").strip().lower()
+    chat_id = int(event.chat.id)
 
     if old_status not in ACTIVE_STATUSES and new_status in ACTIVE_STATUSES:
         actor_tg_id = event.from_user.id if event.from_user else None
-        payload = TelegramGroupUpsertIn(
-            telegram_chat_id=int(event.chat.id),
-            title=_normalize_chat_title(event.chat.title, int(event.chat.id)),
-            chat_type=event.chat.type,
-        )
         logger.info(
             "BOT_JOINED_GROUP | chat_id=%s title=%r type=%s actor_tg_id=%s %s->%s",
-            event.chat.id,
-            payload.title,
-            payload.chat_type,
+            chat_id,
+            event.chat.title,
+            event.chat.type,
             actor_tg_id,
             old_status,
             new_status,
         )
-        try:
-            async with AsyncSessionLocal() as session:
-                async with session.begin():
-                    service = CommunitiesService(session, bot=_get_bot_from_event(event))
-                    await service.upsert_from_telegram_chat(payload)
-        except SQLAlchemyError as exc:
-            logger.error(
-                "Failed to upsert community for joined chat_id=%s: %s",
-                event.chat.id,
-                exc,
-                exc_info=True,
-            )
-            raise
+        await _sync_group_title(
+            chat_id=chat_id,
+            raw_title=event.chat.title,
+            chat_type=event.chat.type,
+            bot=_get_bot_from_event(event),
+            reason="joined",
+        )
+        return
+
+    if new_status in ACTIVE_STATUSES and event.chat.title:
+        await _sync_group_title(
+            chat_id=chat_id,
+            raw_title=event.chat.title,
+            chat_type=event.chat.type,
+            bot=_get_bot_from_event(event),
+            reason="my_chat_member_update",
+        )
+
+
+@router.message(F.chat.type.in_(GROUP_CHAT_TYPES), F.new_chat_title)
+async def on_new_chat_title(message: Message) -> None:
+    chat_id = int(message.chat.id)
+    new_title = message.new_chat_title or message.chat.title
+    await _sync_group_title(
+        chat_id=chat_id,
+        raw_title=new_title,
+        chat_type=message.chat.type,
+        bot=_get_bot_from_event(message),
+        reason="new_chat_title_message",
+    )

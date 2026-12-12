@@ -27,39 +27,76 @@ interface SettingsDataPageProps {
 
 interface PresetFormState {
   name: string;
-  default_player_limit: string;
-  default_entry_fee: string;
+  default_venue_id: string;
   default_start_time: string;
   default_end_time: string;
-  default_venue_id: string;
-  game_day_weekday: string;
+  default_entry_fee: string;
+  default_player_limit: string;
   organizer_name: string;
   payment_details: string;
   is_default: boolean;
 }
 
 interface PreservedPresetMeta {
+  game_day_weekday: number | null;
   use_scoreboard: boolean;
   extraSettings: Record<string, unknown>;
 }
 
 const INITIAL_FORM: PresetFormState = {
   name: "Основной пресет",
-  default_player_limit: "18",
-  default_entry_fee: "0",
+  default_venue_id: "",
   default_start_time: "19:00",
   default_end_time: "22:00",
-  default_venue_id: "",
-  game_day_weekday: "",
+  default_entry_fee: "0",
+  default_player_limit: "18",
   organizer_name: "",
   payment_details: "",
   is_default: true,
 };
 
 const INITIAL_META: PreservedPresetMeta = {
+  game_day_weekday: null,
   use_scoreboard: false,
   extraSettings: {},
 };
+
+const EditIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+
+const DeleteIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </svg>
+);
 
 function normalizeTimeInput(val: unknown, fallback: string): string {
   if (typeof val !== "string" || !val.trim()) return fallback;
@@ -206,6 +243,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
     setEditingPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
+      game_day_weekday:
+        typeof data.game_day_weekday === "number" ? data.game_day_weekday : null,
       use_scoreboard:
         typeof data.use_scoreboard === "boolean"
           ? data.use_scoreboard
@@ -214,18 +253,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     });
     setForm({
       name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Основной пресет",
-      default_player_limit: String(data.default_player_limit ?? 18),
-      default_entry_fee: String(data.default_entry_fee ?? 0),
-      default_start_time: normalizeTimeInput(data.default_start_time, "19:00"),
-      default_end_time: normalizeTimeInput(data.default_end_time, "22:00"),
       default_venue_id:
         typeof data.default_venue_id === "string" && data.default_venue_id
           ? data.default_venue_id
           : "",
-      game_day_weekday:
-        data.game_day_weekday === null || data.game_day_weekday === undefined
-          ? ""
-          : String(data.game_day_weekday),
+      default_start_time: normalizeTimeInput(data.default_start_time, "19:00"),
+      default_end_time: normalizeTimeInput(data.default_end_time, "22:00"),
+      default_entry_fee: String(data.default_entry_fee ?? 0),
+      default_player_limit: String(data.default_player_limit ?? 18),
       organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
       payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
       is_default: Boolean(data.is_default),
@@ -337,15 +372,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       : 18;
     const entryFee = parseEntryFee(form.default_entry_fee);
 
-    const weekdayTrimmed = form.game_day_weekday.trim();
-    let weekday: number | null = null;
-    if (weekdayTrimmed !== "") {
-      const parsedWeekday = Number(weekdayTrimmed);
-      if (Number.isFinite(parsedWeekday)) {
-        weekday = Math.max(0, Math.min(6, Math.trunc(parsedWeekday)));
-      }
-    }
-
     const payload: UpsertCommunityPresetRequest = {
       id: editingPresetId,
       community_id: communityId,
@@ -355,7 +381,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       default_start_time: startTime,
       default_end_time: endTime,
       default_venue_id: form.default_venue_id.trim() || null,
-      game_day_weekday: weekday,
+      game_day_weekday: meta.game_day_weekday,
       organizer_name: form.organizer_name.trim(),
       payment_details: form.payment_details.trim(),
       use_scoreboard: meta.use_scoreboard,
@@ -444,7 +470,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
             <div className="d-grid gap-2">
               <div>
-                <label className="form-label small mb-1">Название конфигурации</label>
+                <label className="form-label small mb-1">Название пресета</label>
                 <input
                   type="text"
                   maxLength={120}
@@ -457,7 +483,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               </div>
 
               <div>
-                <label className="form-label small mb-1">Площадка по умолчанию</label>
+                <label className="form-label small mb-1">Площадка</label>
                 <select
                   className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
                   disabled={!isManager || saveMutation.isPending || !token || venuesQuery.isLoading}
@@ -475,6 +501,44 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
               <div className="row g-2">
                 <div className="col-6">
+                  <label className="form-label small mb-1">Время начала</label>
+                  <input
+                    type="time"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    disabled={!isManager || saveMutation.isPending || !token}
+                    value={form.default_start_time}
+                    onChange={(e) => setForm({ ...form, default_start_time: e.target.value })}
+                  />
+                </div>
+                <div className="col-6">
+                  <label className="form-label small mb-1">Время окончания</label>
+                  <input
+                    type="time"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    disabled={!isManager || saveMutation.isPending || !token}
+                    value={form.default_end_time}
+                    onChange={(e) => setForm({ ...form, default_end_time: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="row g-2">
+                <div className="col-6">
+                  <label className="form-label small mb-1">Стоимость</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    disabled={!isManager || saveMutation.isPending || !token}
+                    value={form.default_entry_fee}
+                    onChange={(e) => setForm({ ...form, default_entry_fee: e.target.value })}
+                  />
+                </div>
+                <div className="col-6">
                   <label className="form-label small mb-1">Лимит игроков</label>
                   <input
                     type="number"
@@ -487,59 +551,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                     onChange={(e) => setForm({ ...form, default_player_limit: e.target.value })}
                   />
                 </div>
-                <div className="col-6">
-                  <label className="form-label small mb-1">Взнос</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_entry_fee}
-                    onChange={(e) => setForm({ ...form, default_entry_fee: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div className="row g-2">
-                <div className="col-6">
-                  <label className="form-label small mb-1">Начало</label>
-                  <input
-                    type="time"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_start_time}
-                    onChange={(e) => setForm({ ...form, default_start_time: e.target.value })}
-                  />
-                </div>
-                <div className="col-6">
-                  <label className="form-label small mb-1">Окончание</label>
-                  <input
-                    type="time"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_end_time}
-                    onChange={(e) => setForm({ ...form, default_end_time: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="form-label small mb-1">День недели (0–6, необязательно)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={6}
-                  placeholder="Не задан"
-                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
-                  disabled={!isManager || saveMutation.isPending || !token}
-                  value={form.game_day_weekday}
-                  onChange={(e) => setForm({ ...form, game_day_weekday: e.target.value })}
-                />
               </div>
 
               <div>
@@ -554,7 +565,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               </div>
 
               <div>
-                <label className="form-label small mb-1">Реквизиты оплаты</label>
+                <label className="form-label small mb-1">Реквизиты</label>
                 <input
                   type="text"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
@@ -564,16 +575,28 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                 />
               </div>
 
-              <div className="form-check pt-1">
+              <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
                 <input
                   id="preset-is-default"
                   type="checkbox"
-                  className="form-check-input"
+                  role="switch"
+                  className="form-check-input ms-0"
+                  style={{
+                    width: "2.4em",
+                    height: "1.25em",
+                    cursor: isManager && token && !saveMutation.isPending ? "pointer" : "default",
+                    backgroundColor: form.is_default ? ACCENT_COLOR : "#2b3035",
+                    borderColor: form.is_default ? DARK_INK_COLOR : "#6c757d",
+                  }}
                   disabled={!isManager || saveMutation.isPending || !token}
                   checked={form.is_default}
                   onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
                 />
-                <label htmlFor="preset-is-default" className="form-check-label small">
+                <label
+                  htmlFor="preset-is-default"
+                  className="form-check-label small"
+                  style={{ cursor: isManager && token && !saveMutation.isPending ? "pointer" : "default" }}
+                >
                   Использовать по умолчанию
                 </label>
               </div>
@@ -657,11 +680,17 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                       </div>
 
                       {isManager && (
-                        <div className="d-flex gap-1">
+                        <div className="d-flex gap-1 flex-shrink-0">
                           <button
                             type="button"
-                            className="btn btn-sm text-uppercase"
-                            style={PRIMARY_BTN_STYLE}
+                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                            style={{
+                              backgroundColor: ACCENT_COLOR,
+                              borderColor: ACCENT_COLOR,
+                              color: DARK_INK_COLOR,
+                            }}
+                            title="Редактировать"
+                            aria-label="Редактировать"
                             disabled={saveMutation.isPending || deleteMutation.isPending}
                             onClick={() => {
                               setSavedMessage(null);
@@ -669,12 +698,13 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                               applyPresetToForm(preset);
                             }}
                           >
-                            Редактировать
+                            <EditIcon />
                           </button>
                           <button
                             type="button"
-                            className="btn btn-sm btn-outline-danger text-uppercase"
-                            style={RUSSO_ONE_STYLE}
+                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                            title="Удалить"
+                            aria-label="Удалить"
                             disabled={saveMutation.isPending || deleteMutation.isPending}
                             onClick={() => {
                               setSavedMessage(null);
@@ -682,7 +712,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                               deleteMutation.mutate(preset.id);
                             }}
                           >
-                            Удалить
+                            <DeleteIcon />
                           </button>
                         </div>
                       )}

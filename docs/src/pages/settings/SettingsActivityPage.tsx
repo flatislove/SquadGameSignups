@@ -13,6 +13,7 @@ import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
 import {
   ACCENT_COLOR,
+  DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
@@ -32,6 +33,43 @@ const parsePointsInput = (rawValue: string): number | null => {
 
 const formatPoints = (points: number): string =>
   Number.isInteger(points) ? String(points) : points.toFixed(2);
+
+const EditIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+
+const DeleteIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </svg>
+);
 
 interface SettingsActivityPageProps {
   community: UserCommunity;
@@ -218,7 +256,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                   id="actionTitle"
                   type="text"
                   className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Например, Помощь с сеткой"
+                  placeholder="Действие"
                   value={title}
                   disabled={isMutating}
                   onChange={(e) => setTitle(e.target.value)}
@@ -226,7 +264,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
               </div>
               <div className="col-12 col-sm-4">
                 <label htmlFor="actionPoints" className="form-label small mb-1">
-                  Баллы
+                  Вес
                 </label>
                 <input
                   id="actionPoints"
@@ -334,7 +372,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                           step="any"
                           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                           style={{ fontVariantNumeric: 'tabular-nums' }}
-                          placeholder="Баллы"
+                          placeholder="Вес"
                           value={editPointsInput}
                           disabled={isMutating}
                           onChange={(e) => setEditPointsInput(e.target.value)}
@@ -377,30 +415,45 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                             className="text-body-secondary small"
                             style={{ fontVariantNumeric: 'tabular-nums' }}
                           >
-                            Баллы:{' '}
+                            Вес:{' '}
                             <span style={{ color: ACCENT_COLOR }}>
                               {formatPoints(action.points)}
                             </span>
                           </div>
                         </div>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex gap-1 flex-shrink-0">
                           <button
                             type="button"
-                            className="btn btn-sm text-uppercase"
-                            style={PRIMARY_BTN_STYLE}
+                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                            style={{
+                              backgroundColor: ACCENT_COLOR,
+                              borderColor: ACCENT_COLOR,
+                              color: DARK_INK_COLOR,
+                            }}
+                            title="Редактировать"
+                            aria-label="Редактировать"
                             disabled={isMutating}
                             onClick={() => startEdit(action)}
                           >
-                            Редактировать
+                            <EditIcon />
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm text-uppercase"
-                            style={RUSSO_ONE_STYLE}
+                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                            title="Удалить"
+                            aria-label="Удалить"
                             disabled={isMutating}
                             onClick={() => handleDelete(action.id)}
                           >
-                            {isDeleting ? 'Удаление...' : 'Удалить'}
+                            {isDeleting ? (
+                              <span
+                                className="spinner-border spinner-border-sm"
+                                role="status"
+                                aria-label="Удаление"
+                              />
+                            ) : (
+                              <DeleteIcon />
+                            )}
                           </button>
                         </div>
                       </div>

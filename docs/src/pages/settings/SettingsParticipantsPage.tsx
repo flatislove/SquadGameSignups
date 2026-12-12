@@ -45,6 +45,43 @@ const GENDER_OPTIONS: { value: ParticipantGender; label: string }[] = [
   { value: 'female', label: 'Женский' },
 ];
 
+const EditIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+
+const DeleteIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </svg>
+);
+
 function formatRole(role?: TelegramGroupRole | string | null): string {
   return formatCommunityRole(role);
 }
@@ -112,7 +149,6 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const [editTelegramId, setEditTelegramId] = useState('');
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
   useEffect(() => {
@@ -219,37 +255,10 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     onSettled: () => setDeletingId(null),
   });
 
-  const toggleActiveMutation = useMutation<
-    Participant,
-    ProblemDetails,
-    { participantId: string; is_active: boolean }
-  >({
-    mutationFn: ({ participantId, is_active }) =>
-      updateParticipant(community.id, participantId, { is_active }, token!),
-    onSuccess: async (_, variables) => {
-      setActionError(null);
-      setTogglingId(null);
-      queryClient.setQueryData<Participant[]>(queryKey, (old) =>
-        old
-          ?.map((p) =>
-            p.id === variables.participantId
-              ? { ...p, is_active: variables.is_active }
-              : p
-          )
-          ?.filter(Boolean) ?? []
-      );
-    },
-    onError: (err) => {
-      setTogglingId(null);
-      setActionError(err);
-    },
-  });
-
   const isMutating =
     createMutation.isPending ||
     updateMutation.isPending ||
-    deleteMutation.isPending ||
-    toggleActiveMutation.isPending;
+    deleteMutation.isPending;
 
   const parsedAddTgId = telegramId.trim() ? parseTelegramId(telegramId) : null;
   const hasInvalidAddTgId =
@@ -356,18 +365,6 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     deleteMutation.mutate(participantId);
   };
 
-  const handleToggleActive = (item: Participant) => {
-    if (!token) {
-      return;
-    }
-    setActionError(null);
-    setTogglingId(item.id);
-    toggleActiveMutation.mutate({
-      participantId: item.id,
-      is_active: !item.is_active,
-    });
-  };
-
   const participants = participantsQuery.data ?? [];
   const loadError = participantsQuery.error ?? null;
 
@@ -383,7 +380,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
               className="h6 text-uppercase mb-3"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              Добавить участника ({community.title})
+              Добавить участника
             </h2>
             <div className="row g-2">
               <div className="col-12 col-sm-6">
@@ -494,7 +491,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
           className="h6 text-uppercase mb-2 text-light"
           style={RUSSO_ONE_STYLE}
         >
-          Участники в базе
+          Участники
         </h2>
 
         {!token && (
@@ -658,48 +655,39 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                             Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
                           </div>
                         </div>
-                        <div className="d-flex align-items-center gap-2">
-                          <span
-                            className="badge border text-uppercase"
+                        <div className="d-flex gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
                             style={{
-                              ...RUSSO_ONE_STYLE,
-                              backgroundColor: item.is_active ? ACCENT_COLOR : DARK_INK_COLOR,
-                              borderColor: item.is_active ? DARK_INK_COLOR : '#6c757d',
-                              color: item.is_active ? DARK_INK_COLOR : '#adb5bd',
+                              backgroundColor: ACCENT_COLOR,
+                              borderColor: ACCENT_COLOR,
+                              color: DARK_INK_COLOR,
                             }}
-                          >
-                            {item.is_active ? 'Активен' : 'Неактивен'}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-sm text-uppercase"
-                            style={PRIMARY_BTN_STYLE}
-                            disabled={isMutating || togglingId === item.id}
-                            onClick={() => handleToggleActive(item)}
-                          >
-                            {togglingId === item.id
-                              ? '…'
-                              : item.is_active
-                              ? 'Заблокировать'
-                              : 'Активировать'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm text-uppercase"
-                            style={PRIMARY_BTN_STYLE}
+                            title="Редактировать"
+                            aria-label="Редактировать"
                             disabled={isMutating}
                             onClick={() => startEdit(item)}
                           >
-                            Редактировать
+                            <EditIcon />
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm text-uppercase"
-                            style={RUSSO_ONE_STYLE}
+                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                            title="Удалить"
+                            aria-label="Удалить"
                             disabled={isMutating}
                             onClick={() => handleDelete(item.id)}
                           >
-                            {isDeleting ? 'Удаление...' : 'Удалить'}
+                            {isDeleting ? (
+                              <span
+                                className="spinner-border spinner-border-sm"
+                                role="status"
+                                aria-label="Удаление"
+                              />
+                            ) : (
+                              <DeleteIcon />
+                            )}
                           </button>
                         </div>
                       </div>

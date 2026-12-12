@@ -13,6 +13,7 @@ import type { ProblemDetails } from '../../shared/api/http-client';
 import { SubScreen } from '../../components/SubScreen';
 import {
   ACCENT_COLOR,
+  DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
@@ -27,6 +28,43 @@ const normalizeMapLink = (value: string): string | null => {
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
 };
+
+const EditIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+
+const DeleteIcon: React.FC = () => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </svg>
+);
 
 function resolveToken(): string {
   const stored = getSessionToken();
@@ -214,7 +252,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
               className="h6 text-uppercase mb-3"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              Добавить площадку ({community.title})
+              Добавить площадку
             </h2>
             <div className="row g-2">
               <div className="col-12 col-sm-6">
@@ -225,7 +263,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                   id="venueName"
                   type="text"
                   className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Например, Зал №1"
+                  placeholder="Зал"
                   value={name}
                   disabled={isMutating}
                   onChange={(e) => setName(e.target.value)}
@@ -239,7 +277,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                   id="venueMapLink"
                   type="text"
                   className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="https://2gis.kz/... или ориентир"
+                  placeholder="Ссылка или ориентир"
                   value={mapLink}
                   disabled={isMutating}
                   onChange={(e) => setMapLink(e.target.value)}
@@ -268,7 +306,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
           className="h6 text-uppercase mb-2 text-light"
           style={RUSSO_ONE_STYLE}
         >
-          Площадки в базе
+          Площадки
         </h2>
 
         {!token && (
@@ -374,24 +412,39 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                             </div>
                           )}
                         </div>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex gap-1 flex-shrink-0">
                           <button
                             type="button"
-                            className="btn btn-sm text-uppercase"
-                            style={PRIMARY_BTN_STYLE}
+                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                            style={{
+                              backgroundColor: ACCENT_COLOR,
+                              borderColor: ACCENT_COLOR,
+                              color: DARK_INK_COLOR,
+                            }}
+                            title="Редактировать"
+                            aria-label="Редактировать"
                             disabled={isMutating}
                             onClick={() => startEdit(venue)}
                           >
-                            Редактировать
+                            <EditIcon />
                           </button>
                           <button
                             type="button"
-                            className="btn btn-outline-danger btn-sm text-uppercase"
-                            style={RUSSO_ONE_STYLE}
+                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                            title="Удалить"
+                            aria-label="Удалить"
                             disabled={isMutating}
                             onClick={() => handleDelete(venue.id)}
                           >
-                            {isDeleting ? 'Удаление...' : 'Удалить'}
+                            {isDeleting ? (
+                              <span
+                                className="spinner-border spinner-border-sm"
+                                role="status"
+                                aria-label="Удаление"
+                              />
+                            ) : (
+                              <DeleteIcon />
+                            )}
                           </button>
                         </div>
                       </div>

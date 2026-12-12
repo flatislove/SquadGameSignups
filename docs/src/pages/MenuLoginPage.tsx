@@ -130,10 +130,11 @@ export function MenuLoginPage() {
     communitiesQuery.error ??
     null;
 
+  const hasFoundGroups = !isLoading && !error && communities.length > 0;
   const subtitleText = isLoading
-    ? 'Проверяем ваше участие в подключённых группах Telegram.'
-    : communities.length > 0
-      ? 'Группы найдены. Выберите нужную и нажмите «Применить».'
+    ? 'Поиск групп'
+    : hasFoundGroups
+      ? null
       : error
         ? 'Не удалось загрузить список групп.'
         : 'Список доступных групп обновлён.';
@@ -149,82 +150,86 @@ export function MenuLoginPage() {
             >
               Вход
             </h1>
-            <p className="text-body-secondary small mb-4">{subtitleText}</p>
-
-            {isLoading && (
-              <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
-                <span
-                  className="spinner-border spinner-border-sm"
-                  style={{ color: ACCENT_COLOR }}
-                  aria-hidden="true"
-                />
-                <span>Загрузка групп...</span>
-              </div>
+            {subtitleText && (
+              <p className="text-body-secondary small mb-3">{subtitleText}</p>
             )}
 
-            {!isLoading && error && (
-              <div className="alert alert-danger mb-3" role="alert">
-                <div className="fw-semibold">{error.title}</div>
-                {error.detail && <div className="small mt-1">{error.detail}</div>}
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-danger text-uppercase mt-2"
-                  style={RUSSO_ONE_STYLE}
-                  onClick={() => {
-                    applyMutation.reset();
-                    if (error.status === 401 || !token || authMutation.error) {
-                      startFreshAuth();
-                    } else if (selectedCommunity) {
-                      applyMutation.mutate(selectedCommunity);
-                    } else {
-                      void communitiesQuery.refetch();
-                    }
-                  }}
-                >
-                  Повторить
-                </button>
-              </div>
-            )}
+            <div style={{ minHeight: 148 }}>
+              {isLoading && (
+                <div className="d-flex align-items-center gap-2 text-body-secondary py-2">
+                  <span
+                    className="spinner-border spinner-border-sm"
+                    style={{ color: ACCENT_COLOR }}
+                    aria-hidden="true"
+                  />
+                  <span>Поиск групп</span>
+                </div>
+              )}
 
-            {!isLoading && !error && communities.length === 0 && (
-              <div className="alert alert-secondary mb-0" role="alert">
-                Вы не состоите ни в одной доступной группе.
-              </div>
-            )}
+              {!isLoading && error && (
+                <div className="alert alert-danger mb-0" role="alert">
+                  <div className="fw-semibold">{error.title}</div>
+                  {error.detail && <div className="small mt-1">{error.detail}</div>}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-danger text-uppercase mt-2"
+                    style={RUSSO_ONE_STYLE}
+                    onClick={() => {
+                      applyMutation.reset();
+                      if (error.status === 401 || !token || authMutation.error) {
+                        startFreshAuth();
+                      } else if (selectedCommunity) {
+                        applyMutation.mutate(selectedCommunity);
+                      } else {
+                        void communitiesQuery.refetch();
+                      }
+                    }}
+                  >
+                    Повторить
+                  </button>
+                </div>
+              )}
 
-            {!isLoading && !error && communities.length > 0 && (
-              <div>
-                <label htmlFor="communitySelect" className="form-label fw-medium">
-                  Доступные группы
-                </label>
-                <select
-                  id="communitySelect"
-                  className="form-select bg-dark text-light border-secondary-subtle mb-3"
-                  value={selectedId}
-                  disabled={applyMutation.isPending}
-                  onChange={(e) => {
-                    applyMutation.reset();
-                    setSelectedId(e.target.value);
-                  }}
-                >
-                  {communities.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.title}
-                    </option>
-                  ))}
-                </select>
+              {!isLoading && !error && communities.length === 0 && (
+                <div className="alert alert-secondary mb-0" role="alert">
+                  Вы не состоите ни в одной доступной группе.
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  className="btn w-100 py-2 text-uppercase"
-                  style={PRIMARY_BTN_STYLE}
-                  disabled={!selectedCommunity || applyMutation.isPending}
-                  onClick={handleApply}
-                >
-                  {applyMutation.isPending ? 'Применяем...' : 'Применить'}
-                </button>
-              </div>
-            )}
+              {hasFoundGroups && (
+                <div>
+                  <label htmlFor="communitySelect" className="form-label fw-medium">
+                    Доступные группы
+                  </label>
+                  <select
+                    id="communitySelect"
+                    className="form-select bg-dark text-light border-secondary-subtle mb-3"
+                    value={selectedId}
+                    disabled={applyMutation.isPending}
+                    onChange={(e) => {
+                      applyMutation.reset();
+                      setSelectedId(e.target.value);
+                    }}
+                  >
+                    {communities.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.title}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    className="btn w-100 py-2 text-uppercase"
+                    style={PRIMARY_BTN_STYLE}
+                    disabled={!selectedCommunity || applyMutation.isPending}
+                    onClick={handleApply}
+                  >
+                    {applyMutation.isPending ? 'Применяем...' : 'Применить'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </main>

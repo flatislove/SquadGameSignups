@@ -4,236 +4,36 @@ import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
-import {
-  fetchDefaultCommunityPreset,
-  upsertDefaultCommunityPreset,
-  type CommunityPreset,
-  type UpsertCommunityPresetRequest,
+import type {
+  CommunityPreset,
+  UpsertCommunityPresetRequest,
 } from "../../features/presets/presets.api";
 import { fetchVenues, type Venue } from "../../features/venues/venues.api";
-import { apiRequest, createIdempotencyKey, type ProblemDetails } from "../../shared/api/http-client";
+import type { ProblemDetails } from "../../shared/api/http-client";
 import {
   ACCENT_COLOR,
-  DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
-  RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
+import {
+  INITIAL_FORM,
+  INITIAL_META,
+  buildVenuesLookup,
+  deleteCommunityPresetItem,
+  fetchCommunityPresetsList,
+  normalizeTimeInput,
+  parseEntryFee,
+  parseTimeToMinutes,
+  saveCommunityPresetItem,
+  type PreservedPresetMeta,
+  type PresetFormState,
+} from "./presets.helpers";
+import { PresetFormCard } from "./PresetFormCard";
+import { PresetListCard } from "./PresetListCard";
 
 interface SettingsDataPageProps {
   community: UserCommunity;
   onBack: () => void;
-}
-
-interface PresetFormState {
-  name: string;
-  default_venue_id: string;
-  default_start_time: string;
-  default_end_time: string;
-  default_entry_fee: string;
-  default_player_limit: string;
-  organizer_name: string;
-  payment_details: string;
-  is_default: boolean;
-}
-
-interface PreservedPresetMeta {
-  game_day_weekday: number | null;
-  use_scoreboard: boolean;
-  extraSettings: Record<string, unknown>;
-}
-
-const INITIAL_FORM: PresetFormState = {
-  name: "Основной пресет",
-  default_venue_id: "",
-  default_start_time: "19:00",
-  default_end_time: "22:00",
-  default_entry_fee: "0",
-  default_player_limit: "18",
-  organizer_name: "",
-  payment_details: "",
-  is_default: true,
-};
-
-const INITIAL_META: PreservedPresetMeta = {
-  game_day_weekday: null,
-  use_scoreboard: false,
-  extraSettings: {},
-};
-
-const EditIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.4"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M12 20h9" />
-    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-  </svg>
-);
-
-const DeleteIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.4"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <polyline points="3 6 5 6 21 6" />
-    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-    <path d="M10 11v6" />
-    <path d="M14 11v6" />
-    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-  </svg>
-);
-
-function normalizeTimeInput(val: unknown, fallback: string): string {
-  if (typeof val !== "string" || !val.trim()) return fallback;
-  return val.trim().slice(0, 5);
-}
-
-function parseTimeToMinutes(hhmm: string): number {
-  const [hoursStr, minutesStr] = hhmm.split(":");
-  const hours = Number(hoursStr);
-  const minutes = Number(minutesStr ?? "0");
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return -1;
-  return hours * 60 + minutes;
-}
-
-function parseEntryFee(rawValue: string): number {
-  const normalized = rawValue.trim().replace(",", ".");
-  if (!normalized) return 0;
-  const parsed = Number(normalized);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return Math.round(parsed * 100) / 100;
-}
-
-function resolveVenueName(
-  venueId: string | null | undefined,
-  venuesById: Map<string, Venue>,
-  allVenues: Venue[],
-): string {
-  if (!venueId) return "Не выбрана";
-  const normalizedId = venueId.trim().toLowerCase();
-  const direct = venuesById.get(venueId) ?? venuesById.get(normalizedId);
-  if (direct?.name) return direct.name;
-
-  const fallback = allVenues.find((v) => {
-    const candidate = v as Venue & {
-      venue_id?: string | null;
-      uuid?: string | null;
-    };
-    return (
-      String(v.id ?? "").toLowerCase() === normalizedId ||
-      String(candidate.venue_id ?? "").toLowerCase() === normalizedId ||
-      String(candidate.uuid ?? "").toLowerCase() === normalizedId
-    );
-  });
-
-  return fallback?.name ?? "Не выбрана";
-}
-
-async function fetchCommunityPresetsList(
-  communityId: string,
-  token: string,
-): Promise<CommunityPreset[]> {
-  try {
-    const items = await apiRequest<CommunityPreset[] | { items?: CommunityPreset[] }>(
-      `/communities/${encodeURIComponent(communityId.trim())}/presets`,
-      { method: "GET", token },
-    );
-    if (Array.isArray(items)) return items;
-    if (items && Array.isArray(items.items)) return items.items;
-  } catch (err: unknown) {
-    const status =
-      err && typeof err === "object" && "status" in err
-        ? (err as { status?: number }).status
-        : undefined;
-    if (status !== 404 && status !== 405) {
-      throw err;
-    }
-  }
-
-  const singleDefault = await fetchDefaultCommunityPreset(communityId, token);
-  return singleDefault ? [singleDefault] : [];
-}
-
-async function saveCommunityPresetItem(
-  communityId: string,
-  presetId: string | null,
-  payload: UpsertCommunityPresetRequest,
-  token: string,
-): Promise<CommunityPreset> {
-  if (presetId) {
-    try {
-      return await apiRequest<CommunityPreset>(
-        `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
-        {
-          method: "PATCH",
-          body: payload,
-          token,
-          idempotencyKey: createIdempotencyKey(),
-        },
-      );
-    } catch (err: unknown) {
-      const status =
-        err && typeof err === "object" && "status" in err
-          ? (err as { status?: number }).status
-          : undefined;
-      if (status !== 404 && status !== 405) {
-        throw err;
-      }
-    }
-  }
-
-  if (!presetId && payload.is_default === false) {
-    try {
-      return await apiRequest<CommunityPreset>(
-        `/communities/${encodeURIComponent(communityId.trim())}/presets`,
-        {
-          method: "POST",
-          body: payload,
-          token,
-          idempotencyKey: createIdempotencyKey(),
-        },
-      );
-    } catch (err: unknown) {
-      const status =
-        err && typeof err === "object" && "status" in err
-          ? (err as { status?: number }).status
-          : undefined;
-      if (status !== 404 && status !== 405) {
-        throw err;
-      }
-    }
-  }
-
-  return upsertDefaultCommunityPreset(communityId, payload, token);
-}
-
-async function deleteCommunityPresetItem(
-  communityId: string,
-  presetId: string,
-  token: string,
-): Promise<void> {
-  await apiRequest<void>(
-    `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
-    {
-      method: "DELETE",
-      token,
-    },
-  );
 }
 
 export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
@@ -381,24 +181,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     },
   });
 
-  const requestDelete = (presetId: string) => {
-    if (!token || !isManager) return;
-    setSavedMessage(null);
-    setActionError(null);
-    setConfirmDeleteId((prev) => (prev === presetId ? null : presetId));
-  };
-
-  const cancelDelete = () => {
-    setConfirmDeleteId(null);
-  };
-
-  const confirmDelete = (presetId: string) => {
-    if (!token || !isManager) return;
-    setSavedMessage(null);
-    setActionError(null);
-    deleteMutation.mutate(presetId);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!communityId || !token || saveMutation.isPending || !isManager) return;
@@ -447,45 +229,28 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
   const allVenues = venuesQuery.data ?? [];
   const venues = allVenues.filter((venue) => venue.is_active !== false);
-  const venuesById = new Map<string, Venue>();
-  for (const v of allVenues) {
-    if (v.id) {
-      venuesById.set(v.id, v);
-      venuesById.set(v.id.toLowerCase(), v);
-    }
-    const extra = v as Venue & { venue_id?: string | null; uuid?: string | null };
-    if (extra.venue_id) {
-      venuesById.set(extra.venue_id, v);
-      venuesById.set(extra.venue_id.toLowerCase(), v);
-    }
-    if (extra.uuid) {
-      venuesById.set(extra.uuid, v);
-      venuesById.set(extra.uuid.toLowerCase(), v);
-    }
-  }
+  const venuesById = buildVenuesLookup(allVenues);
   const presets = presetsQuery.data ?? [];
   const loadError = presetsQuery.error ?? null;
   const displayError = actionError ?? loadError;
+  const isBusy = saveMutation.isPending || deleteMutation.isPending;
+  const deletingPresetId = deleteMutation.isPending ? (deleteMutation.variables ?? null) : null;
 
   return (
     <SubScreen title="Предустановки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-          <div className="small text-body-secondary">
-            Сообщество:{" "}
-            <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
-          </div>
-          {isManager && editingPresetId && (
+        {isManager && editingPresetId && (
+          <div className="d-flex justify-content-end mb-3">
             <button
               type="button"
               className="btn btn-sm text-uppercase"
               style={PRIMARY_BTN_STYLE}
               onClick={startNewPresetForm}
             >
-              + Новая конфигурация
+              + Добавить конфигурацию
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-3" role="alert">
@@ -532,299 +297,46 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="d-grid gap-3">
-          <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
-            <div className="d-grid gap-2">
-              <div>
-                <label className="form-label small mb-1">Название пресета</label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  placeholder="Например: Вечерний волейбол"
-                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  disabled={!isManager || saveMutation.isPending || !token}
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
-              </div>
+        <PresetFormCard
+          form={form}
+          venues={venues}
+          venuesLoading={venuesQuery.isLoading}
+          isManager={isManager}
+          hasToken={Boolean(token)}
+          isSaving={saveMutation.isPending}
+          isEditing={Boolean(editingPresetId)}
+          onChange={setForm}
+          onSubmit={handleSubmit}
+        />
 
-              <div>
-                <label className="form-label small mb-1">Площадка</label>
-                <select
-                  className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
-                  disabled={!isManager || saveMutation.isPending || !token || venuesQuery.isLoading}
-                  value={form.default_venue_id}
-                  onChange={(e) => setForm({ ...form, default_venue_id: e.target.value })}
-                >
-                  <option value="">Не выбрана</option>
-                  {venues.map((venue) => (
-                    <option key={venue.id} value={venue.id}>
-                      {venue.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="row g-2">
-                <div className="col-6">
-                  <label className="form-label small mb-1">Время начала</label>
-                  <input
-                    type="time"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_start_time}
-                    onChange={(e) => setForm({ ...form, default_start_time: e.target.value })}
-                  />
-                </div>
-                <div className="col-6">
-                  <label className="form-label small mb-1">Время окончания</label>
-                  <input
-                    type="time"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_end_time}
-                    onChange={(e) => setForm({ ...form, default_end_time: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div className="row g-2">
-                <div className="col-6">
-                  <label className="form-label small mb-1">Стоимость</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_entry_fee}
-                    onChange={(e) => setForm({ ...form, default_entry_fee: e.target.value })}
-                  />
-                </div>
-                <div className="col-6">
-                  <label className="form-label small mb-1">Лимит игроков</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                    disabled={!isManager || saveMutation.isPending || !token}
-                    value={form.default_player_limit}
-                    onChange={(e) => setForm({ ...form, default_player_limit: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="form-label small mb-1">Организатор</label>
-                <input
-                  type="text"
-                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  disabled={!isManager || saveMutation.isPending || !token}
-                  value={form.organizer_name}
-                  onChange={(e) => setForm({ ...form, organizer_name: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="form-label small mb-1">Реквизиты</label>
-                <input
-                  type="text"
-                  className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  disabled={!isManager || saveMutation.isPending || !token}
-                  value={form.payment_details}
-                  onChange={(e) => setForm({ ...form, payment_details: e.target.value })}
-                />
-              </div>
-
-              <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
-                <input
-                  id="preset-is-default"
-                  type="checkbox"
-                  role="switch"
-                  className="form-check-input ms-0"
-                  style={{
-                    width: "2.4em",
-                    height: "1.25em",
-                    cursor: isManager && token && !saveMutation.isPending ? "pointer" : "default",
-                    backgroundColor: form.is_default ? ACCENT_COLOR : "#2b3035",
-                    borderColor: form.is_default ? DARK_INK_COLOR : "#6c757d",
-                  }}
-                  disabled={!isManager || saveMutation.isPending || !token}
-                  checked={form.is_default}
-                  onChange={(e) => setForm({ ...form, is_default: e.target.checked })}
-                />
-                <label
-                  htmlFor="preset-is-default"
-                  className="form-check-label small"
-                  style={{ cursor: isManager && token && !saveMutation.isPending ? "pointer" : "default" }}
-                >
-                  Использовать по умолчанию
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={saveMutation.isPending || !isManager || !token}
-            className="btn w-100 py-2 text-uppercase"
-            style={PRIMARY_BTN_STYLE}
-          >
-            {saveMutation.isPending
-              ? "Сохранение..."
-              : editingPresetId
-                ? "Обновить конфигурацию"
-                : "Сохранить конфигурацию"}
-          </button>
-        </form>
-
-        <div className="mt-4">
-          <div
-            className="small text-uppercase text-body-secondary mb-2"
-            style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
-          >
-            Сохранённые конфигурации ({presets.length})
-          </div>
-
-          {presets.length === 0 ? (
-            <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3 small text-body-secondary">
-              Конфигураций пока нет. Заполните форму выше и сохраните первую предустановку.
-            </div>
-          ) : (
-            <div className="d-grid gap-2">
-              {presets.map((preset) => {
-                const venueName = resolveVenueName(
-                  preset.default_venue_id,
-                  venuesById,
-                  allVenues,
-                );
-                const startFormatted = normalizeTimeInput(preset.default_start_time, "19:00");
-                const endFormatted = normalizeTimeInput(preset.default_end_time, "22:00");
-                const isSelected = editingPresetId === preset.id;
-                const isConfirmingDelete = confirmDeleteId === preset.id;
-                const isDeletingThis =
-                  deleteMutation.isPending && deleteMutation.variables === preset.id;
-
-                return (
-                  <div
-                    key={preset.id}
-                    className={`card bg-body-tertiary rounded-3 p-3 ${
-                      isSelected ? "border-info" : "border-secondary-subtle"
-                    }`}
-                  >
-                    <div className="d-flex align-items-start justify-content-between gap-2">
-                      <div>
-                        <div className="d-flex align-items-center gap-2">
-                          <span className="text-uppercase" style={RUSSO_ONE_STYLE}>
-                            {preset.name || "Без названия"}
-                          </span>
-                          {preset.is_default && (
-                            <span
-                              className="badge border text-uppercase"
-                              style={{
-                                ...RUSSO_ONE_STYLE,
-                                backgroundColor: ACCENT_COLOR,
-                                borderColor: DARK_INK_COLOR,
-                                color: DARK_INK_COLOR,
-                              }}
-                            >
-                              По умолчанию
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className="small text-body-secondary mt-1"
-                          style={{ fontVariantNumeric: "tabular-nums" }}
-                        >
-                          Площадка: {venueName} · Время начала: {startFormatted} · Время окончания: {endFormatted} · Стоимость: {preset.default_entry_fee} · Лимит игроков: {preset.default_player_limit}
-                        </div>
-                        {(preset.organizer_name || preset.payment_details) && (
-                          <div className="small text-body-secondary">
-                            {preset.organizer_name ? `Организатор: ${preset.organizer_name}` : ""}
-                            {preset.organizer_name && preset.payment_details ? " · " : ""}
-                            {preset.payment_details ? `Реквизиты: ${preset.payment_details}` : ""}
-                          </div>
-                        )}
-                      </div>
-
-                      {isManager && (
-                        <div className="d-flex gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
-                            style={{
-                              backgroundColor: ACCENT_COLOR,
-                              borderColor: ACCENT_COLOR,
-                              color: DARK_INK_COLOR,
-                            }}
-                            title="Редактировать"
-                            aria-label="Редактировать"
-                            disabled={saveMutation.isPending || deleteMutation.isPending}
-                            onClick={() => {
-                              setSavedMessage(null);
-                              setActionError(null);
-                              applyPresetToForm(preset);
-                            }}
-                          >
-                            <EditIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
-                            title="Удалить"
-                            aria-label="Удалить"
-                            aria-expanded={isConfirmingDelete}
-                            disabled={saveMutation.isPending || deleteMutation.isPending}
-                            onClick={() => requestDelete(preset.id)}
-                          >
-                            <DeleteIcon />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {isManager && isConfirmingDelete && (
-                      <div
-                        role="group"
-                        aria-label={`Подтверждение удаления конфигурации ${preset.name || "Без названия"}`}
-                        className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
-                      >
-                        <span className="small text-warning">
-                          Подтвердите удаление конфигурации «{preset.name || "Без названия"}»?
-                        </span>
-                        <div className="d-flex gap-2">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger text-uppercase"
-                            style={RUSSO_ONE_STYLE}
-                            disabled={saveMutation.isPending || deleteMutation.isPending}
-                            onClick={() => confirmDelete(preset.id)}
-                          >
-                            {isDeletingThis ? "Удаление..." : "Подтвердить"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-secondary text-uppercase"
-                            style={RUSSO_ONE_STYLE}
-                            disabled={saveMutation.isPending || deleteMutation.isPending}
-                            onClick={cancelDelete}
-                          >
-                            Отмена
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <PresetListCard
+          presets={presets}
+          venuesById={venuesById}
+          allVenues={allVenues}
+          editingPresetId={editingPresetId}
+          confirmDeleteId={confirmDeleteId}
+          deletingPresetId={deletingPresetId}
+          isManager={isManager}
+          isBusy={isBusy}
+          onSelectEdit={(preset) => {
+            setSavedMessage(null);
+            setActionError(null);
+            applyPresetToForm(preset);
+          }}
+          onRequestDelete={(presetId) => {
+            if (!token || !isManager) return;
+            setSavedMessage(null);
+            setActionError(null);
+            setConfirmDeleteId((prev) => (prev === presetId ? null : presetId));
+          }}
+          onConfirmDelete={(presetId) => {
+            if (!token || !isManager) return;
+            setSavedMessage(null);
+            setActionError(null);
+            deleteMutation.mutate(presetId);
+          }}
+          onCancelDelete={() => setConfirmDeleteId(null)}
+        />
       </div>
     </SubScreen>
   );

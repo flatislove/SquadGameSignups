@@ -1,0 +1,202 @@
+import {
+  fetchDefaultCommunityPreset,
+  upsertDefaultCommunityPreset,
+  type CommunityPreset,
+  type UpsertCommunityPresetRequest,
+} from "../../features/presets/presets.api";
+import type { Venue } from "../../features/venues/venues.api";
+import { apiRequest, createIdempotencyKey } from "../../shared/api/http-client";
+
+export interface PresetFormState {
+  name: string;
+  default_venue_id: string;
+  default_start_time: string;
+  default_end_time: string;
+  default_entry_fee: string;
+  default_player_limit: string;
+  organizer_name: string;
+  payment_details: string;
+  is_default: boolean;
+}
+
+export interface PreservedPresetMeta {
+  game_day_weekday: number | null;
+  use_scoreboard: boolean;
+  extraSettings: Record<string, unknown>;
+}
+
+export const INITIAL_FORM: PresetFormState = {
+  name: "Основной пресет",
+  default_venue_id: "",
+  default_start_time: "19:00",
+  default_end_time: "22:00",
+  default_entry_fee: "0",
+  default_player_limit: "18",
+  organizer_name: "",
+  payment_details: "",
+  is_default: true,
+};
+
+export const INITIAL_META: PreservedPresetMeta = {
+  game_day_weekday: null,
+  use_scoreboard: false,
+  extraSettings: {},
+};
+
+export function normalizeTimeInput(val: unknown, fallback: string): string {
+  if (typeof val !== "string" || !val.trim()) return fallback;
+  return val.trim().slice(0, 5);
+}
+
+export function parseTimeToMinutes(hhmm: string): number {
+  const [hoursStr, minutesStr] = hhmm.split(":");
+  const hours = Number(hoursStr);
+  const minutes = Number(minutesStr ?? "0");
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return -1;
+  return hours * 60 + minutes;
+}
+
+export function parseEntryFee(rawValue: string): number {
+  const normalized = rawValue.trim().replace(",", ".");
+  if (!normalized) return 0;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return 0;
+  return Math.round(parsed * 100) / 100;
+}
+
+export function buildVenuesLookup(allVenues: Venue[]): Map<string, Venue> {
+  const map = new Map<string, Venue>();
+  for (const v of allVenues) {
+    if (v.id) {
+      map.set(v.id, v);
+      map.set(v.id.toLowerCase(), v);
+    }
+    const extra = v as Venue & { venue_id?: string | null; uuid?: string | null };
+    if (extra.venue_id) {
+      map.set(extra.venue_id, v);
+      map.set(extra.venue_id.toLowerCase(), v);
+    }
+    if (extra.uuid) {
+      map.set(extra.uuid, v);
+      map.set(extra.uuid.toLowerCase(), v);
+    }
+  }
+  return map;
+}
+
+export function resolveVenueName(
+  venueId: string | null | undefined,
+  venuesById: Map<string, Venue>,
+  allVenues: Venue[],
+): string {
+  if (!venueId) return "Не выбрана";
+  const normalizedId = venueId.trim().toLowerCase();
+  const direct = venuesById.get(venueId) ?? venuesById.get(normalizedId);
+  if (direct?.name) return direct.name;
+
+  const fallback = allVenues.find((v) => {
+    const candidate = v as Venue & {
+      venue_id?: string | null;
+      uuid?: string | null;
+    };
+    return (
+      String(v.id ?? "").toLowerCase() === normalizedId ||
+      String(candidate.venue_id ?? "").toLowerCase() === normalizedId ||
+      String(candidate.uuid ?? "").toLowerCase() === normalizedId
+    );
+  });
+
+  return fallback?.name ?? "Не выбрана";
+}
+
+export async function fetchCommunityPresetsList(
+  communityId: string,
+  token: string,
+): Promise<CommunityPreset[]> {
+  try {
+    const items = await apiRequest<CommunityPreset[] | { items?: CommunityPreset[] }>(
+      `/communities/${encodeURIComponent(communityId.trim())}/presets`,
+      { method: "GET", token },
+    );
+    if (Array.isArray(items)) return items;
+    if (items && Array.isArray(items.items)) return items.items;
+  } catch (err: unknown) {
+    const status =
+      err && typeof err === "object" && "status" in err
+        ? (err as { status?: number }).status
+        : undefined;
+    if (status !== 404 && status !== 405) {
+      throw err;
+    }
+  }
+
+  const singleDefault = await fetchDefaultCommunityPreset(communityId, token);
+  return singleDefault ? [singleDefault] : [];
+}
+
+export async function saveCommunityPresetItem(
+  communityId: string,
+  presetId: string | null,
+  payload: UpsertCommunityPresetRequest,
+  token: string,
+): Promise<CommunityPreset> {
+  if (presetId) {
+    try {
+      return await apiRequest<CommunityPreset>(
+        `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
+        {
+          method: "PATCH",
+          body: payload,
+          token,
+          idempotencyKey: createIdempotencyKey(),
+        },
+      );
+    } catch (err: unknown) {
+      const status =
+        err && typeof err === "object" && "status" in err
+          ? (err as { status?: number }).status
+          : undefined;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+
+  if (!presetId && payload.is_default === false) {
+    try {
+      return await apiRequest<CommunityPreset>(
+        `/communities/${encodeURIComponent(communityId.trim())}/presets`,
+        {
+          method: "POST",
+          body: payload,
+          token,
+          idempotencyKey: createIdempotencyKey(),
+        },
+      );
+    } catch (err: unknown) {
+      const status =
+        err && typeof err === "object" && "status" in err
+          ? (err as { status?: number }).status
+          : undefined;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+
+  return upsertDefaultCommunityPreset(communityId, payload, token);
+}
+
+export async function deleteCommunityPresetItem(
+  communityId: string,
+  presetId: string,
+  token: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
+    {
+      method: "DELETE",
+      token,
+    },
+  );
+}

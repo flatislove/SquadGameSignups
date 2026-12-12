@@ -1,0 +1,187 @@
+import React from "react";
+import type { Venue } from "../../features/venues/venues.api";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+} from "../../pages/live_match/matchPage.types";
+import type { PresetFormState } from "./presets.helpers";
+
+interface PresetFormCardProps {
+  form: PresetFormState;
+  venues: Venue[];
+  venuesLoading: boolean;
+  isManager: boolean;
+  hasToken: boolean;
+  isSaving: boolean;
+  isEditing: boolean;
+  onChange: (next: PresetFormState) => void;
+  onSubmit: (e: React.FormEvent) => void;
+}
+
+export const PresetFormCard: React.FC<PresetFormCardProps> = ({
+  form,
+  venues,
+  venuesLoading,
+  isManager,
+  hasToken,
+  isSaving,
+  isEditing,
+  onChange,
+  onSubmit,
+}) => {
+  const disabled = !isManager || isSaving || !hasToken;
+
+  return (
+    <form onSubmit={onSubmit} className="d-grid gap-3">
+      <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
+        <div className="d-grid gap-2">
+          <div>
+            <label className="form-label small mb-1">Название пресета</label>
+            <input
+              type="text"
+              maxLength={120}
+              placeholder="Например: Вечерний волейбол"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+              disabled={disabled}
+              value={form.name}
+              onChange={(e) => onChange({ ...form, name: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="form-label small mb-1">Площадка</label>
+            <select
+              className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+              disabled={disabled || venuesLoading}
+              value={form.default_venue_id}
+              onChange={(e) => onChange({ ...form, default_venue_id: e.target.value })}
+            >
+              <option value="">Не выбрана</option>
+              {venues.map((venue) => (
+                <option key={venue.id} value={venue.id}>
+                  {venue.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="row g-2">
+            <div className="col-6">
+              <label className="form-label small mb-1">Время начала</label>
+              <input
+                type="time"
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+                disabled={disabled}
+                value={form.default_start_time}
+                onChange={(e) => onChange({ ...form, default_start_time: e.target.value })}
+              />
+            </div>
+            <div className="col-6">
+              <label className="form-label small mb-1">Время окончания</label>
+              <input
+                type="time"
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+                disabled={disabled}
+                value={form.default_end_time}
+                onChange={(e) => onChange({ ...form, default_end_time: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="row g-2">
+            <div className="col-6">
+              <label className="form-label small mb-1">Стоимость</label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+                disabled={disabled}
+                value={form.default_entry_fee}
+                onChange={(e) => onChange({ ...form, default_entry_fee: e.target.value })}
+              />
+            </div>
+            <div className="col-6">
+              <label className="form-label small mb-1">Лимит игроков</label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+                disabled={disabled}
+                value={form.default_player_limit}
+                onChange={(e) => onChange({ ...form, default_player_limit: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="form-label small mb-1">Организатор</label>
+            <input
+              type="text"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+              disabled={disabled}
+              value={form.organizer_name}
+              onChange={(e) => onChange({ ...form, organizer_name: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="form-label small mb-1">Реквизиты</label>
+            <input
+              type="text"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+              disabled={disabled}
+              value={form.payment_details}
+              onChange={(e) => onChange({ ...form, payment_details: e.target.value })}
+            />
+          </div>
+
+          <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
+            <input
+              id="preset-is-default"
+              type="checkbox"
+              role="switch"
+              className="form-check-input ms-0"
+              style={{
+                width: "2.4em",
+                height: "1.25em",
+                cursor: !disabled ? "pointer" : "default",
+                backgroundColor: form.is_default ? ACCENT_COLOR : "#2b3035",
+                borderColor: form.is_default ? DARK_INK_COLOR : "#6c757d",
+              }}
+              disabled={disabled}
+              checked={form.is_default}
+              onChange={(e) => onChange({ ...form, is_default: e.target.checked })}
+            />
+            <label
+              htmlFor="preset-is-default"
+              className="form-check-label small"
+              style={{ cursor: !disabled ? "pointer" : "default" }}
+            >
+              Использовать по умолчанию
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="submit"
+        disabled={isSaving || !isManager || !hasToken}
+        className="btn w-100 py-2 text-uppercase"
+        style={PRIMARY_BTN_STYLE}
+      >
+        {isSaving
+          ? "Сохранение..."
+          : isEditing
+            ? "Обновить конфигурацию"
+            : "Сохранить конфигурацию"}
+      </button>
+    </form>
+  );
+};

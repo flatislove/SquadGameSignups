@@ -263,7 +263,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
               className="h6 text-uppercase mb-3"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              Добавить активность ({community.title})
+              Добавить активность
             </h2>
             <div className="row g-2">
               <div className="col-12 col-sm-8">

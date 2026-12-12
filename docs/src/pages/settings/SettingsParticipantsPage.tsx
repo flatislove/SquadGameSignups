@@ -148,6 +148,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const [editTelegramUsername, setEditTelegramUsername] = useState('');
   const [editTelegramId, setEditTelegramId] = useState('');
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
@@ -206,6 +207,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       name: nextName,
       role: nextRole,
       gender: nextGender,
+      is_active: nextIsActive,
       telegram_username: nextUsername,
       telegram_id: nextTgId,
     }) =>
@@ -216,6 +218,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
           name: nextName,
           role: nextRole,
           gender: nextGender,
+          is_active: nextIsActive,
           telegram_username: nextUsername,
           telegram_id: nextTgId,
         },
@@ -241,6 +244,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
+      if (confirmDeleteId === deletedId) {
+        setConfirmDeleteId(null);
+      }
       if (editingId === deletedId) {
         setEditingId(null);
         setEditName('');
@@ -304,6 +310,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
 
   const startEdit = (item: Participant) => {
     setActionError(null);
+    setConfirmDeleteId(null);
     setEditingId(item.id);
     setEditName(item.name);
     setEditRole(normalizeCommunityRole(item.role) ?? 'member');
@@ -357,7 +364,19 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     });
   };
 
-  const handleDelete = (participantId: string) => {
+  const requestDelete = (participantId: string) => {
+    if (!token) {
+      return;
+    }
+    setActionError(null);
+    setConfirmDeleteId(participantId);
+  };
+
+  const cancelDelete = () => {
+    setConfirmDeleteId(null);
+  };
+
+  const confirmDelete = (participantId: string) => {
     if (!token) {
       return;
     }
@@ -536,6 +555,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
           <div className="d-grid gap-2">
             {participants.map((item) => {
               const isEditing = editingId === item.id;
+              const isConfirmingDelete = confirmDeleteId === item.id;
               const isDeleting = deletingId === item.id;
               const formattedUsername = item.telegram_username
                 ? `@${item.telegram_username.replace(/^@+/, '')}`
@@ -606,15 +626,30 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                           disabled={isMutating}
                           onChange={(e) => setEditTelegramId(e.target.value)}
                         />
-                        <div className="form-check mb-2">
+                        <div className="form-check form-switch d-flex align-items-center gap-2 ps-5 my-1">
                           <input
+                            id={`participant-active-${item.id}`}
                             type="checkbox"
-                            className="form-check-input"
+                            role="switch"
+                            className="form-check-input ms-0"
+                            style={{
+                              width: '2.4em',
+                              height: '1.25em',
+                              cursor: isMutating ? 'default' : 'pointer',
+                              backgroundColor: editIsActive ? ACCENT_COLOR : '#2b3035',
+                              borderColor: editIsActive ? DARK_INK_COLOR : '#6c757d',
+                            }}
                             checked={editIsActive}
                             onChange={(e) => setEditIsActive(e.target.checked)}
                             disabled={isMutating}
                           />
-                          <label className="form-check-label small">Активный участник</label>
+                          <label
+                            htmlFor={`participant-active-${item.id}`}
+                            className="form-check-label small"
+                            style={{ cursor: isMutating ? 'default' : 'pointer' }}
+                          >
+                            Активный участник
+                          </label>
                         </div>
                         <div className="d-flex gap-2">
                           <button
@@ -640,57 +675,87 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         </div>
                       </div>
                     ) : (
-                      <div className="d-flex align-items-center justify-content-between gap-2">
-                        <div>
-                          <div
-                            className="text-uppercase text-light"
-                            style={RUSSO_ONE_STYLE}
-                          >
-                            {item.name}
+                      <>
+                        <div className="d-flex align-items-center justify-content-between gap-2">
+                          <div>
+                            <div
+                              className="text-uppercase text-light"
+                              style={RUSSO_ONE_STYLE}
+                            >
+                              {item.name}
+                            </div>
+                            <div
+                              className="text-body-secondary small"
+                              style={{ fontVariantNumeric: 'tabular-nums' }}
+                            >
+                              Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
+                            </div>
                           </div>
-                          <div
-                            className="text-body-secondary small"
-                            style={{ fontVariantNumeric: 'tabular-nums' }}
-                          >
-                            Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
+                          <div className="d-flex gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                              style={{
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: ACCENT_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
+                              title="Редактировать"
+                              aria-label="Редактировать"
+                              disabled={isMutating}
+                              onClick={() => startEdit(item)}
+                            >
+                              <EditIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                              title="Удалить"
+                              aria-label="Удалить"
+                              disabled={isMutating}
+                              onClick={() => requestDelete(item.id)}
+                            >
+                              {isDeleting ? (
+                                <span
+                                  className="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-label="Удаление"
+                                />
+                              ) : (
+                                <DeleteIcon />
+                              )}
+                            </button>
                           </div>
                         </div>
-                        <div className="d-flex gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
-                            style={{
-                              backgroundColor: ACCENT_COLOR,
-                              borderColor: ACCENT_COLOR,
-                              color: DARK_INK_COLOR,
-                            }}
-                            title="Редактировать"
-                            aria-label="Редактировать"
-                            disabled={isMutating}
-                            onClick={() => startEdit(item)}
-                          >
-                            <EditIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
-                            title="Удалить"
-                            aria-label="Удалить"
-                            disabled={isMutating}
-                            onClick={() => handleDelete(item.id)}
-                          >
-                            {isDeleting ? (
-                              <span
-                                className="spinner-border spinner-border-sm"
-                                role="status"
-                                aria-label="Удаление"
-                              />
-                            ) : (
-                              <DeleteIcon />
-                            )}
-                          </button>
-                        </div>
-                      </div>
+
+                        {isConfirmingDelete && (
+                          <div className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                            <span className="small text-warning">
+                              Удалить участника «{item.name}»?
+                            </span>
+                            <div className="d-flex gap-2">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={() => confirmDelete(item.id)}
+                              >
+                                {isDeleting ? 'Удаление...' : 'Удалить'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={cancelDelete}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

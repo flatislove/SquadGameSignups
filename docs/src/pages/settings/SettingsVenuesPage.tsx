@@ -99,6 +99,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editMapLink, setEditMapLink] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
@@ -110,6 +111,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     setEditingId(null);
     setEditName('');
     setEditMapLink('');
+    setConfirmDeleteId(null);
     setDeletingId(null);
     setActionError(null);
   }, [community.id]);
@@ -167,6 +169,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
+      if (confirmDeleteId === deletedId) {
+        setConfirmDeleteId(null);
+      }
       if (editingId === deletedId) {
         setEditingId(null);
         setEditName('');
@@ -201,6 +206,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
 
   const startEdit = (venue: Venue) => {
     setActionError(null);
+    setConfirmDeleteId(null);
     setEditingId(venue.id);
     setEditName(venue.name);
     setEditMapLink(venue.map_link?.trim() ?? '');
@@ -229,7 +235,19 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     });
   };
 
-  const handleDelete = (venueId: string) => {
+  const requestDelete = (venueId: string) => {
+    if (!token) {
+      return;
+    }
+    setActionError(null);
+    setConfirmDeleteId((prev) => (prev === venueId ? null : venueId));
+  };
+
+  const cancelDelete = () => {
+    setConfirmDeleteId(null);
+  };
+
+  const confirmDelete = (venueId: string) => {
     if (!token) {
       return;
     }
@@ -351,6 +369,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
           <div className="d-grid gap-2">
             {venues.map((venue) => {
               const isEditing = editingId === venue.id;
+              const isConfirmingDelete = confirmDeleteId === venue.id;
               const isDeleting = deletingId === venue.id;
               const displayMapLink = venue.map_link?.trim() || '';
               return (
@@ -398,56 +417,91 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="d-flex align-items-center justify-content-between gap-2">
-                        <div>
-                          <div
-                            className="text-uppercase text-light"
-                            style={RUSSO_ONE_STYLE}
-                          >
-                            {venue.name}
-                          </div>
-                          {displayMapLink && (
-                            <div className="text-body-secondary small text-break">
-                              {displayMapLink}
+                      <>
+                        <div className="d-flex align-items-center justify-content-between gap-2">
+                          <div>
+                            <div
+                              className="text-uppercase text-light"
+                              style={RUSSO_ONE_STYLE}
+                            >
+                              {venue.name}
                             </div>
-                          )}
-                        </div>
-                        <div className="d-flex gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
-                            style={{
-                              backgroundColor: ACCENT_COLOR,
-                              borderColor: ACCENT_COLOR,
-                              color: DARK_INK_COLOR,
-                            }}
-                            title="Редактировать"
-                            aria-label="Редактировать"
-                            disabled={isMutating}
-                            onClick={() => startEdit(venue)}
-                          >
-                            <EditIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
-                            title="Удалить"
-                            aria-label="Удалить"
-                            disabled={isMutating}
-                            onClick={() => handleDelete(venue.id)}
-                          >
-                            {isDeleting ? (
-                              <span
-                                className="spinner-border spinner-border-sm"
-                                role="status"
-                                aria-label="Удаление"
-                              />
-                            ) : (
-                              <DeleteIcon />
+                            {displayMapLink && (
+                              <div className="text-body-secondary small text-break">
+                                {displayMapLink}
+                              </div>
                             )}
-                          </button>
+                          </div>
+                          <div className="d-flex gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                              style={{
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: ACCENT_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
+                              title="Редактировать"
+                              aria-label="Редактировать"
+                              disabled={isMutating}
+                              onClick={() => startEdit(venue)}
+                            >
+                              <EditIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                              title="Удалить"
+                              aria-label="Удалить"
+                              aria-expanded={isConfirmingDelete}
+                              disabled={isMutating}
+                              onClick={() => requestDelete(venue.id)}
+                            >
+                              {isDeleting ? (
+                                <span
+                                  className="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-label="Удаление"
+                                />
+                              ) : (
+                                <DeleteIcon />
+                              )}
+                            </button>
+                          </div>
                         </div>
-                      </div>
+
+                        {isConfirmingDelete && (
+                          <div
+                            role="group"
+                            aria-label={`Подтверждение удаления площадки ${venue.name}`}
+                            className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
+                          >
+                            <span className="small text-warning">
+                              Подтвердите удаление площадки «{venue.name}»?
+                            </span>
+                            <div className="d-flex gap-2">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={() => confirmDelete(venue.id)}
+                              >
+                                {isDeleting ? 'Удаление...' : 'Подтвердить'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={cancelDelete}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

@@ -89,6 +89,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editPointsInput, setEditPointsInput] = useState('0');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
 
@@ -100,6 +101,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
     setEditingId(null);
     setEditTitle('');
     setEditPointsInput('0');
+    setConfirmDeleteId(null);
     setDeletingId(null);
     setActionError(null);
   }, [community.id]);
@@ -156,6 +158,9 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
     },
     onSuccess: async (_, deletedId) => {
       setActionError(null);
+      if (confirmDeleteId === deletedId) {
+        setConfirmDeleteId(null);
+      }
       if (editingId === deletedId) {
         setEditingId(null);
         setEditTitle('');
@@ -194,6 +199,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
 
   const startEdit = (action: CommunityAction) => {
     setActionError(null);
+    setConfirmDeleteId(null);
     setEditingId(action.id);
     setEditTitle(action.title);
     setEditPointsInput(String(action.points));
@@ -222,7 +228,19 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
     });
   };
 
-  const handleDelete = (actionId: string) => {
+  const requestDelete = (actionId: string) => {
+    if (!token) {
+      return;
+    }
+    setActionError(null);
+    setConfirmDeleteId((prev) => (prev === actionId ? null : actionId));
+  };
+
+  const cancelDelete = () => {
+    setConfirmDeleteId(null);
+  };
+
+  const confirmDelete = (actionId: string) => {
     if (!token) {
       return;
     }
@@ -351,6 +369,7 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
           <div className="d-grid gap-2">
             {actions.map((action) => {
               const isEditing = editingId === action.id;
+              const isConfirmingDelete = confirmDeleteId === action.id;
               const isDeleting = deletingId === action.id;
               return (
                 <div
@@ -403,60 +422,95 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="d-flex align-items-center justify-content-between gap-2">
-                        <div>
-                          <div
-                            className="text-uppercase text-light"
-                            style={RUSSO_ONE_STYLE}
-                          >
-                            {action.title}
+                      <>
+                        <div className="d-flex align-items-center justify-content-between gap-2">
+                          <div>
+                            <div
+                              className="text-uppercase text-light"
+                              style={RUSSO_ONE_STYLE}
+                            >
+                              {action.title}
+                            </div>
+                            <div
+                              className="text-body-secondary small"
+                              style={{ fontVariantNumeric: 'tabular-nums' }}
+                            >
+                              Вес:{' '}
+                              <span style={{ color: ACCENT_COLOR }}>
+                                {formatPoints(action.points)}
+                              </span>
+                            </div>
                           </div>
+                          <div className="d-flex gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
+                              style={{
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: ACCENT_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
+                              title="Редактировать"
+                              aria-label="Редактировать"
+                              disabled={isMutating}
+                              onClick={() => startEdit(action)}
+                            >
+                              <EditIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                              title="Удалить"
+                              aria-label="Удалить"
+                              aria-expanded={isConfirmingDelete}
+                              disabled={isMutating}
+                              onClick={() => requestDelete(action.id)}
+                            >
+                              {isDeleting ? (
+                                <span
+                                  className="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-label="Удаление"
+                                />
+                              ) : (
+                                <DeleteIcon />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isConfirmingDelete && (
                           <div
-                            className="text-body-secondary small"
-                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                            role="group"
+                            aria-label={`Подтверждение удаления активности ${action.title}`}
+                            className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
                           >
-                            Вес:{' '}
-                            <span style={{ color: ACCENT_COLOR }}>
-                              {formatPoints(action.points)}
+                            <span className="small text-warning">
+                              Подтвердите удаление активности «{action.title}»?
                             </span>
+                            <div className="d-flex gap-2">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={() => confirmDelete(action.id)}
+                              >
+                                {isDeleting ? 'Удаление...' : 'Подтвердить'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isMutating}
+                                onClick={cancelDelete}
+                              >
+                                Отмена
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                        <div className="d-flex gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-2"
-                            style={{
-                              backgroundColor: ACCENT_COLOR,
-                              borderColor: ACCENT_COLOR,
-                              color: DARK_INK_COLOR,
-                            }}
-                            title="Редактировать"
-                            aria-label="Редактировать"
-                            disabled={isMutating}
-                            onClick={() => startEdit(action)}
-                          >
-                            <EditIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
-                            title="Удалить"
-                            aria-label="Удалить"
-                            disabled={isMutating}
-                            onClick={() => handleDelete(action.id)}
-                          >
-                            {isDeleting ? (
-                              <span
-                                className="spinner-border spinner-border-sm"
-                                role="status"
-                                aria-label="Удаление"
-                              />
-                            ) : (
-                              <DeleteIcon />
-                            )}
-                          </button>
-                        </div>
-                      </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

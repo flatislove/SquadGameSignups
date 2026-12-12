@@ -119,6 +119,31 @@ function parseEntryFee(rawValue: string): number {
   return Math.round(parsed * 100) / 100;
 }
 
+function resolveVenueName(
+  venueId: string | null | undefined,
+  venuesById: Map<string, Venue>,
+  allVenues: Venue[],
+): string {
+  if (!venueId) return "Не выбрана";
+  const normalizedId = venueId.trim().toLowerCase();
+  const direct = venuesById.get(venueId) ?? venuesById.get(normalizedId);
+  if (direct?.name) return direct.name;
+
+  const fallback = allVenues.find((v) => {
+    const candidate = v as Venue & {
+      venue_id?: string | null;
+      uuid?: string | null;
+    };
+    return (
+      String(v.id ?? "").toLowerCase() === normalizedId ||
+      String(candidate.venue_id ?? "").toLowerCase() === normalizedId ||
+      String(candidate.uuid ?? "").toLowerCase() === normalizedId
+    );
+  });
+
+  return fallback?.name ?? "Не выбрана";
+}
+
 async function fetchCommunityPresetsList(
   communityId: string,
   token: string,
@@ -221,11 +246,12 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const isManager = isManagerRole(community.role);
   const presetsQueryKey = ["community-presets", communityId] as const;
   const defaultPresetQueryKey = ["community-default-preset", communityId] as const;
-  const venuesQueryKey = ["community-venues", communityId] as const;
+  const venuesQueryKey = ["venues", communityId] as const;
 
   const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
   const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ProblemDetails | null>(null);
   const initializedForCommunityRef = useRef<string | null>(null);
@@ -241,6 +267,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         : {};
     const { use_scoreboard: _ignoredUseScoreboard, ...restSettings } = settingsObj;
 
+    setConfirmDeleteId(null);
     setEditingPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
       game_day_weekday:
@@ -269,6 +296,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
   const startNewPresetForm = () => {
     setEditingPresetId(null);
+    setConfirmDeleteId(null);
     setMeta(INITIAL_META);
     setForm({
       ...INITIAL_FORM,
@@ -284,6 +312,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     setForm(INITIAL_FORM);
     setMeta(INITIAL_META);
     setEditingPresetId(null);
+    setConfirmDeleteId(null);
     setSavedMessage(null);
     setActionError(null);
   }, [communityId]);
@@ -336,6 +365,9 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       deleteCommunityPresetItem(communityId, presetIdToDelete, token!),
     onSuccess: async (_, deletedId) => {
       setActionError(null);
+      if (confirmDeleteId === deletedId) {
+        setConfirmDeleteId(null);
+      }
       if (editingPresetId === deletedId) {
         startNewPresetForm();
       }
@@ -348,6 +380,24 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       setActionError(err);
     },
   });
+
+  const requestDelete = (presetId: string) => {
+    if (!token || !isManager) return;
+    setSavedMessage(null);
+    setActionError(null);
+    setConfirmDeleteId((prev) => (prev === presetId ? null : presetId));
+  };
+
+  const cancelDelete = () => {
+    setConfirmDeleteId(null);
+  };
+
+  const confirmDelete = (presetId: string) => {
+    if (!token || !isManager) return;
+    setSavedMessage(null);
+    setActionError(null);
+    deleteMutation.mutate(presetId);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,8 +445,24 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     saveMutation.mutate(payload);
   };
 
-  const venues = (venuesQuery.data ?? []).filter((venue) => venue.is_active !== false);
-  const venuesById = new Map<string, Venue>(venues.map((v) => [v.id, v]));
+  const allVenues = venuesQuery.data ?? [];
+  const venues = allVenues.filter((venue) => venue.is_active !== false);
+  const venuesById = new Map<string, Venue>();
+  for (const v of allVenues) {
+    if (v.id) {
+      venuesById.set(v.id, v);
+      venuesById.set(v.id.toLowerCase(), v);
+    }
+    const extra = v as Venue & { venue_id?: string | null; uuid?: string | null };
+    if (extra.venue_id) {
+      venuesById.set(extra.venue_id, v);
+      venuesById.set(extra.venue_id.toLowerCase(), v);
+    }
+    if (extra.uuid) {
+      venuesById.set(extra.uuid, v);
+      venuesById.set(extra.uuid.toLowerCase(), v);
+    }
+  }
   const presets = presetsQuery.data ?? [];
   const loadError = presetsQuery.error ?? null;
   const displayError = actionError ?? loadError;
@@ -632,13 +698,17 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           ) : (
             <div className="d-grid gap-2">
               {presets.map((preset) => {
-                const venueName =
-                  preset.default_venue_id
-                    ? venuesById.get(preset.default_venue_id)?.name ?? preset.default_venue_id
-                    : "Не выбрана";
+                const venueName = resolveVenueName(
+                  preset.default_venue_id,
+                  venuesById,
+                  allVenues,
+                );
                 const startFormatted = normalizeTimeInput(preset.default_start_time, "19:00");
                 const endFormatted = normalizeTimeInput(preset.default_end_time, "22:00");
                 const isSelected = editingPresetId === preset.id;
+                const isConfirmingDelete = confirmDeleteId === preset.id;
+                const isDeletingThis =
+                  deleteMutation.isPending && deleteMutation.variables === preset.id;
 
                 return (
                   <div
@@ -671,12 +741,15 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                           className="small text-body-secondary mt-1"
                           style={{ fontVariantNumeric: "tabular-nums" }}
                         >
-                          Время: {startFormatted}–{endFormatted} · Слотов: {preset.default_player_limit} · Взнос: {preset.default_entry_fee}
+                          Площадка: {venueName} · Время начала: {startFormatted} · Время окончания: {endFormatted} · Стоимость: {preset.default_entry_fee} · Лимит игроков: {preset.default_player_limit}
                         </div>
-                        <div className="small text-body-secondary">
-                          Площадка: {venueName}
-                          {preset.organizer_name ? ` · Организатор: ${preset.organizer_name}` : ""}
-                        </div>
+                        {(preset.organizer_name || preset.payment_details) && (
+                          <div className="small text-body-secondary">
+                            {preset.organizer_name ? `Организатор: ${preset.organizer_name}` : ""}
+                            {preset.organizer_name && preset.payment_details ? " · " : ""}
+                            {preset.payment_details ? `Реквизиты: ${preset.payment_details}` : ""}
+                          </div>
+                        )}
                       </div>
 
                       {isManager && (
@@ -705,18 +778,47 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
                             className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
                             title="Удалить"
                             aria-label="Удалить"
+                            aria-expanded={isConfirmingDelete}
                             disabled={saveMutation.isPending || deleteMutation.isPending}
-                            onClick={() => {
-                              setSavedMessage(null);
-                              setActionError(null);
-                              deleteMutation.mutate(preset.id);
-                            }}
+                            onClick={() => requestDelete(preset.id)}
                           >
                             <DeleteIcon />
                           </button>
                         </div>
                       )}
                     </div>
+
+                    {isManager && isConfirmingDelete && (
+                      <div
+                        role="group"
+                        aria-label={`Подтверждение удаления конфигурации ${preset.name || "Без названия"}`}
+                        className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
+                      >
+                        <span className="small text-warning">
+                          Подтвердите удаление конфигурации «{preset.name || "Без названия"}»?
+                        </span>
+                        <div className="d-flex gap-2">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger text-uppercase"
+                            style={RUSSO_ONE_STYLE}
+                            disabled={saveMutation.isPending || deleteMutation.isPending}
+                            onClick={() => confirmDelete(preset.id)}
+                          >
+                            {isDeletingThis ? "Удаление..." : "Подтвердить"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary text-uppercase"
+                            style={RUSSO_ONE_STYLE}
+                            disabled={saveMutation.isPending || deleteMutation.isPending}
+                            onClick={cancelDelete}
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

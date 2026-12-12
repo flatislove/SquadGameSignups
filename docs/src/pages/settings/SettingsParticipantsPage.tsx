@@ -11,12 +11,7 @@ import {
   type TelegramGroupRole,
 } from '../../features/participants/participants.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
-import {
-  COMMUNITY_ROLES,
-  COMMUNITY_ROLE_LABELS,
-  formatCommunityRole,
-  normalizeCommunityRole,
-} from '../../shared/community-role';
+import { normalizeCommunityRole } from '../../shared/community-role';
 import { SubScreen } from '../../components/SubScreen';
 import {
   ACCENT_COLOR,
@@ -25,25 +20,22 @@ import {
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from '../../pages/live_match/matchPage.types';
+import { ParticipantAddModal } from './ParticipantAddModal';
+import {
+  GENDER_OPTIONS,
+  ROLE_OPTIONS,
+  formatGender,
+  formatRole,
+  normalizeGender,
+  normalizeUsername,
+  parseTelegramId,
+  type ParticipantGender,
+} from './participants.helpers';
 
 interface SettingsParticipantsPageProps {
   community: UserCommunity;
   onBack: () => void;
 }
-
-export type ParticipantGender = 'male' | 'female' | 'unknown';
-
-const ROLE_OPTIONS: { value: TelegramGroupRole; label: string }[] =
-  COMMUNITY_ROLES.map((roleValue) => ({
-    value: roleValue,
-    label: COMMUNITY_ROLE_LABELS[roleValue],
-  }));
-
-const GENDER_OPTIONS: { value: ParticipantGender; label: string }[] = [
-  { value: 'unknown', label: 'Не указан' },
-  { value: 'male', label: 'Мужской' },
-  { value: 'female', label: 'Женский' },
-];
 
 const EditIcon: React.FC = () => (
   <svg
@@ -82,50 +74,6 @@ const DeleteIcon: React.FC = () => (
   </svg>
 );
 
-function formatRole(role?: TelegramGroupRole | string | null): string {
-  return formatCommunityRole(role);
-}
-
-function formatGender(gender?: ParticipantGender | string | null): string {
-  switch (gender) {
-    case 'male':
-      return 'Мужской';
-    case 'female':
-      return 'Женский';
-    case 'unknown':
-    case undefined:
-    case null:
-    case '':
-      return 'Не указан';
-    default:
-      return String(gender);
-  }
-}
-
-function normalizeGender(gender?: ParticipantGender | string | null): ParticipantGender {
-  if (gender === 'male' || gender === 'female') {
-    return gender;
-  }
-  return 'unknown';
-}
-
-function normalizeUsername(raw: string): string | null {
-  const cleaned = raw.trim().replace(/^@+/, '');
-  return cleaned ? cleaned : null;
-}
-
-function parseTelegramId(raw: string): number | null {
-  const digitsOnly = raw.trim();
-  if (!digitsOnly) {
-    return null;
-  }
-  if (!/^\d+$/.test(digitsOnly)) {
-    return null;
-  }
-  const parsed = Number(digitsOnly);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> = ({
   community,
   onBack,
@@ -134,6 +82,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   const token = getSessionToken();
   const queryKey = ['participants', community.id] as const;
 
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState<TelegramGroupRole>('member');
   const [gender, setGender] = useState<ParticipantGender>('unknown');
@@ -155,6 +104,19 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  useEffect(() => {
+    setIsAddModalOpen(false);
+    setName('');
+    setRole('member');
+    setGender('unknown');
+    setTelegramUsername('');
+    setTelegramId('');
+    setEditingId(null);
+    setConfirmDeleteId(null);
+    setDeletingId(null);
+    setActionError(null);
+  }, [community.id]);
 
   const participantsQuery = useQuery<Participant[], ProblemDetails>({
     queryKey,
@@ -184,6 +146,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       setGender('unknown');
       setTelegramUsername('');
       setTelegramId('');
+      setIsAddModalOpen(false);
       await invalidateParticipants();
     },
     onError: (err) => setActionError(err),
@@ -275,6 +238,18 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     : null;
   const hasInvalidEditTgId =
     editTelegramId.trim().length > 0 && parsedEditTgId === null;
+
+  const openAddModal = () => {
+    setActionError(null);
+    setConfirmDeleteId(null);
+    setIsAddModalOpen(true);
+  };
+
+  const closeAddModal = () => {
+    if (createMutation.isPending) return;
+    setActionError(null);
+    setIsAddModalOpen(false);
+  };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,128 +365,30 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
   return (
     <SubScreen title="Участники" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <form
-          onSubmit={handleAdd}
-          className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm mb-4"
-        >
-          <div className="card-body">
-            <h2
-              className="h6 text-uppercase mb-3"
-              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-            >
-              Добавить участника
-            </h2>
-            <div className="row g-2">
-              <div className="col-12 col-sm-6">
-                <label htmlFor="participantName" className="form-label small mb-1">
-                  Имя
-                </label>
-                <input
-                  id="participantName"
-                  type="text"
-                  className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Имя участника"
-                  value={name}
-                  disabled={isMutating}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <h2
+            className="h6 text-uppercase m-0 text-light"
+            style={RUSSO_ONE_STYLE}
+          >
+            Участники
+          </h2>
+          <button
+            type="button"
+            className="btn btn-sm text-uppercase"
+            style={PRIMARY_BTN_STYLE}
+            disabled={isMutating || !token}
+            onClick={openAddModal}
+          >
+            Добавить
+          </button>
+        </div>
 
-              <div className="col-12 col-sm-6">
-                <label htmlFor="participantRole" className="form-label small mb-1">
-                  Роль
-                </label>
-                <select
-                  id="participantRole"
-                  className="form-select bg-dark text-light border-secondary-subtle"
-                  value={role}
-                  disabled={isMutating}
-                  onChange={(e) => setRole(e.target.value as TelegramGroupRole)}
-                >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="col-12 col-sm-6">
-                <label htmlFor="participantGender" className="form-label small mb-1">
-                  Пол
-                </label>
-                <select
-                  id="participantGender"
-                  className="form-select bg-dark text-light border-secondary-subtle"
-                  value={gender}
-                  disabled={isMutating}
-                  onChange={(e) => setGender(e.target.value as ParticipantGender)}
-                >
-                  {GENDER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="col-12 col-sm-6">
-                <label htmlFor="participantUsername" className="form-label small mb-1">
-                  Телеграм Username
-                </label>
-                <input
-                  id="participantUsername"
-                  type="text"
-                  className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="@username"
-                  value={telegramUsername}
-                  disabled={isMutating}
-                  onChange={(e) => setTelegramUsername(e.target.value)}
-                />
-              </div>
-
-              <div className="col-12 col-sm-6">
-                <label htmlFor="participantTgId" className="form-label small mb-1">
-                  Телеграм ID
-                </label>
-                <input
-                  id="participantTgId"
-                  type="text"
-                  inputMode="numeric"
-                  className="form-control bg-dark text-light border-secondary-subtle"
-                  style={{ fontVariantNumeric: 'tabular-nums' }}
-                  placeholder="Например, 123456789"
-                  value={telegramId}
-                  disabled={isMutating}
-                  onChange={(e) => setTelegramId(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="btn w-100 py-2 text-uppercase mt-3"
-              style={PRIMARY_BTN_STYLE}
-              disabled={isMutating || !name.trim() || hasInvalidAddTgId || !token}
-            >
-              {createMutation.isPending ? 'Сохранение...' : 'Добавить участника'}
-            </button>
-          </div>
-        </form>
-
-        {actionError && (
+        {actionError && !isAddModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{actionError.title}</div>
             {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
           </div>
         )}
-
-        <h2
-          className="h6 text-uppercase mb-2 text-light"
-          style={RUSSO_ONE_STYLE}
-        >
-          Участники
-        </h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -763,6 +640,26 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
             })}
           </div>
         )}
+
+        <ParticipantAddModal
+          isOpen={isAddModalOpen}
+          name={name}
+          role={role}
+          gender={gender}
+          telegramUsername={telegramUsername}
+          telegramId={telegramId}
+          isSaving={createMutation.isPending}
+          hasToken={Boolean(token)}
+          hasInvalidTgId={hasInvalidAddTgId}
+          error={actionError}
+          onChangeName={setName}
+          onChangeRole={setRole}
+          onChangeGender={setGender}
+          onChangeTelegramUsername={setTelegramUsername}
+          onChangeTelegramId={setTelegramId}
+          onSubmit={handleAdd}
+          onClose={closeAddModal}
+        />
       </div>
     </SubScreen>
   );

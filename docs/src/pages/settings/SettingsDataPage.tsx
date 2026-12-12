@@ -13,6 +13,7 @@ import type { ProblemDetails } from "../../shared/api/http-client";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
 import {
@@ -48,6 +49,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const defaultPresetQueryKey = ["community-default-preset", communityId] as const;
   const venuesQueryKey = ["venues", communityId] as const;
 
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
   const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
-  const applyPresetToForm = (data: CommunityPreset) => {
+  const applyPresetToState = (data: CommunityPreset) => {
     const settingsObj =
       data.settings && typeof data.settings === "object"
         ? (data.settings as Record<string, unknown>)
@@ -94,7 +96,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     });
   };
 
-  const startNewPresetForm = () => {
+  const resetNewPresetState = () => {
     setEditingPresetId(null);
     setConfirmDeleteId(null);
     setMeta(INITIAL_META);
@@ -103,12 +105,33 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       name: "",
       is_default: false,
     });
+  };
+
+  const openAddModal = () => {
+    if (!isManager) return;
+    resetNewPresetState();
     setSavedMessage(null);
     setActionError(null);
+    setIsFormModalOpen(true);
+  };
+
+  const openEditModal = (preset: CommunityPreset) => {
+    if (!isManager) return;
+    setSavedMessage(null);
+    setActionError(null);
+    applyPresetToState(preset);
+    setIsFormModalOpen(true);
+  };
+
+  const closeFormModal = () => {
+    if (saveMutation.isPending) return;
+    setActionError(null);
+    setIsFormModalOpen(false);
   };
 
   useEffect(() => {
     initializedForCommunityRef.current = null;
+    setIsFormModalOpen(false);
     setForm(INITIAL_FORM);
     setMeta(INITIAL_META);
     setEditingPresetId(null);
@@ -135,7 +158,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     if (initializedForCommunityRef.current === communityId) return;
     initializedForCommunityRef.current = communityId;
     const primary = items.find((item) => item.is_default) ?? items[0];
-    applyPresetToForm(primary);
+    applyPresetToState(primary);
   }, [presetsQuery.data, communityId]);
 
   const saveMutation = useMutation<CommunityPreset, ProblemDetails, UpsertCommunityPresetRequest>({
@@ -144,7 +167,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     onSuccess: async (saved) => {
       setActionError(null);
       initializedForCommunityRef.current = communityId;
-      applyPresetToForm(saved);
+      applyPresetToState(saved);
+      setIsFormModalOpen(false);
       await queryClient.invalidateQueries({ queryKey: presetsQueryKey });
       if (saved.is_default) {
         queryClient.setQueryData(defaultPresetQueryKey, saved);
@@ -169,7 +193,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         setConfirmDeleteId(null);
       }
       if (editingPresetId === deletedId) {
-        startNewPresetForm();
+        resetNewPresetState();
+        setIsFormModalOpen(false);
       }
       await queryClient.invalidateQueries({ queryKey: presetsQueryKey });
       await queryClient.invalidateQueries({ queryKey: defaultPresetQueryKey });
@@ -239,18 +264,25 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   return (
     <SubScreen title="Предустановки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        {isManager && editingPresetId && (
-          <div className="d-flex justify-content-end mb-3">
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <h2
+            className="h6 text-uppercase m-0 text-light"
+            style={RUSSO_ONE_STYLE}
+          >
+            Предустановки
+          </h2>
+          {isManager && (
             <button
               type="button"
               className="btn btn-sm text-uppercase"
               style={PRIMARY_BTN_STYLE}
-              onClick={startNewPresetForm}
+              disabled={isBusy || !token}
+              onClick={openAddModal}
             >
-              + Добавить конфигурацию
+              Добавить
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-3" role="alert">
@@ -274,7 +306,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           </div>
         )}
 
-        {displayError && (
+        {displayError && !isFormModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{displayError.title}</div>
             {displayError.detail && <div className="mt-1">{displayError.detail}</div>}
@@ -297,18 +329,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           </div>
         )}
 
-        <PresetFormCard
-          form={form}
-          venues={venues}
-          venuesLoading={venuesQuery.isLoading}
-          isManager={isManager}
-          hasToken={Boolean(token)}
-          isSaving={saveMutation.isPending}
-          isEditing={Boolean(editingPresetId)}
-          onChange={setForm}
-          onSubmit={handleSubmit}
-        />
-
         <PresetListCard
           presets={presets}
           venuesById={venuesById}
@@ -318,11 +338,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           deletingPresetId={deletingPresetId}
           isManager={isManager}
           isBusy={isBusy}
-          onSelectEdit={(preset) => {
-            setSavedMessage(null);
-            setActionError(null);
-            applyPresetToForm(preset);
-          }}
+          onSelectEdit={openEditModal}
           onRequestDelete={(presetId) => {
             if (!token || !isManager) return;
             setSavedMessage(null);
@@ -337,6 +353,43 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
           }}
           onCancelDelete={() => setConfirmDeleteId(null)}
         />
+
+        {isFormModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="presetFormModalTitle"
+            className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3 overflow-auto"
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.72)", zIndex: 1050 }}
+            onClick={closeFormModal}
+          >
+            <div
+              className="w-100 my-auto"
+              style={{ maxWidth: "560px" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {actionError && (
+                <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                  <div className="fw-semibold">{actionError.title}</div>
+                  {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+                </div>
+              )}
+
+              <PresetFormCard
+                form={form}
+                venues={venues}
+                venuesLoading={venuesQuery.isLoading}
+                isManager={isManager}
+                hasToken={Boolean(token)}
+                isSaving={saveMutation.isPending}
+                isEditing={Boolean(editingPresetId)}
+                onChange={setForm}
+                onSubmit={handleSubmit}
+                onClose={closeFormModal}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </SubScreen>
   );

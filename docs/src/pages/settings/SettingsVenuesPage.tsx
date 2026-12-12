@@ -94,6 +94,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   const token = resolveToken();
   const queryKey = ['venues', community.id] as const;
 
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [mapLink, setMapLink] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -108,6 +109,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   }, []);
 
   useEffect(() => {
+    setIsAddModalOpen(false);
+    setName('');
+    setMapLink('');
     setEditingId(null);
     setEditName('');
     setEditMapLink('');
@@ -135,6 +139,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       setActionError(null);
       setName('');
       setMapLink('');
+      setIsAddModalOpen(false);
       await invalidateVenues();
     },
     onError: (err) => setActionError(err),
@@ -187,6 +192,18 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     createMutation.isPending ||
     updateMutation.isPending ||
     deleteMutation.isPending;
+
+  const openAddModal = () => {
+    setActionError(null);
+    setConfirmDeleteId(null);
+    setIsAddModalOpen(true);
+  };
+
+  const closeAddModal = () => {
+    if (createMutation.isPending) return;
+    setActionError(null);
+    setIsAddModalOpen(false);
+  };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,71 +278,30 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
   return (
     <SubScreen title="Площадки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <form
-          onSubmit={handleAdd}
-          className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 shadow-sm mb-4"
-        >
-          <div className="card-body">
-            <h2
-              className="h6 text-uppercase mb-3"
-              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-            >
-              Добавить площадку
-            </h2>
-            <div className="row g-2">
-              <div className="col-12 col-sm-6">
-                <label htmlFor="venueName" className="form-label small mb-1">
-                  Название площадки
-                </label>
-                <input
-                  id="venueName"
-                  type="text"
-                  className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Зал"
-                  value={name}
-                  disabled={isMutating}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div className="col-12 col-sm-6">
-                <label htmlFor="venueMapLink" className="form-label small mb-1">
-                  Ссылка на карту или примечание
-                </label>
-                <input
-                  id="venueMapLink"
-                  type="text"
-                  className="form-control bg-dark text-light border-secondary-subtle"
-                  placeholder="Ссылка или ориентир"
-                  value={mapLink}
-                  disabled={isMutating}
-                  onChange={(e) => setMapLink(e.target.value)}
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="btn w-100 py-2 text-uppercase mt-3"
-              style={PRIMARY_BTN_STYLE}
-              disabled={isMutating || !name.trim() || !token}
-            >
-              {createMutation.isPending ? 'Сохранение...' : 'Добавить площадку'}
-            </button>
-          </div>
-        </form>
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <h2
+            className="h6 text-uppercase m-0 text-light"
+            style={RUSSO_ONE_STYLE}
+          >
+            Площадки
+          </h2>
+          <button
+            type="button"
+            className="btn btn-sm text-uppercase"
+            style={PRIMARY_BTN_STYLE}
+            disabled={isMutating || !token}
+            onClick={openAddModal}
+          >
+            Добавить
+          </button>
+        </div>
 
-        {actionError && (
+        {actionError && !isAddModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{actionError.title}</div>
             {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
           </div>
         )}
-
-        <h2
-          className="h6 text-uppercase mb-2 text-light"
-          style={RUSSO_ONE_STYLE}
-        >
-          Площадки
-        </h2>
 
         {!token && (
           <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
@@ -507,6 +483,101 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {isAddModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="addVenueModalTitle"
+            className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.72)', zIndex: 1050 }}
+            onClick={closeAddModal}
+          >
+            <div
+              className="card bg-dark text-light border border-secondary-subtle rounded-3 shadow w-100"
+              style={{ maxWidth: '480px' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="card-body">
+                <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                  <h2
+                    id="addVenueModalTitle"
+                    className="h6 text-uppercase m-0"
+                    style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+                  >
+                    Добавить площадку
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn-close btn-close-white"
+                    aria-label="Закрыть"
+                    disabled={createMutation.isPending}
+                    onClick={closeAddModal}
+                  />
+                </div>
+
+                {actionError && (
+                  <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                    <div className="fw-semibold">{actionError.title}</div>
+                    {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+                  </div>
+                )}
+
+                <form onSubmit={handleAdd}>
+                  <div className="d-grid gap-2">
+                    <div>
+                      <label htmlFor="venueName" className="form-label small mb-1">
+                        Название площадки
+                      </label>
+                      <input
+                        id="venueName"
+                        type="text"
+                        className="form-control bg-body-tertiary text-light border-secondary-subtle"
+                        placeholder="Зал"
+                        value={name}
+                        disabled={createMutation.isPending}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="venueMapLink" className="form-label small mb-1">
+                        Ссылка на карту или примечание
+                      </label>
+                      <input
+                        id="venueMapLink"
+                        type="text"
+                        className="form-control bg-body-tertiary text-light border-secondary-subtle"
+                        placeholder="Ссылка или ориентир"
+                        value={mapLink}
+                        disabled={createMutation.isPending}
+                        onChange={(e) => setMapLink(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="d-flex gap-2 mt-3">
+                    <button
+                      type="submit"
+                      className="btn flex-grow-1 py-2 text-uppercase"
+                      style={PRIMARY_BTN_STYLE}
+                      disabled={createMutation.isPending || !name.trim() || !token}
+                    >
+                      {createMutation.isPending ? 'Сохранение...' : 'Добавить'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary py-2 px-3 text-uppercase"
+                      style={RUSSO_ONE_STYLE}
+                      disabled={createMutation.isPending}
+                      onClick={closeAddModal}
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -177,21 +177,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-2">
-        {SECTION_ITEMS.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
-            style={PRIMARY_BTN_STYLE}
-            onClick={() => setSection(item.key)}
-          >
-            <span className="d-flex align-items-center gap-2">
-              {item.icon}
-              <span>{item.label}</span>
-            </span>
-            <ChevronRightIcon />
-          </button>
-        ))}
+        {SECTION_ITEMS.map((item) => {
+          const isDisabled = !isManager;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
+              style={{
+                ...PRIMARY_BTN_STYLE,
+                ...(isDisabled ? { opacity: 0.55, cursor: "not-allowed" } : {}),
+              }}
+              aria-disabled={isDisabled}
+              onClick={() => {
+                if (!isDisabled) {
+                  setSection(item.key);
+                }
+              }}
+            >
+              <span className="d-flex align-items-center gap-2">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+              <ChevronRightIcon />
+            </button>
+          );
+        })}
       </div>
     </SubScreen>
   );

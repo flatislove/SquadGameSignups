@@ -75,7 +75,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
   onCancelDelete,
 }) => {
   return (
-    <div className="mt-4">
+    <div className="mt-2">
       <div
         className="small text-uppercase text-body-secondary mb-2"
         style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
@@ -85,7 +85,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
 
       {presets.length === 0 ? (
         <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3 small text-body-secondary">
-          Конфигураций пока нет. Заполните форму выше и сохраните первую предустановку.
+          Конфигураций пока нет. Нажмите «Добавить», чтобы создать первую предустановку.
         </div>
       ) : (
         <div className="d-grid gap-2">

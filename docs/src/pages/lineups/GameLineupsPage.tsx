@@ -124,8 +124,10 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
               key={team.id}
               team={team}
               playerMap={c.playerMap}
+              canRemoveTeam={c.teams.length > 1}
               onRenameTeam={c.handleRenameTeam}
               onOpenAddPlayers={c.openAddPlayersModal}
+              onRemoveTeam={c.handleRemoveTeam}
               onRemovePlayer={(teamId, playerId) =>
                 void c.removePlayerFromTeam(teamId, playerId)
               }
@@ -198,6 +200,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       {c.activePickerTeam && (
         <LineupPlayerPickerModal
           team={c.activePickerTeam}
+          teams={c.teams}
           signedUpPlayers={c.signedUpPlayers}
           selectedIds={c.selectedIds}
           onTogglePlayer={c.togglePlayerSelection}

@@ -9,16 +9,20 @@ import type { LineupTeam, SignupPlayer } from "./lineups.utils";
 export interface LineupTeamCardProps {
   team: LineupTeam;
   playerMap: Map<string, SignupPlayer>;
+  canRemoveTeam?: boolean;
   onRenameTeam: (teamId: string, nextName: string) => void;
   onOpenAddPlayers: (team: LineupTeam) => void;
+  onRemoveTeam?: (teamId: string) => void;
   onRemovePlayer: (teamId: string, playerId: string) => void;
 }
 
 export const LineupTeamCard: React.FC<LineupTeamCardProps> = ({
   team,
   playerMap,
+  canRemoveTeam = true,
   onRenameTeam,
   onOpenAddPlayers,
+  onRemoveTeam,
   onRemovePlayer,
 }) => {
   const sortedTeamPlayerIds = [...team.playerIds].sort((a, b) => {
@@ -69,6 +73,40 @@ export const LineupTeamCard: React.FC<LineupTeamCardProps> = ({
             <line x1="22" y1="11" x2="16" y2="11" />
           </svg>
         </button>
+        {onRemoveTeam && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0"
+            style={{ width: "32px", height: "32px" }}
+            disabled={!canRemoveTeam}
+            aria-label="Удалить команду"
+            title={
+              canRemoveTeam
+                ? "Удалить команду"
+                : "Должна остаться минимум одна команда"
+            }
+            onClick={() => onRemoveTeam(team.id)}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 6h18" />
+              <path d="M8 6V4h8v2" />
+              <path d="M19 6l-1 14H6L5 6" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+          </button>
+        )}
       </div>
 
       {sortedTeamPlayerIds.length === 0 ? (

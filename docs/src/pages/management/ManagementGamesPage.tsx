@@ -226,21 +226,51 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                 {renderCounter(g)}
               </div>
             </div>
-            <div className="d-flex flex-column align-items-end gap-1">
+            <div className="d-flex flex-column align-items-end gap-2">
               <span style={statusBadgeStyle(g.status)}>
                 {formatGameStatus(g.status)}
               </span>
               <button
                 type="button"
                 disabled={isClosing || Boolean(closingGameId)}
+                aria-label="Закрыть игру"
+                title="Закрыть игру"
                 onClick={(e) => {
                   e.stopPropagation();
                   void closeGame(g);
                 }}
-                className="btn btn-sm text-uppercase"
-                style={PRIMARY_BTN_STYLE}
+                className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
+                style={{
+                  ...PRIMARY_BTN_STYLE,
+                  width: "32px",
+                  height: "32px",
+                }}
               >
-                {isClosing ? "Закрытие..." : "Закрыть игру"}
+                {isClosing ? (
+                  <span
+                    className="spinner-border spinner-border-sm"
+                    role="status"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={{ color: DARK_INK_COLOR }}
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="m15 9-6 6" />
+                    <path d="m9 9 6 6" />
+                  </svg>
+                )}
               </button>
             </div>
           </div>
@@ -296,11 +326,6 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   return (
     <SubScreen title="Игры" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <div className="small text-body-secondary mb-3">
-          Редактирование игр и активностей ·{" "}
-          <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
-        </div>
-
         {gamesQuery.isLoading ? (
           <div className="d-flex align-items-center gap-2 text-body-secondary py-3">
             <span

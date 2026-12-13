@@ -10,7 +10,6 @@ import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
 import { ManagementSignupDetailsPage } from "./management/ManagementSignupDetailsPage";
 import { SignupGamesList } from "./signup/SignupGamesList";
 import {
-  ACCENT_COLOR,
   DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
   ensureRussoOneFontLoaded,
@@ -180,9 +179,19 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   if (!isManager) {
     return (
       <SubScreen title="Управление" onBack={onBack}>
-        <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
-          Раздел «Управление» доступен только организаторам и администраторам
-          сообщества.
+        <div
+          data-bs-theme="dark"
+          className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
+        >
+          <div className="card-body p-3">
+            <div
+              className="alert alert-warning py-2 px-3 small mb-0"
+              role="alert"
+            >
+              Раздел «Управление» доступен только организаторам и администраторам
+              сообщества.
+            </div>
+          </div>
         </div>
       </SubScreen>
     );
@@ -276,28 +285,34 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
 
   return (
     <SubScreen title="Управление" onBack={onBack}>
-      <div data-bs-theme="dark" className="text-light d-grid gap-2">
-        <div
-          className="small text-truncate mb-1"
-          style={{ color: ACCENT_COLOR }}
-        >
-          {community.title}
+      <div
+        data-bs-theme="dark"
+        className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
+      >
+        <div className="card-body p-3">
+          <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
+            {MANAGEMENT_MENU_ITEMS.map((item) => (
+              <button
+                key={item.section}
+                type="button"
+                className="btn w-100 py-2 px-3 text-uppercase text-start d-flex justify-content-between align-items-center gap-2"
+                style={{
+                  ...PRIMARY_BTN_STYLE,
+                  minHeight: "48px",
+                  paddingTop: "0.6rem",
+                  paddingBottom: "0.6rem",
+                }}
+                onClick={() => openSection(item.section)}
+              >
+                <span className="d-flex align-items-center gap-2 text-truncate">
+                  <ManagementIcon name={item.icon} />
+                  <span className="text-truncate">{item.label}</span>
+                </span>
+                <ChevronRightIcon />
+              </button>
+            ))}
+          </div>
         </div>
-        {MANAGEMENT_MENU_ITEMS.map((item) => (
-          <button
-            key={item.section}
-            type="button"
-            className="btn w-100 py-2 px-3 text-uppercase text-start d-flex justify-content-between align-items-center gap-2"
-            style={PRIMARY_BTN_STYLE}
-            onClick={() => openSection(item.section)}
-          >
-            <span className="d-flex align-items-center gap-2 text-truncate">
-              <ManagementIcon name={item.icon} />
-              <span className="text-truncate">{item.label}</span>
-            </span>
-            <ChevronRightIcon />
-          </button>
-        ))}
       </div>
     </SubScreen>
   );

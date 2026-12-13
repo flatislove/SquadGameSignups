@@ -17,10 +17,7 @@ import {
 } from "../../features/reports/reports.api";
 import type { GameReportDetailsData } from "../reports/reports.types";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
-import {
-  ACCENT_COLOR,
-  ensureRussoOneFontLoaded,
-} from "../../pages/live_match/matchPage.types";
+import { ensureRussoOneFontLoaded } from "../../pages/live_match/matchPage.types";
 import { timeValue, type ActionDraft, type Scores } from "./gameDetails.types";
 import { GameEditorBlock } from "./GameEditorBlock";
 import { GameActivityLogSection } from "./GameActivityLogSection";
@@ -386,7 +383,6 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
     );
   };
 
-
   if (query.isLoading) {
     return (
       <SubScreen title="Игра" onBack={onBack}>
@@ -411,10 +407,6 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   return (
     <SubScreen title="Игра" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
-        <div className="small text-body-secondary">
-          Сообщество:{" "}
-          <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
-        </div>
         {error && <div className="alert alert-danger py-2 small">{error}</div>}
         {notice && <div className="alert alert-success py-2 small">{notice}</div>}
 

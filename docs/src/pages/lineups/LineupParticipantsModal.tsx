@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import {
   ACCENT_COLOR,
+  DARK_INK_COLOR,
   PRIMARY_BTN_STYLE,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
@@ -139,12 +140,57 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                         </div>
                         <button
                           type="button"
-                          className="btn btn-sm text-nowrap text-uppercase flex-shrink-0"
-                          style={PRIMARY_BTN_STYLE}
+                          className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0"
+                          style={{
+                            ...PRIMARY_BTN_STYLE,
+                            width: "32px",
+                            height: "32px",
+                          }}
                           disabled={!targetTeamId || isSaving || alreadyInTarget}
+                          aria-label={
+                            alreadyInTarget ? "В составе" : "Добавить в состав"
+                          }
+                          title={
+                            alreadyInTarget ? "В составе" : "Добавить в состав"
+                          }
                           onClick={() => onQuickAssign(player.id, targetTeamId)}
                         >
-                          {alreadyInTarget ? "В составе" : "+ В состав"}
+                          {alreadyInTarget ? (
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              style={{ color: DARK_INK_COLOR }}
+                              aria-hidden="true"
+                            >
+                              <path d="M20 6 9 17l-5-5" />
+                            </svg>
+                          ) : (
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              style={{ color: DARK_INK_COLOR }}
+                              aria-hidden="true"
+                            >
+                              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                              <circle cx="9" cy="7" r="4" />
+                              <line x1="19" y1="8" x2="19" y2="14" />
+                              <line x1="22" y1="11" x2="16" y2="11" />
+                            </svg>
+                          )}
                         </button>
                       </div>
                     );

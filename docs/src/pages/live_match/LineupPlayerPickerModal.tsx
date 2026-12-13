@@ -10,6 +10,7 @@ import type { LineupTeam, SignupPlayer } from "../lineups/GameLineupsPage";
 
 export interface LineupPlayerPickerModalProps {
   team: LineupTeam;
+  teams?: LineupTeam[];
   signedUpPlayers: SignupPlayer[];
   selectedIds: string[];
   onTogglePlayer: (playerId: string) => void;
@@ -19,6 +20,7 @@ export interface LineupPlayerPickerModalProps {
 
 export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = ({
   team,
+  teams = [],
   signedUpPlayers,
   selectedIds,
   onTogglePlayer,
@@ -54,6 +56,28 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
       ),
     [signedUpPlayers]
   );
+
+  const playerCurrentTeamMap = useMemo(() => {
+    const selectedSet = new Set(selectedIds);
+    const activeTeamName = team.name.trim() || "Команда";
+    const result = new Map<string, string>();
+
+    for (const t of teams) {
+      if (t.id === team.id) continue;
+      const tName = t.name.trim() || "Команда";
+      for (const pid of t.playerIds) {
+        if (!selectedSet.has(pid)) {
+          result.set(pid, tName);
+        }
+      }
+    }
+
+    for (const pid of selectedSet) {
+      result.set(pid, activeTeamName);
+    }
+
+    return result;
+  }, [selectedIds, team.id, team.name, teams]);
 
   return (
     <div data-bs-theme="dark" className="text-light">
@@ -100,10 +124,12 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                     const cleanUsername = player.username
                       ? `@${player.username.replace(/^@/, "")}`
                       : "";
+                    const assignedTeamName = playerCurrentTeamMap.get(player.id);
+
                     return (
                       <label
                         key={player.id}
-                        className={`d-flex align-items-center gap-2 border rounded-3 px-3 py-2 user-select-none ${
+                        className={`d-flex align-items-center justify-content-between gap-2 border rounded-3 px-3 py-2 user-select-none ${
                           checked
                             ? "border-warning bg-body-tertiary"
                             : "border-secondary bg-body-tertiary"
@@ -114,31 +140,61 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                             : undefined
                         }
                       >
-                        <input
-                          type="checkbox"
-                          className="form-check-input mt-0 flex-shrink-0"
-                          style={
-                            checked
-                              ? {
-                                  backgroundColor: ACCENT_COLOR,
-                                  borderColor: ACCENT_COLOR,
-                                }
-                              : undefined
-                          }
-                          checked={checked}
-                          onChange={() => onTogglePlayer(player.id)}
-                        />
-                        <div className="flex-grow-1 min-w-0 overflow-hidden">
-                          <div className="fw-semibold text-truncate">{player.name}</div>
-                          {cleanUsername && (
-                            <div
-                              className="small text-truncate"
-                              style={{ color: checked ? ACCENT_COLOR : "#adb5bd" }}
-                            >
-                              {cleanUsername}
+                        <div className="d-flex align-items-center gap-2 flex-grow-1 min-w-0 overflow-hidden">
+                          <input
+                            type="checkbox"
+                            className="form-check-input mt-0 flex-shrink-0"
+                            style={
+                              checked
+                                ? {
+                                    backgroundColor: ACCENT_COLOR,
+                                    borderColor: ACCENT_COLOR,
+                                  }
+                                : undefined
+                            }
+                            checked={checked}
+                            onChange={() => onTogglePlayer(player.id)}
+                          />
+                          <div className="flex-grow-1 min-w-0 overflow-hidden">
+                            <div className="fw-semibold text-truncate">
+                              {player.name}
                             </div>
-                          )}
+                            {cleanUsername && (
+                              <div
+                                className="small text-truncate"
+                                style={{
+                                  color: checked ? ACCENT_COLOR : "#adb5bd",
+                                }}
+                              >
+                                {cleanUsername}
+                              </div>
+                            )}
+                          </div>
                         </div>
+
+                        <span
+                          className="badge border text-truncate flex-shrink-0"
+                          style={{
+                            maxWidth: "42%",
+                            backgroundColor: assignedTeamName
+                              ? checked
+                                ? ACCENT_COLOR
+                                : "#2b3035"
+                              : "transparent",
+                            borderColor: assignedTeamName
+                              ? checked
+                                ? DARK_INK_COLOR
+                                : "#6c757d"
+                              : "#495057",
+                            color: assignedTeamName
+                              ? checked
+                                ? DARK_INK_COLOR
+                                : "#f8f9fa"
+                              : "#adb5bd",
+                          }}
+                        >
+                          {assignedTeamName ? `Команда: ${assignedTeamName}` : "Без команды"}
+                        </span>
                       </label>
                     );
                   })}

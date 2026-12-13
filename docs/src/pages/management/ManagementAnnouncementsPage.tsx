@@ -179,7 +179,6 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     }
   };
 
-
   const combinedError = actionError || form.error;
   const isBusy = form.busy || Boolean(deletingId);
 
@@ -236,7 +235,9 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
             {!form.editing && presets.length > 0 && (
               <div>
-                <label className="form-label small mb-1">Пресет по умолчанию</label>
+                <label className="form-label small mb-1">
+                  Пресет по умолчанию
+                </label>
                 <select
                   className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
                   value={form.selectedPresetId || form.defaultPreset?.id || ""}
@@ -503,27 +504,75 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                           <div className="d-flex gap-2">
                             <button
                               type="button"
-                              className="btn btn-sm text-uppercase"
-                              style={PRIMARY_BTN_STYLE}
+                              className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
+                              style={{
+                                ...PRIMARY_BTN_STYLE,
+                                width: "32px",
+                                height: "32px",
+                              }}
                               disabled={isBusy}
+                              aria-label="Редактировать анонс"
+                              title="Редактировать анонс"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleEditAnnouncement(item);
                               }}
                             >
-                              Редактировать
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                style={{ color: DARK_INK_COLOR }}
+                                aria-hidden="true"
+                              >
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
                             </button>
                             <button
                               type="button"
-                              className="btn btn-sm btn-outline-danger text-uppercase"
-                              style={RUSSO_ONE_STYLE}
+                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-0"
+                              style={{ width: "32px", height: "32px" }}
                               disabled={isBusy}
+                              aria-label="Удалить анонс"
+                              title="Удалить анонс"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void handleDeleteAnnouncement(item);
                               }}
                             >
-                              {isDeletingThis ? "Удаление..." : "Удалить"}
+                              {isDeletingThis ? (
+                                <span
+                                  className="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <svg
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M3 6h18" />
+                                  <path d="M8 6V4h8v2" />
+                                  <path d="M19 6l-1 14H6L5 6" />
+                                  <line x1="10" y1="11" x2="10" y2="17" />
+                                  <line x1="14" y1="11" x2="14" y2="17" />
+                                </svg>
+                              )}
                             </button>
                           </div>
                         </div>

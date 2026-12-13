@@ -379,10 +379,7 @@ export const ManagementSignupDetailsPage: React.FC<
 
   if (!canManage) {
     return (
-      <SubScreen
-        title={`Управление записью · ${community.title}`}
-        onBack={handleBackClick}
-      >
+      <SubScreen title="Запись" onBack={handleBackClick}>
         <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
           Управление записью доступно только организаторам и администраторам
           сообщества.
@@ -393,10 +390,7 @@ export const ManagementSignupDetailsPage: React.FC<
 
   if (detailQuery.isLoading) {
     return (
-      <SubScreen
-        title={`Управление записью · ${community.title}`}
-        onBack={handleBackClick}
-      >
+      <SubScreen title="Запись" onBack={handleBackClick}>
         <div data-bs-theme="dark" className="text-body-secondary py-3 small">
           Загрузка записи на игру...
         </div>
@@ -406,10 +400,7 @@ export const ManagementSignupDetailsPage: React.FC<
 
   if (detailQuery.isError || !detailQuery.data) {
     return (
-      <SubScreen
-        title={`Управление записью · ${community.title}`}
-        onBack={handleBackClick}
-      >
+      <SubScreen title="Запись" onBack={handleBackClick}>
         <div data-bs-theme="dark" className="alert alert-danger py-2 small">
           {(detailQuery.error as Error)?.message || "Игра не найдена"}
         </div>
@@ -435,7 +426,7 @@ export const ManagementSignupDetailsPage: React.FC<
   const timeRange = `${game.start_time.slice(0, 5)}–${game.end_time.slice(0, 5)}`;
 
   return (
-    <SubScreen title={`Запись · ${community.title}`} onBack={handleBackClick}>
+    <SubScreen title="Запись" onBack={handleBackClick}>
       <div
         data-bs-theme="dark"
         className="text-light"

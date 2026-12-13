@@ -271,11 +271,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   return (
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light">
-        <div className="small text-body-secondary mb-3">
-          Сообщество:{" "}
-          <span style={{ color: ACCENT_COLOR }}>{community.title}</span>
-        </div>
-
         {!isManager && (
           <div className="alert alert-warning py-2 px-3 small mb-3">
             Изменение настроек доступно только организаторам и администраторам

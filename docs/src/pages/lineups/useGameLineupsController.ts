@@ -529,6 +529,20 @@ export function useGameLineupsController({
     [notifyLineupsChange, signedUpPlayers, teams]
   );
 
+  const handleRemoveTeam = useCallback(
+    (teamId: string) => {
+      if (teams.length <= 1) return;
+      const next = teams.filter((t) => t.id !== teamId);
+      setTeams(next);
+      if (pickerTeamId === teamId) {
+        setPickerTeamId(null);
+        setSelectedIds([]);
+      }
+      notifyLineupsChange(next, signedUpPlayers);
+    },
+    [notifyLineupsChange, pickerTeamId, signedUpPlayers, teams]
+  );
+
   const openAddPlayersModal = useCallback((team: LineupTeam) => {
     setPickerTeamId(team.id);
     setSelectedIds([...team.playerIds]);
@@ -688,6 +702,7 @@ export function useGameLineupsController({
     handleAddTeam,
     handleNewTeamKeyDown,
     handleRenameTeam,
+    handleRemoveTeam,
     openAddPlayersModal,
     closeAddPlayersModal,
     togglePlayerSelection,

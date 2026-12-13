@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -23,6 +22,7 @@ from backend.app.core.time import to_receipt_tz, utc_now
 from backend.app.domains.auth.service import AuthService
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.finance.models import PaymentReceipt, ReceiptStatus
+from backend.app.domains.finance.receipt_ocr import _run_ocr_space
 from backend.app.domains.finance.repository import FinanceRepository
 
 if TYPE_CHECKING:
@@ -114,10 +114,8 @@ class FinanceService:
             logger.warning("Failed to parse PDF receipt: %s", exc)
             return ""
 
-    async def _ocr_image(self, raw_bytes: bytes, content_type: str) -> str:
-        if not settings.ocr_space_api_key:
-            return ""
-
+    @staticmethod
+    def _validate_image_bytes(raw_bytes: bytes) -> None:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
                 img.verify()
@@ -129,42 +127,28 @@ class FinanceService:
                 status_code=422,
             ) from exc
 
-        ext = "jpg"
-        if content_type == "image/png":
-            ext = "png"
-        elif content_type == "image/webp":
-            ext = "webp"
-
-        try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                response = await client.post(
-                    "https://api.ocr.space/parse/image",
-                    data={
-                        "apikey": settings.ocr_space_api_key,
-                        "language": "rus",
-                        "isOverlayRequired": "false",
-                    },
-                    files={"file": (f"receipt.{ext}", raw_bytes, content_type)},
-                )
-                response.raise_for_status()
-                payload = response.json()
-        except httpx.HTTPError as exc:
-            logger.warning("OCR request failed: %s", exc, exc_info=True)
-            return ""
-
-        if not isinstance(payload, dict):
-            return ""
-        if payload.get("IsErroredOnProcessing"):
-            logger.warning(
-                "OCR.space processing error: %s",
-                payload.get("ErrorMessage"),
-            )
-            return ""
-
-        parsed_results = payload.get("ParsedResults") or []
-        if not parsed_results or not isinstance(parsed_results[0], dict):
-            return ""
-        return str(parsed_results[0].get("ParsedText") or "").strip()
+    async def _ocr_image(
+        self,
+        raw_bytes: bytes,
+        content_type: str,
+        file_name: str = "receipt",
+    ) -> tuple[str, str | None, float | None, str | None]:
+        self._validate_image_bytes(raw_bytes)
+        ocr_result = await _run_ocr_space(
+            file_bytes=raw_bytes,
+            file_name=file_name,
+            content_type=content_type,
+        )
+        raw_text = str(ocr_result.get("raw_text") or "").strip()
+        ocr_warning = ocr_result.get("ocr_warning")
+        extracted_amount = ocr_result.get("extracted_amount")
+        receipt_number = ocr_result.get("receipt_number")
+        return (
+            raw_text,
+            str(ocr_warning).strip() if ocr_warning else None,
+            extracted_amount if isinstance(extracted_amount, (int, float)) else None,
+            str(receipt_number).strip() if receipt_number else None,
+        )
 
     @staticmethod
     def _parse_amount(text_blob: str) -> float | None:
@@ -305,7 +289,11 @@ class FinanceService:
         if normalized_ct == "application/pdf":
             extracted_text = await self._extract_pdf_text(raw_bytes)
         else:
-            extracted_text = await self._ocr_image(raw_bytes, normalized_ct)
+            extracted_text, _, _, _ = await self._ocr_image(
+                raw_bytes,
+                normalized_ct,
+                file_name=safe_file_name,
+            )
 
         detected_recipient, recipient_ok = self._match_recipient(
             extracted_text,
@@ -502,19 +490,35 @@ class FinanceService:
                 status_code=413,
             )
 
+        safe_file_name = _normalize_filename(receipt_file_name)
+        ocr_warning: str | None = None
+        ocr_amount: float | None = None
+        ocr_number: str | None = None
+
         if normalized_ct == "application/pdf":
             extracted_text = await self._extract_pdf_text(receipt_file_bytes)
         else:
-            extracted_text = await self._ocr_image(receipt_file_bytes, normalized_ct)
+            extracted_text, ocr_warning, ocr_amount, ocr_number = await self._ocr_image(
+                receipt_file_bytes,
+                normalized_ct,
+                file_name=safe_file_name,
+            )
 
         amount_float = self._parse_amount(extracted_text)
+        if amount_float is None and ocr_amount is not None:
+            amount_float = ocr_amount
         parsed_amount = _to_decimal_amount(amount_float)
-        receipt_number = self._extract_receipt_number(extracted_text)
+
+        receipt_number = self._extract_receipt_number(extracted_text) or ocr_number
         clean_receipt_number = receipt_number.strip() if receipt_number else None
         paid_at = self._parse_paid_at(extracted_text)
 
         if parsed_amount is None and not clean_receipt_number:
-            reason = "Не удалось распознать сумму и номер чека."
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать сумму и номер чека."
+            )
             return {
                 "success": False,
                 "payment_status": "pending",
@@ -522,12 +526,17 @@ class FinanceService:
                 "extracted_amount": None,
                 "receipt_number": None,
                 "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
                 "reason": reason,
                 "message": reason,
             }
 
         if parsed_amount is None:
-            reason = "Не удалось распознать сумму в чеке."
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать сумму в чеке."
+            )
             return {
                 "success": False,
                 "payment_status": "pending",
@@ -535,6 +544,7 @@ class FinanceService:
                 "extracted_amount": None,
                 "receipt_number": clean_receipt_number,
                 "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
                 "reason": reason,
                 "message": reason,
             }
@@ -552,12 +562,17 @@ class FinanceService:
                 "expected_amount": float(expected_amount),
                 "receipt_number": clean_receipt_number,
                 "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
                 "reason": reason,
                 "message": reason,
             }
 
         if not clean_receipt_number:
-            reason = "Не удалось распознать номер чека."
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать номер чека."
+            )
             return {
                 "success": False,
                 "payment_status": "pending",
@@ -565,6 +580,7 @@ class FinanceService:
                 "extracted_amount": float(parsed_amount),
                 "receipt_number": None,
                 "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
                 "reason": reason,
                 "message": reason,
             }
@@ -598,6 +614,7 @@ class FinanceService:
                         "receipt_number": clean_receipt_number,
                         "extracted_amount": float(parsed_amount),
                         "raw_text": extracted_text,
+                        "ocr_warning": ocr_warning,
                         "existing_transaction": {
                             "id": str(duplicate.get("id", "")),
                             "amount": float(duplicate.get("amount") or 0.0),
@@ -644,6 +661,7 @@ class FinanceService:
                 "receipt_number": clean_receipt_number,
                 "extracted_amount": float(parsed_amount),
                 "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
                 "reason": "Чек с таким номером уже был использован ранее",
                 "message": "Чек с таким номером уже был использован ранее",
             }
@@ -670,4 +688,5 @@ class FinanceService:
             "receipt_number": clean_receipt_number,
             "extracted_amount": float(parsed_amount),
             "raw_text": extracted_text,
+            "ocr_warning": ocr_warning,
         }

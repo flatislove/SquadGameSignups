@@ -1,155 +1,195 @@
+from __future__ import annotations
+
 import logging
-import os
-import re
 from typing import Any
+import uuid
 
-import httpx
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.config import settings
+from backend.app.core.auth_deps import get_current_tg_user_id
+from backend.app.core.errors import AppError, NotFoundError
+from backend.app.db.session import get_db_session
+from backend.app.domains.finance.schemas import (
+    CheckDepositResultResponse,
+    PaymentReceiptResponse,
+)
+from backend.app.domains.finance.service import MAX_RECEIPT_FILE_BYTES, FinanceService
+from backend.app.domains.players.repository import PlayersRepository
 
 logger = logging.getLogger(__name__)
 
-OCR_SPACE_API_URL = "https://api.ocr.space/parse/image"
+router = APIRouter(prefix="/finance", tags=["finance"])
 
-_CURRENCY_OR_TOTAL_RE = re.compile(
-    r"(?:итого|сумма|к\s+оплате|оплачено|перевод|₸|kzt|тг|тенге)",
-    re.IGNORECASE,
+
+def _get_bot(request: Request) -> Any | None:
+    return getattr(request.app.state, "bot", None)
+
+
+def _build_finance_service(session: AsyncSession, bot: Any | None = None) -> FinanceService:
+    return FinanceService(session, bot=bot)
+
+
+async def _read_upload_bytes(file: UploadFile) -> tuple[str, bytes]:
+    raw_filename = (file.filename or "").strip() or "receipt"
+    raw_bytes = await file.read(MAX_RECEIPT_FILE_BYTES + 1)
+    if len(raw_bytes) > MAX_RECEIPT_FILE_BYTES:
+        max_mb = max(1, MAX_RECEIPT_FILE_BYTES // (1024 * 1024))
+        raise AppError(
+            "FILE_TOO_LARGE",
+            f"Receipt file exceeds maximum size of {max_mb} MB",
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    if not raw_bytes:
+        raise AppError(
+            "EMPTY_FILE",
+            "Receipt file is empty",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    return raw_filename, raw_bytes
+
+
+@router.post(
+    "/games/{game_id}/receipts",
+    response_model=PaymentReceiptResponse,
+    status_code=status.HTTP_201_CREATED,
 )
-_DATE_TOKEN_RE = re.compile(
-    r"^(?:\d{2}[./-]\d{2}(?:[./-]\d{2,4})?|\d{4}[./-]\d{2}[./-]\d{2})$"
-)
-
-
-def _get_ocr_api_key() -> str:
-    configured = getattr(settings, "ocr_space_api_key", None)
-    if isinstance(configured, str) and configured.strip():
-        return configured.strip()
-    return os.getenv("OCR_SPACE_API_KEY", "").strip()
-
-
-def _extract_receipt_amount(text: str) -> float | None:
-    if not text:
-        return None
-
-    prioritized: list[float] = []
-    fallback: list[float] = []
-
-    for line in text.splitlines():
-        line_clean = line.strip()
-        if not line_clean:
-            continue
-        has_context = bool(_CURRENCY_OR_TOTAL_RE.search(line_clean))
-
-        for match in re.finditer(
-            r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)",
-            line_clean,
-        ):
-            raw = match.group(1)
-            # Отсекаем токены, которые выглядят как даты (например, 13.12.2026)
-            start, end = match.span(1)
-            prev_ch = line_clean[start - 1] if start > 0 else ""
-            next_ch = line_clean[end] if end < len(line_clean) else ""
-            if prev_ch in "./-" or next_ch in "./-":
-                continue
-            if _DATE_TOKEN_RE.match(raw.strip()):
-                continue
-
-            normalized = raw.replace(" ", "").replace("\u00a0", "").replace(",", ".")
-            try:
-                value = round(float(normalized), 2)
-            except ValueError:
-                continue
-
-            if 10.0 <= value <= 5_000_000.0:
-                if has_context:
-                    prioritized.append(value)
-                else:
-                    fallback.append(value)
-
-    if prioritized:
-        return max(prioritized)
-    return max(fallback) if fallback else None
-
-
-def _extract_receipt_number(text: str) -> str | None:
-    if not text:
-        return None
-    match = re.search(
-        r"(?:чек|№|no\.?|ref|транзакц\w*|операц\w*)\s*[:#№-]?\s*([A-Za-z0-9][A-Za-z0-9\s-]{2,26})",
-        text,
-        flags=re.IGNORECASE,
+async def upload_game_receipt(
+    game_id: uuid.UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> PaymentReceiptResponse:
+    raw_filename, raw_bytes = await _read_upload_bytes(file)
+    service = _build_finance_service(session, bot=_get_bot(request))
+    receipt = await service.upload_receipt(
+        game_id=game_id,
+        tg_user_id=tg_user_id,
+        file_name=raw_filename,
+        content_type=(file.content_type or "").strip().lower(),
+        raw_bytes=raw_bytes,
     )
-    if not match:
-        return None
-    candidate = re.sub(r"\s+", "", match.group(1)).strip("-")
-    return candidate if len(candidate) >= 3 else None
+    return PaymentReceiptResponse.model_validate(receipt)
 
 
-async def _run_ocr_space(
-    file_bytes: bytes,
-    file_name: str,
-    content_type: str,
-) -> dict[str, Any]:
-    api_key = _get_ocr_api_key()
-    if not api_key:
-        return {
-            "raw_text": "",
-            "extracted_amount": None,
-            "receipt_number": None,
-            "ocr_warning": "OCR_SPACE_API_KEY не задан",
-        }
+@router.get("/games/{game_id}/receipts", response_model=list[PaymentReceiptResponse])
+async def list_game_receipts(
+    game_id: uuid.UUID,
+    request: Request,
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[PaymentReceiptResponse]:
+    service = _build_finance_service(session, bot=_get_bot(request))
+    receipts = await service.list_game_receipts(game_id, tg_user_id)
+    return [PaymentReceiptResponse.model_validate(r) for r in receipts]
 
-    ocr_warning: str | None = None
-    raw_text = ""
 
-    try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            response = await client.post(
-                OCR_SPACE_API_URL,
-                headers={"apikey": api_key},
-                data={
-                    "language": "rus",
-                    "isOverlayRequired": "false",
-                    "detectOrientation": "true",
-                    "scale": "true",
-                    "OCREngine": "2",
-                },
-                files={
-                    "file": (
-                        file_name or "receipt.jpg",
-                        file_bytes,
-                        content_type or "application/octet-stream",
-                    )
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
+@router.get("/player/{player_id}/balance", response_model=float)
+async def get_player_balance(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> float:
+    repo = PlayersRepository(session)
+    player = await repo.get_by_id(player_id)
+    if not player:
+        raise NotFoundError("Player not found")
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.get_player_balance(community_id, player_id)
 
-        if isinstance(payload, dict) and payload.get("IsErroredOnProcessing"):
-            err = payload.get("ErrorMessage")
-            if isinstance(err, list):
-                ocr_warning = "; ".join(str(item) for item in err if item)
-            elif err:
-                ocr_warning = str(err)
-            else:
-                ocr_warning = "Ошибка обработки чека в OCR.space"
-            logger.warning("OCR.space reported error: %s", ocr_warning)
 
-        parsed_results = payload.get("ParsedResults") if isinstance(payload, dict) else None
-        if isinstance(parsed_results, list):
-            chunks = [
-                str(item.get("ParsedText") or "").strip()
-                for item in parsed_results
-                if isinstance(item, dict) and item.get("ParsedText")
-            ]
-            raw_text = "\n".join(chunks).strip()
-    except Exception as exc:
-        ocr_warning = str(exc).strip() or exc.__class__.__name__
-        logger.warning("OCR.space request failed: %s", ocr_warning, exc_info=True)
+@router.get("/player/{player_id}/transactions", response_model=list[dict])
+async def list_player_transactions(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[dict]:
+    repo = PlayersRepository(session)
+    player = await repo.get_by_id(player_id)
+    if not player:
+        raise NotFoundError("Player not found")
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.list_player_transactions(community_id, player_id)
 
-    return {
-        "raw_text": raw_text,
-        "extracted_amount": _extract_receipt_amount(raw_text) if raw_text else None,
-        "receipt_number": _extract_receipt_number(raw_text) if raw_text else None,
-        "ocr_warning": ocr_warning,
-    }
+
+@router.post("/player/{player_id}/deposit", response_model=dict)
+async def player_deposit(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    amount: float = Query(...),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.player_deposit(
+        community_id=community_id,
+        player_id=player_id,
+        amount=amount,
+        actor_tg_user_id=tg_user_id,
+    )
+
+
+@router.post("/player/{player_id}/game-charge", response_model=dict)
+async def game_charge(
+    player_id: uuid.UUID,
+    request: Request,
+    community_id: uuid.UUID = Query(...),
+    amount: float = Query(...),
+    game_id: uuid.UUID = Query(...),
+    signup_id: uuid.UUID | None = Query(default=None),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    service = _build_finance_service(session, bot=_get_bot(request))
+    return await service.game_charge(
+        community_id=community_id,
+        player_id=player_id,
+        amount=amount,
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_tg_user_id=tg_user_id,
+    )
+
+
+@router.post("/check-deposit", response_model=CheckDepositResultResponse)
+async def process_check_deposit(
+    request: Request,
+    file: UploadFile = File(...),
+    community_id: uuid.UUID | None = Query(default=None),
+    player_id: uuid.UUID | None = Query(default=None),
+    game_id: uuid.UUID | None = Query(default=None),
+    community_id_form: uuid.UUID | None = Form(default=None, alias="community_id"),
+    player_id_form: uuid.UUID | None = Form(default=None, alias="player_id"),
+    game_id_form: uuid.UUID | None = Form(default=None, alias="game_id"),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> CheckDepositResultResponse:
+    resolved_community_id = community_id or community_id_form
+    resolved_player_id = player_id or player_id_form
+    resolved_game_id = game_id or game_id_form
+
+    if not resolved_community_id or not resolved_player_id:
+        raise AppError(
+            "MISSING_REQUIRED_FIELDS",
+            "community_id and player_id are required",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    raw_filename, raw_bytes = await _read_upload_bytes(file)
+    service = _build_finance_service(session, bot=_get_bot(request))
+    result = await service.process_check_deposit(
+        community_id=resolved_community_id,
+        player_id=resolved_player_id,
+        game_id=resolved_game_id,
+        receipt_file_bytes=raw_bytes,
+        receipt_file_name=raw_filename,
+        receipt_content_type=(file.content_type or "").strip().lower(),
+        actor_tg_user_id=tg_user_id,
+    )
+    return CheckDepositResultResponse.model_validate(result)

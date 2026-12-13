@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 import math
-from typing import Any
+from typing import Any, Literal
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from backend.app.domains.finance.models import ReceiptStatus
 
 _ALLOWED_RECEIPT_STATUSES = frozenset(item.value for item in ReceiptStatus)
+CheckDepositStatus = Literal["approved", "pending", "rejected"]
 
 
 class PaymentReceiptResponse(BaseModel):
@@ -50,6 +52,10 @@ class PaymentReceiptResponse(BaseModel):
         if value is None or isinstance(value, bool):
             return None
         try:
+            if isinstance(value, Decimal):
+                if not value.is_finite():
+                    raise ValueError("amount must be a finite number")
+                return float(value.quantize(Decimal("0.01")))
             parsed = float(value)
         except (TypeError, ValueError):
             return value
@@ -84,4 +90,29 @@ class PaymentReceiptResponse(BaseModel):
             if getattr(info, "field_name", "") == "file_name":
                 return cleaned or "receipt"
             return cleaned or None
+        return value
+
+
+class CheckDepositResultResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="allow")
+
+    success: bool
+    payment_status: CheckDepositStatus
+    duplicate: bool = False
+    extracted_amount: float | None = None
+    expected_amount: float | None = None
+    receipt_number: str | None = None
+    raw_text: str | None = None
+    ocr_warning: str | None = None
+    new_balance: float | None = None
+    transaction: dict[str, Any] | None = None
+    existing_transaction: dict[str, Any] | None = None
+    reason: str | None = None
+    message: str | None = None
+
+    @field_validator("payment_status", mode="before")
+    @classmethod
+    def _normalize_payment_status(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
         return value

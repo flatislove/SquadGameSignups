@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
+from decimal import Decimal
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
     DateTime,
@@ -76,7 +77,7 @@ class PaymentReceipt(Base):
 
     expected_recipient: Mapped[str | None] = mapped_column(String(256), nullable=True)
     detected_recipient: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     status: Mapped[str] = mapped_column(
@@ -127,9 +128,9 @@ class PlayerGroupDeposit(Base):
         index=True,
         nullable=False,
     )
-    balance: Mapped[float] = mapped_column(
+    balance: Mapped[Decimal] = mapped_column(
         Numeric(12, 2),
-        default=0.0,
+        default=Decimal("0.00"),
         server_default=text("0"),
         nullable=False,
     )
@@ -165,7 +166,7 @@ class DepositTransaction(Base):
         index=True,
         nullable=False,
     )
-    amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     txn_type: Mapped[str] = mapped_column(String(32), nullable=False)
     game_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

@@ -156,12 +156,14 @@ class FinanceRepository:
         rounded_balance = round(float(balance), 2)
         now_utc = datetime.now(timezone.utc)
         if record is None:
-            record = PlayerGroupDeposits(
-                community_id=community_id,
-                player_id=player_id,
-                balance=rounded_balance,
-                updated_at=now_utc,
-            )
+            kwargs: dict = {
+                "community_id": community_id,
+                "player_id": player_id,
+                "balance": rounded_balance,
+            }
+            if hasattr(PlayerGroupDeposits, "updated_at"):
+                kwargs["updated_at"] = now_utc
+            record = PlayerGroupDeposits(**kwargs)
             self.session.add(record)
         else:
             record.balance = rounded_balance
@@ -227,7 +229,7 @@ class FinanceRepository:
         txn = DepositTransactions(
             community_id=community_id,
             player_id=player_id,
-            amount=amount,
+            amount=round(float(amount), 2),
             txn_type=txn_type,
             game_id=game_id,
             game_signup_id=game_signup_id,

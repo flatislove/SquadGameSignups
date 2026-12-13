@@ -1,9 +1,19 @@
 import os
 import re
 from typing import Any
+
 import httpx
 
+from backend.app.core.config import settings
+
 OCR_SPACE_API_URL = "https://api.ocr.space/parse/image"
+
+
+def _get_ocr_api_key() -> str:
+    configured = getattr(settings, "ocr_space_api_key", None)
+    if isinstance(configured, str) and configured.strip():
+        return configured.strip()
+    return os.getenv("OCR_SPACE_API_KEY", "").strip()
 
 
 def _extract_receipt_amount(text: str) -> float | None:
@@ -37,7 +47,7 @@ async def _run_ocr_space(
     file_name: str,
     content_type: str,
 ) -> dict[str, Any]:
-    api_key = os.getenv("OCR_SPACE_API_KEY", "").strip()
+    api_key = _get_ocr_api_key()
     if not api_key:
         return {
             "raw_text": "",

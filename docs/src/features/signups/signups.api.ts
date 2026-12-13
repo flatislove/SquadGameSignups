@@ -70,6 +70,24 @@ export interface PlayerTransaction {
   created_at?: string | null;
 }
 
+export interface CheckDepositResponse {
+  success?: boolean;
+  duplicate?: boolean;
+  status?: PaymentStatus | string;
+  payment_status?: PaymentStatus | string;
+  auto_approved?: boolean;
+  reason?: string;
+  message?: string;
+  receipt_number?: string | null;
+  extracted_amount?: number | string | null;
+  recognized_amount?: number | string | null;
+  expected_amount?: number | string | null;
+  new_balance?: number | null;
+  raw_text?: string | null;
+  transaction?: PlayerTransaction | null;
+  existing_transaction?: Partial<PlayerTransaction> | null;
+}
+
 function encodeSegment(value: string): string {
   return encodeURIComponent(value.trim());
 }
@@ -280,6 +298,35 @@ export async function patchPaymentStatus(
       body: { payment_status: paymentStatus },
     }
   );
+}
+
+export async function postCheckDeposit(
+  params: {
+    communityId: string;
+    playerId: string;
+    gameId?: string | null;
+    file: File;
+  },
+  apiBaseUrl?: string,
+  token?: string,
+  initData?: string
+): Promise<CheckDepositResponse> {
+  const formData = new FormData();
+  formData.append("file", params.file);
+
+  const path = buildQueryPath("/finance/check-deposit", {
+    community_id: params.communityId,
+    player_id: params.playerId,
+    game_id: params.gameId ?? null,
+  });
+
+  return apiRequest<CheckDepositResponse>(path, {
+    method: "POST",
+    apiBaseUrl,
+    token: await resolveToken(token),
+    initData,
+    body: formData,
+  });
 }
 
 export async function postPlayerDeposit(

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { apiRequest } from "../../shared/api/http-client";
-import type {
-  PaymentStatus,
-  SignupParticipant,
+import {
+  postCheckDeposit,
+  type CheckDepositResponse,
+  type PaymentStatus,
+  type SignupParticipant,
 } from "../../features/signups/signups.api";
-import type { ReceiptCheckResponse } from "./SignupParticipantsList";
 import {
   PaymentReceiptModal,
   type ConfirmedReceiptPayload,
@@ -42,7 +42,7 @@ const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
   "rejected",
 ];
 
-function formatRecognizedAmount(resp?: ReceiptCheckResponse): string | null {
+function formatRecognizedAmount(resp?: CheckDepositResponse): string | null {
   const rawAmount = resp?.extracted_amount ?? resp?.recognized_amount;
   if (rawAmount === null || rawAmount === undefined || rawAmount === "") {
     return null;
@@ -50,7 +50,7 @@ function formatRecognizedAmount(resp?: ReceiptCheckResponse): string | null {
   return `Сумма в чеке: ${rawAmount}`;
 }
 
-function formatReceiptMeta(resp?: ReceiptCheckResponse): string | null {
+function formatReceiptMeta(resp?: CheckDepositResponse): string | null {
   const parts: string[] = [];
   const amountLabel = formatRecognizedAmount(resp);
   if (amountLabel) {
@@ -60,6 +60,13 @@ function formatReceiptMeta(resp?: ReceiptCheckResponse): string | null {
     parts.push(`№ ${String(resp.receipt_number).trim()}`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function resolveServerPaymentStatus(resp?: CheckDepositResponse): PaymentStatus {
+  const resolved = String(resp?.payment_status ?? resp?.status ?? "pending")
+    .trim()
+    .toLowerCase() as PaymentStatus;
+  return VALID_PAYMENT_STATUSES.includes(resolved) ? resolved : "pending";
 }
 
 export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
@@ -81,7 +88,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   >("idle");
 
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
-  const [ocrResponse, setOcrResponse] = useState<ReceiptCheckResponse | null>(
+  const [ocrResponse, setOcrResponse] = useState<CheckDepositResponse | null>(
     null,
   );
   const [pendingPaymentStatus, setPendingPaymentStatus] =
@@ -114,20 +121,20 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setConfirmingReceipt(false);
   };
 
-  const applyServerCheckResult = async (
-    resp: ReceiptCheckResponse,
+  const applyCheckResult = async (
+    resp: CheckDepositResponse,
     override?: ConfirmedReceiptPayload,
   ) => {
-    const resolvedStatus = String(
-      resp?.payment_status ?? resp?.status ?? "pending",
-    )
-      .trim()
-      .toLowerCase() as PaymentStatus;
-    const nextPaymentStatus: PaymentStatus = VALID_PAYMENT_STATUSES.includes(
-      resolvedStatus,
-    )
-      ? resolvedStatus
-      : "pending";
+    const serverStatus = resolveServerPaymentStatus(resp);
+    const hasManualDetails = Boolean(
+      override?.amount.trim() || override?.receiptNumber.trim(),
+    );
+    const nextPaymentStatus: PaymentStatus =
+      serverStatus === "approved"
+        ? "approved"
+        : override && hasManualDetails
+          ? "pending"
+          : serverStatus;
 
     try {
       await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
@@ -139,9 +146,12 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       override?.amount !== undefined ? override.amount : null;
     const effectiveNumber =
       override?.receiptNumber !== undefined ? override.receiptNumber : null;
+    const effectiveText =
+      override?.rawText !== undefined ? override.rawText : resp?.raw_text;
 
-    const mergedResp: ReceiptCheckResponse = {
+    const mergedResp: CheckDepositResponse = {
       ...resp,
+      ...(effectiveText !== undefined ? { raw_text: effectiveText } : {}),
       ...(effectiveAmount !== null && effectiveAmount !== ""
         ? { extracted_amount: effectiveAmount, recognized_amount: effectiveAmount }
         : {}),
@@ -169,10 +179,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       setCheckUploadStatus("success");
       setCheckUploadInfo(
         `${
-          resp?.message ||
-          (metaLabel
-            ? `Чек загружен. ${metaLabel}. Статус оплаты: на проверке.`
-            : "Чек загружен. Статус оплаты: на проверке.")
+          metaLabel
+            ? `Чек сохранён с данными: ${metaLabel}. Статус оплаты: на проверке.`
+            : resp?.message || "Чек загружен. Статус оплаты: на проверке."
         }${duplicateSuffix}`,
       );
     }
@@ -220,39 +229,20 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setCheckUploadStatus("uploading");
 
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const query = new URLSearchParams({
-        community_id: communityId,
-        player_id: userSignup.player_id,
-        game_id: gameId,
-      }).toString();
-
-      const resp = await apiRequest<ReceiptCheckResponse>(
-        `/finance/check-deposit?${query}`,
+      const resp = await postCheckDeposit(
         {
-          method: "POST",
-          apiBaseUrl,
-          token,
-          initData,
-          body: formData,
+          communityId,
+          playerId: userSignup.player_id,
+          gameId,
+          file,
         },
+        apiBaseUrl,
+        token,
+        initData,
       );
 
-      const resolvedStatus = String(
-        resp?.payment_status ?? resp?.status ?? "pending",
-      )
-        .trim()
-        .toLowerCase() as PaymentStatus;
-      const nextPaymentStatus: PaymentStatus = VALID_PAYMENT_STATUSES.includes(
-        resolvedStatus,
-      )
-        ? resolvedStatus
-        : "pending";
-
       setOcrResponse(resp);
-      setPendingPaymentStatus(nextPaymentStatus);
+      setPendingPaymentStatus(resolveServerPaymentStatus(resp));
       setOcrModalOpen(true);
     } catch (err: unknown) {
       const message =
@@ -276,7 +266,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     if (!ocrResponse) return;
     setConfirmingReceipt(true);
     try {
-      await applyServerCheckResult(ocrResponse, confirmed);
+      await applyCheckResult(ocrResponse, confirmed);
       setOcrModalOpen(false);
     } finally {
       setConfirmingReceipt(false);

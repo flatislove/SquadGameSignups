@@ -305,6 +305,7 @@ export async function postCheckDeposit(
     communityId: string;
     playerId: string;
     gameId?: string | null;
+    gameSignupId?: string | null;
     file: File;
   },
   apiBaseUrl?: string,
@@ -318,6 +319,7 @@ export async function postCheckDeposit(
     community_id: params.communityId,
     player_id: params.playerId,
     game_id: params.gameId ?? null,
+    game_signup_id: params.gameSignupId ?? null,
   });
 
   return apiRequest<CheckDepositResponse>(path, {

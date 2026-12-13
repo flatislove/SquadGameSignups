@@ -101,9 +101,13 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   });
 
   const handlePaymentStatusUpdated = async (
-    signupId: string,
+    targetId: string,
     paymentStatus: PaymentStatus,
+    meta?: { signupId?: string | null; playerId?: string | null },
   ) => {
+    const matchedSignupId = meta?.signupId ?? null;
+    const matchedPlayerId = meta?.playerId ?? null;
+
     queryClient.setQueryData(detailQueryKey, (prev: unknown) => {
       if (!prev || typeof prev !== "object") return prev;
       const typed = prev as {
@@ -113,20 +117,24 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
       if (!Array.isArray(typed.signups)) return prev;
       return {
         ...typed,
-        signups: typed.signups.map((item) =>
-          item.id === signupId ? { ...item, payment_status: paymentStatus } : item,
-        ),
+        signups: typed.signups.map((item) => {
+          const itemId = String(item.id ?? "");
+          const itemPlayerId = String(item.player_id ?? "");
+          const isMatch =
+            (matchedSignupId && itemId === matchedSignupId) ||
+            (matchedPlayerId && itemPlayerId === matchedPlayerId) ||
+            itemId === targetId ||
+            itemPlayerId === targetId;
+
+          return isMatch ? { ...item, payment_status: paymentStatus } : item;
+        }),
       };
     });
 
-    if (paymentStatus === "approved") {
-      await refreshState();
-    } else {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
-        queryClient.invalidateQueries({ queryKey: ["signup-group-games", "all"] }),
-      ]);
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
+      queryClient.invalidateQueries({ queryKey: ["signup-group-games", "all"] }),
+    ]);
   };
 
   const allSignups = detailQuery.data?.signups ?? [];
@@ -387,6 +395,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
               token={effectiveToken}
               initData={effectiveInitData}
               userSignup={userSignup}
+              confirmedList={confirmedList}
+              reserveList={reserveList}
               onPaymentStatusUpdated={handlePaymentStatusUpdated}
             />
           </div>

@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,46 @@ class FinanceService:
 
             self._games_service = GamesService(self.session, bot=self.bot)
         return self._games_service
+
+    async def _mark_game_signup_approved(
+        self,
+        *,
+        game_id: uuid.UUID | None,
+        player_id: uuid.UUID,
+        game_signup_id: uuid.UUID | None = None,
+    ) -> None:
+        if game_id is None and game_signup_id is None:
+            return
+
+        signups_tbl = sa.table(
+            "game_signups",
+            sa.column("id"),
+            sa.column("game_id"),
+            sa.column("player_id"),
+            sa.column("signup_status"),
+            sa.column("payment_status"),
+            sa.column("updated_at"),
+        )
+
+        conditions = [sa.literal_column("signup_status::text") != "cancelled"]
+        if game_signup_id is not None:
+            conditions.append(signups_tbl.c.id == game_signup_id)
+        else:
+            conditions.append(signups_tbl.c.game_id == game_id)
+            conditions.append(signups_tbl.c.player_id == player_id)
+
+        stmt = (
+            sa.update(signups_tbl)
+            .where(*conditions)
+            .values(
+                payment_status=sa.cast(
+                    sa.literal("approved"), sa.text("public.payment_status")
+                ),
+                updated_at=sa.func.timezone("utc", sa.func.now()),
+            )
+        )
+        await self.session.execute(stmt)
+        await self.session.commit()
 
     async def upload_receipt(
         self,
@@ -272,12 +313,13 @@ class FinanceService:
         community_id: uuid.UUID,
         player_id: uuid.UUID,
         game_id: uuid.UUID | None = None,
+        game_signup_id: uuid.UUID | None = None,
         receipt_file_bytes: bytes,
         receipt_file_name: str,
         receipt_content_type: str,
         actor_tg_user_id: int,
     ) -> dict:
-        return await self._check_deposit_service.process(
+        result = await self._check_deposit_service.process(
             community_id=community_id,
             player_id=player_id,
             game_id=game_id,
@@ -286,3 +328,10 @@ class FinanceService:
             receipt_content_type=receipt_content_type,
             actor_tg_user_id=actor_tg_user_id,
         )
+        if isinstance(result, dict) and str(result.get("payment_status") or "").lower() == "approved":
+            await self._mark_game_signup_approved(
+                game_id=game_id,
+                player_id=player_id,
+                game_signup_id=game_signup_id,
+            )
+        return result

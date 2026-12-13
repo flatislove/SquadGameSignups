@@ -5,6 +5,7 @@ from typing import Any
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -63,6 +64,45 @@ async def _get_community_player_or_404(
     if player_community_id is not None and player_community_id != community_id:
         raise NotFoundError("Player not found in community")
     return player
+
+
+async def _mark_game_signup_approved(
+    session: AsyncSession,
+    *,
+    game_id: uuid.UUID | None,
+    player_id: uuid.UUID,
+    signup_id: uuid.UUID | None = None,
+) -> None:
+    if game_id is None and signup_id is None:
+        return
+
+    signups_tbl = sa.table(
+        "game_signups",
+        sa.column("id"),
+        sa.column("game_id"),
+        sa.column("player_id"),
+        sa.column("signup_status"),
+        sa.column("payment_status"),
+        sa.column("updated_at"),
+    )
+
+    conditions = [sa.literal_column("signup_status::text") != "cancelled"]
+    if signup_id is not None:
+        conditions.append(signups_tbl.c.id == signup_id)
+    else:
+        conditions.append(signups_tbl.c.game_id == game_id)
+        conditions.append(signups_tbl.c.player_id == player_id)
+
+    stmt = (
+        sa.update(signups_tbl)
+        .where(*conditions)
+        .values(
+            payment_status=sa.cast(sa.literal("approved"), sa.text("public.payment_status")),
+            updated_at=sa.func.timezone("utc", sa.func.now()),
+        )
+    )
+    await session.execute(stmt)
+    await session.commit()
 
 
 @router.post(
@@ -182,15 +222,18 @@ async def process_check_deposit(
     community_id: uuid.UUID | None = Query(default=None),
     player_id: uuid.UUID | None = Query(default=None),
     game_id: uuid.UUID | None = Query(default=None),
+    game_signup_id: uuid.UUID | None = Query(default=None),
     community_id_form: uuid.UUID | None = Form(default=None, alias="community_id"),
     player_id_form: uuid.UUID | None = Form(default=None, alias="player_id"),
     game_id_form: uuid.UUID | None = Form(default=None, alias="game_id"),
+    game_signup_id_form: uuid.UUID | None = Form(default=None, alias="game_signup_id"),
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CheckDepositResultResponse:
     resolved_community_id = community_id or community_id_form
     resolved_player_id = player_id or player_id_form
     resolved_game_id = game_id or game_id_form
+    resolved_signup_id = game_signup_id or game_signup_id_form
 
     if not resolved_community_id or not resolved_player_id:
         raise AppError(
@@ -210,4 +253,14 @@ async def process_check_deposit(
         receipt_content_type=(file.content_type or "").strip().lower(),
         actor_tg_user_id=tg_user_id,
     )
+
+    result_dict = result if isinstance(result, dict) else {}
+    if str(result_dict.get("payment_status") or "").lower() == "approved":
+        await _mark_game_signup_approved(
+            session,
+            game_id=resolved_game_id,
+            player_id=resolved_player_id,
+            signup_id=resolved_signup_id,
+        )
+
     return CheckDepositResultResponse.model_validate(result)

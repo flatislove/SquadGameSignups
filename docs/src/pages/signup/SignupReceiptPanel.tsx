@@ -28,6 +28,12 @@ interface SignupReceiptPanelProps {
   onPaymentStatusUpdated: (
     targetId: string,
     paymentStatus: PaymentStatus,
+    meta?: {
+      signupId?: string | null;
+      playerId?: string | null;
+      amount?: string;
+      receiptNumber?: string;
+    },
   ) => Promise<unknown>;
 }
 
@@ -70,6 +76,20 @@ function resolveServerPaymentStatus(resp?: CheckDepositResponse): PaymentStatus 
     .trim()
     .toLowerCase() as PaymentStatus;
   return VALID_PAYMENT_STATUSES.includes(resolved) ? resolved : "pending";
+}
+
+function findSignupIdByPlayerId(
+  playerId: string | null | undefined,
+  confirmedList: SignupParticipant[],
+  reserveList: SignupParticipant[],
+  fallbackSignupId: string | null,
+): string | null {
+  if (!playerId) return fallbackSignupId;
+  const all = [...confirmedList, ...reserveList];
+  const matched = all.find(
+    (p) => String(p.player_id ?? "") === String(playerId),
+  );
+  return matched?.id ?? fallbackSignupId;
 }
 
 export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
@@ -160,17 +180,29 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           ? "pending"
           : serverStatus;
 
-    const targetId =
+    const resolvedPlayerId =
       override?.targetPlayerId && override.targetPlayerId.trim()
         ? override.targetPlayerId.trim()
-        : playerId || signupId;
+        : playerId;
+    const resolvedSignupId = findSignupIdByPlayerId(
+      resolvedPlayerId,
+      confirmedList,
+      reserveList,
+      signupId,
+    );
+    const targetId = resolvedPlayerId || resolvedSignupId || signupId;
     const targetName =
       override?.targetPlayerName && override.targetPlayerName.trim()
         ? override.targetPlayerName.trim()
         : currentUserName;
 
     try {
-      await onPaymentStatusUpdated(targetId, nextPaymentStatus);
+      await onPaymentStatusUpdated(targetId, nextPaymentStatus, {
+        signupId: resolvedSignupId,
+        playerId: resolvedPlayerId,
+        amount: override?.amount?.trim(),
+        receiptNumber: override?.receiptNumber?.trim(),
+      });
     } catch {
       // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
     }

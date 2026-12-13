@@ -43,7 +43,8 @@ export interface AnnouncementUpdateRequest {
   organizer?: string | null;
   payment_details?: string | null;
   payment_reminders?: PaymentReminderPayload[];
-  target_chat_id?: number;
+  target_chat_id?: number | null;
+  target_chat_ids?: number[];
   publish_mode?: AnnouncementPublishMode;
   publish_at?: string | null;
   status?: AnnouncementStatus;
@@ -90,7 +91,7 @@ function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
   if (Array.isArray(raw)) {
     return raw as AnnouncementResponse[];
   }
-  if (raw && typeof raw === "object") {
+  if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
     if (Array.isArray(obj.items)) {
       return obj.items as AnnouncementResponse[];
@@ -98,7 +99,7 @@ function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
     if (Array.isArray(obj.announcements)) {
       return obj.announcements as AnnouncementResponse[];
     }
-    if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) {
+    if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) {
       const nested = obj.data as Record<string, unknown>;
       if (Array.isArray(nested.items)) {
         return nested.items as AnnouncementResponse[];
@@ -121,10 +122,7 @@ export async function fetchCommunityAnnouncements(
 ): Promise<AnnouncementResponse[]> {
   const encodedId = encodeURIComponent(communityId.trim());
   const url = resolveAnnouncementsUrl(`/announcements/community/${encodedId}`, apiBaseUrl);
-  const raw = await (apiRequest as <T>(
-    targetUrl: string,
-    init: Record<string, unknown>,
-  ) => Promise<T>)(url, {
+  const raw = await apiRequest<unknown>(url, {
     method: 'GET',
     token,
   });
@@ -137,10 +135,7 @@ export function createAnnouncement(
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
   const url = resolveAnnouncementsUrl('/announcements', apiBaseUrl);
-  return (apiRequest as <T>(
-    targetUrl: string,
-    init: Record<string, unknown>,
-  ) => Promise<T>)(url, {
+  return apiRequest<AnnouncementResponse>(url, {
     method: 'POST',
     body: payload,
     token,
@@ -155,10 +150,7 @@ export function updateAnnouncement(
 ): Promise<AnnouncementResponse> {
   const encodedId = encodeURIComponent(announcementId.trim());
   const url = resolveAnnouncementsUrl(`/announcements/${encodedId}`, apiBaseUrl);
-  return (apiRequest as <T>(
-    targetUrl: string,
-    init: Record<string, unknown>,
-  ) => Promise<T>)(url, {
+  return apiRequest<AnnouncementResponse>(url, {
     method: 'PATCH',
     body: payload,
     token,
@@ -172,10 +164,7 @@ export function deleteAnnouncement(
 ): Promise<void> {
   const encodedId = encodeURIComponent(announcementId.trim());
   const url = resolveAnnouncementsUrl(`/announcements/${encodedId}`, apiBaseUrl);
-  return (apiRequest as <T>(
-    targetUrl: string,
-    init: Record<string, unknown>,
-  ) => Promise<T>)(url, {
+  return apiRequest<void>(url, {
     method: 'DELETE',
     token,
   });

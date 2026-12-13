@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { Venue } from "../../features/venues/venues.api";
 import {
   ACCENT_COLOR,
@@ -46,13 +46,22 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 }) => {
   const disabled = !isManager || isSaving || !hasToken;
   const formRecord = form as PresetFormState & Record<string, unknown>;
-  const hasWeekdayField = "game_day_weekday" in formRecord;
-  const hasUseScoreboardField = "use_scoreboard" in formRecord;
   const weekdayValue =
     formRecord.game_day_weekday === null || formRecord.game_day_weekday === undefined
       ? ""
       : String(formRecord.game_day_weekday);
   const useScoreboardValue = Boolean(formRecord.use_scoreboard);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSaving) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, isSaving]);
 
   return (
     <form onSubmit={onSubmit} className="d-grid gap-3">
@@ -107,28 +116,26 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
             </select>
           </div>
 
-          {hasWeekdayField && (
-            <div>
-              <label className="form-label small mb-1">День недели</label>
-              <select
-                className="form-select form-select-sm bg-body-tertiary text-light border-secondary-subtle"
-                disabled={disabled}
-                value={weekdayValue}
-                onChange={(e) =>
-                  onChange({
-                    ...form,
-                    game_day_weekday: e.target.value === "" ? null : Number(e.target.value),
-                  } as PresetFormState)
-                }
-              >
-                {WEEKDAY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <div>
+            <label className="form-label small mb-1">День недели</label>
+            <select
+              className="form-select form-select-sm bg-body-tertiary text-light border-secondary-subtle"
+              disabled={disabled}
+              value={weekdayValue}
+              onChange={(e) =>
+                onChange({
+                  ...form,
+                  game_day_weekday: e.target.value === "" ? null : Number(e.target.value),
+                } as PresetFormState)
+              }
+            >
+              {WEEKDAY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="row g-2">
             <div className="col-6">
@@ -206,38 +213,36 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
             />
           </div>
 
-          {hasUseScoreboardField && (
-            <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
-              <input
-                id="preset-use-scoreboard"
-                type="checkbox"
-                role="switch"
-                className="form-check-input ms-0"
-                style={{
-                  width: "2.4em",
-                  height: "1.25em",
-                  cursor: !disabled ? "pointer" : "default",
-                  backgroundColor: useScoreboardValue ? ACCENT_COLOR : "#2b3035",
-                  borderColor: useScoreboardValue ? DARK_INK_COLOR : "#6c757d",
-                }}
-                disabled={disabled}
-                checked={useScoreboardValue}
-                onChange={(e) =>
-                  onChange({
-                    ...form,
-                    use_scoreboard: e.target.checked,
-                  } as PresetFormState)
-                }
-              />
-              <label
-                htmlFor="preset-use-scoreboard"
-                className="form-check-label small"
-                style={{ cursor: !disabled ? "pointer" : "default" }}
-              >
-                Использовать табло
-              </label>
-            </div>
-          )}
+          <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
+            <input
+              id="preset-use-scoreboard"
+              type="checkbox"
+              role="switch"
+              className="form-check-input ms-0"
+              style={{
+                width: "2.4em",
+                height: "1.25em",
+                cursor: !disabled ? "pointer" : "default",
+                backgroundColor: useScoreboardValue ? ACCENT_COLOR : "#2b3035",
+                borderColor: useScoreboardValue ? DARK_INK_COLOR : "#6c757d",
+              }}
+              disabled={disabled}
+              checked={useScoreboardValue}
+              onChange={(e) =>
+                onChange({
+                  ...form,
+                  use_scoreboard: e.target.checked,
+                } as PresetFormState)
+              }
+            />
+            <label
+              htmlFor="preset-use-scoreboard"
+              className="form-check-label small"
+              style={{ cursor: !disabled ? "pointer" : "default" }}
+            >
+              Использовать табло
+            </label>
+          </div>
 
           <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
             <input

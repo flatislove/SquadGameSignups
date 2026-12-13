@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 export interface SwipeDigitZoneProps {
   ariaLabel: string;
@@ -40,6 +40,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   const startXRef = useRef<number | null>(null);
   const firedRef = useRef<boolean>(false);
   const digitRef = useRef<HTMLDivElement | null>(null);
+  const [isSwiping, setIsSwiping] = useState<boolean>(false);
 
   const SWIPE_THRESHOLD = 18;
 
@@ -74,6 +75,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
     startXRef.current = e.clientX;
     firedRef.current = false;
+    setIsSwiping(true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -100,6 +102,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     }
     startXRef.current = null;
     firedRef.current = false;
+    setIsSwiping(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -131,7 +134,7 @@ export const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
         onPointerCancel={finishPointer}
         onKeyDown={handleKeyDown}
         style={{
-          touchAction: "pan-y",
+          touchAction: isSwiping ? "none" : "pan-y",
           fontVariantNumeric: "tabular-nums",
         }}
         className="card bg-body-tertiary border border-secondary-subtle rounded-3 py-3 px-2 user-select-none d-flex align-items-center justify-content-center"

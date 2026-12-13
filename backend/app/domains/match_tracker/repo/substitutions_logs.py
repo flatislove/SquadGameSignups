@@ -157,6 +157,42 @@ class SubstitutionsLogsRepoMixin:
             raise RuntimeError("Failed to insert action log into public.game_action_logs")
         return dict(row)
 
+    async def update_action_log(
+        self,
+        game_id: UUID,
+        action_log_id: UUID,
+        *,
+        match_id: UUID | None,
+        action_id: UUID,
+        player_id: UUID | None,
+        details: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        row = (
+            await self._session.execute(
+                text(
+                    """
+                    UPDATE public.game_action_logs
+                    SET
+                        match_id = :match_id,
+                        action_id = :action_id,
+                        player_id = :player_id,
+                        details = CAST(:details AS jsonb)
+                    WHERE id = :log_id AND game_id = :game_id
+                    RETURNING id, game_id, match_id, action_id, player_id, details, created_at
+                    """
+                ),
+                {
+                    "log_id": str(action_log_id),
+                    "game_id": str(game_id),
+                    "match_id": str(match_id) if match_id is not None else None,
+                    "action_id": str(action_id),
+                    "player_id": str(player_id) if player_id is not None else None,
+                    "details": _serialize_details(details),
+                },
+            )
+        ).mappings().first()
+        return dict(row) if row is not None else None
+
     async def delete_action_log(self, game_id: UUID, action_log_id: UUID) -> bool:
         deleted = (
             await self._session.execute(

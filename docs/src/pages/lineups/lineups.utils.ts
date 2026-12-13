@@ -32,7 +32,7 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
-  return UUID_RE.test(value);
+  return UUID_RE.test(value.trim());
 }
 
 export const DEFAULT_LINEUP_TEAMS: LineupTeam[] = [
@@ -69,13 +69,20 @@ export function buildFallbackBalanceVariants(
 ): BalanceVariant[] {
   if (playerIds.length === 0 || teamCount < 2) return [];
 
+  const uniquePlayerIds = Array.from(new Set(playerIds));
+  if (uniquePlayerIds.length === 0) return [];
+
   const variants: BalanceVariant[] = [];
   const seenSignatures = new Set<string>();
 
-  for (let shift = 0; shift < playerIds.length && variants.length < 5; shift++) {
+  for (
+    let shift = 0;
+    shift < uniquePlayerIds.length && variants.length < 5;
+    shift++
+  ) {
     const rotated = [
-      ...playerIds.slice(shift),
-      ...playerIds.slice(0, shift),
+      ...uniquePlayerIds.slice(shift),
+      ...uniquePlayerIds.slice(0, shift),
     ];
     const buckets: string[][] = Array.from({ length: teamCount }, () => []);
     rotated.forEach((pid, index) => {

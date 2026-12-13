@@ -166,9 +166,9 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
                       className="badge rounded-pill border"
                       style={{
                         ...RUSSO_ONE_STYLE,
-                        backgroundColor: isMainFull ? ACCENT_COLOR : "#0d6efd",
-                        borderColor: isMainFull ? DARK_INK_COLOR : "#0d6efd",
-                        color: isMainFull ? DARK_INK_COLOR : "#ffffff",
+                        backgroundColor: isMainFull ? ACCENT_COLOR : DARK_INK_COLOR,
+                        borderColor: isMainFull ? DARK_INK_COLOR : ACCENT_COLOR,
+                        color: isMainFull ? DARK_INK_COLOR : ACCENT_COLOR,
                       }}
                     >
                       {confirmedCount}/{game.player_limit}

@@ -1,4 +1,11 @@
 import React, { useEffect } from "react";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../live_match/matchPage.types";
 import type { LineupTeam, SignupPlayer } from "../lineups/GameLineupsPage";
 
 export interface LineupPlayerPickerModalProps {
@@ -8,36 +15,6 @@ export interface LineupPlayerPickerModalProps {
   onTogglePlayer: (playerId: string) => void;
   onClose: () => void;
   onConfirm: () => void;
-}
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
 }
 
 export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = ({
@@ -120,17 +97,33 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                             ? "border-warning bg-body-tertiary"
                             : "border-secondary bg-body-tertiary"
                         }`}
+                        style={
+                          checked
+                            ? { borderColor: ACCENT_COLOR, color: "#f8f9fa" }
+                            : undefined
+                        }
                       >
                         <input
                           type="checkbox"
-                          className="form-check-input mt-0"
+                          className="form-check-input mt-0 flex-shrink-0"
+                          style={
+                            checked
+                              ? {
+                                  backgroundColor: ACCENT_COLOR,
+                                  borderColor: ACCENT_COLOR,
+                                }
+                              : undefined
+                          }
                           checked={checked}
                           onChange={() => onTogglePlayer(player.id)}
                         />
-                        <div className="min-w-0">
+                        <div className="flex-grow-1 min-w-0 overflow-hidden">
                           <div className="fw-semibold text-truncate">{player.name}</div>
                           {player.username && (
-                            <div className="small text-body-secondary text-truncate">
+                            <div
+                              className="small text-truncate"
+                              style={{ color: checked ? ACCENT_COLOR : "#adb5bd" }}
+                            >
                               {player.username}
                             </div>
                           )}
@@ -145,7 +138,12 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                 <button
                   type="button"
                   className="btn flex-fill py-2 text-uppercase"
-                  style={PRIMARY_BTN_STYLE}
+                  style={{
+                    ...RUSSO_ONE_STYLE,
+                    backgroundColor: "#1e2024",
+                    borderColor: "#6c757d",
+                    color: "#f8f9fa",
+                  }}
                   onClick={onClose}
                 >
                   Отмена
@@ -153,7 +151,11 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                 <button
                   type="button"
                   className="btn flex-fill py-2 text-uppercase"
-                  style={{ ...PRIMARY_BTN_STYLE, fontVariantNumeric: "tabular-nums" }}
+                  style={{
+                    ...PRIMARY_BTN_STYLE,
+                    color: DARK_INK_COLOR,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
                   onClick={onConfirm}
                 >
                   Сохранить ({selectedIds.length})

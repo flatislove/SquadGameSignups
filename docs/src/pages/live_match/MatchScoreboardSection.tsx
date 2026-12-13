@@ -25,7 +25,7 @@ export interface MatchScoreboardSectionProps {
   onSwipeDelta: (side: "left" | "right", delta: number) => void;
 }
 
-interface SwipeDigitZoneProps {
+interface ScoreboardSwipeZoneProps {
   side: "left" | "right";
   label: string;
   value: number;
@@ -33,7 +33,7 @@ interface SwipeDigitZoneProps {
   onSwipeDelta: (side: "left" | "right", delta: number) => void;
 }
 
-const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
+const ScoreboardSwipeZone: React.FC<ScoreboardSwipeZoneProps> = ({
   side,
   label,
   value,
@@ -41,18 +41,21 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   onSwipeDelta,
 }) => {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const startXRef = useRef<number | null>(null);
+  const startPosRef = useRef<{ x: number; y: number } | null>(null);
   const triggeredRef = useRef<boolean>(false);
   const cleanupPointerListenersRef = useRef<(() => void) | null>(null);
   const threshold = 16;
 
   const tryStep = useCallback(
-    (dx: number) => {
-      if (startXRef.current === null || triggeredRef.current) return;
-      if (dx >= threshold) {
+    (clientX: number, clientY: number) => {
+      if (!startPosRef.current || triggeredRef.current) return;
+      const dx = clientX - startPosRef.current.x;
+      const dy = clientY - startPosRef.current.y;
+
+      if (dx >= threshold || dy <= -threshold) {
         triggeredRef.current = true;
         onSwipeDelta(side, 1);
-      } else if (dx <= -threshold) {
+      } else if (dx <= -threshold || dy >= threshold) {
         triggeredRef.current = true;
         onSwipeDelta(side, -1);
       }
@@ -68,22 +71,27 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length > 0) {
-        startXRef.current = e.touches[0].clientX;
+        startPosRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+        };
         triggeredRef.current = false;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (startXRef.current === null || e.touches.length === 0) return;
-      const dx = e.touches[0].clientX - startXRef.current;
-      if (Math.abs(dx) >= 6 && e.cancelable) {
+      if (!startPosRef.current || e.touches.length === 0) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - startPosRef.current.x;
+      const dy = touch.clientY - startPosRef.current.y;
+      if ((Math.abs(dx) >= 6 || Math.abs(dy) >= 6) && e.cancelable) {
         e.preventDefault();
       }
-      tryStep(dx);
+      tryStep(touch.clientX, touch.clientY);
     };
 
     const onTouchEnd = () => {
-      startXRef.current = null;
+      startPosRef.current = null;
       triggeredRef.current = false;
     };
 
@@ -111,16 +119,16 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
     if (e.pointerType === "touch") return;
     cleanupPointerListenersRef.current?.();
 
-    startXRef.current = e.clientX;
+    startPosRef.current = { x: e.clientX, y: e.clientY };
     triggeredRef.current = false;
 
     const onWindowPointerMove = (ev: PointerEvent) => {
-      if (startXRef.current === null) return;
-      tryStep(ev.clientX - startXRef.current);
+      if (!startPosRef.current) return;
+      tryStep(ev.clientX, ev.clientY);
     };
 
     const cleanup = () => {
-      startXRef.current = null;
+      startPosRef.current = null;
       triggeredRef.current = false;
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", cleanup);
@@ -135,10 +143,10 @@ const SwipeDigitZone: React.FC<SwipeDigitZoneProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowRight") {
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
       e.preventDefault();
       onSwipeDelta(side, 1);
-    } else if (e.key === "ArrowLeft") {
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
       e.preventDefault();
       onSwipeDelta(side, -1);
     }
@@ -197,7 +205,7 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
     <div data-bs-theme="dark" className="text-light">
       <div className="row g-2 align-items-center mb-2">
         <div className="col">
-          <SwipeDigitZone
+          <ScoreboardSwipeZone
             side="left"
             label={getTeamName(leftTeamId) || "K1"}
             value={scoreLeft}
@@ -212,7 +220,7 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
           :
         </div>
         <div className="col">
-          <SwipeDigitZone
+          <ScoreboardSwipeZone
             side="right"
             label={getTeamName(rightTeamId) || "K2"}
             value={scoreRight}

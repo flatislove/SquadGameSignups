@@ -69,6 +69,14 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
+  useEffect(() => {
+    setConfirmCancel(false);
+    setCheckFile(null);
+    setCheckUploadStatus("idle");
+    setCheckUploadError(null);
+    setCheckUploadInfo(null);
+  }, [gameId]);
+
   const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
   const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
   const effectiveInitData = session.initDataRaw || undefined;
@@ -426,8 +434,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             {!isGameClosed && (
               <button
                 type="button"
-                className="btn btn-outline-danger btn-sm w-100 py-2 text-uppercase"
-                style={RUSSO_ONE_STYLE}
+                className="btn w-100 py-2 text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 disabled={cancelMutation.isPending}
                 onClick={() => setConfirmCancel(true)}
               >

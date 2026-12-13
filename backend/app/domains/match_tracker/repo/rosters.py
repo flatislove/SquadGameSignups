@@ -165,6 +165,19 @@ class RostersRepoMixin:
             {"game_id": str(game_id), "team_id": str(team_id)},
         )
 
+    async def delete_game_team(self, game_id: UUID, team_id: UUID) -> bool:
+        await self.delete_team_lineups(game_id, team_id)
+        result = await self._session.execute(
+            text(
+                """
+                DELETE FROM public.game_teams
+                WHERE id = :team_id AND game_id = :game_id
+                """
+            ),
+            {"team_id": str(team_id), "game_id": str(game_id)},
+        )
+        return bool(getattr(result, "rowcount", 0))
+
     async def upsert_game_lineup(self, game_id: UUID, team_id: UUID, player_id: UUID) -> None:
         await self._session.execute(
             text(

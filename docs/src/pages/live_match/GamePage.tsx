@@ -308,6 +308,7 @@ export const GamePage: React.FC<GamePageProps> = ({
       <GamesListPage
         apiBaseUrl={resolvedApiBaseUrl}
         communityId={community.id}
+        token={authToken}
         onBack={onBack}
         onSelectGame={(game) => {
           void handleGameSelect(game);

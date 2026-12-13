@@ -186,11 +186,13 @@ export function useAnnouncementForm({
     setReminders((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const reset = () => {
+  const reset = (keepNotice = false) => {
     setEditing(null);
     setReminderAt("");
     setError(null);
-    setNotice(null);
+    if (!keepNotice) {
+      setNotice(null);
+    }
     if (defaultPreset) {
       applyPresetToForm(defaultPreset);
     } else {
@@ -280,9 +282,15 @@ export function useAnnouncementForm({
       return;
     }
 
-    if (publishMode === "scheduled" && !publishAt) {
-      setError("Укажите день и время публикации для запланированного анонса.");
-      return;
+    if (publishMode === "scheduled") {
+      if (!publishAt) {
+        setError("Укажите день и время публикации для запланированного анонса.");
+        return;
+      }
+      if (Number.isNaN(new Date(publishAt).getTime())) {
+        setError("Указана некорректная дата публикации для анонса.");
+        return;
+      }
     }
 
     const parsedSlots = Number(slotsCount);
@@ -355,7 +363,7 @@ export function useAnnouncementForm({
 
       const wasEditing = Boolean(editing);
       await onSaved(wasEditing, isScheduled);
-      reset();
+      reset(true);
       setNotice(
         wasEditing
           ? "Анонс обновлён."

@@ -1,4 +1,11 @@
 import React, { useEffect } from "react";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../live_match/matchPage.types";
 import type {
   BalanceVariant,
   LineupTeam,
@@ -14,36 +21,6 @@ export interface LineupBalanceModalProps {
   onSelectVariant: (index: number) => void;
   onApplyVariant: (index: number) => void;
   onClose: () => void;
-}
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
 }
 
 export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
@@ -62,6 +39,12 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
+  const triggerApply = (idx: number) => {
+    if (isBusy) return;
+    onSelectVariant(idx);
+    onApplyVariant(idx);
+  };
+
   return (
     <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
@@ -69,6 +52,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
         className="modal show d-block"
         tabIndex={-1}
         role="dialog"
+        aria-modal="true"
         onClick={onClose}
       >
         <div
@@ -94,21 +78,23 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                   <div
                     key={idx}
                     role="button"
-                    tabIndex={0}
+                    tabIndex={isBusy ? -1 : 0}
+                    aria-disabled={isBusy}
                     className={`p-3 mb-3 rounded-3 border ${
                       isSelected
                         ? "border-warning bg-body-tertiary"
                         : "border-secondary bg-body-tertiary"
                     }`}
-                    onClick={() => {
-                      onSelectVariant(idx);
-                      onApplyVariant(idx);
+                    style={{
+                      borderColor: isSelected ? ACCENT_COLOR : undefined,
+                      opacity: isBusy ? 0.65 : 1,
+                      cursor: isBusy ? "not-allowed" : "pointer",
                     }}
+                    onClick={() => triggerApply(idx)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        onSelectVariant(idx);
-                        onApplyVariant(idx);
+                        triggerApply(idx);
                       }
                     }}
                   >
@@ -123,6 +109,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                           backgroundColor: ACCENT_COLOR,
                           borderColor: DARK_INK_COLOR,
                           color: DARK_INK_COLOR,
+                          fontVariantNumeric: "tabular-nums",
                         }}
                       >
                         Разброс: {variant.rating_spread.toFixed(1)}
@@ -140,7 +127,10 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                           <div key={tIdx} className={`${colClass} mb-2`}>
                             <div
                               className="small text-body-secondary mb-1 text-uppercase"
-                              style={RUSSO_ONE_STYLE}
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                fontVariantNumeric: "tabular-nums",
+                              }}
                             >
                               {teamLabel}
                               {ratingLabel}
@@ -171,7 +161,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                 type="button"
                 className="btn text-uppercase"
                 style={PRIMARY_BTN_STYLE}
-                onClick={() => onApplyVariant(selectedVariantIndex)}
+                onClick={() => triggerApply(selectedVariantIndex)}
                 disabled={isBusy}
               >
                 Применить выбранный вариант

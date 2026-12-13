@@ -45,6 +45,13 @@ function ensureRussoOneFontLoaded(): void {
   document.head.appendChild(link);
 }
 
+function sanitizeScoreInput(raw: string): string {
+  if (raw === "") return "";
+  const parsed = Number(raw);
+  if (Number.isNaN(parsed)) return "";
+  return String(Math.max(0, Math.floor(parsed)));
+}
+
 export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
   matchNumber,
   leftTeamId,
@@ -148,7 +155,9 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     className="form-control form-control-lg bg-body-tertiary text-light border-secondary text-center"
                     style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreLeft}
-                    onChange={(e) => onChangeFinalScoreLeft(e.target.value)}
+                    onChange={(e) =>
+                      onChangeFinalScoreLeft(sanitizeScoreInput(e.target.value))
+                    }
                   />
                 </div>
                 <div className="col-6">
@@ -168,7 +177,9 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                     className="form-control form-control-lg bg-body-tertiary text-light border-secondary text-center"
                     style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
                     value={finalScoreRight}
-                    onChange={(e) => onChangeFinalScoreRight(e.target.value)}
+                    onChange={(e) =>
+                      onChangeFinalScoreRight(sanitizeScoreInput(e.target.value))
+                    }
                   />
                 </div>
               </div>

@@ -202,7 +202,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                        className="btn btn-sm btn-danger d-inline-flex align-items-center justify-content-center p-2"
                         title="Удалить"
                         aria-label="Удалить"
                         aria-expanded={isConfirmingDelete}

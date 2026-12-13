@@ -218,13 +218,18 @@ export function useMatchTrackerController({
       }
 
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (typeof data.url === "string" && data.url.trim()) {
-        setLiveTableUrl(data.url.trim());
-      } else if (
-        typeof data.live_table_url === "string" &&
-        data.live_table_url.trim()
-      ) {
-        setLiveTableUrl(data.live_table_url.trim());
+      const resolvedUrl =
+        typeof data.url === "string" && data.url.trim()
+          ? data.url.trim()
+          : typeof data.live_table_url === "string" &&
+              data.live_table_url.trim()
+            ? data.live_table_url.trim()
+            : null;
+      if (resolvedUrl) {
+        setLiveTableUrl(resolvedUrl);
+        wsState.setWorkspace((prev) =>
+          prev ? { ...prev, live_table_url: resolvedUrl } : prev
+        );
       }
       setLiveTableStatus(
         typeof data.message === "string" && data.message.trim()
@@ -247,12 +252,7 @@ export function useMatchTrackerController({
     isPublishingLiveTable,
     sync,
     token,
-    wsState.activeMatchId,
-    wsState.leftTeamId,
-    wsState.matchNumber,
-    wsState.rightTeamId,
-    wsState.scoreLeft,
-    wsState.scoreRight,
+    wsState,
   ]);
 
   const handleSelectAction = async (action: CommunityActionItem) => {
@@ -304,6 +304,7 @@ export function useMatchTrackerController({
 
     if (isUuid(action.id)) {
       try {
+        const authToken = await resolveAuthToken(token);
         const resolvedMatchId = await sync.ensureLiveMatchId({
           nextLeft,
           nextRight,
@@ -326,7 +327,7 @@ export function useMatchTrackerController({
               score_right: nextRight,
             },
           },
-          { apiBaseUrl }
+          { apiBaseUrl, token: authToken || undefined }
         );
         wsState.setLogs((old) =>
           old.map((entry) =>
@@ -362,6 +363,7 @@ export function useMatchTrackerController({
       isUuid(replacement.id)
     ) {
       try {
+        const authToken = await resolveAuthToken(token);
         const resolvedMatchId = await sync.ensureLiveMatchId({
           nextLeft: wsState.scoreLeft,
           nextRight: wsState.scoreRight,
@@ -380,7 +382,7 @@ export function useMatchTrackerController({
             played_full_set: false,
             credit_player_id: outgoing.id,
           },
-          { apiBaseUrl }
+          { apiBaseUrl, token: authToken || undefined }
         );
         if (createdSub.match_id) {
           wsState.setActiveMatchId(createdSub.match_id);
@@ -397,6 +399,7 @@ export function useMatchTrackerController({
     setIsUndoing(true);
     setErrorMessage(null);
     try {
+      const authToken = await resolveAuthToken(token);
       const [lastLocal, ...restLocal] = wsState.logs;
 
       if (lastLocal) {
@@ -404,10 +407,14 @@ export function useMatchTrackerController({
         if (lastLocal.serverLogId && isUuid(lastLocal.serverLogId)) {
           await deleteGameActionLog(gameId, lastLocal.serverLogId, {
             apiBaseUrl,
+            token: authToken || undefined,
           });
           deletedServerId = lastLocal.serverLogId;
         } else if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
-          const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl });
+          const ws = await fetchMatchWorkspace(gameId, {
+            apiBaseUrl,
+            token: authToken || undefined,
+          });
           wsState.setWorkspace(ws);
           const matchActions = (ws.action_logs ?? []).filter(
             (entry) => entry.match_id === wsState.activeMatchId
@@ -415,6 +422,7 @@ export function useMatchTrackerController({
           if (matchActions[0] && matchActions[0].id !== deletedServerId) {
             await deleteGameActionLog(gameId, matchActions[0].id, {
               apiBaseUrl,
+              token: authToken || undefined,
             });
           }
         }
@@ -437,7 +445,10 @@ export function useMatchTrackerController({
         return;
       }
 
-      const ws = await fetchMatchWorkspace(gameId, { apiBaseUrl });
+      const ws = await fetchMatchWorkspace(gameId, {
+        apiBaseUrl,
+        token: authToken || undefined,
+      });
       wsState.setWorkspace(ws);
       const matchActions = (ws.action_logs ?? []).filter(
         (entry) => entry.match_id === wsState.activeMatchId
@@ -449,7 +460,10 @@ export function useMatchTrackerController({
         return;
       }
 
-      await deleteGameActionLog(gameId, latestAction.id, { apiBaseUrl });
+      await deleteGameActionLog(gameId, latestAction.id, {
+        apiBaseUrl,
+        token: authToken || undefined,
+      });
 
       const prevLeft = Number(latestAction.details?.score_left);
       const prevRight = Number(latestAction.details?.score_right);
@@ -543,6 +557,7 @@ export function useMatchTrackerController({
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
+      const authToken = await resolveAuthToken(token);
       await saveMatchResult(
         gameId,
         {
@@ -557,7 +572,7 @@ export function useMatchTrackerController({
           team_b_score: parsedRight,
           match_status: "finished",
         },
-        { apiBaseUrl }
+        { apiBaseUrl, token: authToken || undefined }
       );
 
       setFinishModalOpen(false);

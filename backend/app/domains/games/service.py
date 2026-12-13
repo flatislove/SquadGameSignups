@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
@@ -129,6 +130,174 @@ class GamesService:
                 "All lineup players must belong to the game's community",
             )
         return all_uids
+
+    async def recalculate_community_trueskill(
+        self,
+        community_id: uuid.UUID,
+        *,
+        matched_at: datetime | None = None,
+    ) -> None:
+        """Полный хронологический пересчёт TrueSkill по всем участникам сообщества."""
+        player_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT id
+                    FROM public.players
+                    WHERE community_id = :community_id
+                    ORDER BY created_at ASC, id ASC
+                    """
+                ),
+                {"community_id": community_id},
+            )
+        ).mappings().all()
+
+        if not player_rows:
+            return
+
+        all_player_ids: list[UUID] = [row["id"] for row in player_rows]
+        players_by_id: dict[UUID, RatingPlayer] = {
+            pid: RatingPlayer(user_id=pid, mu=DEFAULT_MU, sigma=DEFAULT_SIGMA)
+            for pid in all_player_ids
+        }
+        games_played_map: dict[UUID, int] = {pid: 0 for pid in all_player_ids}
+        wins_map: dict[UUID, int] = {pid: 0 for pid in all_player_ids}
+        losses_map: dict[UUID, int] = {pid: 0 for pid in all_player_ids}
+
+        match_rows = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT
+                        gm.id AS match_id,
+                        gm.game_id,
+                        gm.team_a_id,
+                        gm.team_b_id,
+                        gm.team_a_score,
+                        gm.team_b_score,
+                        gm.match_order
+                    FROM public.game_matches gm
+                    JOIN public.games g ON g.id = gm.game_id
+                    WHERE g.community_id = :community_id
+                      AND gm.status = 'finished'
+                      AND gm.team_a_score <> gm.team_b_score
+                    ORDER BY
+                        g.game_date ASC NULLS LAST,
+                        g.start_time ASC NULLS LAST,
+                        g.created_at ASC,
+                        gm.match_order ASC,
+                        gm.created_at ASC
+                    """
+                ),
+                {"community_id": community_id},
+            )
+        ).mappings().all()
+
+        if match_rows:
+            game_ids = list({r["game_id"] for r in match_rows})
+            lineup_rows = (
+                await self.session.execute(
+                    text(
+                        """
+                        SELECT game_id, team_id, player_id
+                        FROM public.game_lineups
+                        WHERE game_id = ANY(:game_ids)
+                        """
+                    ),
+                    {"game_ids": game_ids},
+                )
+            ).mappings().all()
+
+            roster_by_game_team: dict[tuple[UUID, UUID], list[UUID]] = {}
+            for lr in lineup_rows:
+                roster_by_game_team.setdefault((lr["game_id"], lr["team_id"]), []).append(
+                    lr["player_id"]
+                )
+
+            outcomes: list[SetMatchOutcome] = []
+            for mr in match_rows:
+                gid: UUID = mr["game_id"]
+                team_a = [
+                    pid for pid in roster_by_game_team.get((gid, mr["team_a_id"]), [])
+                    if pid in players_by_id
+                ]
+                team_b = [
+                    pid for pid in roster_by_game_team.get((gid, mr["team_b_id"]), [])
+                    if pid in players_by_id
+                ]
+                if not team_a or not team_b or (set(team_a) & set(team_b)):
+                    continue
+
+                score_a = int(mr["team_a_score"])
+                score_b = int(mr["team_b_score"])
+                outcomes.append(
+                    SetMatchOutcome(
+                        team_a_user_ids=team_a,
+                        team_b_user_ids=team_b,
+                        score_a=score_a,
+                        score_b=score_b,
+                    )
+                )
+
+                winners = team_a if score_a > score_b else team_b
+                losers = team_b if score_a > score_b else team_a
+                for pid in team_a + team_b:
+                    games_played_map[pid] += 1
+                for pid in winners:
+                    wins_map[pid] += 1
+                for pid in losers:
+                    losses_map[pid] += 1
+
+            if outcomes:
+                replayed = self.balancer.recalculate_outcomes(players_by_id, outcomes)
+                for pid, upd in replayed.items():
+                    players_by_id[pid] = RatingPlayer(
+                        user_id=pid,
+                        mu=float(upd.mu),
+                        sigma=float(upd.sigma),
+                    )
+
+        ts_value = matched_at or utc_now()
+        set_payload: dict[UUID, tuple[float, float, int]] = {
+            pid: (
+                float(players_by_id[pid].mu),
+                float(players_by_id[pid].sigma),
+                int(games_played_map[pid]),
+            )
+            for pid in all_player_ids
+        }
+        await self.ratings_repo.set_ratings(
+            community_id,
+            set_payload,
+            matched_at=ts_value,
+        )
+
+        for pid in all_player_ids:
+            rp = players_by_id[pid]
+            await self.session.execute(
+                text(
+                    """
+                    UPDATE public.players
+                    SET
+                        mu = :mu,
+                        sigma = :sigma,
+                        games_played = :games_played,
+                        wins = :wins,
+                        losses = :losses,
+                        updated_at = timezone('utc'::text, now())
+                    WHERE id = :player_id AND community_id = :community_id
+                    """
+                ),
+                {
+                    "player_id": pid,
+                    "community_id": community_id,
+                    "mu": float(rp.mu),
+                    "sigma": float(rp.sigma),
+                    "games_played": int(games_played_map[pid]),
+                    "wins": int(wins_map[pid]),
+                    "losses": int(losses_map[pid]),
+                },
+            )
 
     async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
         game = (
@@ -274,6 +443,7 @@ class GamesService:
         game = await self.get_game_or_404(game_id, for_update=True)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
+        previous_status = game.status
         updates: dict[str, Any] = {}
 
         requested_preset_id = getattr(payload, "preset_id", None)
@@ -301,6 +471,7 @@ class GamesService:
             updates["start_time"] = new_start
             updates["end_time"] = new_end
 
+        closing_game_day = False
         if payload.status is not None:
             next_status = (
                 payload.status.value
@@ -309,6 +480,7 @@ class GamesService:
             )
             updates["status"] = next_status
             if next_status == GameStatus.CLOSED.value:
+                closing_game_day = previous_status != GameStatus.CLOSED.value
                 now_ts = utc_now()
                 updates["closed_at"] = game.closed_at or now_ts
                 if game.finished_at is None:
@@ -316,12 +488,18 @@ class GamesService:
                 actor_id = await self._resolve_actor_user_id(tg_user_id)
                 if actor_id is not None:
                     updates["closed_by_user_id"] = actor_id
-            elif game.status == GameStatus.CLOSED.value:
+            elif previous_status == GameStatus.CLOSED.value:
                 updates["closed_at"] = None
                 updates["closed_by_user_id"] = None
 
         if updates:
             await self.repo.update_game(game, **updates)
+
+        editing_closed_game_day = (
+            previous_status == GameStatus.CLOSED.value and bool(updates)
+        )
+        if closing_game_day or editing_closed_game_day:
+            await self.recalculate_community_trueskill(game.community_id)
 
         await self.session.commit()
         await self.session.refresh(game)

@@ -126,7 +126,9 @@ class MatchesRepoMixin:
     ) -> dict[str, Any] | None:
         clean_status = _normalize_match_status(match_status)
         resolved_finished_at = (
-            utc_now() if clean_status == "finished" and finished_at is None else finished_at
+            utc_now()
+            if clean_status == "finished" and finished_at is None
+            else (None if clean_status != "finished" else finished_at)
         )
         row = (
             await self._session.execute(
@@ -209,6 +211,18 @@ class MatchesRepoMixin:
         if row is None:
             raise RuntimeError(f"Failed to insert match for game_id={game_id}")
         return dict(row)
+
+    async def delete_game_match(self, game_id: UUID, match_id: UUID) -> bool:
+        result = await self._session.execute(
+            text(
+                """
+                DELETE FROM public.game_matches
+                WHERE id = :match_id AND game_id = :game_id
+                """
+            ),
+            {"match_id": str(match_id), "game_id": str(game_id)},
+        )
+        return bool(getattr(result, "rowcount", 0))
 
     async def increment_match_score_for_team(
         self,

@@ -50,6 +50,7 @@ function getActionButtonStyle(weight: number): React.CSSProperties {
       ...RUSSO_ONE_STYLE,
       backgroundColor: ACCENT_COLOR,
       borderColor: "#dc3545",
+      borderWidth: "2px",
       color: DARK_INK_COLOR,
     };
   }

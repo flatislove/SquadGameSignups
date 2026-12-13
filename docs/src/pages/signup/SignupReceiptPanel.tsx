@@ -167,26 +167,29 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       }
 
       const metaLabel = formatReceiptMeta(resp);
+      const duplicateSuffix = resp?.duplicate ? " Повторный чек." : "";
 
       if (nextPaymentStatus === "rejected") {
         setCheckUploadStatus("error");
         setCheckUploadError(
-          resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек.",
+          `${resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."}${duplicateSuffix}`,
         );
       } else if (nextPaymentStatus === "approved") {
         setCheckUploadStatus("success");
         setCheckUploadInfo(
           metaLabel
-            ? `Чек распознан и оплата подтверждена (${metaLabel}).`
-            : "Чек распознан и оплата подтверждена.",
+            ? `Чек распознан и оплата подтверждена. ${metaLabel}.${duplicateSuffix}`
+            : `Чек распознан и оплата подтверждена.${duplicateSuffix}`,
         );
       } else {
         setCheckUploadStatus("success");
         setCheckUploadInfo(
-          resp?.message ||
+          `${
+            resp?.message ||
             (metaLabel
-              ? `Чек загружен (${metaLabel}). Статус оплаты: на проверке.`
-              : "Чек загружен. Статус оплаты: на проверке."),
+              ? `Чек загружен. ${metaLabel}. Статус оплаты: на проверке.`
+              : "Чек загружен. Статус оплаты: на проверке.")
+          }${duplicateSuffix}`,
         );
       }
     } catch (err: unknown) {

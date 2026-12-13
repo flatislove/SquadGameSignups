@@ -37,6 +37,11 @@ interface SettingsDataPageProps {
   onBack: () => void;
 }
 
+type PresetFormWithExtras = PresetFormState & {
+  game_day_weekday?: number | null;
+  use_scoreboard?: boolean;
+};
+
 export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   community,
   onBack,
@@ -50,7 +55,11 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const venuesQueryKey = ["venues", communityId] as const;
 
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
-  const [form, setForm] = useState<PresetFormState>(INITIAL_FORM);
+  const [form, setForm] = useState<PresetFormWithExtras>({
+    ...INITIAL_FORM,
+    game_day_weekday: INITIAL_META.game_day_weekday,
+    use_scoreboard: INITIAL_META.use_scoreboard,
+  });
   const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -67,17 +76,27 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       data.settings && typeof data.settings === "object"
         ? (data.settings as Record<string, unknown>)
         : {};
-    const { use_scoreboard: _ignoredUseScoreboard, ...restSettings } = settingsObj;
+    const {
+      use_scoreboard: _ignoredUseScoreboard,
+      game_day_weekday: _ignoredWeekday,
+      ...restSettings
+    } = settingsObj;
+
+    const rawWeekday = data.game_day_weekday ?? settingsObj.game_day_weekday;
+    const weekday =
+      typeof rawWeekday === "number" && Number.isInteger(rawWeekday) && rawWeekday >= 0 && rawWeekday <= 6
+        ? rawWeekday
+        : null;
+    const useScoreboard =
+      typeof data.use_scoreboard === "boolean"
+        ? data.use_scoreboard
+        : Boolean(settingsObj.use_scoreboard);
 
     setConfirmDeleteId(null);
     setEditingPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
-      game_day_weekday:
-        typeof data.game_day_weekday === "number" ? data.game_day_weekday : null,
-      use_scoreboard:
-        typeof data.use_scoreboard === "boolean"
-          ? data.use_scoreboard
-          : Boolean(settingsObj.use_scoreboard),
+      game_day_weekday: weekday,
+      use_scoreboard: useScoreboard,
       extraSettings: restSettings,
     });
     setForm({
@@ -86,12 +105,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         typeof data.default_venue_id === "string" && data.default_venue_id
           ? data.default_venue_id
           : "",
+      game_day_weekday: weekday,
       default_start_time: normalizeTimeInput(data.default_start_time, "19:00"),
       default_end_time: normalizeTimeInput(data.default_end_time, "22:00"),
       default_entry_fee: String(data.default_entry_fee ?? 0),
       default_player_limit: String(data.default_player_limit ?? 18),
       organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
       payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
+      use_scoreboard: useScoreboard,
       is_default: Boolean(data.is_default),
     });
   };
@@ -103,6 +124,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     setForm({
       ...INITIAL_FORM,
       name: "",
+      game_day_weekday: INITIAL_META.game_day_weekday,
+      use_scoreboard: INITIAL_META.use_scoreboard,
       is_default: false,
     });
   };
@@ -132,7 +155,11 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   useEffect(() => {
     initializedForCommunityRef.current = null;
     setIsFormModalOpen(false);
-    setForm(INITIAL_FORM);
+    setForm({
+      ...INITIAL_FORM,
+      game_day_weekday: INITIAL_META.game_day_weekday,
+      use_scoreboard: INITIAL_META.use_scoreboard,
+    });
     setMeta(INITIAL_META);
     setEditingPresetId(null);
     setConfirmDeleteId(null);
@@ -228,6 +255,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       ? Math.max(1, Math.min(100, Math.trunc(parsedLimit)))
       : 18;
     const entryFee = parseEntryFee(form.default_entry_fee);
+    const nextWeekday =
+      form.game_day_weekday !== undefined
+        ? form.game_day_weekday
+        : meta.game_day_weekday;
+    const nextUseScoreboard =
+      form.use_scoreboard !== undefined
+        ? Boolean(form.use_scoreboard)
+        : meta.use_scoreboard;
 
     const payload: UpsertCommunityPresetRequest = {
       id: editingPresetId,
@@ -238,13 +273,13 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       default_start_time: startTime,
       default_end_time: endTime,
       default_venue_id: form.default_venue_id.trim() || null,
-      game_day_weekday: meta.game_day_weekday,
+      game_day_weekday: nextWeekday,
       organizer_name: form.organizer_name.trim(),
       payment_details: form.payment_details.trim(),
-      use_scoreboard: meta.use_scoreboard,
+      use_scoreboard: nextUseScoreboard,
       settings: {
         ...meta.extraSettings,
-        use_scoreboard: meta.use_scoreboard,
+        use_scoreboard: nextUseScoreboard,
       },
       is_default: form.is_default,
     };

@@ -95,8 +95,22 @@ export interface LiveTablePublishResult {
   chat_id?: number | string | null;
   message_id?: number | null;
   live_table_url?: string | null;
+  url?: string | null;
+  message?: string | null;
   matches_count?: number;
   error?: string;
+}
+
+export interface PublishLiveTablePayload {
+  game_id?: string;
+  community_id?: string;
+  match_id?: string | null;
+  match_number?: number;
+  left_team_id?: string;
+  right_team_id?: string;
+  score_left?: number;
+  score_right?: number;
+  transport?: 'editMessageText' | string;
 }
 
 export interface MatchWorkspaceResponse {
@@ -162,6 +176,7 @@ function normalizeDetails(raw: unknown): Record<string, unknown> {
 function normalizeWorkspace(ws: MatchWorkspaceResponse): MatchWorkspaceResponse {
   return {
     ...ws,
+    scoreboard: ws.scoreboard ?? { enabled: false, version: 0 },
     signups: ws.signups ?? [],
     actions: ws.actions ?? [],
     teams: ws.teams ?? [],
@@ -361,9 +376,10 @@ export async function deleteGameActionLog(
 export async function publishOrUpdateLiveTable(
   gameId: string,
   options?: MatchTrackerApiOptions,
+  payload?: PublishLiveTablePayload,
 ): Promise<LiveTablePublishResult> {
   return apiRequest<LiveTablePublishResult>(
     `/games/${encodeSegment(gameId)}/match-tracker/live-table`,
-    toRequestOptions('POST', options),
+    toRequestOptions('POST', options, payload),
   );
 }

@@ -16,6 +16,15 @@ interface AnnouncementRemindersSectionProps {
   onRemoveReminder: (id: string) => void;
 }
 
+type ReminderWithAliases = PaymentReminderItem & {
+  remind_at?: string;
+  at?: string;
+};
+
+function resolveReminderTimestamp(rem: ReminderWithAliases): string | undefined {
+  return rem.remindAt ?? rem.remind_at ?? rem.at;
+}
+
 function formatReminderDate(value: string | undefined): string {
   if (!value) {
     return "—";
@@ -63,10 +72,11 @@ export const AnnouncementRemindersSection: React.FC<
         />
         <button
           type="button"
-          className="btn btn-sm text-nowrap"
+          className="btn btn-sm text-nowrap flex-shrink-0"
           style={PRIMARY_BTN_STYLE}
           onClick={onAddReminder}
           disabled={disabled || !reminderAt}
+          aria-label="Добавить напоминание об оплате"
         >
           +
         </button>
@@ -78,30 +88,34 @@ export const AnnouncementRemindersSection: React.FC<
         </div>
       ) : (
         <div className="d-grid gap-1">
-          {reminders.map((rem) => (
-            <div
-              key={rem.id}
-              className="d-flex justify-content-between align-items-center bg-dark border border-secondary-subtle rounded-3 px-2 py-1 small"
-            >
-              <span
-                style={{
-                  color: ACCENT_COLOR,
-                  fontVariantNumeric: "tabular-nums",
-                }}
+          {reminders.map((rem) => {
+            const rawTimestamp = resolveReminderTimestamp(rem as ReminderWithAliases);
+            return (
+              <div
+                key={rem.id}
+                className="d-flex justify-content-between align-items-center bg-dark border border-secondary-subtle rounded-3 px-2 py-1 small"
               >
-                {formatReminderDate(rem.remindAt)}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm btn-link text-danger p-0 ms-2 text-decoration-none"
-                onClick={() => onRemoveReminder(rem.id)}
-                disabled={disabled}
-                aria-label="Удалить напоминание"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
+                <span
+                  className="text-truncate"
+                  style={{
+                    color: ACCENT_COLOR,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {formatReminderDate(rawTimestamp)}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-link text-danger p-0 ms-2 text-decoration-none flex-shrink-0"
+                  onClick={() => onRemoveReminder(rem.id)}
+                  disabled={disabled}
+                  aria-label="Удалить напоминание"
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

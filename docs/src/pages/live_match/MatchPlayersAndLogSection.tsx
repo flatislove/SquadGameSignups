@@ -19,6 +19,11 @@ export interface MatchPlayersAndLogSectionProps {
   onOpenFinishModal: () => void;
 }
 
+function formatPlayerHandle(username?: string | null): string {
+  const cleaned = (username ?? "").trim().replace(/^@/, "");
+  return cleaned ? `@${cleaned}` : "\u00A0";
+}
+
 export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps> = ({
   leftPlayers,
   rightPlayers,
@@ -55,7 +60,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
               className="small text-truncate lh-sm"
               style={{ color: DARK_INK_COLOR, opacity: 0.85 }}
             >
-              {player.username || "\u00A0"}
+              {formatPlayerHandle(player.username)}
             </span>
           </button>
         ))
@@ -67,8 +72,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
     () =>
       logs.filter(
         (entry) =>
-          (entry.kind === "activity" || !entry.kind) &&
-          Boolean(entry.actionTitle && entry.actionTitle.trim())
+          entry.kind === "activity" && Boolean(entry.actionTitle && entry.actionTitle.trim())
       ),
     [logs]
   );
@@ -99,7 +103,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
       >
         <div
           className="small text-body-secondary text-uppercase mb-1"
-          style={RUSSO_ONE_STYLE}
+          style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
         >
           Лог активностей ({activityLogs.length})
         </div>
@@ -116,7 +120,12 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
                 }`}
               >
                 <span className="text-truncate">
-                  <span className="text-body-secondary me-1">{entry.timestamp}</span>
+                  <span
+                    className="text-body-secondary me-1"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {entry.timestamp}
+                  </span>
                   <strong className="me-1">[{entry.teamName}]</strong>
                   <span>{entry.playerName}:</span> {entry.actionTitle}
                 </span>
@@ -133,7 +142,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
       <div className="mt-auto flex-shrink-0">
         <button
           type="button"
-          className="btn btn-sm w-100 py-1 mb-2 text-uppercase"
+          className="btn w-100 py-2 mb-2 text-uppercase"
           style={PRIMARY_BTN_STYLE}
           onClick={onUndoAction}
           disabled={isUndoing}

@@ -32,6 +32,17 @@ function formatLogTimestamp(rawCreatedAt: string): string {
   return parsed.toLocaleString("ru-RU");
 }
 
+function extractLogNote(details: unknown): string | null {
+  if (!details || typeof details !== "object") {
+    return null;
+  }
+  const record = details as Record<string, unknown>;
+  if (typeof record.note === "string" && record.note.trim()) {
+    return record.note.trim();
+  }
+  return null;
+}
+
 export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
   actionLogs,
   actions,
@@ -61,36 +72,42 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
           </p>
         ) : (
           <div className="d-grid gap-2">
-            {actionLogs.map((log) => (
-              <div
-                key={log.id}
-                className="border border-secondary-subtle rounded-3 p-2 bg-dark d-flex justify-content-between gap-2 align-items-center"
-              >
-                <div className="small">
-                  <div>
-                    {log.action_title}: {log.points > 0 ? "+" : ""}
-                    {log.points}
-                    {log.player_name ? ` · ${log.player_name}` : ""}
-                  </div>
-                  <div
-                    className="text-body-secondary"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    {formatLogTimestamp(log.created_at)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-danger d-inline-flex align-items-center"
-                  title="Удалить запись активности"
-                  aria-label="Удалить запись активности"
-                  disabled={busy !== null}
-                  onClick={() => onDeleteLog(log.id)}
+            {actionLogs.map((log) => {
+              const logNote = extractLogNote((log as { details?: unknown }).details);
+              return (
+                <div
+                  key={log.id}
+                  className="border border-secondary-subtle rounded-3 p-2 bg-dark d-flex justify-content-between gap-2 align-items-center"
                 >
-                  <DeleteSvgIcon />
-                </button>
-              </div>
-            ))}
+                  <div className="small">
+                    <div>
+                      {log.action_title}: {log.points > 0 ? "+" : ""}
+                      {log.points}
+                      {log.player_name ? ` · ${log.player_name}` : ""}
+                    </div>
+                    {logNote && (
+                      <div className="text-body-secondary">{logNote}</div>
+                    )}
+                    <div
+                      className="text-body-secondary"
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {formatLogTimestamp(log.created_at)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger d-inline-flex align-items-center"
+                    title="Удалить запись активности"
+                    aria-label="Удалить запись активности"
+                    disabled={busy !== null}
+                    onClick={() => onDeleteLog(log.id)}
+                  >
+                    <DeleteSvgIcon />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
         <form onSubmit={onSubmit} className="d-grid gap-2">

@@ -46,7 +46,7 @@ export function useMatchWorkspaceState({
   | "initialPlayers"
   | "initialWorkspace"
 >) {
-  const effectiveToken = token?.trim() || getSessionToken() || undefined;
+  const effectiveToken = token?.trim() || getSessionToken() || "";
 
   const [workspace, setWorkspace] = useState<MatchWorkspaceResponse | undefined>(
     initialWorkspace
@@ -109,7 +109,7 @@ export function useMatchWorkspaceState({
         const base = apiBaseUrl.replace(/\/+$/, "");
         const ws = await fetchMatchWorkspace(gameId, {
           apiBaseUrl: base,
-          token: effectiveToken,
+          token: effectiveToken || undefined,
         });
         if (cancelled) return;
         setWorkspace(ws);
@@ -255,28 +255,35 @@ export function useMatchWorkspaceState({
         });
         if (!res.ok) {
           if (!cancelled) {
-            setActions((prev) => (prev.length > 0 ? prev : workspace?.actions ?? []));
+            setActions((prev) =>
+              prev.length > 0 ? prev : (workspace?.actions ?? [])
+            );
           }
           return;
         }
         const data = await res.json();
-        const list = Array.isArray(data) ? data : data?.items ?? [];
+        const list = Array.isArray(data) ? data : (data?.items ?? []);
         if (!cancelled) {
           setActions(
             list
               .map((item: Record<string, unknown>, idx: number) => ({
                 id: String(item.id ?? item.action_id ?? idx),
-                title: String(item.title ?? item.name ?? item.label ?? "").trim(),
+                title: String(
+                  item.title ?? item.name ?? item.label ?? ""
+                ).trim(),
                 points: Number(item.points ?? 0) || 0,
                 deltaLeft: Number(item.delta_left ?? item.deltaLeft ?? 0) || 0,
-                deltaRight: Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
+                deltaRight:
+                  Number(item.delta_right ?? item.deltaRight ?? 0) || 0,
               }))
               .filter((act: CommunityActionItem) => Boolean(act.title))
           );
         }
       } catch {
         if (!cancelled) {
-          setActions((prev) => (prev.length > 0 ? prev : workspace?.actions ?? []));
+          setActions((prev) =>
+            prev.length > 0 ? prev : (workspace?.actions ?? [])
+          );
         }
       } finally {
         if (!cancelled) setActionsLoading(false);

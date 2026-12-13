@@ -85,7 +85,18 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
-  return UUID_RE.test(value);
+  return UUID_RE.test(value.trim());
+}
+
+function formatLogTimestamp(raw?: string | null): string {
+  if (!raw) return "";
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export function buildPlayersFromWorkspace(ws: MatchWorkspaceResponse): MatchPlayer[] {
@@ -119,12 +130,23 @@ export function mapWorkspaceLogsForMatch(
 ): MatchLogEntry[] {
   const source = ws.action_logs ?? [];
   const teamNameById = new Map((ws.teams ?? []).map((t) => [t.id, t.name]));
+  const communityActionIds = new Set(
+    (ws.actions ?? []).map((act) => act.id).filter(Boolean)
+  );
+  const hasCommunityActions = communityActionIds.size > 0;
+
   const filtered = matchId
     ? source.filter((item) => item.match_id === matchId)
     : source.filter((item) => item.match_id == null);
 
   return filtered
-    .filter((item) => Boolean(item.action_title && item.action_title.trim()))
+    .filter((item) => {
+      if (!item.action_title || !item.action_title.trim()) return false;
+      if (hasCommunityActions && item.action_id) {
+        return communityActionIds.has(item.action_id);
+      }
+      return true;
+    })
     .map((item) => {
       const details = (item.details ?? {}) as Record<string, unknown>;
       const leftVal = Number(details.score_left);
@@ -136,11 +158,7 @@ export function mapWorkspaceLogsForMatch(
       return {
         id: item.id,
         serverLogId: item.id,
-        timestamp: new Date(item.created_at).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        }),
+        timestamp: formatLogTimestamp(item.created_at),
         playerId: item.player_id ?? "",
         playerName: item.player_name ?? "Игрок",
         teamId,

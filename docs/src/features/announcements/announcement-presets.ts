@@ -95,7 +95,10 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     settings.gameDayWeekday ??
     null;
   const parsedWeekday =
-    typeof weekdayRaw === "number" && Number.isInteger(weekdayRaw) && weekdayRaw >= 0 && weekdayRaw <= 6
+    typeof weekdayRaw === "number" &&
+    Number.isInteger(weekdayRaw) &&
+    weekdayRaw >= 0 &&
+    weekdayRaw <= 6
       ? weekdayRaw
       : typeof weekdayRaw === "string" && weekdayRaw.trim() !== ""
         ? (() => {
@@ -124,6 +127,9 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     settings.price ??
     settings.fee ??
     null;
+  const trimmedPrice =
+    priceRaw !== null && priceRaw !== undefined ? String(priceRaw).trim() : "";
+
   const startRaw =
     item.default_start_time ??
     settings.default_start_time ??
@@ -199,7 +205,10 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     ),
     description: typeof descRaw === "string" ? descRaw : undefined,
     targetChatId:
-      parsedChat !== null && Number.isSafeInteger(parsedChat) && parsedChat !== 0
+      parsedChat !== null &&
+      Number.isFinite(parsedChat) &&
+      Number.isSafeInteger(parsedChat) &&
+      parsedChat !== 0
         ? parsedChat
         : null,
     publishAt: rawPublishAt ? rawPublishAt.slice(0, 16) : undefined,
@@ -209,9 +218,11 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
       parsedSlots !== undefined && Number.isFinite(parsedSlots) && parsedSlots > 0
         ? parsedSlots
         : undefined,
-    price: priceRaw !== null && priceRaw !== undefined ? String(priceRaw) : undefined,
-    startTime: typeof startRaw === "string" ? formatAnnouncementTime(startRaw) : undefined,
-    endTime: typeof endRaw === "string" ? formatAnnouncementTime(endRaw) : undefined,
+    price: trimmedPrice || undefined,
+    startTime:
+      typeof startRaw === "string" ? formatAnnouncementTime(startRaw) : undefined,
+    endTime:
+      typeof endRaw === "string" ? formatAnnouncementTime(endRaw) : undefined,
     organizer: typeof organizerRaw === "string" ? organizerRaw : undefined,
     paymentDetails: typeof paymentRaw === "string" ? paymentRaw : undefined,
     paymentReminders,
@@ -244,20 +255,31 @@ function parsePresetsPayload(json: unknown): CommunityPresetItem[] {
   return [];
 }
 
+function buildPresetsEndpoint(
+  baseUrl: string,
+  communityId: string,
+  suffix: string
+): string {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const encodedId = encodeURIComponent(communityId.trim());
+  const path = `/communities/${encodedId}${suffix}`;
+  const hasApiInBase = /\/api$/i.test(cleanBase);
+  const normalizedPath = hasApiInBase ? path : `/api${path}`;
+  return cleanBase ? `${cleanBase}${normalizedPath}` : normalizedPath;
+}
+
 export async function fetchCommunityPresets(
   baseUrl: string,
   communityId: string,
   authToken: string
 ): Promise<CommunityPresetItem[]> {
-  const cleanBaseUrl = baseUrl.replace(/\/+$/, "");
-  const encodedCommunityId = encodeURIComponent(communityId.trim());
   const headers: Record<string, string> = {};
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
 
   const listRes = await fetch(
-    `${cleanBaseUrl}/communities/${encodedCommunityId}/presets`,
+    buildPresetsEndpoint(baseUrl, communityId, "/presets"),
     { headers }
   );
   if (listRes.ok) {
@@ -268,7 +290,7 @@ export async function fetchCommunityPresets(
   }
 
   const res = await fetch(
-    `${cleanBaseUrl}/communities/${encodedCommunityId}/presets/default`,
+    buildPresetsEndpoint(baseUrl, communityId, "/presets/default"),
     { headers }
   );
   if (res.status === 404) {

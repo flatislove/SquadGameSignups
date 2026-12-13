@@ -7,6 +7,7 @@ import type { ScoreAnimState } from "./MatchScoreboardSection";
 export function useLiveMatchSync({
   gameId,
   apiBaseUrl = "",
+  token,
   matchNumber,
   activeMatchId,
   setActiveMatchId,
@@ -23,6 +24,7 @@ export function useLiveMatchSync({
 }: {
   gameId: string;
   apiBaseUrl?: string;
+  token?: string;
   matchNumber: number;
   activeMatchId: string | null;
   setActiveMatchId: (id: string | null) => void;
@@ -121,7 +123,8 @@ export function useLiveMatchSync({
         const targetId = params.knownMatchId ?? latestMatchIdRef.current;
         setLiveSyncCount((c) => c + 1);
         try {
-          const sessionToken = getSessionToken() ?? undefined;
+          const sessionToken =
+            (token && token.trim()) || getSessionToken() || undefined;
           const saved = await saveMatchResult(
             gameId,
             {
@@ -150,7 +153,7 @@ export function useLiveMatchSync({
       syncQueueRef.current = chained.catch(() => null);
       return chained;
     },
-    [apiBaseUrl, gameId, matchNumber, resolvePairTeamIds, setActiveMatchId]
+    [apiBaseUrl, gameId, matchNumber, resolvePairTeamIds, setActiveMatchId, token]
   );
 
   const handleChangeLeftTeam = useCallback(
@@ -160,7 +163,10 @@ export function useLiveMatchSync({
 
       let nextRight = rightTeamIdRef.current;
       if (nextRight === nextLeftTeamId) {
-        const altRight = teams.find((t) => t.id !== nextLeftTeamId)?.id;
+        const validTeamIds = teams.map((t) => t.id).filter((id) => isUuid(id));
+        const altRight =
+          validTeamIds.find((id) => id !== nextLeftTeamId) ??
+          teams.find((t) => t.id !== nextLeftTeamId)?.id;
         if (altRight) {
           nextRight = altRight;
           rightTeamIdRef.current = altRight;
@@ -193,7 +199,10 @@ export function useLiveMatchSync({
 
       let nextLeft = leftTeamIdRef.current;
       if (nextLeft === nextRightTeamId) {
-        const altLeft = teams.find((t) => t.id !== nextRightTeamId)?.id;
+        const validTeamIds = teams.map((t) => t.id).filter((id) => isUuid(id));
+        const altLeft =
+          validTeamIds.find((id) => id !== nextRightTeamId) ??
+          teams.find((t) => t.id !== nextRightTeamId)?.id;
         if (altLeft) {
           nextLeft = altLeft;
           leftTeamIdRef.current = altLeft;

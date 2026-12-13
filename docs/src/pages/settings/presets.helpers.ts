@@ -10,12 +10,14 @@ import { apiRequest, createIdempotencyKey } from "../../shared/api/http-client";
 export interface PresetFormState {
   name: string;
   default_venue_id: string;
+  game_day_weekday?: number | null;
   default_start_time: string;
   default_end_time: string;
   default_entry_fee: string;
   default_player_limit: string;
   organizer_name: string;
   payment_details: string;
+  use_scoreboard?: boolean;
   is_default: boolean;
 }
 
@@ -28,12 +30,14 @@ export interface PreservedPresetMeta {
 export const INITIAL_FORM: PresetFormState = {
   name: "Основной пресет",
   default_venue_id: "",
+  game_day_weekday: null,
   default_start_time: "19:00",
   default_end_time: "22:00",
   default_entry_fee: "0",
   default_player_limit: "18",
   organizer_name: "",
   payment_details: "",
+  use_scoreboard: false,
   is_default: true,
 };
 
@@ -138,6 +142,7 @@ export function extractPresetFormAndMeta(
     form: {
       name: String(preset.name || "Основной пресет").trim() || "Основной пресет",
       default_venue_id: preset.default_venue_id ? String(preset.default_venue_id) : "",
+      game_day_weekday: parsedWeekday,
       default_start_time: normalizeTimeInput(preset.default_start_time, "19:00"),
       default_end_time: normalizeTimeInput(preset.default_end_time, "22:00"),
       default_entry_fee:
@@ -147,6 +152,7 @@ export function extractPresetFormAndMeta(
       default_player_limit: String(validLimit),
       organizer_name: String(preset.organizer_name || ""),
       payment_details: String(preset.payment_details || ""),
+      use_scoreboard: useScoreboard,
       is_default: Boolean(preset.is_default),
     },
     meta: {
@@ -167,9 +173,14 @@ export function buildPresetPayload(
       ? Math.trunc(parsedLimit)
       : 18;
 
+  const effectiveWeekday =
+    form.game_day_weekday !== undefined ? form.game_day_weekday : meta.game_day_weekday;
+  const effectiveUseScoreboard =
+    form.use_scoreboard !== undefined ? Boolean(form.use_scoreboard) : meta.use_scoreboard;
+
   const mergedSettings: Record<string, unknown> = {
     ...meta.extraSettings,
-    use_scoreboard: meta.use_scoreboard,
+    use_scoreboard: effectiveUseScoreboard,
   };
 
   return {
@@ -181,7 +192,7 @@ export function buildPresetPayload(
     default_player_limit: safeLimit,
     organizer_name: form.organizer_name.trim(),
     payment_details: form.payment_details.trim(),
-    game_day_weekday: meta.game_day_weekday,
+    game_day_weekday: effectiveWeekday,
     is_default: Boolean(form.is_default),
     settings: mergedSettings,
   } as UpsertCommunityPresetRequest;

@@ -1,41 +1,18 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { MatchModals } from "./MatchModals";
-import type { GameMatchPageProps } from "./matchPage.types";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+  type GameMatchPageProps,
+} from "./matchPage.types";
 import { MatchPlayersAndLogSection } from "./MatchPlayersAndLogSection";
 import { MatchScoreboardSection } from "./MatchScoreboardSection";
 import { useMatchTrackerController } from "./useMatchTrackerController";
 
 export type { GameMatchPageProps } from "./matchPage.types";
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
-}
 
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
@@ -59,24 +36,34 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   });
 
   const [justPublished, setJustPublished] = useState(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     ensureRussoOneFontLoaded();
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
     if (!c.liveTableStatus || c.isPublishingLiveTable) return;
     setJustPublished(true);
     const timer = window.setTimeout(() => {
-      setJustPublished(false);
+      if (isMountedRef.current) {
+        setJustPublished(false);
+      }
     }, 2000);
     return () => window.clearTimeout(timer);
   }, [c.liveTableStatus, c.isPublishingLiveTable]);
 
   const onPublishClick = async () => {
+    if (!isMountedRef.current) return;
     setJustPublished(false);
     await c.handlePublishOrUpdateLiveTable();
-    setJustPublished(true);
+    if (isMountedRef.current && !c.errorMessage) {
+      setJustPublished(true);
+    }
   };
 
   return (
@@ -109,6 +96,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
               backgroundColor: ACCENT_COLOR,
               borderColor: DARK_INK_COLOR,
               color: DARK_INK_COLOR,
+              fontVariantNumeric: "tabular-nums",
             }}
           >
             Матч №{c.matchNumber}

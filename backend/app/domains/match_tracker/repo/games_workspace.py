@@ -43,11 +43,13 @@ class GamesWorkspaceRepoMixin:
     @staticmethod
     def _extract_preset_fields(
         preset: dict[str, Any] | None,
-    ) -> tuple[int, Decimal, str, str]:
+    ) -> tuple[int, Decimal, str, str, dict[str, Any]]:
         raw_limit = preset.get("default_player_limit") if preset else None
         raw_fee = preset.get("default_entry_fee") if preset else None
         organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
         payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
+        raw_settings = preset.get("settings") if preset else None
+        preset_settings = dict(raw_settings) if isinstance(raw_settings, dict) else {}
 
         try:
             player_limit = max(1, int(raw_limit)) if raw_limit is not None else 18
@@ -62,7 +64,7 @@ class GamesWorkspaceRepoMixin:
         else:
             entry_fee = Decimal("0.00")
 
-        return player_limit, entry_fee, organizer_name, payment_details
+        return player_limit, entry_fee, organizer_name, payment_details, preset_settings
 
     async def _ensure_live_table_storage(self) -> None:
         if getattr(self, "_live_table_storage_ready", False):
@@ -191,7 +193,7 @@ class GamesWorkspaceRepoMixin:
             if preset is None:
                 preset = default_presets_by_community.get(community_id)
 
-            player_limit, entry_fee, organizer_name, payment_details = self._extract_preset_fields(
+            player_limit, entry_fee, organizer_name, payment_details, _ = self._extract_preset_fields(
                 preset
             )
             item["player_limit"] = player_limit
@@ -238,25 +240,28 @@ class GamesWorkspaceRepoMixin:
             preset_id,
             raise_if_missing=False,
         )
-        player_limit, entry_fee, organizer_name, payment_details = self._extract_preset_fields(
-            preset
+        player_limit, entry_fee, organizer_name, payment_details, preset_settings = (
+            self._extract_preset_fields(preset)
         )
         item["player_limit"] = player_limit
         item["entry_fee"] = entry_fee
         item["organizer_name"] = organizer_name
         item["payment_details"] = payment_details
 
+        settings_dict = dict(preset_settings)
+        raw_item_settings = item.get("settings")
+        if isinstance(raw_item_settings, dict):
+            settings_dict.update(raw_item_settings)
+
         try:
             live_meta = await self.get_game_live_table_meta(game_id)
             if live_meta:
-                settings_dict = dict(item.get("settings") or {})
                 settings_dict["live_table"] = {
                     "chat_id": live_meta.get("chat_id"),
                     "message_id": live_meta.get("message_id"),
                     "url": live_meta.get("live_table_url"),
                     "live_table_url": live_meta.get("live_table_url"),
                 }
-                item["settings"] = settings_dict
                 if live_meta.get("chat_id") is not None:
                     item["chat_id"] = live_meta.get("chat_id")
                 if live_meta.get("message_id") is not None:
@@ -266,6 +271,7 @@ class GamesWorkspaceRepoMixin:
         except Exception:
             logger.debug("Could not load live_table metadata for game_id=%s", game_id, exc_info=True)
 
+        item["settings"] = settings_dict
         return item
 
     async def get_scoreboard_info(self, game_id: UUID, community_id: UUID) -> dict[str, Any] | None:

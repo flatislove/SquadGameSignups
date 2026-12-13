@@ -181,6 +181,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementGamesPage
         community={community}
+        token={resolvedToken}
         apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
         onSelectGame={(gameId) => {
@@ -195,6 +196,7 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
       <ManagementGameDetailsPage
         community={community}
         gameId={selectedGameId}
+        token={resolvedToken}
         apiBaseUrl={apiBaseUrl}
         onBack={() => {
           setSelectedGameId(null);
@@ -207,6 +209,8 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementAnnouncementsPage
         community={community}
+        token={resolvedToken}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );
@@ -243,6 +247,8 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <ManagementSettingsPage
         community={community}
+        token={resolvedToken}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );

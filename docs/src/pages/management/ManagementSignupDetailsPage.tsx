@@ -435,8 +435,8 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
             !isGameClosed && (
               <button
                 type="button"
-                className="btn btn-outline-danger btn-sm w-100 py-2 text-uppercase"
-                style={RUSSO_ONE_STYLE}
+                className="btn w-100 py-2 text-uppercase"
+                style={PRIMARY_BTN_STYLE}
                 disabled={cancelMutation.isPending}
                 onClick={() => setConfirmCancel(true)}
               >
@@ -535,7 +535,7 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
                       />
                       <span className="text-truncate">
                         {player.name}
-                        {cleanUsername ? ` (${cleanUsername})` : ""}
+                        {cleanUsername ? ` · ${cleanUsername}` : ""}
                       </span>
                     </label>
                   );

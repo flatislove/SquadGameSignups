@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SubScreen } from '../components/SubScreen';
-import { ensureSessionToken, getSelectedCommunityId } from '../features/auth/session-store';
+import {
+  ensureSessionToken,
+  getSelectedCommunityId,
+  getSessionToken,
+} from '../features/auth/session-store';
 import {
   fetchCommunityGames,
   type GameSummaryItem,
@@ -22,6 +26,7 @@ import {
 interface GamesListPageProps {
   apiBaseUrl?: string;
   communityId?: string | null;
+  token?: string;
   onBack: () => void;
   onSelectGame: (game: GameSummaryItem) => void | Promise<void>;
 }
@@ -47,11 +52,13 @@ function formatTimeRange(startTime: string, endTime: string): string {
 export const GamesListPage: React.FC<GamesListPageProps> = ({
   apiBaseUrl,
   communityId,
+  token,
   onBack,
   onSelectGame,
 }) => {
   const queryClient = useQueryClient();
   const activeCommunityId = communityId ?? getSelectedCommunityId();
+  const resolvedToken = (token && token.trim()) || getSessionToken() || undefined;
   const [openingGameId, setOpeningGameId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -80,8 +87,12 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   }, [activeCommunityId]);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
-    queryFn: () => fetchCommunityGames(activeCommunityId!, { apiBaseUrl }),
+    queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl, resolvedToken ?? ''],
+    queryFn: () =>
+      fetchCommunityGames(activeCommunityId!, {
+        apiBaseUrl,
+        token: resolvedToken,
+      }),
     enabled: Boolean(activeCommunityId),
     refetchOnMount: 'always',
   });
@@ -158,11 +169,11 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     };
 
     try {
-      const token = await ensureSessionToken();
+      const sessionToken = resolvedToken || (await ensureSessionToken());
       await apiRequest<unknown>(`/games/${gameId}`, {
         method: 'PATCH',
         apiBaseUrl,
-        token,
+        token: sessionToken,
         body: payload,
       });
 
@@ -170,8 +181,10 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
       setEditSuccess('Игровой день обновлён');
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl],
+          queryKey: ['match-tracker-games', activeCommunityId],
         }),
+        queryClient.invalidateQueries({ queryKey: ['match-workspace', gameId] }),
+        queryClient.invalidateQueries({ queryKey: ['game-report', gameId] }),
         queryClient.invalidateQueries({ queryKey: ['signup-game-details', gameId] }),
         queryClient.invalidateQueries({ queryKey: ['signup-group-games'] }),
       ]);

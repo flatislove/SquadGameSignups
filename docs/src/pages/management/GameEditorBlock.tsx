@@ -108,6 +108,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
               <label className="form-label small mb-1">Дата игры</label>
               <input
                 type="date"
+                aria-label="Дата игры"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 value={date}
@@ -118,6 +119,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
               <label className="form-label small mb-1">Начало</label>
               <input
                 type="time"
+                aria-label="Начало"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 value={start}
@@ -128,6 +130,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
               <label className="form-label small mb-1">Окончание</label>
               <input
                 type="time"
+                aria-label="Окончание"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 value={end}
@@ -179,9 +182,21 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                       <div className="d-flex gap-1">
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center"
+                          className={`btn btn-sm d-inline-flex align-items-center ${
+                            isEditing && !isMarkedDeleted ? "" : "btn-outline-secondary"
+                          }`}
+                          style={
+                            isEditing && !isMarkedDeleted
+                              ? {
+                                  backgroundColor: ACCENT_COLOR,
+                                  borderColor: ACCENT_COLOR,
+                                  color: DARK_INK_COLOR,
+                                }
+                              : undefined
+                          }
                           title="Редактировать активность"
                           aria-label="Редактировать активность"
+                          aria-pressed={isEditing && !isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleActionEdit(act.id)}
                         >
@@ -194,6 +209,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                           }`}
                           title={isMarkedDeleted ? "Отменить удаление активности" : "Удалить активность"}
                           aria-label={isMarkedDeleted ? "Отменить удаление активности" : "Удалить активность"}
+                          aria-pressed={isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleActionDelete(act.id)}
                         >
@@ -285,9 +301,21 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                       <div className="d-flex gap-1">
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center"
+                          className={`btn btn-sm d-inline-flex align-items-center ${
+                            isEditing && !isMarkedDeleted ? "" : "btn-outline-secondary"
+                          }`}
+                          style={
+                            isEditing && !isMarkedDeleted
+                              ? {
+                                  backgroundColor: ACCENT_COLOR,
+                                  borderColor: ACCENT_COLOR,
+                                  color: DARK_INK_COLOR,
+                                }
+                              : undefined
+                          }
                           title="Редактировать матч"
                           aria-label="Редактировать матч"
+                          aria-pressed={isEditing && !isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleMatchEdit(match.id)}
                         >
@@ -300,6 +328,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                           }`}
                           title={isMarkedDeleted ? "Отменить удаление матча" : "Удалить матч"}
                           aria-label={isMarkedDeleted ? "Отменить удаление матча" : "Удалить матч"}
+                          aria-pressed={isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleMatchDelete(match.id)}
                         >

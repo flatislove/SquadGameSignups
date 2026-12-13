@@ -141,12 +141,15 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
     try {
       await job();
       await query.refetch();
+      await queryClient.invalidateQueries({
+        queryKey: ["management-games", String(community.id)],
+      });
       if (options?.resetDrafts) {
         clearDraftFlags();
       }
       if (options?.refreshReport && isReportEnabled) {
         await queryClient.invalidateQueries({
-          queryKey: ["game-report", community.id, gameId, baseApi, effectiveToken],
+          queryKey: ["game-report", community.id, gameId],
         });
       }
       setNotice(message);
@@ -252,10 +255,10 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           }
 
           const score = scores[match.id];
-          if (
+          const scoreChanged =
             score &&
-            (score.a !== match.team_a_score || score.b !== match.team_b_score)
-          ) {
+            (score.a !== match.team_a_score || score.b !== match.team_b_score);
+          if (score && (scoreChanged || editingMatchIds[match.id])) {
             const patchMatchRes = await fetch(
               buildApiUrl(baseApi, `/games/${gameId}/matches/${match.id}`),
               {

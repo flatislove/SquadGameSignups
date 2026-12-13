@@ -1,6 +1,10 @@
 import React, { useEffect } from "react";
 import { FinishMatchModal } from "./FinishMatchModal";
-import type { CommunityActionItem, MatchPlayer } from "./matchPage.types";
+import {
+  ensureRussoOneFontLoaded,
+  type CommunityActionItem,
+  type MatchPlayer,
+} from "./matchPage.types";
 import { PlayerActionOrSubModal } from "./PlayerActionOrSubModal";
 
 export interface MatchModalsProps {
@@ -27,22 +31,6 @@ export interface MatchModalsProps {
   onChangeFinalScoreRight: (value: string) => void;
   onCloseFinishModal: () => void;
   onConfirmFinish: () => void;
-}
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
 }
 
 export const MatchModals: React.FC<MatchModalsProps> = ({
@@ -74,43 +62,43 @@ export const MatchModals: React.FC<MatchModalsProps> = ({
     ensureRussoOneFontLoaded();
   }, []);
 
+  if (!activePlayer && !finishModalOpen) {
+    return null;
+  }
+
   return (
     <div data-bs-theme="dark" className="text-light">
       {activePlayer && !finishModalOpen && (
-        <div className="bg-body-tertiary border border-secondary-subtle rounded-3 p-1">
-          <PlayerActionOrSubModal
-            activePlayer={activePlayer}
-            subMode={subMode}
-            actions={actions}
-            actionsLoading={actionsLoading}
-            benchPlayers={benchPlayers}
-            getTeamName={getTeamName}
-            onClose={onClosePlayerModal}
-            onEnterSubMode={onEnterSubMode}
-            onExitSubMode={onExitSubMode}
-            onSelectAction={onSelectAction}
-            onSubstitute={onSubstitute}
-          />
-        </div>
+        <PlayerActionOrSubModal
+          activePlayer={activePlayer}
+          subMode={subMode}
+          actions={actions}
+          actionsLoading={actionsLoading}
+          benchPlayers={benchPlayers}
+          getTeamName={getTeamName}
+          onClose={onClosePlayerModal}
+          onEnterSubMode={onEnterSubMode}
+          onExitSubMode={onExitSubMode}
+          onSelectAction={onSelectAction}
+          onSubstitute={onSubstitute}
+        />
       )}
 
       {finishModalOpen && (
-        <div className="bg-body-tertiary border border-secondary-subtle rounded-3 p-1">
-          <FinishMatchModal
-            matchNumber={matchNumber}
-            leftTeamId={leftTeamId}
-            rightTeamId={rightTeamId}
-            finalScoreLeft={finalScoreLeft}
-            finalScoreRight={finalScoreRight}
-            isSubmitting={isSubmitting}
-            errorMessage={errorMessage}
-            getTeamName={getTeamName}
-            onChangeFinalScoreLeft={onChangeFinalScoreLeft}
-            onChangeFinalScoreRight={onChangeFinalScoreRight}
-            onClose={onCloseFinishModal}
-            onConfirm={onConfirmFinish}
-          />
-        </div>
+        <FinishMatchModal
+          matchNumber={matchNumber}
+          leftTeamId={leftTeamId}
+          rightTeamId={rightTeamId}
+          finalScoreLeft={finalScoreLeft}
+          finalScoreRight={finalScoreRight}
+          isSubmitting={isSubmitting}
+          errorMessage={errorMessage}
+          getTeamName={getTeamName}
+          onChangeFinalScoreLeft={onChangeFinalScoreLeft}
+          onChangeFinalScoreRight={onChangeFinalScoreRight}
+          onClose={onCloseFinishModal}
+          onConfirm={onConfirmFinish}
+        />
       )}
     </div>
   );

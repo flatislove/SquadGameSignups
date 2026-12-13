@@ -1,4 +1,10 @@
 import React, { useEffect } from "react";
+import {
+  ACCENT_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../live_match/matchPage.types";
 import type { LineupTeam, SignupPlayer } from "./lineups.utils";
 
 export interface LineupParticipantsModalProps {
@@ -12,36 +18,6 @@ export interface LineupParticipantsModalProps {
   onTargetTeamChange: (teamId: string) => void;
   onQuickAssign: (playerId: string, teamId: string) => void;
   onClose: () => void;
-}
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
 }
 
 export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = ({
@@ -67,6 +43,7 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
         className="modal show d-block"
         tabIndex={-1}
         role="dialog"
+        aria-modal="true"
         onClick={onClose}
       >
         <div
@@ -75,7 +52,10 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
         >
           <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
             <div className="modal-header border-secondary">
-              <h5 className="modal-title text-uppercase" style={RUSSO_ONE_STYLE}>
+              <h5
+                className="modal-title text-uppercase"
+                style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+              >
                 Участники ({participants.length})
               </h5>
               <button
@@ -122,23 +102,30 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                     const cleanUsername = player.username
                       ? `@${player.username.replace(/^@/, "")}`
                       : "";
+                    const metaParts = [cleanUsername, assignedTeam].filter(Boolean);
                     return (
                       <div
                         key={player.id}
                         className="bg-body-tertiary border border-secondary-subtle rounded-3 px-3 py-2 d-flex justify-content-between align-items-center gap-2"
                       >
-                        <div className="min-w-0">
+                        <div className="flex-grow-1 min-w-0 overflow-hidden">
                           <div className="fw-semibold text-truncate">
                             {player.name}
                           </div>
-                          <div className="small text-body-secondary text-truncate">
-                            {cleanUsername}
-                            {assignedTeam ? ` · ${assignedTeam}` : ""}
-                          </div>
+                          {metaParts.length > 0 && (
+                            <div
+                              className="small text-truncate"
+                              style={{
+                                color: assignedTeam ? ACCENT_COLOR : "#adb5bd",
+                              }}
+                            >
+                              {metaParts.join(" · ")}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
-                          className="btn btn-sm text-nowrap text-uppercase"
+                          className="btn btn-sm text-nowrap text-uppercase flex-shrink-0"
                           style={PRIMARY_BTN_STYLE}
                           disabled={!targetTeamId || isSaving}
                           onClick={() => onQuickAssign(player.id, targetTeamId)}

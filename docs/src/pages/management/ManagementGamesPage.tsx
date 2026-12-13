@@ -4,7 +4,10 @@ import type { UserCommunity } from "../../features/communities/communities.api";
 import type { GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
 import { fetchCommunityGames } from "../../features/match-tracker/match-tracker.api";
 import { SubScreen } from "../../components/SubScreen";
-import { getSelectedCommunityId } from "../../features/auth/session-store";
+import {
+  getSelectedCommunityId,
+  getSessionToken,
+} from "../../features/auth/session-store";
 import {
   formatGameStatus,
   isClosedGameStatus,
@@ -20,12 +23,20 @@ import {
 
 interface ManagementGamesPageProps {
   community: UserCommunity;
+  token?: string | null;
   apiBaseUrl?: string;
   onBack: () => void;
   onSelectGame?: (gameId: string) => void;
 }
 
-function resolveAuthToken(): string {
+function resolveAuthToken(explicitToken?: string | null): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  const sessionToken = getSessionToken();
+  if (sessionToken) {
+    return sessionToken.trim();
+  }
   for (const storage of [window.sessionStorage, window.localStorage]) {
     for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
       try {
@@ -65,6 +76,7 @@ function formatTimeRange(startTime: string, endTime: string): string {
 
 export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   community,
+  token,
   apiBaseUrl,
   onBack,
   onSelectGame,
@@ -113,7 +125,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     if (closingGameId) return;
     setClosingGameId(game.id);
     setCloseError(null);
-    const token = resolveAuthToken();
+    const authToken = resolveAuthToken(token);
     try {
       const res = await fetch(
         buildApiUrl(effectiveBaseUrl, `/games/${game.id}`),
@@ -121,7 +133,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
           },
           body: JSON.stringify({ status: "closed" }),
         },

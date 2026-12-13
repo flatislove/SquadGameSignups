@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { getSessionToken } from "../../features/auth/session-store";
 import {
@@ -49,6 +49,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   apiBaseUrl,
   onBack,
 }) => {
+  const queryClient = useQueryClient();
   const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
   const effectiveBaseUrl = buildApiUrl(
     apiBaseUrl || sessionApiBaseUrl,
@@ -94,7 +95,13 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     effectiveBaseUrl,
     presets,
     onSaved: async () => {
-      await announcementsQuery.refetch();
+      await Promise.all([
+        announcementsQuery.refetch(),
+        queryClient.invalidateQueries({
+          queryKey: ["match-tracker-games", communityId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["signup-group-games"] }),
+      ]);
     },
   });
 
@@ -156,7 +163,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   type="button"
                   className="btn btn-sm text-uppercase"
                   style={PRIMARY_BTN_STYLE}
-                  onClick={form.reset}
+                  onClick={() => form.reset()}
                 >
                   Отмена
                 </button>

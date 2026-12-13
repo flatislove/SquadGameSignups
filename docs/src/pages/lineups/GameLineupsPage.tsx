@@ -5,6 +5,13 @@ import {
   saveGameRosters,
 } from "../../features/match-tracker/match-tracker.api";
 import { apiRequest } from "../../shared/api/http-client";
+import {
+  ACCENT_COLOR,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "../live_match/matchPage.types";
 import { LineupPlayerPickerModal } from "../live_match/LineupPlayerPickerModal";
 import { LineupParticipantsModal } from "./LineupParticipantsModal";
 import { LineupBalanceModal } from "./LineupBalanceModal";
@@ -39,36 +46,6 @@ export interface GameLineupsPageProps {
     matchPlayers: MatchLineupPlayer[];
   }) => void;
   onBack: () => void;
-}
-
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
 }
 
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({

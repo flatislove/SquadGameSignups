@@ -163,8 +163,18 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
         setOpenPaymentMenuId(null);
       }
     };
+    const handleDocumentClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest(`[data-payment-menu-id="${openPaymentMenuId}"]`)) {
+        setOpenPaymentMenuId(null);
+      }
+    };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("click", handleDocumentClick);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("click", handleDocumentClick);
+    };
   }, [openPaymentMenuId]);
 
   const renderParticipantRow = (
@@ -225,9 +235,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             <>
               <button
                 type="button"
-                className={`btn btn-sm ${
-                  isConfirmed ? "btn-outline-secondary" : "btn-outline-info"
-                } ${isPaid ? "bg-dark" : ""} border py-0 px-2 d-inline-flex align-items-center`}
+                className="btn btn-sm bg-dark text-light border border-secondary-subtle py-0 px-2 d-inline-flex align-items-center"
                 title={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
                 aria-label={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
                 disabled={isRowBusy || isStatusPending || !onToggleStatus}
@@ -236,10 +244,13 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                 <MoveRosterIcon toReserve={isConfirmed} />
               </button>
 
-              <div className="position-relative d-inline-block">
+              <div
+                className="position-relative d-inline-block"
+                data-payment-menu-id={participant.id}
+              >
                 <button
                   type="button"
-                  className={`btn btn-sm btn-outline-secondary ${isPaid ? "bg-dark" : ""} dropdown-toggle py-0 px-1`}
+                  className="btn btn-sm bg-dark text-light border border-secondary-subtle dropdown-toggle py-0 px-1"
                   aria-expanded={isMenuOpen}
                   aria-label={`Оплата: ${formatPaymentLabel(participant.payment_status)}`}
                   disabled={isPaymentBusy || isPaymentPending || !onChangePayment}
@@ -282,7 +293,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
 
               <button
                 type="button"
-                className={`btn btn-sm btn-outline-danger ${isPaid ? "bg-dark" : ""} py-0 px-2 d-inline-flex align-items-center`}
+                className="btn btn-sm btn-danger py-0 px-2 d-inline-flex align-items-center"
                 title="Удалить игрока из списка"
                 aria-label="Удалить игрока из списка"
                 disabled={isRowBusy || isRemovePending || !onRemoveParticipant}

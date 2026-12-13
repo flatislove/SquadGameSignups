@@ -16,6 +16,7 @@ import {
 
 interface ManagementSettingsPageProps {
   community: UserCommunity;
+  token?: string | null;
   apiBaseUrl?: string;
   onBack: () => void;
 }
@@ -29,7 +30,10 @@ interface SettingsFormState {
   restrict_visibility_to_members: boolean;
 }
 
-function resolveAuthToken(): string {
+function resolveAuthToken(explicitToken?: string | null): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
   const sessionToken = getSessionToken();
   if (sessionToken) {
     return sessionToken.trim();
@@ -54,6 +58,7 @@ function resolveAuthToken(): string {
 
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   community,
+  token,
   apiBaseUrl,
   onBack,
 }) => {
@@ -90,11 +95,11 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       setLoading(true);
       setError(null);
       try {
-        const token = resolveAuthToken();
+        const authToken = resolveAuthToken(token);
         const res = await fetch(
           buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}/presets/default`),
           {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
           }
         );
         if (!res.ok) {
@@ -153,7 +158,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [effectiveBaseUrl, communityId]);
+  }, [effectiveBaseUrl, communityId, token]);
 
   const handleAutoReserveChange = (enabled: boolean) => {
     setForm((prev) => ({
@@ -170,7 +175,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     setError(null);
     setSavedMessage(null);
 
-    const token = resolveAuthToken();
+    const authToken = resolveAuthToken(token);
     try {
       const basePreset = presetRaw ?? {};
       const resolvedPresetId =
@@ -210,7 +215,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
           },
           body: JSON.stringify(presetPayload),
         }

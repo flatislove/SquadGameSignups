@@ -41,7 +41,7 @@ export const GameReportSection: React.FC<GameReportSectionProps> = ({
             disabled={busy !== null}
             onClick={onPublish}
           >
-            {busy === "report" ? "…" : "Опубликовать в чат"}
+            {busy === "report" ? "Публикация..." : "Опубликовать в чат"}
           </button>
         </div>
 

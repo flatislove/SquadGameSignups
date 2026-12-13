@@ -7,6 +7,7 @@ import random
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +31,12 @@ from backend.app.domains.match_tracker.schemas import (
     UpdateRostersRequest,
     UpsertMatchResultRequest,
 )
+from backend.app.domains.trueskill.schemas import RatingPlayer, SetMatchOutcome
+from backend.app.domains.trueskill.service import (
+    DEFAULT_MU,
+    DEFAULT_SIGMA,
+    TrueSkillBalancer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,7 @@ class MatchTrackerService:
         self._bot = bot
         self._repo = MatchTrackerRepository(session)
         self._communities = CommunitiesService(session, bot=bot)
+        self._balancer = TrueSkillBalancer()
 
     async def list_community_games(
         self,
@@ -105,6 +113,157 @@ class MatchTrackerService:
             team_b_id=team_b_id,
             match_order=match_order,
         )
+
+    async def recalculate_community_trueskill(self, community_id: UUID) -> None:
+        """Полный хронологический пересчёт TrueSkill по всем игрокам сообщества
+        (вызывается при закрытии или редактировании игрового дня).
+        """
+        player_rows = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT id, mu, sigma
+                    FROM public.players
+                    WHERE community_id = :community_id
+                    ORDER BY created_at ASC, id ASC
+                    """
+                ),
+                {"community_id": community_id},
+            )
+        ).mappings().all()
+
+        if not player_rows:
+            return
+
+        players_by_id: dict[UUID, RatingPlayer] = {}
+        games_played_map: dict[UUID, int] = {}
+        wins_map: dict[UUID, int] = {}
+        losses_map: dict[UUID, int] = {}
+
+        for row in player_rows:
+            pid: UUID = row["id"]
+            players_by_id[pid] = RatingPlayer(
+                user_id=pid,
+                mu=DEFAULT_MU,
+                sigma=DEFAULT_SIGMA,
+            )
+            games_played_map[pid] = 0
+            wins_map[pid] = 0
+            losses_map[pid] = 0
+
+        match_rows = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT
+                        gm.id AS match_id,
+                        gm.game_id,
+                        gm.team_a_id,
+                        gm.team_b_id,
+                        gm.team_a_score,
+                        gm.team_b_score,
+                        gm.match_order
+                    FROM public.game_matches gm
+                    JOIN public.games g ON g.id = gm.game_id
+                    WHERE g.community_id = :community_id
+                      AND gm.status = 'finished'
+                      AND gm.team_a_score <> gm.team_b_score
+                    ORDER BY
+                        g.game_date ASC NULLS LAST,
+                        g.start_time ASC NULLS LAST,
+                        g.created_at ASC,
+                        gm.match_order ASC,
+                        gm.created_at ASC
+                    """
+                ),
+                {"community_id": community_id},
+            )
+        ).mappings().all()
+
+        if match_rows:
+            game_ids = list({r["game_id"] for r in match_rows})
+            lineup_rows = (
+                await self._session.execute(
+                    text(
+                        """
+                        SELECT game_id, team_id, player_id
+                        FROM public.game_lineups
+                        WHERE game_id = ANY(:game_ids)
+                        """
+                    ),
+                    {"game_ids": game_ids},
+                )
+            ).mappings().all()
+
+            roster_by_game_team: dict[tuple[UUID, UUID], list[UUID]] = {}
+            for lr in lineup_rows:
+                roster_by_game_team.setdefault((lr["game_id"], lr["team_id"]), []).append(
+                    lr["player_id"]
+                )
+
+            outcomes: list[SetMatchOutcome] = []
+            for mr in match_rows:
+                gid: UUID = mr["game_id"]
+                team_a = roster_by_game_team.get((gid, mr["team_a_id"]), [])
+                team_b = roster_by_game_team.get((gid, mr["team_b_id"]), [])
+                if not team_a or not team_b:
+                    continue
+                score_a = int(mr["team_a_score"])
+                score_b = int(mr["team_b_score"])
+                outcomes.append(
+                    SetMatchOutcome(
+                        team_a_user_ids=team_a,
+                        team_b_user_ids=team_b,
+                        score_a=score_a,
+                        score_b=score_b,
+                    )
+                )
+                winners = team_a if score_a > score_b else team_b
+                losers = team_b if score_a > score_b else team_a
+                for pid in team_a + team_b:
+                    if pid in games_played_map:
+                        games_played_map[pid] += 1
+                for pid in winners:
+                    if pid in wins_map:
+                        wins_map[pid] += 1
+                for pid in losers:
+                    if pid in losses_map:
+                        losses_map[pid] += 1
+
+            if outcomes:
+                updated_map = self._balancer.recalculate_outcomes(players_by_id, outcomes)
+                for pid, upd in updated_map.items():
+                    players_by_id[pid] = RatingPlayer(
+                        user_id=pid,
+                        mu=upd.mu,
+                        sigma=upd.sigma,
+                    )
+
+        for pid, rp in players_by_id.items():
+            await self._session.execute(
+                text(
+                    """
+                    UPDATE public.players
+                    SET
+                        mu = :mu,
+                        sigma = :sigma,
+                        games_played = :games_played,
+                        wins = :wins,
+                        losses = :losses,
+                        updated_at = timezone('utc'::text, now())
+                    WHERE id = :player_id AND community_id = :community_id
+                    """
+                ),
+                {
+                    "player_id": pid,
+                    "community_id": community_id,
+                    "mu": float(rp.mu),
+                    "sigma": float(rp.sigma),
+                    "games_played": int(games_played_map.get(pid, 0)),
+                    "wins": int(wins_map.get(pid, 0)),
+                    "losses": int(losses_map.get(pid, 0)),
+                },
+            )
 
     async def get_workspace(self, tg_user_id: int, game_id: UUID) -> MatchWorkspaceResponse:
         game = await self._get_game_and_check_access(tg_user_id, game_id)

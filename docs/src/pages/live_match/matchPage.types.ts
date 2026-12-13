@@ -5,7 +5,8 @@ import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-
 export const ACCENT_COLOR = "#1E776D";
 export const POSITIVE_ACTION_COLOR = "#2f855a";
 export const NEGATIVE_ACTION_COLOR = "#c53030";
-export const DARK_INK_COLOR = "#1e2024";
+// export const DARK_INK_COLOR = "#1e2024";
+export const DARK_INK_COLOR = "#fff";
 export const LIGHT_TEXT_COLOR = "#f8f9fa";
 
 export const RUSSO_ONE_STYLE: CSSProperties = {

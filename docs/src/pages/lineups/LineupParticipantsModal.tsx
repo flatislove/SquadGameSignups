@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -36,6 +36,19 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
     ensureRussoOneFontLoaded();
   }, []);
 
+  const sortedParticipants = useMemo(
+    () =>
+      [...participants].sort((a, b) =>
+        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+      ),
+    [participants]
+  );
+
+  const targetTeamPlayers = useMemo(() => {
+    const team = teams.find((t) => t.id === targetTeamId);
+    return new Set(team?.playerIds ?? []);
+  }, [teams, targetTeamId]);
+
   return (
     <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
@@ -56,7 +69,7 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                 className="modal-title text-uppercase"
                 style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
               >
-                Участники ({participants.length})
+                Участники ({sortedParticipants.length})
               </h5>
               <button
                 type="button"
@@ -93,12 +106,13 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                 </div>
               </div>
 
-              {participants.length === 0 ? (
+              {sortedParticipants.length === 0 ? (
                 <div className="small text-body-secondary">Участники не найдены</div>
               ) : (
                 <div className="d-grid gap-2">
-                  {participants.map((player) => {
+                  {sortedParticipants.map((player) => {
                     const assignedTeam = teamByPlayerId.get(player.id);
+                    const alreadyInTarget = targetTeamPlayers.has(player.id);
                     const cleanUsername = player.username
                       ? `@${player.username.replace(/^@/, "")}`
                       : "";
@@ -127,10 +141,10 @@ export const LineupParticipantsModal: React.FC<LineupParticipantsModalProps> = (
                           type="button"
                           className="btn btn-sm text-nowrap text-uppercase flex-shrink-0"
                           style={PRIMARY_BTN_STYLE}
-                          disabled={!targetTeamId || isSaving}
+                          disabled={!targetTeamId || isSaving || alreadyInTarget}
                           onClick={() => onQuickAssign(player.id, targetTeamId)}
                         >
-                          + В состав
+                          {alreadyInTarget ? "В составе" : "+ В состав"}
                         </button>
                       </div>
                     );

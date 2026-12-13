@@ -186,7 +186,11 @@ export function useMatchWorkspaceState({
     if (workspace && workspace.teams.length > 0) {
       return buildPlayersFromWorkspace(workspace);
     }
-    if (initialPlayers && initialPlayers.length > 0) return initialPlayers;
+    if (initialPlayers && initialPlayers.length > 0) {
+      return [...initialPlayers].sort((a, b) =>
+        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+      );
+    }
     return fetchedPlayers;
   });
 
@@ -196,7 +200,11 @@ export function useMatchWorkspaceState({
     } else if (fetchedPlayers.length > 0) {
       setPlayers(fetchedPlayers);
     } else if (initialPlayers) {
-      setPlayers(initialPlayers);
+      setPlayers(
+        [...initialPlayers].sort((a, b) =>
+          a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+        )
+      );
     }
   }, [fetchedPlayers, initialPlayers, workspace]);
 

@@ -426,14 +426,18 @@ export function useMatchTrackerController({
             });
           }
         }
+        const restoredLeft =
+          lastLocal.scoreSnapshot?.left ?? wsState.scoreLeft;
+        const restoredRight =
+          lastLocal.scoreSnapshot?.right ?? wsState.scoreRight;
         wsState.setLogs(restLocal);
-        wsState.setScoreLeft(lastLocal.scoreSnapshot.left);
-        wsState.setScoreRight(lastLocal.scoreSnapshot.right);
+        wsState.setScoreLeft(restoredLeft);
+        wsState.setScoreRight(restoredRight);
 
         if (wsState.activeMatchId && isUuid(wsState.activeMatchId)) {
           await sync.ensureLiveMatchId({
-            nextLeft: lastLocal.scoreSnapshot.left,
-            nextRight: lastLocal.scoreSnapshot.right,
+            nextLeft: restoredLeft,
+            nextRight: restoredRight,
             knownMatchId: wsState.activeMatchId,
           });
         }

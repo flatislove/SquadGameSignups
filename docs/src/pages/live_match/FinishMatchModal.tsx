@@ -1,4 +1,10 @@
 import React, { useEffect, useId } from "react";
+import {
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+  ensureRussoOneFontLoaded,
+} from "./matchPage.types";
 
 export interface FinishMatchModalProps {
   matchNumber: number;
@@ -15,41 +21,13 @@ export interface FinishMatchModalProps {
   onConfirm: () => void;
 }
 
-const ACCENT_COLOR = "#d98a00";
-const DARK_INK_COLOR = "#1e2024";
-const RUSSO_ONE_STYLE: React.CSSProperties = {
-  fontFamily: '"Russo One", sans-serif',
-  fontWeight: 400,
-};
-
-const PRIMARY_BTN_STYLE: React.CSSProperties = {
-  ...RUSSO_ONE_STYLE,
-  backgroundColor: ACCENT_COLOR,
-  borderColor: ACCENT_COLOR,
-  color: DARK_INK_COLOR,
-};
-
-function ensureRussoOneFontLoaded(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const linkId = "google-font-russo-one";
-  if (document.getElementById(linkId)) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.id = linkId;
-  link.rel = "stylesheet";
-  link.href =
-    "https://fonts.googleapis.com/css2?family=Russo+One&subset=cyrillic&display=swap";
-  document.head.appendChild(link);
-}
-
 function sanitizeScoreInput(raw: string): string {
-  if (raw === "") return "";
-  const parsed = Number(raw);
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  if (!/^-?\d+$/.test(trimmed)) return "";
+  const parsed = Number.parseInt(trimmed, 10);
   if (Number.isNaN(parsed)) return "";
-  return String(Math.max(0, Math.floor(parsed)));
+  return String(Math.max(0, parsed));
 }
 
 export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
@@ -192,7 +170,12 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                 <button
                   type="button"
                   className="btn flex-fill py-2 text-uppercase"
-                  style={PRIMARY_BTN_STYLE}
+                  style={{
+                    ...RUSSO_ONE_STYLE,
+                    backgroundColor: "#1e2024",
+                    borderColor: "#6c757d",
+                    color: "#f8f9fa",
+                  }}
                   disabled={isSubmitting}
                   onClick={onClose}
                 >
@@ -201,7 +184,10 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                 <button
                   type="submit"
                   className="btn flex-fill py-2 text-uppercase"
-                  style={PRIMARY_BTN_STYLE}
+                  style={{
+                    ...PRIMARY_BTN_STYLE,
+                    color: DARK_INK_COLOR,
+                  }}
                   disabled={isSubmitting}
                 >
                   {isSubmitting

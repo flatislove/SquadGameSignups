@@ -24,6 +24,12 @@ function formatPlayerHandle(username?: string | null): string {
   return cleaned ? `@${cleaned}` : "\u00A0";
 }
 
+function sortMatchPlayersAlphabetically(players: MatchPlayer[]): MatchPlayer[] {
+  return [...players].sort((a, b) =>
+    a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+  );
+}
+
 export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps> = ({
   leftPlayers,
   rightPlayers,
@@ -37,6 +43,16 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  const sortedLeftPlayers = useMemo(
+    () => sortMatchPlayersAlphabetically(leftPlayers),
+    [leftPlayers]
+  );
+
+  const sortedRightPlayers = useMemo(
+    () => sortMatchPlayersAlphabetically(rightPlayers),
+    [rightPlayers]
+  );
 
   const renderPlayerColumn = (items: MatchPlayer[], emptyLabel: string) => (
     <div className="d-flex flex-column gap-1 h-100" style={{ minHeight: 0 }}>
@@ -90,10 +106,10 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
         style={{ minHeight: 0 }}
       >
         <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
-          {renderPlayerColumn(leftPlayers, "Нет игроков слева")}
+          {renderPlayerColumn(sortedLeftPlayers, "Нет игроков слева")}
         </div>
         <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
-          {renderPlayerColumn(rightPlayers, "Нет игроков справа")}
+          {renderPlayerColumn(sortedRightPlayers, "Нет игроков справа")}
         </div>
       </div>
 

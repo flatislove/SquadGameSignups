@@ -91,6 +91,14 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
       .map((entry) => ({ act: entry.act, weight: entry.weight }));
   }, [actions]);
 
+  const sortedBenchPlayers = useMemo(
+    () =>
+      [...benchPlayers].sort((a, b) =>
+        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+      ),
+    [benchPlayers]
+  );
+
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
@@ -204,13 +212,13 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                   >
                     Выберите игрока для замены ({activePlayer.name})
                   </div>
-                  {benchPlayers.length === 0 ? (
+                  {sortedBenchPlayers.length === 0 ? (
                     <div className="small text-body-secondary py-2 mb-3">
                       Нет доступных игроков для замены
                     </div>
                   ) : (
                     <div className="d-grid gap-2 mb-3">
-                      {benchPlayers.map((candidate) => (
+                      {sortedBenchPlayers.map((candidate) => (
                         <button
                           key={candidate.id}
                           type="button"

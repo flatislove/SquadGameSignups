@@ -65,12 +65,20 @@ export function extractRows(
 
 export function buildFallbackBalanceVariants(
   playerIds: string[],
-  teamCount: number
+  teamCount: number,
+  maxPlayersPerTeam?: number
 ): BalanceVariant[] {
   if (playerIds.length === 0 || teamCount < 2) return [];
 
   const uniquePlayerIds = Array.from(new Set(playerIds));
   if (uniquePlayerIds.length === 0) return [];
+
+  const perTeamCap =
+    typeof maxPlayersPerTeam === "number" &&
+    Number.isFinite(maxPlayersPerTeam) &&
+    maxPlayersPerTeam > 0
+      ? Math.floor(maxPlayersPerTeam)
+      : Number.POSITIVE_INFINITY;
 
   const variants: BalanceVariant[] = [];
   const seenSignatures = new Set<string>();
@@ -85,9 +93,15 @@ export function buildFallbackBalanceVariants(
       ...uniquePlayerIds.slice(0, shift),
     ];
     const buckets: string[][] = Array.from({ length: teamCount }, () => []);
-    rotated.forEach((pid, index) => {
-      buckets[index % teamCount].push(pid);
-    });
+    for (const pid of rotated) {
+      const targetIdx = buckets.findIndex((b) => b.length < perTeamCap);
+      if (targetIdx === -1) break;
+      const bucketIndex =
+        buckets[rotated.indexOf(pid) % teamCount].length < perTeamCap
+          ? rotated.indexOf(pid) % teamCount
+          : targetIdx;
+      buckets[bucketIndex].push(pid);
+    }
 
     const signature = buckets
       .map((group) => [...group].sort().join(","))

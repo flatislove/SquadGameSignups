@@ -84,6 +84,8 @@ export interface GameMatchPageProps {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const RESERVE_STATUSES = new Set(["reserve", "резерв"]);
+
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value.trim());
 }
@@ -101,8 +103,18 @@ function formatLogTimestamp(raw?: string | null): string {
 
 export function buildPlayersFromWorkspace(ws: MatchWorkspaceResponse): MatchPlayer[] {
   if (!ws.teams || ws.teams.length === 0) return [];
+  const activeSignups = (ws.signups ?? []).filter((s) => {
+    const status = String(
+      (s as unknown as Record<string, unknown>).signup_status ??
+        (s as unknown as Record<string, unknown>).status ??
+        ""
+    )
+      .trim()
+      .toLowerCase();
+    return !RESERVE_STATUSES.has(status);
+  });
   const signupMap = new Map(
-    (ws.signups ?? []).map((s) => [
+    activeSignups.map((s) => [
       s.player_id,
       { name: s.name, username: s.telegram_username ?? null },
     ])
@@ -119,7 +131,9 @@ export function buildPlayersFromWorkspace(ws: MatchWorkspaceResponse): MatchPlay
       });
     }
   }
-  return result;
+  return result.sort((a, b) =>
+    a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+  );
 }
 
 export function mapWorkspaceLogsForMatch(
@@ -142,8 +156,8 @@ export function mapWorkspaceLogsForMatch(
   return filtered
     .filter((item) => {
       if (!item.action_title || !item.action_title.trim()) return false;
-      if (hasCommunityActions && item.action_id) {
-        return communityActionIds.has(item.action_id);
+      if (hasCommunityActions) {
+        return Boolean(item.action_id && communityActionIds.has(item.action_id));
       }
       return true;
     })

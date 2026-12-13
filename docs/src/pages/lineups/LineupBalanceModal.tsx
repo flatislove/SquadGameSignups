@@ -56,7 +56,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
         onClick={onClose}
       >
         <div
-          className="modal-dialog modal-dialog-centered modal-lg"
+          className="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="modal-content bg-body-tertiary text-light border border-secondary-subtle rounded-3">
@@ -74,9 +74,10 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
             <div className="modal-body bg-dark border-top border-bottom border-secondary">
               {variants.map((variant, idx) => {
                 const isSelected = selectedVariantIndex === idx;
+                const variantKey = `variant-${idx}-${variant.rating_spread.toFixed(2)}`;
                 return (
                   <div
-                    key={idx}
+                    key={variantKey}
                     role="button"
                     tabIndex={isBusy ? -1 : 0}
                     aria-disabled={isBusy}
@@ -123,8 +124,15 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                           variant.team_ratings[tIdx] !== undefined
                             ? ` · ${variant.team_ratings[tIdx].toFixed(1)}`
                             : "";
+                        const sortedPlayerIds = [...group].sort((a, b) => {
+                          const nameA = playerMap.get(a)?.name ?? a;
+                          const nameB = playerMap.get(b)?.name ?? b;
+                          return nameA.localeCompare(nameB, "ru", {
+                            sensitivity: "base",
+                          });
+                        });
                         return (
-                          <div key={tIdx} className={`${colClass} mb-2`}>
+                          <div key={`team-${tIdx}`} className={`${colClass} mb-2`}>
                             <div
                               className="small text-body-secondary mb-1 text-uppercase"
                               style={{
@@ -136,7 +144,7 @@ export const LineupBalanceModal: React.FC<LineupBalanceModalProps> = ({
                               {ratingLabel}
                             </div>
                             <div className="d-flex flex-wrap gap-1">
-                              {group.map((pid) => {
+                              {sortedPlayerIds.map((pid) => {
                                 const p = playerMap.get(pid);
                                 return (
                                   <span

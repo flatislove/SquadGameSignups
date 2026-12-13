@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -47,6 +47,14 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
+  const sortedPlayers = useMemo(
+    () =>
+      [...signedUpPlayers].sort((a, b) =>
+        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+      ),
+    [signedUpPlayers]
+  );
+
   return (
     <div data-bs-theme="dark" className="text-light">
       <div className="modal-backdrop show" />
@@ -78,7 +86,7 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
             </div>
 
             <div className="modal-body bg-dark border-top border-secondary rounded-bottom-3">
-              {signedUpPlayers.length === 0 ? (
+              {sortedPlayers.length === 0 ? (
                 <div className="small text-body-secondary mb-3">
                   Нет записавшихся игроков для выбора.
                 </div>
@@ -87,8 +95,11 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                   className="d-grid gap-2 mb-3 overflow-auto"
                   style={{ maxHeight: "60vh" }}
                 >
-                  {signedUpPlayers.map((player) => {
+                  {sortedPlayers.map((player) => {
                     const checked = selectedIds.includes(player.id);
+                    const cleanUsername = player.username
+                      ? `@${player.username.replace(/^@/, "")}`
+                      : "";
                     return (
                       <label
                         key={player.id}
@@ -119,12 +130,12 @@ export const LineupPlayerPickerModal: React.FC<LineupPlayerPickerModalProps> = (
                         />
                         <div className="flex-grow-1 min-w-0 overflow-hidden">
                           <div className="fw-semibold text-truncate">{player.name}</div>
-                          {player.username && (
+                          {cleanUsername && (
                             <div
                               className="small text-truncate"
                               style={{ color: checked ? ACCENT_COLOR : "#adb5bd" }}
                             >
-                              {player.username}
+                              {cleanUsername}
                             </div>
                           )}
                         </div>

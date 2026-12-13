@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { getSessionToken } from "../../features/auth/session-store";
 import {
   fetchMatchWorkspace,
@@ -48,6 +48,37 @@ export interface GameLineupsPageProps {
   onBack: () => void;
 }
 
+const EXCLUDED_SIGNUP_STATUSES = new Set([
+  "reserve",
+  "резерв",
+  "cancelled",
+  "canceled",
+  "отменён",
+  "отменен",
+]);
+
+function isExcludedSignupStatus(rawStatus: unknown): boolean {
+  const normalized = String(rawStatus ?? "").trim().toLowerCase();
+  return normalized ? EXCLUDED_SIGNUP_STATUSES.has(normalized) : false;
+}
+
+function sortPlayersAlphabetically(players: SignupPlayer[]): SignupPlayer[] {
+  return [...players].sort((a, b) =>
+    a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+  );
+}
+
+function limitBalanceVariantsPerTeam(
+  variants: BalanceVariant[],
+  maxPerTeam: number
+): BalanceVariant[] {
+  if (!Number.isFinite(maxPerTeam) || maxPerTeam <= 0) return variants;
+  return variants.map((variant) => ({
+    ...variant,
+    teams: variant.teams.map((teamIds) => teamIds.slice(0, maxPerTeam)),
+  }));
+}
+
 export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   gameId,
   communityId,
@@ -71,6 +102,12 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   const [participantSearch, setParticipantSearch] = useState<string>("");
   const [targetTeamForQuickAdd, setTargetTeamForQuickAdd] =
     useState<string>("");
+
+  const [isAutoSplitConfigOpen, setIsAutoSplitConfigOpen] =
+    useState<boolean>(false);
+  const [autoTeamCountInput, setAutoTeamCountInput] = useState<string>("2");
+  const [autoPlayersPerTeamInput, setAutoPlayersPerTeamInput] =
+    useState<string>("6");
 
   const [balanceVariants, setBalanceVariants] = useState<BalanceVariant[]>([]);
   const [selectedBalanceVariant, setSelectedBalanceVariant] = useState<number>(0);
@@ -99,13 +136,20 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
   }, [teams, targetTeamForQuickAdd]);
 
   useEffect(() => {
-    if (!isBalanceModalOpen && !isParticipantsModalOpen) return;
+    if (
+      !isBalanceModalOpen &&
+      !isParticipantsModalOpen &&
+      !isAutoSplitConfigOpen
+    ) {
+      return;
+    }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsBalanceModalOpen(false);
         setIsParticipantsModalOpen(false);
+        setIsAutoSplitConfigOpen(false);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -113,7 +157,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isBalanceModalOpen, isParticipantsModalOpen]);
+  }, [isBalanceModalOpen, isParticipantsModalOpen, isAutoSplitConfigOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,7 +216,9 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         const ws = wsRes.status === "fulfilled" ? wsRes.value : null;
         if (ws) {
           for (const s of ws.signups ?? []) {
-            if (!s.player_id) continue;
+            if (!s.player_id || isExcludedSignupStatus(s.signup_status)) {
+              continue;
+            }
             if (!rosterMap.has(s.player_id)) {
               rosterMap.set(s.player_id, {
                 name: s.name || s.telegram_username || s.player_id.slice(0, 8),
@@ -184,36 +230,46 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
 
         if (signupsRes.status === "fulfilled") {
           const signupRows = extractRows(signupsRes.value, ["items", "signups"]);
-          setSignedUpPlayers(
-            signupRows.map((raw, idx) => {
-              const pid = String(raw.player_id ?? raw.playerId ?? raw.id ?? idx);
-              const fromRoster = rosterMap.get(pid);
-              const directName = String(
-                raw.player_name ?? raw.name ?? ""
-              ).trim();
-              const directUsername = (raw.telegram_username ??
-                raw.username ??
-                fromRoster?.username ??
-                null) as string | null;
-
-              return {
-                id: pid,
-                name:
-                  directName ||
-                  fromRoster?.name ||
-                  directUsername ||
-                  `Игрок ${idx + 1}`,
-                username: directUsername,
-              };
-            })
+          const activeSignups = signupRows.filter(
+            (raw) =>
+              !isExcludedSignupStatus(
+                raw.signup_status ?? raw.status ?? raw.entry_status
+              )
           );
+          const mappedPlayers = activeSignups.map((raw, idx) => {
+            const pid = String(raw.player_id ?? raw.playerId ?? raw.id ?? idx);
+            const fromRoster = rosterMap.get(pid);
+            const directName = String(
+              raw.player_name ?? raw.name ?? ""
+            ).trim();
+            const directUsername = (raw.telegram_username ??
+              raw.username ??
+              fromRoster?.username ??
+              null) as string | null;
+
+            return {
+              id: pid,
+              name:
+                directName ||
+                fromRoster?.name ||
+                directUsername ||
+                `Игрок ${idx + 1}`,
+              username: directUsername,
+            };
+          });
+          setSignedUpPlayers(sortPlayersAlphabetically(mappedPlayers));
         } else if (ws && (ws.signups ?? []).length > 0) {
+          const activeWsSignups = ws.signups.filter(
+            (s) => !isExcludedSignupStatus(s.signup_status)
+          );
           setSignedUpPlayers(
-            ws.signups.map((s) => ({
-              id: s.player_id,
-              name: s.name,
-              username: s.telegram_username ?? null,
-            }))
+            sortPlayersAlphabetically(
+              activeWsSignups.map((s) => ({
+                id: s.player_id,
+                name: s.name,
+                username: s.telegram_username ?? null,
+              }))
+            )
           );
         }
 
@@ -298,14 +354,61 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     }
   };
 
-  const handleBalanceTeams = async () => {
-    if (signedUpPlayers.length < 2 || teams.length < 2) {
-      setBalanceError("Нужно минимум 2 записавшихся игрока и 2 команды");
+  const openAutoSplitModal = () => {
+    if (signedUpPlayers.length < 2) {
+      setBalanceError("Нужно минимум 2 игрока (без учёта резерва)");
+      return;
+    }
+    setBalanceError(null);
+    const defaultTeamsCount = Math.max(2, teams.length || 2);
+    const defaultPerTeam = Math.max(
+      1,
+      Math.ceil(signedUpPlayers.length / defaultTeamsCount)
+    );
+    setAutoTeamCountInput(String(defaultTeamsCount));
+    setAutoPlayersPerTeamInput(String(defaultPerTeam));
+    setIsAutoSplitConfigOpen(true);
+  };
+
+  const runBalanceWithConfig = async (
+    targetTeamCount: number,
+    playersPerTeam: number
+  ) => {
+    if (signedUpPlayers.length < 2 || targetTeamCount < 2 || playersPerTeam < 1) {
+      setBalanceError(
+        "Укажите корректные значения: минимум 2 команды и от 1 игрока в команде"
+      );
       return;
     }
 
+    const resizedTeams: LineupTeam[] = Array.from(
+      { length: targetTeamCount },
+      (_, idx) => {
+        const existing = teams[idx];
+        if (existing) {
+          return {
+            ...existing,
+            playerIds: existing.playerIds.slice(0, playersPerTeam),
+          };
+        }
+        return {
+          id: `draft-${crypto.randomUUID()}`,
+          name: `Команда ${idx + 1}`,
+          playerIds: [],
+        };
+      }
+    );
+
+    setTeams(resizedTeams);
+    notifyLineupsChange(resizedTeams, signedUpPlayers);
+    setIsAutoSplitConfigOpen(false);
     setIsBalancing(true);
     setBalanceError(null);
+
+    const candidatePool = signedUpPlayers
+      .slice(0, targetTeamCount * playersPerTeam)
+      .map((p) => p.id);
+
     try {
       const res = await apiRequest<{ variants?: BalanceVariant[] }>(
         `/games/${gameId}/lineups/balance`,
@@ -314,20 +417,27 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           apiBaseUrl,
           token: effectiveToken,
           body: {
-            player_ids: signedUpPlayers.map((p) => p.id),
-            team_count: teams.length,
+            player_ids: candidatePool,
+            team_count: targetTeamCount,
+            players_per_team: playersPerTeam,
             max_variants: 5,
           },
         }
       );
 
-      const candidates =
+      const rawCandidates =
         Array.isArray(res?.variants) && res.variants.length > 0
           ? res.variants.slice(0, 5)
           : buildFallbackBalanceVariants(
-              signedUpPlayers.map((p) => p.id),
-              teams.length
+              candidatePool,
+              targetTeamCount,
+              playersPerTeam
             );
+
+      const candidates = limitBalanceVariantsPerTeam(
+        rawCandidates,
+        playersPerTeam
+      );
 
       if (candidates.length === 0) {
         setBalanceError("Не удалось сформировать варианты деления");
@@ -338,9 +448,13 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       setSelectedBalanceVariant(0);
       setIsBalanceModalOpen(true);
     } catch {
-      const fallback = buildFallbackBalanceVariants(
-        signedUpPlayers.map((p) => p.id),
-        teams.length
+      const fallback = limitBalanceVariantsPerTeam(
+        buildFallbackBalanceVariants(
+          candidatePool,
+          targetTeamCount,
+          playersPerTeam
+        ),
+        playersPerTeam
       );
       if (fallback.length > 0) {
         setBalanceVariants(fallback);
@@ -459,24 +573,42 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
     await persistRosters(next);
   };
 
-  const playerMap = new Map(signedUpPlayers.map((p) => [p.id, p]));
-  const teamByPlayerId = new Map<string, string>();
-  for (const t of teams) {
-    for (const pid of t.playerIds) {
-      teamByPlayerId.set(pid, t.name);
-    }
-  }
+  const playerMap = useMemo(
+    () => new Map(signedUpPlayers.map((p) => [p.id, p])),
+    [signedUpPlayers]
+  );
 
-  const normalizedQuery = participantSearch.trim().toLowerCase();
-  const filteredParticipants = normalizedQuery
-    ? signedUpPlayers.filter(
-        (p) =>
-          p.name.toLowerCase().includes(normalizedQuery) ||
-          (p.username ?? "").toLowerCase().includes(normalizedQuery)
-      )
-    : signedUpPlayers;
+  const teamByPlayerId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of teams) {
+      for (const pid of t.playerIds) {
+        map.set(pid, t.name);
+      }
+    }
+    return map;
+  }, [teams]);
+
+  const filteredParticipants = useMemo(() => {
+    const normalizedQuery = participantSearch.trim().toLowerCase();
+    const base = normalizedQuery
+      ? signedUpPlayers.filter(
+          (p) =>
+            p.name.toLowerCase().includes(normalizedQuery) ||
+            (p.username ?? "").toLowerCase().includes(normalizedQuery)
+        )
+      : signedUpPlayers;
+    return sortPlayersAlphabetically(base);
+  }, [participantSearch, signedUpPlayers]);
 
   const activePickerTeam = teams.find((t) => t.id === pickerTeamId) ?? null;
+
+  const parsedTeamCount = Number.parseInt(autoTeamCountInput, 10);
+  const parsedPlayersPerTeam = Number.parseInt(autoPlayersPerTeamInput, 10);
+  const isAutoSplitConfigValid =
+    Number.isFinite(parsedTeamCount) &&
+    parsedTeamCount >= 2 &&
+    Number.isFinite(parsedPlayersPerTeam) &&
+    parsedPlayersPerTeam >= 1;
 
   return (
     <div
@@ -535,7 +667,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
             type="button"
             className="btn btn-sm text-uppercase"
             style={PRIMARY_BTN_STYLE}
-            onClick={() => void handleBalanceTeams()}
+            onClick={openAutoSplitModal}
             disabled={isBalancing || isSaving || signedUpPlayers.length < 2}
           >
             {isBalancing ? "Подбор..." : "Автоделение составов"}
@@ -567,57 +699,69 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
         </div>
 
         <div className="d-grid gap-3">
-          {teams.map((team) => (
-            <div
-              key={team.id}
-              className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3"
-            >
-              <div className="d-flex gap-2 mb-2">
-                <input
-                  type="text"
-                  aria-label="Название команды"
-                  className="form-control form-control-sm bg-dark text-light border-secondary"
-                  style={RUSSO_ONE_STYLE}
-                  value={team.name}
-                  onChange={(e) => handleRenameTeam(team.id, e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm text-nowrap text-uppercase"
-                  style={PRIMARY_BTN_STYLE}
-                  onClick={() => openAddPlayersModal(team)}
-                >
-                  Добавить игроков
-                </button>
-              </div>
+          {teams.map((team) => {
+            const sortedTeamPlayerIds = [...team.playerIds].sort((a, b) => {
+              const nameA = playerMap.get(a)?.name ?? a;
+              const nameB = playerMap.get(b)?.name ?? b;
+              return nameA.localeCompare(nameB, "ru", { sensitivity: "base" });
+            });
 
-              {team.playerIds.length === 0 ? (
-                <div className="small text-body-secondary">Игроки не выбраны</div>
-              ) : (
-                <div className="d-grid gap-1">
-                  {team.playerIds.map((pid) => {
-                    const p = playerMap.get(pid);
-                    return (
-                      <div
-                        key={pid}
-                        className="d-flex justify-content-between align-items-center bg-dark border border-secondary rounded px-2 py-1 small"
-                      >
-                        <span>{p ? p.name : pid}</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm py-0 px-2"
-                          style={PRIMARY_BTN_STYLE}
-                          onClick={() => void removePlayerFromTeam(team.id, pid)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    );
-                  })}
+            return (
+              <div
+                key={team.id}
+                className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3"
+              >
+                <div className="d-flex gap-2 mb-2">
+                  <input
+                    type="text"
+                    aria-label="Название команды"
+                    className="form-control form-control-sm bg-dark text-light border-secondary"
+                    style={RUSSO_ONE_STYLE}
+                    value={team.name}
+                    onChange={(e) => handleRenameTeam(team.id, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm text-nowrap text-uppercase"
+                    style={PRIMARY_BTN_STYLE}
+                    onClick={() => openAddPlayersModal(team)}
+                  >
+                    Добавить игроков
+                  </button>
                 </div>
-              )}
-            </div>
-          ))}
+
+                {sortedTeamPlayerIds.length === 0 ? (
+                  <div className="small text-body-secondary">
+                    Игроки не выбраны
+                  </div>
+                ) : (
+                  <div className="d-grid gap-1">
+                    {sortedTeamPlayerIds.map((pid) => {
+                      const p = playerMap.get(pid);
+                      return (
+                        <div
+                          key={pid}
+                          className="d-flex justify-content-between align-items-center bg-dark border border-secondary rounded px-2 py-1 small"
+                        >
+                          <span>{p ? p.name : pid}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm py-0 px-2"
+                            style={PRIMARY_BTN_STYLE}
+                            onClick={() =>
+                              void removePlayerFromTeam(team.id, pid)
+                            }
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <button
@@ -645,6 +789,98 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
       >
         Вернуться к матчу
       </button>
+
+      {isAutoSplitConfigOpen && (
+        <div
+          className="modal d-block"
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.72)" }}
+          onClick={() => setIsAutoSplitConfigOpen(false)}
+        >
+          <div
+            className="modal-dialog modal-dialog-centered"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-content bg-dark text-light border border-secondary">
+              <div className="modal-header border-secondary">
+                <h5 className="modal-title text-uppercase" style={RUSSO_ONE_STYLE}>
+                  Параметры автоделения
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  aria-label="Закрыть"
+                  onClick={() => setIsAutoSplitConfigOpen(false)}
+                />
+              </div>
+              <div className="modal-body d-grid gap-3">
+                <div>
+                  <label
+                    htmlFor="auto-split-team-count"
+                    className="form-label small text-body-secondary"
+                  >
+                    Количество команд
+                  </label>
+                  <input
+                    id="auto-split-team-count"
+                    type="number"
+                    min={2}
+                    max={20}
+                    className="form-control bg-body-tertiary text-light border-secondary"
+                    value={autoTeamCountInput}
+                    onChange={(e) => setAutoTeamCountInput(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="auto-split-players-per-team"
+                    className="form-label small text-body-secondary"
+                  >
+                    Количество игроков в одной команде
+                  </label>
+                  <input
+                    id="auto-split-players-per-team"
+                    type="number"
+                    min={1}
+                    max={30}
+                    className="form-control bg-body-tertiary text-light border-secondary"
+                    value={autoPlayersPerTeamInput}
+                    onChange={(e) => setAutoPlayersPerTeamInput(e.target.value)}
+                  />
+                </div>
+                <div className="small text-body-secondary">
+                  Доступно игроков (без резерва): {signedUpPlayers.length}
+                </div>
+              </div>
+              <div className="modal-footer border-secondary">
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary text-uppercase"
+                  onClick={() => setIsAutoSplitConfigOpen(false)}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
+                  disabled={!isAutoSplitConfigValid || isBalancing}
+                  onClick={() =>
+                    void runBalanceWithConfig(
+                      parsedTeamCount,
+                      parsedPlayersPerTeam
+                    )
+                  }
+                >
+                  {isBalancing ? "Подбор..." : "Подобрать составы"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isParticipantsModalOpen && (
         <LineupParticipantsModal

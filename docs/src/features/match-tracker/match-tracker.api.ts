@@ -174,10 +174,25 @@ function normalizeDetails(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+function normalizeLiveTableResult(
+  raw: LiveTablePublishResult,
+): LiveTablePublishResult {
+  const resolvedUrl =
+    (typeof raw.live_table_url === 'string' && raw.live_table_url.trim()) ||
+    (typeof raw.url === 'string' && raw.url.trim()) ||
+    null;
+  return {
+    ...raw,
+    live_table_url: resolvedUrl,
+    url: resolvedUrl,
+  };
+}
+
 function normalizeWorkspace(ws: MatchWorkspaceResponse): MatchWorkspaceResponse {
   return {
     ...ws,
     scoreboard: ws.scoreboard ?? { enabled: false, version: 0 },
+    live_table: ws.live_table ? normalizeLiveTableResult(ws.live_table) : null,
     signups: ws.signups ?? [],
     actions: ws.actions ?? [],
     teams: (ws.teams ?? []).map((team) => ({
@@ -386,8 +401,9 @@ export async function publishOrUpdateLiveTable(
   options?: MatchTrackerApiOptions,
   payload?: PublishLiveTablePayload,
 ): Promise<LiveTablePublishResult> {
-  return apiRequest<LiveTablePublishResult>(
+  const raw = await apiRequest<LiveTablePublishResult>(
     `/games/${encodeSegment(gameId)}/match-tracker/live-table`,
     toRequestOptions('POST', options, payload),
   );
+  return normalizeLiveTableResult(raw);
 }

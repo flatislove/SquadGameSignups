@@ -113,14 +113,19 @@ export function useLiveMatchSync({
         params.overrideLeftTeamId,
         params.overrideRightTeamId
       );
-      if (!pair) return params.knownMatchId ?? latestMatchIdRef.current;
+      const explicitMatchId =
+        params.knownMatchId !== undefined
+          ? params.knownMatchId
+          : latestMatchIdRef.current;
+
+      if (!pair) return explicitMatchId;
 
       const [teamAId, teamBId] = pair;
       const targetLeft = Math.max(0, params.nextLeft);
       const targetRight = Math.max(0, params.nextRight);
 
       const runTask = async (): Promise<string | null> => {
-        const targetId = params.knownMatchId ?? latestMatchIdRef.current;
+        const targetId = explicitMatchId;
         setLiveSyncCount((c) => c + 1);
         try {
           const sessionToken =

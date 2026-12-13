@@ -117,10 +117,6 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
               onSubmit={handleFormSubmit}
               className="modal-body bg-dark border-top border-secondary rounded-bottom-3"
             >
-              <div className="small text-body-secondary mb-3">
-                Подтвердите завершение
-              </div>
-
               <div className="row g-2 mb-3">
                 <div className="col-6">
                   <label
@@ -177,17 +173,15 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
               {substitutions.length > 0 && (
                 <div className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3 mb-3">
                   <div
-                    className="small text-uppercase mb-1"
+                    className="small text-uppercase mb-2"
                     style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
                   >
                     Замены:
                   </div>
-                  <div className="small text-body-secondary mb-2">
-                    Отметьте, кому засчитать партию — заменяющему или игроку основы.
-                  </div>
                   <div className="d-grid gap-2">
                     {substitutions.map((sub) => {
                       const switchId = `sub-most-${sub.id}`;
+                      const creditedToSub = Boolean(sub.playedMostOfGame);
                       return (
                         <div
                           key={sub.id}
@@ -201,11 +195,12 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                             </span>
                           </div>
                           <div className="d-flex align-items-center justify-content-between gap-2">
-                            <span className="small text-body-secondary">
-                              {sub.playedMostOfGame
-                                ? "Засчитать партию: заменяющему"
-                                : "Засчитать партию: основе"}
-                            </span>
+                            <label
+                              htmlFor={switchId}
+                              className="small text-body-secondary m-0"
+                            >
+                              Засчитать партию: {sub.incomingPlayerName}
+                            </label>
                             <div className="form-check form-switch m-0">
                               <input
                                 id={switchId}
@@ -213,14 +208,14 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                                 role="switch"
                                 className="form-check-input"
                                 style={{
-                                  backgroundColor: sub.playedMostOfGame
+                                  backgroundColor: creditedToSub
                                     ? ACCENT_COLOR
                                     : undefined,
-                                  borderColor: sub.playedMostOfGame
+                                  borderColor: creditedToSub
                                     ? ACCENT_COLOR
                                     : undefined,
                                 }}
-                                checked={sub.playedMostOfGame}
+                                checked={creditedToSub}
                                 disabled={isSubmitting}
                                 onChange={(e) =>
                                   onToggleSubPlayedMostOfGame?.(

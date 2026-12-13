@@ -197,70 +197,75 @@ export const MenuPage: React.FC<MenuPageProps> = ({
     <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
       <div
         data-bs-theme="dark"
-        className="bg-body-tertiary border border-secondary-subtle text-light rounded-3 p-2"
+        className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
       >
-        {deniedMessage && (
-          <div className="alert alert-warning py-2 px-3 small mb-2" role="alert">
-            {deniedMessage}
+        <div className="card-body p-3">
+          {deniedMessage && (
+            <div
+              className="alert alert-warning py-2 px-3 small mb-3"
+              role="alert"
+            >
+              {deniedMessage}
+            </div>
+          )}
+
+          <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
+            {MENU_ITEMS.map((item) => {
+              const locked = Boolean(item.managerOnly && !isManager);
+              return (
+                <div key={item.section} className="d-grid gap-1">
+                  <button
+                    type="button"
+                    disabled={locked}
+                    aria-disabled={locked}
+                    title={locked ? item.deniedHint : undefined}
+                    className="btn text-uppercase text-start px-3 d-flex justify-content-between align-items-center gap-2"
+                    style={{
+                      ...PRIMARY_BTN_STYLE,
+                      minHeight: "48px",
+                      paddingTop: "0.6rem",
+                      paddingBottom: "0.6rem",
+                      ...(locked
+                        ? {
+                            opacity: 0.5,
+                            cursor: "not-allowed",
+                          }
+                        : {}),
+                    }}
+                    onClick={() => handleSelect(item, locked)}
+                  >
+                    <span className="d-flex align-items-center gap-2 text-truncate">
+                      <MenuIcon name={item.icon} />
+                      <span className="text-truncate">{item.label}</span>
+                    </span>
+
+                    <span className="d-flex align-items-center gap-2 flex-shrink-0">
+                      {item.badgeText && (
+                        <span
+                          className="badge border text-uppercase fw-bold"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            fontWeight: 700,
+                            backgroundColor: ACCENT_COLOR,
+                            borderColor: DARK_INK_COLOR,
+                            color: DARK_INK_COLOR,
+                          }}
+                        >
+                          {item.badgeText}
+                        </span>
+                      )}
+                      {locked ? <LockIcon /> : <ChevronRightIcon />}
+                    </span>
+                  </button>
+                  {locked && item.deniedHint && (
+                    <div className="small text-body-secondary px-1">
+                      {item.deniedHint}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        )}
-
-        <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
-          {MENU_ITEMS.map((item) => {
-            const locked = Boolean(item.managerOnly && !isManager);
-            return (
-              <div key={item.section} className="d-grid gap-1">
-                <button
-                  type="button"
-                  disabled={locked}
-                  aria-disabled={locked}
-                  title={locked ? item.deniedHint : undefined}
-                  className="btn text-uppercase text-start px-3 d-flex justify-content-between align-items-center gap-2"
-                  style={{
-                    ...PRIMARY_BTN_STYLE,
-                    minHeight: "48px",
-                    paddingTop: "0.6rem",
-                    paddingBottom: "0.6rem",
-                    ...(locked
-                      ? {
-                          opacity: 0.5,
-                          cursor: "not-allowed",
-                        }
-                      : {}),
-                  }}
-                  onClick={() => handleSelect(item, locked)}
-                >
-                  <span className="d-flex align-items-center gap-2 text-truncate">
-                    <MenuIcon name={item.icon} />
-                    <span className="text-truncate">{item.label}</span>
-                  </span>
-
-                  <span className="d-flex align-items-center gap-2 flex-shrink-0">
-                    {item.badgeText && (
-                      <span
-                        className="badge border text-uppercase fw-bold"
-                        style={{
-                          ...RUSSO_ONE_STYLE,
-                          fontWeight: 700,
-                          backgroundColor: ACCENT_COLOR,
-                          borderColor: DARK_INK_COLOR,
-                          color: DARK_INK_COLOR,
-                        }}
-                      >
-                        {item.badgeText}
-                      </span>
-                    )}
-                    {locked ? <LockIcon /> : <ChevronRightIcon />}
-                  </span>
-                </button>
-                {locked && item.deniedHint && (
-                  <div className="small text-body-secondary px-1">
-                    {item.deniedHint}
-                  </div>
-                )}
-              </div>
-            );
-          })}
         </div>
       </div>
     </SubScreen>

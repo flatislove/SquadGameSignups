@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { getSessionToken } from "../../features/auth/session-store";
+import { fetchGameReportDetails } from "../../features/reports/reports.api";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -19,120 +19,6 @@ export interface GameReportDetailsPageProps {
   apiBaseUrl?: string;
   token?: string | null;
   onBack: () => void;
-}
-
-function normalizeGameReport(
-  raw: Record<string, unknown>,
-  fallbackGameId: string
-): GameReportDetailsData {
-  const rawPlayerRows = Array.isArray(raw.player_rows)
-    ? raw.player_rows
-    : Array.isArray(raw.players)
-      ? raw.players
-      : [];
-
-  const columnSet = new Set<string>(
-    Array.isArray(raw.action_columns)
-      ? raw.action_columns.map((c) => String(c))
-      : []
-  );
-
-  const playerRows = rawPlayerRows.map((item: unknown, index: number) => {
-    const row = (item ?? {}) as Record<string, unknown>;
-    const breakdownRaw =
-      (row.action_breakdown ?? row.actions ?? {}) as Record<string, unknown>;
-    const actionBreakdown: Record<string, number> = {};
-    let totalFromBreakdown = 0;
-
-    for (const [k, v] of Object.entries(breakdownRaw)) {
-      const count = Number(v) || 0;
-      actionBreakdown[k] = count;
-      totalFromBreakdown += count;
-      columnSet.add(k);
-    }
-
-    const totalActions =
-      typeof row.total_actions === "number"
-        ? row.total_actions
-        : typeof row.totalActions === "number"
-          ? row.totalActions
-          : totalFromBreakdown;
-
-    return {
-      playerId: String(row.player_id ?? row.playerId ?? row.id ?? index),
-      playerName: String(row.player_name ?? row.playerName ?? row.name ?? "Игрок"),
-      username:
-        typeof row.telegram_username === "string"
-          ? row.telegram_username
-          : typeof row.username === "string"
-            ? row.username
-            : null,
-      teamId: String(row.team_id ?? row.teamId ?? ""),
-      teamName: String(row.team_name ?? row.teamName ?? "—"),
-      actionBreakdown,
-      totalActions,
-      points: Number(row.points ?? 0) || 0,
-    };
-  });
-
-  const rawStandings = Array.isArray(raw.standings)
-    ? raw.standings
-    : Array.isArray(raw.team_standings)
-      ? raw.team_standings
-      : [];
-
-  const standings: DayTeamStandingRow[] = rawStandings.map(
-    (item: unknown, idx: number) => {
-      const s = (item ?? {}) as Record<string, unknown>;
-      const rawRoster = Array.isArray(s.roster)
-        ? s.roster
-        : Array.isArray(s.players)
-          ? s.players
-          : [];
-
-      const roster = rawRoster.map((m: unknown, mIdx: number) => {
-        const member = (m ?? {}) as Record<string, unknown>;
-        return {
-          id: String(member.id ?? member.player_id ?? mIdx),
-          name: String(member.name ?? member.player_name ?? "Игрок"),
-          username:
-            typeof member.telegram_username === "string"
-              ? member.telegram_username
-              : typeof member.username === "string"
-                ? member.username
-                : null,
-        };
-      });
-
-      return {
-        teamId: String(s.team_id ?? s.teamId ?? s.id ?? idx),
-        teamName: String(s.team_name ?? s.teamName ?? s.name ?? "Команда"),
-        rank: Number(s.rank ?? s.place ?? idx + 1) || idx + 1,
-        played: Number(s.played ?? s.matches_played ?? 0) || 0,
-        wins: Number(s.wins ?? 0) || 0,
-        losses: Number(s.losses ?? 0) || 0,
-        pointsFor: Number(s.points_for ?? s.pointsFor ?? s.scored ?? 0) || 0,
-        pointsAgainst:
-          Number(s.points_against ?? s.pointsAgainst ?? s.conceded ?? 0) || 0,
-        points: Number(s.points ?? s.score ?? 0) || 0,
-        roster,
-      };
-    }
-  );
-
-  const liveTableRaw = String(
-    raw.live_table_url ?? raw.liveTableUrl ?? ""
-  ).trim();
-
-  return {
-    gameId: String(raw.game_id ?? raw.id ?? fallbackGameId),
-    gameTitle: String(raw.game_title ?? raw.title ?? "Отчёт по игре"),
-    gameDate: String(raw.game_date ?? raw.gameDate ?? raw.date ?? ""),
-    liveTableUrl: liveTableRaw || null,
-    actionColumns: Array.from(columnSet),
-    playerRows,
-    standings,
-  };
 }
 
 export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
@@ -164,26 +50,12 @@ export const GameReportDetailsPage: React.FC<GameReportDetailsPageProps> = ({
       setLoading(true);
       setError(null);
       try {
-        const base = apiBaseUrl.replace(/\/+$/, "");
-        const effectiveToken = token?.trim() || getSessionToken() || undefined;
-        const headers: Record<string, string> = {};
-        if (effectiveToken) {
-          headers.Authorization = `Bearer ${effectiveToken}`;
-        }
-        const res = await fetch(
-          `${base}/communities/${communityId}/reports/games/${gameId}`,
-          { headers }
-        );
-        if (!res.ok) {
-          throw new Error(`Не удалось загрузить отчёт по игре (${res.status})`);
-        }
-        const json = (await res.json()) as Record<string, unknown>;
-        const payload =
-          json.data && typeof json.data === "object"
-            ? (json.data as Record<string, unknown>)
-            : json;
+        const normalized = await fetchGameReportDetails(communityId, gameId, {
+          apiBaseUrl,
+          token,
+        });
         if (!cancelled) {
-          setReport(normalizeGameReport(payload, gameId));
+          setReport(normalized);
         }
       } catch (err) {
         if (!cancelled) {

@@ -24,10 +24,38 @@ function unwrapPayload(raw: unknown): Record<string, unknown> {
     return {};
   }
   const obj = raw as Record<string, unknown>;
-  if (obj.data && typeof obj.data === 'object') {
-    return obj.data as Record<string, unknown>;
+  if (obj.report && typeof obj.report === 'object' && !Array.isArray(obj.report)) {
+    return obj.report as Record<string, unknown>;
+  }
+  if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) {
+    const nested = obj.data as Record<string, unknown>;
+    if (
+      nested.report &&
+      typeof nested.report === 'object' &&
+      !Array.isArray(nested.report)
+    ) {
+      return nested.report as Record<string, unknown>;
+    }
+    return nested;
   }
   return obj;
+}
+
+function parseActionCount(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : 0;
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const candidate = obj.count ?? obj.total ?? obj.value ?? 0;
+    const num = Number(candidate);
+    return Number.isFinite(num) ? num : 0;
+  }
+  return 0;
 }
 
 function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
@@ -107,29 +135,49 @@ function normalizeGameReport(
     ? payload.player_rows
     : Array.isArray(payload.players)
       ? payload.players
-      : [];
+      : Array.isArray(payload.player_stats)
+        ? payload.player_stats
+        : [];
 
   const columnSet = new Set<string>(
     Array.isArray(payload.action_columns)
-      ? payload.action_columns.map((c) => String(c))
+      ? payload.action_columns.map((c) => String(c)).filter(Boolean)
       : [],
   );
 
   const playerRows: PlayerMatchActionRow[] = rawPlayerRows.map(
     (item: unknown, index: number) => {
       const row = (item ?? {}) as Record<string, unknown>;
-      const breakdownRaw = (row.action_breakdown ?? row.actions ?? {}) as Record<
-        string,
-        unknown
-      >;
+      const breakdownRaw = row.action_breakdown ?? row.actions ?? {};
       const actionBreakdown: Record<string, number> = {};
       let totalFromBreakdown = 0;
 
-      for (const [k, v] of Object.entries(breakdownRaw)) {
-        const count = Number(v) || 0;
-        actionBreakdown[k] = count;
-        totalFromBreakdown += count;
-        columnSet.add(k);
+      if (Array.isArray(breakdownRaw)) {
+        for (const entry of breakdownRaw) {
+          if (!entry || typeof entry !== 'object') continue;
+          const eObj = entry as Record<string, unknown>;
+          const title = String(
+            eObj.action_title ?? eObj.title ?? eObj.name ?? eObj.action_name ?? '',
+          ).trim();
+          if (!title) continue;
+          const count = parseActionCount(
+            eObj.count ?? eObj.total ?? eObj.quantity ?? 1,
+          );
+          actionBreakdown[title] = (actionBreakdown[title] ?? 0) + count;
+          totalFromBreakdown += count;
+          columnSet.add(title);
+        }
+      } else if (breakdownRaw && typeof breakdownRaw === 'object') {
+        for (const [k, v] of Object.entries(
+          breakdownRaw as Record<string, unknown>,
+        )) {
+          const key = String(k).trim();
+          if (!key) continue;
+          const count = parseActionCount(v);
+          actionBreakdown[key] = count;
+          totalFromBreakdown += count;
+          columnSet.add(key);
+        }
       }
 
       const totalActions =
@@ -139,11 +187,16 @@ function normalizeGameReport(
             ? row.totalActions
             : totalFromBreakdown;
 
+      const playerName = String(
+        row.player_name ?? row.playerName ?? row.name ?? 'Игрок',
+      );
+      const playerId = String(row.player_id ?? row.playerId ?? row.id ?? index);
+
       return {
-        playerId: String(row.player_id ?? row.playerId ?? row.id ?? index),
-        playerName: String(
-          row.player_name ?? row.playerName ?? row.name ?? 'Игрок',
-        ),
+        id: playerId,
+        name: playerName,
+        playerId,
+        playerName,
         username:
           typeof row.telegram_username === 'string'
             ? row.telegram_username
@@ -163,7 +216,9 @@ function normalizeGameReport(
     ? payload.standings
     : Array.isArray(payload.team_standings)
       ? payload.team_standings
-      : [];
+      : Array.isArray(payload.teams)
+        ? payload.teams
+        : [];
 
   const standings: DayTeamStandingRow[] = rawStandings.map(
     (item: unknown, idx: number) => {

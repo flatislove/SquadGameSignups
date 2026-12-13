@@ -25,12 +25,38 @@ export interface ReportsPageProps {
   activeGameId?: string | null;
   activeWorkspace?: MatchWorkspaceResponse;
   onBack: () => void;
+  onOpenLiveMatch?: (info: { gameId: string; link: string }) => void;
 }
 
 interface LiveMatchBannerInfo {
   gameId: string;
   opponent: string;
   link: string;
+}
+
+const LIVE_DOT_STYLE_ID = "live-match-pulse-dot-style";
+
+function ensureLiveDotPulseAnimation(): void {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(LIVE_DOT_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = LIVE_DOT_STYLE_ID;
+  style.textContent = `
+    @keyframes liveMatchDotPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.25; transform: scale(0.75); }
+    }
+    .live-match-red-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background-color: #ff3b30;
+      box-shadow: 0 0 8px rgba(255, 59, 48, 0.85);
+      animation: liveMatchDotPulse 1.1s infinite ease-in-out;
+    }
+  `;
+  document.head.appendChild(style);
 }
 
 function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverviewData {
@@ -125,6 +151,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   activeGameId,
   activeWorkspace,
   onBack,
+  onOpenLiveMatch,
 }) => {
   const [overview, setOverview] = useState<ReportsOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -140,6 +167,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
+    ensureLiveDotPulseAnimation();
   }, []);
 
   useEffect(() => {
@@ -153,6 +181,22 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     loadedCommunityIdRef.current = null;
     setReloadTick((prev) => prev + 1);
   }, []);
+
+  const handleOpenLiveClick = useCallback(
+    (info: LiveMatchBannerInfo) => {
+      if (onOpenLiveMatch) {
+        onOpenLiveMatch({ gameId: info.gameId, link: info.link });
+        return;
+      }
+      if (!info.link) return;
+      if (info.link.startsWith("#")) {
+        window.location.hash = info.link;
+      } else {
+        window.location.assign(info.link);
+      }
+    },
+    [onOpenLiveMatch]
+  );
 
   useEffect(() => {
     if (selectedGameId) return;
@@ -291,35 +335,58 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
         {liveMatchInfo && (
           <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
-            <div className="card-body py-2 px-3 d-flex justify-content-between align-items-start gap-2">
-              <div>
-                <div
-                  className="small text-uppercase mb-1"
-                  style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-                >
-                  Идёт активный матч
-                </div>
-                <div className="small text-light">
-                  Вы участвуете в матче против {liveMatchInfo.opponent}.{" "}
-                  <a
-                    href={liveMatchInfo.link}
-                    className="text-decoration-underline"
-                    style={{ color: ACCENT_COLOR }}
-                    target="_blank"
-                    rel="noreferrer"
+            <div className="card-body py-2 px-3 d-flex justify-content-between align-items-center gap-2">
+              <div className="min-w-0">
+                <div className="d-flex align-items-center gap-2 mb-1">
+                  <span className="live-match-red-dot" aria-hidden="true" />
+                  <span
+                    className="small text-uppercase"
+                    style={{ ...RUSSO_ONE_STYLE, color: "#ff3b30" }}
                   >
-                    Открыть лайв-таблицу
-                  </a>
+                    LIVE
+                  </span>
+                </div>
+                <div className="small text-light text-truncate">
+                  {liveMatchInfo.opponent}
                 </div>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm text-uppercase"
-                style={PRIMARY_BTN_STYLE}
-                onClick={() => setLiveMatchInfo(null)}
-              >
-                Скрыть
-              </button>
+
+              <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  className="btn btn-sm d-inline-flex align-items-center justify-content-center gap-1 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
+                  aria-label="Перейти на страницу лайв-игры"
+                  title="Перейти на страницу лайв-игры"
+                  onClick={() => handleOpenLiveClick(liveMatchInfo)}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={{ color: DARK_INK_COLOR }}
+                    aria-hidden="true"
+                  >
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  <span>Лайв</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary text-uppercase"
+                  style={RUSSO_ONE_STYLE}
+                  onClick={() => setLiveMatchInfo(null)}
+                >
+                  Скрыть
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -358,49 +425,62 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               >
                 Общая личная статистика
               </div>
-              <div className="card-body">
+              <div className="card-body p-3">
                 <div className="row g-2 text-center">
                   <div className="col-4">
-                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
-                      <div className="small text-body-secondary">Игр / дней</div>
-                      <div
-                        className="fs-5"
-                        style={{
-                          ...RUSSO_ONE_STYLE,
-                          color: ACCENT_COLOR,
-                          fontVariantNumeric: "tabular-nums",
-                        }}
-                      >
-                        {stats.gamesCount}
+                    <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
+                      <div className="card-body p-2 d-flex flex-column justify-content-center">
+                        <div className="small text-body-secondary mb-1">
+                          Игр / дней
+                        </div>
+                        <div
+                          className="fs-5 lh-1"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            color: ACCENT_COLOR,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {stats.gamesCount}
+                        </div>
                       </div>
                     </div>
                   </div>
                   <div className="col-4">
-                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
-                      <div className="small text-body-secondary">Винрейт</div>
-                      <div
-                        className="fs-5"
-                        style={{
-                          ...RUSSO_ONE_STYLE,
-                          color: "#4ade80",
-                          fontVariantNumeric: "tabular-nums",
-                        }}
-                      >
-                        {stats.winRate.toFixed(1)}%
+                    <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
+                      <div className="card-body p-2 d-flex flex-column justify-content-center">
+                        <div className="small text-body-secondary mb-1">
+                          Винрейт
+                        </div>
+                        <div
+                          className="fs-5 lh-1"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            color: "#4ade80",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {stats.winRate.toFixed(1)}%
+                        </div>
                       </div>
                     </div>
                   </div>
                   <div className="col-4">
-                    <div className="border border-secondary-subtle rounded-3 p-2 bg-dark">
-                      <div className="small text-body-secondary">Последний визит</div>
-                      <div
-                        className="fs-6 text-truncate"
-                        style={{
-                          ...RUSSO_ONE_STYLE,
-                          fontVariantNumeric: "tabular-nums",
-                        }}
-                      >
-                        {stats.lastVisitDate || "—"}
+                    <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
+                      <div className="card-body p-2 d-flex flex-column justify-content-center">
+                        <div className="small text-body-secondary mb-1">
+                          Последний визит
+                        </div>
+                        <div
+                          className="fs-6 lh-1 text-truncate"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            color: "#f8f9fa",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {stats.lastVisitDate || "—"}
+                        </div>
                       </div>
                     </div>
                   </div>

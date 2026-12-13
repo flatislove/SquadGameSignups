@@ -63,11 +63,13 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
                   Состав команды «{teamName}»
                 </h5>
                 <div
-                  className="small text-body-secondary"
+                  className="small text-body-secondary mt-1"
                   style={{ fontVariantNumeric: "tabular-nums" }}
                 >
                   Игроков в составе:{" "}
-                  <span style={{ color: ACCENT_COLOR }}>{members.length}</span>
+                  <span style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}>
+                    {members.length}
+                  </span>
                 </div>
               </div>
               <button
@@ -80,30 +82,34 @@ export const TeamRosterModal: React.FC<TeamRosterModalProps> = ({
 
             <div className="modal-body bg-dark border-top border-secondary rounded-bottom-3">
               {members.length === 0 ? (
-                <div className="small text-body-secondary py-2 mb-3">
-                  Состав команды за этот день не указан.
+                <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
+                  <div className="card-body py-2 px-3 small text-body-secondary">
+                    Состав команды за этот день не указан.
+                  </div>
                 </div>
               ) : (
                 <div className="d-grid gap-2 mb-3">
                   {members.map((member, idx) => (
                     <div
                       key={`${member.id}-${idx}`}
-                      className="bg-body-tertiary text-light border border-secondary-subtle rounded-3 px-3 py-2 d-flex justify-content-between align-items-center"
+                      className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3"
                     >
-                      <div>
-                        <span
-                          className="small me-2"
-                          style={{
-                            ...RUSSO_ONE_STYLE,
-                            color: ACCENT_COLOR,
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {idx + 1}.
-                        </span>
-                        <span className="fw-semibold">{member.name}</span>
+                      <div className="card-body py-2 px-3 d-flex justify-content-between align-items-center gap-2">
+                        <div className="text-truncate">
+                          <span
+                            className="small me-2"
+                            style={{
+                              ...RUSSO_ONE_STYLE,
+                              color: ACCENT_COLOR,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            {idx + 1}.
+                          </span>
+                          <span className="fw-semibold">{member.name}</span>
+                        </div>
                         {member.username && (
-                          <span className="small text-body-secondary ms-2">
+                          <span className="small text-body-secondary text-nowrap">
                             @{member.username.replace(/^@/, "")}
                           </span>
                         )}

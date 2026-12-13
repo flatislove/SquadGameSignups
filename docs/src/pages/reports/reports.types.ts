@@ -1,3 +1,9 @@
+export interface PersonalInfoIdentity {
+  id: string;
+  name: string;
+  username?: string | null;
+}
+
 export interface PersonalReportStats {
   gamesCount: number;
   winRate: number;
@@ -15,10 +21,9 @@ export interface ReportGameSummary {
   liveTableUrl?: string | null;
 }
 
-export interface PlayerMatchActionRow {
+export interface PlayerMatchActionRow extends PersonalInfoIdentity {
   playerId: string;
   playerName: string;
-  username?: string | null;
   teamId: string;
   teamName: string;
   actionBreakdown: Record<string, number>;
@@ -26,11 +31,7 @@ export interface PlayerMatchActionRow {
   points: number;
 }
 
-export interface TeamRosterMember {
-  id: string;
-  name: string;
-  username?: string | null;
-}
+export interface TeamRosterMember extends PersonalInfoIdentity {}
 
 export interface DayTeamStandingRow {
   teamId: string;

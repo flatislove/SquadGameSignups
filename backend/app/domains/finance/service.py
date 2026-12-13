@@ -44,7 +44,7 @@ AMOUNT_PATTERN = re.compile(
 )
 RECEIPT_NUMBER_PATTERNS = [
     re.compile(
-        r"(?:чек|receipt|квитанц\w*|№|no\.?|#)\s*[:№#-]?\s*([A-Za-z0-9-]{4,20})",
+        r"(?:№\s*квитанц\w*|чек|receipt|квитанц\w*|№|no\.?|#)\s*[:#№|-]?\s*([A-Za-z0-9-]{4,36})",
         re.IGNORECASE,
     ),
 ]
@@ -146,8 +146,47 @@ class FinanceService:
         return (
             raw_text,
             str(ocr_warning).strip() if ocr_warning else None,
-            extracted_amount if isinstance(extracted_amount, (int, float)) else None,
+            float(extracted_amount) if isinstance(extracted_amount, (int, float)) else None,
             str(receipt_number).strip() if receipt_number else None,
+        )
+
+    async def _extract_text_with_pdf_ocr_fallback(
+        self,
+        *,
+        raw_bytes: bytes,
+        file_name: str,
+        content_type: str,
+    ) -> tuple[str, str | None, float | None, str | None]:
+        if content_type == "application/pdf":
+            pdf_text = await self._extract_pdf_text(raw_bytes)
+            if pdf_text.strip():
+                return (
+                    pdf_text.strip(),
+                    None,
+                    self._parse_amount(pdf_text),
+                    self._extract_receipt_number(pdf_text),
+                )
+
+            ocr_result = await _run_ocr_space(
+                file_bytes=raw_bytes,
+                file_name=file_name,
+                content_type=content_type,
+            )
+            ocr_text = str(ocr_result.get("raw_text") or "").strip()
+            ocr_warning = ocr_result.get("ocr_warning")
+            ocr_amount = ocr_result.get("extracted_amount")
+            ocr_number = ocr_result.get("receipt_number")
+            return (
+                ocr_text,
+                str(ocr_warning).strip() if ocr_warning else None,
+                float(ocr_amount) if isinstance(ocr_amount, (int, float)) else None,
+                str(ocr_number).strip() if ocr_number else None,
+            )
+
+        return await self._ocr_image(
+            raw_bytes,
+            content_type,
+            file_name=file_name,
         )
 
     @staticmethod
@@ -286,20 +325,20 @@ class FinanceService:
             )
         )
 
-        if normalized_ct == "application/pdf":
-            extracted_text = await self._extract_pdf_text(raw_bytes)
-        else:
-            extracted_text, _, _, _ = await self._ocr_image(
-                raw_bytes,
-                normalized_ct,
-                file_name=safe_file_name,
-            )
+        extracted_text, _, ocr_amount, _ = await self._extract_text_with_pdf_ocr_fallback(
+            raw_bytes=raw_bytes,
+            file_name=safe_file_name,
+            content_type=normalized_ct,
+        )
 
         detected_recipient, recipient_ok = self._match_recipient(
             extracted_text,
             expected_recipient,
         )
-        amount = self._parse_amount(extracted_text)
+        parsed_amount = self._parse_amount(extracted_text)
+        if parsed_amount is None and ocr_amount is not None:
+            parsed_amount = round(float(ocr_amount), 2)
+        amount = parsed_amount
 
         if recipient_ok:
             status_val = ReceiptStatus.VERIFIED
@@ -491,25 +530,24 @@ class FinanceService:
             )
 
         safe_file_name = _normalize_filename(receipt_file_name)
-        ocr_warning: str | None = None
-        ocr_amount: float | None = None
-        ocr_number: str | None = None
-
-        if normalized_ct == "application/pdf":
-            extracted_text = await self._extract_pdf_text(receipt_file_bytes)
-        else:
-            extracted_text, ocr_warning, ocr_amount, ocr_number = await self._ocr_image(
-                receipt_file_bytes,
-                normalized_ct,
+        extracted_text, ocr_warning, ocr_amount, ocr_number = (
+            await self._extract_text_with_pdf_ocr_fallback(
+                raw_bytes=receipt_file_bytes,
                 file_name=safe_file_name,
+                content_type=normalized_ct,
             )
+        )
 
         amount_float = self._parse_amount(extracted_text)
         if amount_float is None and ocr_amount is not None:
-            amount_float = ocr_amount
+            amount_float = float(ocr_amount)
         parsed_amount = _to_decimal_amount(amount_float)
 
-        receipt_number = self._extract_receipt_number(extracted_text) or ocr_number
+        receipt_number = (
+            ocr_number.strip()
+            if isinstance(ocr_number, str) and ocr_number.strip()
+            else self._extract_receipt_number(extracted_text)
+        )
         clean_receipt_number = receipt_number.strip() if receipt_number else None
         paid_at = self._parse_paid_at(extracted_text)
 
@@ -585,6 +623,9 @@ class FinanceService:
                 "message": reason,
             }
 
+        duplicate_hit = False
+        existing_dup: dict[str, Any] | None = None
+
         try:
             async with self.session.begin_nested():
                 duplicate = None
@@ -607,54 +648,43 @@ class FinanceService:
                     )
 
                 if duplicate is not None:
-                    return {
-                        "success": False,
-                        "payment_status": "rejected",
-                        "duplicate": True,
-                        "receipt_number": clean_receipt_number,
-                        "extracted_amount": float(parsed_amount),
-                        "raw_text": extracted_text,
-                        "ocr_warning": ocr_warning,
-                        "existing_transaction": {
-                            "id": str(duplicate.get("id", "")),
-                            "amount": float(duplicate.get("amount") or 0.0),
-                            "txn_type": duplicate.get("txn_type"),
-                            "paid_at": duplicate.get("paid_at"),
-                        },
-                        "reason": "Чек с таким номером уже был использован ранее",
-                        "message": "Чек с таким номером уже был использован ранее",
-                    }
-
-                current_balance = _to_decimal_amount(
-                    await self.repo.get_player_group_deposits(community_id, player_id)
-                ) or Decimal("0.00")
-                new_balance = float((current_balance + parsed_amount).quantize(Decimal("0.01")))
-
-                if hasattr(self.repo, "set_player_group_deposit"):
-                    await self.repo.set_player_group_deposit(
-                        community_id=community_id,
-                        player_id=player_id,
-                        balance=new_balance,
+                    duplicate_hit = True
+                    existing_dup = duplicate
+                else:
+                    current_balance = _to_decimal_amount(
+                        await self.repo.get_player_group_deposits(community_id, player_id)
+                    ) or Decimal("0.00")
+                    new_balance = float(
+                        (current_balance + parsed_amount).quantize(Decimal("0.01"))
                     )
 
-                txn_result = await self.repo.create_deposit_transaction(
-                    community_id=community_id,
-                    player_id=player_id,
-                    amount=float(parsed_amount),
-                    txn_type="deposit",
-                    game_id=game_id,
-                    receipt_number=clean_receipt_number,
-                    paid_at=paid_at,
-                )
+                    if hasattr(self.repo, "set_player_group_deposit"):
+                        await self.repo.set_player_group_deposit(
+                            community_id=community_id,
+                            player_id=player_id,
+                            balance=new_balance,
+                        )
+
+                    txn_result = await self.repo.create_deposit_transaction(
+                        community_id=community_id,
+                        player_id=player_id,
+                        amount=float(parsed_amount),
+                        txn_type="deposit",
+                        game_id=game_id,
+                        receipt_number=clean_receipt_number,
+                        paid_at=paid_at,
+                    )
         except IntegrityError as exc:
-            await self.session.rollback()
             logger.warning(
                 "Duplicate receipt_number=%s in community_id=%s hit IntegrityError: %s",
                 clean_receipt_number,
                 community_id,
                 exc,
             )
-            return {
+            duplicate_hit = True
+
+        if duplicate_hit:
+            payload: dict[str, Any] = {
                 "success": False,
                 "payment_status": "rejected",
                 "duplicate": True,
@@ -665,6 +695,14 @@ class FinanceService:
                 "reason": "Чек с таким номером уже был использован ранее",
                 "message": "Чек с таким номером уже был использован ранее",
             }
+            if isinstance(existing_dup, dict):
+                payload["existing_transaction"] = {
+                    "id": str(existing_dup.get("id", "")),
+                    "amount": float(existing_dup.get("amount") or 0.0),
+                    "txn_type": existing_dup.get("txn_type"),
+                    "paid_at": existing_dup.get("paid_at"),
+                }
+            return payload
 
         await self.session.commit()
 

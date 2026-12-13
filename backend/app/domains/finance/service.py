@@ -98,7 +98,7 @@ class FinanceService:
             sa.update(signups_tbl)
             .where(*conditions)
             .values(
-                payment_status=sa.cast(sa.literal("approved"), PG_PAYMENT_STATUS),
+                payment_status=sa.bindparam("payment_status", "approved", type_=PG_PAYMENT_STATUS),
                 updated_at=sa.func.timezone("utc", sa.func.now()),
             )
         )

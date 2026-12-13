@@ -177,10 +177,13 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
               {substitutions.length > 0 && (
                 <div className="bg-body-tertiary border border-secondary-subtle rounded-3 p-3 mb-3">
                   <div
-                    className="small text-uppercase mb-2"
+                    className="small text-uppercase mb-1"
                     style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
                   >
-                    Большую часть игры играл заменяющий
+                    Замены:
+                  </div>
+                  <div className="small text-body-secondary mb-2">
+                    Отметьте, кому засчитать партию — заменяющему или игроку основы.
                   </div>
                   <div className="d-grid gap-2">
                     {substitutions.map((sub) => {
@@ -200,8 +203,8 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                           <div className="d-flex align-items-center justify-content-between gap-2">
                             <span className="small text-body-secondary">
                               {sub.playedMostOfGame
-                                ? "Большую часть игры: заменяющий"
-                                : "Большую часть игры: основа"}
+                                ? "Засчитать партию: заменяющему"
+                                : "Засчитать партию: основе"}
                             </span>
                             <div className="form-check form-switch m-0">
                               <input
@@ -228,22 +231,6 @@ export const FinishMatchModal: React.FC<FinishMatchModalProps> = ({
                               />
                             </div>
                           </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={1}
-                            aria-label={`Большую часть игры играл заменяющий ${sub.incomingPlayerName}`}
-                            className="form-range mt-1 mb-0"
-                            disabled={isSubmitting}
-                            value={sub.playedMostOfGame ? 1 : 0}
-                            onChange={(e) =>
-                              onToggleSubPlayedMostOfGame?.(
-                                sub.id,
-                                Number(e.target.value) === 1
-                              )
-                            }
-                          />
                         </div>
                       );
                     })}

@@ -82,14 +82,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
           ← Назад
         </button>
 
-        <div className="d-flex align-items-center justify-content-center gap-2 flex-grow-1 min-w-0">
-          {c.isSyncingLiveMatch && (
-            <span
-              className="spinner-border spinner-border-sm text-warning"
-              role="status"
-              aria-label="Синхронизация лайв-матча"
-            />
-          )}
+        <div className="d-flex align-items-center justify-content-center gap-1 flex-grow-1 min-w-0">
           <span
             className="badge border text-uppercase text-truncate"
             style={{
@@ -101,6 +94,20 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
             }}
           >
             Матч №{c.matchNumber}
+          </span>
+          <span
+            className="d-inline-flex align-items-center justify-content-center flex-shrink-0"
+            style={{
+              width: "20px",
+              height: "20px",
+              visibility: c.isSyncingLiveMatch ? "visible" : "hidden",
+            }}
+          >
+            <span
+              className="spinner-border spinner-border-sm text-warning"
+              role="status"
+              aria-label="Синхронизация лайв-матча"
+            />
           </span>
         </div>
 

@@ -90,19 +90,49 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
           </div>
         </div>
 
-        <div className="d-flex flex-column align-items-end gap-1 flex-shrink-0">
+        <div className="d-flex align-items-center gap-2 flex-shrink-0">
           {mode === "started" ? (
             <button
               type="button"
-              className="btn btn-sm text-uppercase py-1 px-2"
-              style={PRIMARY_BTN_STYLE}
+              className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
+              style={{
+                ...PRIMARY_BTN_STYLE,
+                width: "34px",
+                height: "34px",
+              }}
               disabled={!liveAllowed || isAnyOpening || isEditing}
+              aria-label="Перейти в лайв-матч"
               title={
-                !canManage ? "Доступно только админам и владельцу" : undefined
+                !canManage
+                  ? "Доступно только админам и владельцу"
+                  : "Перейти в лайв-матч"
               }
               onClick={() => onOpenLiveGame(g)}
             >
-              {isOpening ? "Открытие..." : "Перейти в лайв-матч"}
+              {isOpening ? (
+                <span
+                  className="spinner-border spinner-border-sm"
+                  style={{ color: DARK_INK_COLOR }}
+                  role="status"
+                  aria-hidden="true"
+                />
+              ) : (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ color: DARK_INK_COLOR }}
+                  aria-hidden="true"
+                >
+                  <polygon points="6 4 20 12 6 20 6 4" />
+                </svg>
+              )}
             </button>
           ) : (
             <button
@@ -124,12 +154,46 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
           {canManage && (
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary text-uppercase py-0 px-2 mt-1"
-              style={RUSSO_ONE_STYLE}
+              className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center p-0"
+              style={{ width: "34px", height: "34px" }}
               disabled={isSavingEdit}
+              aria-label={isEditing ? "Отменить редактирование" : "Редактировать игру"}
+              title={isEditing ? "Отменить редактирование" : "Редактировать игру"}
               onClick={() => (isEditing ? onCancelEdit() : onStartEdit(g))}
             >
-              {isEditing ? "Отмена" : "Редактировать"}
+              {isEditing ? (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              ) : (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+              )}
             </button>
           )}
         </div>

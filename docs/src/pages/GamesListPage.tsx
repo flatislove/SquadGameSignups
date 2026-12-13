@@ -13,7 +13,6 @@ import {
 import { apiRequest } from "../shared/api/http-client";
 import {
   ACCENT_COLOR,
-  DARK_INK_COLOR,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../pages/live_match/matchPage.types";
@@ -56,7 +55,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   const activeCommunityId = communityId ?? getSelectedCommunityId();
   const resolvedToken = (token && token.trim()) || getSessionToken() || undefined;
 
-  const { roleLabel, canManage } = useMemo(
+  const { canManage } = useMemo(
     () =>
       resolveRoleAndPermissions({
         communityId: activeCommunityId,
@@ -252,21 +251,6 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
         className="text-light"
         style={{ fontVariantNumeric: "tabular-nums" }}
       >
-        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 px-1">
-          <span className="small text-body-secondary">Ваши права:</span>
-          <span
-            className="badge border text-uppercase"
-            style={{
-              ...RUSSO_ONE_STYLE,
-              backgroundColor: canManage ? ACCENT_COLOR : DARK_INK_COLOR,
-              borderColor: canManage ? DARK_INK_COLOR : "#6c757d",
-              color: canManage ? DARK_INK_COLOR : ACCENT_COLOR,
-            }}
-          >
-            {roleLabel}
-          </span>
-        </div>
-
         {!activeCommunityId && (
           <div className="alert alert-warning py-2 px-3 small">
             Выберите группу в главном меню.

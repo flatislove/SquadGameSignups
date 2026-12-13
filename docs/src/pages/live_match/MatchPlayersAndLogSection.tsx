@@ -19,6 +19,11 @@ export interface MatchPlayersAndLogSectionProps {
   onOpenFinishModal: () => void;
 }
 
+const LOG_ROW_FONT_SIZE = "0.75rem";
+const LOG_ROW_LINE_HEIGHT = 1.25;
+// Ровно 3 строки логов по высоте (3 * 0.75rem * 1.25 + небольшие зазоры между строками)
+const THREE_LINES_LOG_HEIGHT = `calc(${LOG_ROW_FONT_SIZE} * ${LOG_ROW_LINE_HEIGHT} * 3 + 0.35rem)`;
+
 function formatPlayerHandle(username?: string | null): string {
   const cleaned = (username ?? "").trim().replace(/^@/, "");
   return cleaned ? `@${cleaned}` : "\u00A0";
@@ -113,10 +118,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
         </div>
       </div>
 
-      <div
-        className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 px-3 py-2 mb-2 flex-shrink-0 overflow-hidden"
-        style={{ maxHeight: "130px" }}
-      >
+      <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 px-3 py-2 mb-2 flex-shrink-0">
         <div
           className="small text-body-secondary text-uppercase mb-1"
           style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
@@ -125,15 +127,21 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
         </div>
         {visibleLogs.length > 0 ? (
           <div
-            className="d-flex flex-column gap-1 overflow-y-auto"
-            style={{ fontSize: "0.95em", minHeight: 0 }}
+            className="d-flex flex-column overflow-y-auto"
+            style={{
+              height: THREE_LINES_LOG_HEIGHT,
+              maxHeight: THREE_LINES_LOG_HEIGHT,
+              fontSize: LOG_ROW_FONT_SIZE,
+              lineHeight: LOG_ROW_LINE_HEIGHT,
+              gap: "0.175rem",
+              minHeight: 0,
+            }}
           >
-            {visibleLogs.map((entry, idx) => (
+            {visibleLogs.map((entry) => (
               <div
                 key={entry.id}
-                className={`d-flex align-items-center pb-1 ${
-                  idx < visibleLogs.length - 1 ? "border-bottom border-secondary" : ""
-                }`}
+                className="d-flex align-items-center"
+                style={{ lineHeight: LOG_ROW_LINE_HEIGHT }}
               >
                 <span className="text-truncate">
                   <span
@@ -149,7 +157,15 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
             ))}
           </div>
         ) : (
-          <div className="text-body-secondary" style={{ fontSize: "0.95em" }}>
+          <div
+            className="text-body-secondary d-flex align-items-center"
+            style={{
+              height: THREE_LINES_LOG_HEIGHT,
+              maxHeight: THREE_LINES_LOG_HEIGHT,
+              fontSize: LOG_ROW_FONT_SIZE,
+              lineHeight: LOG_ROW_LINE_HEIGHT,
+            }}
+          >
             Пока нет записей
           </div>
         )}

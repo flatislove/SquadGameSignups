@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
-import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
+import {
+  getSelectedCommunityId,
+  getSessionToken,
+} from "../../features/auth/session-store";
 import type {
   CommunityPreset,
   UpsertCommunityPresetRequest,
@@ -34,6 +37,7 @@ import { PresetListCard } from "./PresetListCard";
 
 interface SettingsDataPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
@@ -51,7 +55,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
   const presetsQueryKey = ["community-presets", communityId] as const;
-  const defaultPresetQueryKey = ["community-default-preset", communityId] as const;
+  const defaultPresetQueryKey = [
+    "community-default-preset",
+    communityId,
+  ] as const;
   const venuesQueryKey = ["venues", communityId] as const;
 
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -84,7 +91,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
     const rawWeekday = data.game_day_weekday ?? settingsObj.game_day_weekday;
     const weekday =
-      typeof rawWeekday === "number" && Number.isInteger(rawWeekday) && rawWeekday >= 0 && rawWeekday <= 6
+      typeof rawWeekday === "number" &&
+      Number.isInteger(rawWeekday) &&
+      rawWeekday >= 0 &&
+      rawWeekday <= 6
         ? rawWeekday
         : null;
     const useScoreboard =
@@ -100,7 +110,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       extraSettings: restSettings,
     });
     setForm({
-      name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Основной пресет",
+      name:
+        typeof data.name === "string" && data.name.trim()
+          ? data.name.trim()
+          : "Основной пресет",
       default_venue_id:
         typeof data.default_venue_id === "string" && data.default_venue_id
           ? data.default_venue_id
@@ -110,8 +123,10 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       default_end_time: normalizeTimeInput(data.default_end_time, "22:00"),
       default_entry_fee: String(data.default_entry_fee ?? 0),
       default_player_limit: String(data.default_player_limit ?? 18),
-      organizer_name: typeof data.organizer_name === "string" ? data.organizer_name : "",
-      payment_details: typeof data.payment_details === "string" ? data.payment_details : "",
+      organizer_name:
+        typeof data.organizer_name === "string" ? data.organizer_name : "",
+      payment_details:
+        typeof data.payment_details === "string" ? data.payment_details : "",
       use_scoreboard: useScoreboard,
       is_default: Boolean(data.is_default),
     });
@@ -144,12 +159,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     setActionError(null);
     applyPresetToState(preset);
     setIsFormModalOpen(true);
-  };
-
-  const closeFormModal = () => {
-    if (saveMutation.isPending) return;
-    setActionError(null);
-    setIsFormModalOpen(false);
   };
 
   useEffect(() => {
@@ -188,7 +197,11 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     applyPresetToState(primary);
   }, [presetsQuery.data, communityId]);
 
-  const saveMutation = useMutation<CommunityPreset, ProblemDetails, UpsertCommunityPresetRequest>({
+  const saveMutation = useMutation<
+    CommunityPreset,
+    ProblemDetails,
+    UpsertCommunityPresetRequest
+  >({
     mutationFn: (payload) =>
       saveCommunityPresetItem(communityId, editingPresetId, payload, token!),
     onSuccess: async (saved) => {
@@ -202,7 +215,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         await queryClient.invalidateQueries({ queryKey: defaultPresetQueryKey });
       }
       setSavedMessage(
-        editingPresetId ? "Конфигурация обновлена" : "Конфигурация сохранена",
+        editingPresetId ? "Конфигурация обновлена" : "Конфигурация сохранена"
       );
     },
     onError: (err) => {
@@ -210,6 +223,26 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       setActionError(err);
     },
   });
+
+  const isSavingPreset = saveMutation.isPending;
+
+  const closeFormModal = () => {
+    if (isSavingPreset) return;
+    setActionError(null);
+    setIsFormModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (!isFormModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSavingPreset) {
+        setActionError(null);
+        setIsFormModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFormModalOpen, isSavingPreset]);
 
   const deleteMutation = useMutation<void, ProblemDetails, string>({
     mutationFn: (presetIdToDelete) =>
@@ -294,11 +327,17 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const loadError = presetsQuery.error ?? null;
   const displayError = actionError ?? loadError;
   const isBusy = saveMutation.isPending || deleteMutation.isPending;
-  const deletingPresetId = deleteMutation.isPending ? (deleteMutation.variables ?? null) : null;
+  const deletingPresetId = deleteMutation.isPending
+    ? (deleteMutation.variables ?? null)
+    : null;
 
   return (
     <SubScreen title="Предустановки" onBack={onBack}>
-      <div data-bs-theme="dark" className="text-light">
+      <div
+        data-bs-theme="dark"
+        className="text-light"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
         <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
           <h2
             className="h6 text-uppercase m-0 text-light"
@@ -337,14 +376,17 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
         {!isManager && (
           <div className="alert alert-warning py-2 px-3 small mb-3">
-            Редактирование предустановок доступно только организатору и администратору сообщества.
+            Редактирование предустановок доступно только организатору и
+            администратору сообщества.
           </div>
         )}
 
         {displayError && !isFormModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{displayError.title}</div>
-            {displayError.detail && <div className="mt-1">{displayError.detail}</div>}
+            {displayError.detail && (
+              <div className="mt-1">{displayError.detail}</div>
+            )}
             {loadError && !actionError && (
               <button
                 type="button"
@@ -404,9 +446,14 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               {actionError && (
-                <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                <div
+                  className="alert alert-danger py-2 px-3 small mb-3"
+                  role="alert"
+                >
                   <div className="fw-semibold">{actionError.title}</div>
-                  {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+                  {actionError.detail && (
+                    <div className="mt-1">{actionError.detail}</div>
+                  )}
                 </div>
               )}
 

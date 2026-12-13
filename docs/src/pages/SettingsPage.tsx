@@ -84,7 +84,7 @@ const PresetsIcon: React.FC = () => (
     aria-hidden="true"
   >
     <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
   </svg>
 );
 
@@ -117,6 +117,7 @@ const SECTION_ITEMS: Array<{
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   community,
+  apiBaseUrl,
   onBack,
 }) => {
   const [section, setSection] = useState<SettingsSection | null>(null);
@@ -135,7 +136,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <SubScreen title="Настройки" onBack={onBack}>
         <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
-          Раздел «Настройки» доступен только организаторам и администраторам сообщества.
+          Раздел «Настройки» доступен только организаторам и администраторам
+          сообщества.
         </div>
       </SubScreen>
     );
@@ -145,6 +147,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <SettingsParticipantsPage
         community={community}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );
@@ -153,6 +156,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <SettingsVenuesPage
         community={community}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );
@@ -161,6 +165,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <SettingsActivityPage
         community={community}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );
@@ -169,6 +174,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return (
       <SettingsDataPage
         community={community}
+        apiBaseUrl={apiBaseUrl}
         onBack={() => setSection(null)}
       />
     );
@@ -177,32 +183,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <SubScreen title="Настройки" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-2">
-        {SECTION_ITEMS.map((item) => {
-          const isDisabled = !isManager;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
-              style={{
-                ...PRIMARY_BTN_STYLE,
-                ...(isDisabled ? { opacity: 0.55, cursor: "not-allowed" } : {}),
-              }}
-              aria-disabled={isDisabled}
-              onClick={() => {
-                if (!isDisabled) {
-                  setSection(item.key);
-                }
-              }}
-            >
-              <span className="d-flex align-items-center gap-2">
-                {item.icon}
-                <span>{item.label}</span>
-              </span>
-              <ChevronRightIcon />
-            </button>
-          );
-        })}
+        {SECTION_ITEMS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
+            style={PRIMARY_BTN_STYLE}
+            onClick={() => setSection(item.key)}
+          >
+            <span className="d-flex align-items-center gap-2">
+              {item.icon}
+              <span>{item.label}</span>
+            </span>
+            <ChevronRightIcon />
+          </button>
+        ))}
       </div>
     </SubScreen>
   );

@@ -20,12 +20,23 @@ export interface VenueUpdateInput {
   map_link?: string | null;
 }
 
+function venuesCollectionPath(communityId: string): string {
+  return `/communities/${encodeURIComponent(communityId.trim())}/venues`;
+}
+
+function venueItemPath(communityId: string, venueId: string): string {
+  return `${venuesCollectionPath(communityId)}/${encodeURIComponent(venueId.trim())}`;
+}
+
 async function resolveToken(explicitToken?: string): Promise<string | null> {
   return ensureSessionToken(explicitToken);
 }
 
-export async function fetchVenues(communityId: string, token: string): Promise<Venue[]> {
-  return apiRequest<Venue[]>(`/communities/${communityId}/venues`, {
+export async function fetchVenues(
+  communityId: string,
+  token?: string,
+): Promise<Venue[]> {
+  return apiRequest<Venue[]>(venuesCollectionPath(communityId), {
     method: 'GET',
     token: await resolveToken(token),
   });
@@ -34,9 +45,9 @@ export async function fetchVenues(communityId: string, token: string): Promise<V
 export async function createVenue(
   communityId: string,
   payload: VenueCreateInput,
-  token: string,
+  token?: string,
 ): Promise<Venue> {
-  return apiRequest<Venue>(`/communities/${communityId}/venues`, {
+  return apiRequest<Venue>(venuesCollectionPath(communityId), {
     method: 'POST',
     body: payload,
     token: await resolveToken(token),
@@ -47,9 +58,9 @@ export async function updateVenue(
   communityId: string,
   venueId: string,
   payload: VenueUpdateInput,
-  token: string,
+  token?: string,
 ): Promise<Venue> {
-  return apiRequest<Venue>(`/communities/${communityId}/venues/${venueId}`, {
+  return apiRequest<Venue>(venueItemPath(communityId, venueId), {
     method: 'PATCH',
     body: payload,
     token: await resolveToken(token),
@@ -59,9 +70,9 @@ export async function updateVenue(
 export async function deleteVenue(
   communityId: string,
   venueId: string,
-  token: string,
+  token?: string,
 ): Promise<void> {
-  return apiRequest<void>(`/communities/${communityId}/venues/${venueId}`, {
+  return apiRequest<void>(venueItemPath(communityId, venueId), {
     method: 'DELETE',
     token: await resolveToken(token),
   });

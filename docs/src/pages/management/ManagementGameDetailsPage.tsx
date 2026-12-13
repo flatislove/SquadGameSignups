@@ -11,7 +11,10 @@ import {
 } from "../../features/match-tracker/match-tracker.api";
 import { getSessionToken } from "../../features/auth/session-store";
 import { SubScreen } from "../../components/SubScreen";
-import { fetchGameReportDetails, publishGameReport } from "../../features/reports/reports.api";
+import {
+  fetchGameReportDetails,
+  publishGameReport,
+} from "../../features/reports/reports.api";
 import type { GameReportDetailsData } from "../reports/reports.types";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
 import {
@@ -40,8 +43,11 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
 }) => {
   const queryClient = useQueryClient();
   const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
-  const baseApi = (apiBaseUrl || sessionApiBaseUrl || "").trim().replace(/\/+$/, "");
+  const baseApi = (apiBaseUrl || sessionApiBaseUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
   const effectiveToken = token?.trim() || getSessionToken();
+  const encodedGameId = encodeURIComponent(gameId.trim());
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -60,7 +66,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   const data = query.data;
 
   const isReportEnabled = Boolean(
-    data && (data.status === "closed" || data.status === "cancelled"),
+    data && (data.status === "closed" || data.status === "cancelled")
   );
 
   const reportQuery = useQuery<GameReportDetailsData, Error>({
@@ -78,13 +84,23 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
 
-  const [actionDrafts, setActionDrafts] = useState<Record<string, ActionDraft>>({});
-  const [editingActionIds, setEditingActionIds] = useState<Record<string, boolean>>({});
-  const [deletedActionIds, setDeletedActionIds] = useState<Record<string, boolean>>({});
+  const [actionDrafts, setActionDrafts] = useState<Record<string, ActionDraft>>(
+    {}
+  );
+  const [editingActionIds, setEditingActionIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [deletedActionIds, setDeletedActionIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const [scores, setScores] = useState<Scores>({});
-  const [editingMatchIds, setEditingMatchIds] = useState<Record<string, boolean>>({});
-  const [deletedMatchIds, setDeletedMatchIds] = useState<Record<string, boolean>>({});
+  const [editingMatchIds, setEditingMatchIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [deletedMatchIds, setDeletedMatchIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const [actionId, setActionId] = useState("");
   const [playerId, setPlayerId] = useState("");
@@ -113,8 +129,8 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
         data.actions.map((act: CommunityActionItem) => [
           act.id,
           { title: act.title, points: act.points },
-        ]),
-      ),
+        ])
+      )
     );
 
     setScores(
@@ -122,8 +138,8 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
         data.matches.map((m: GameMatchItem) => [
           m.id,
           { a: m.team_a_score, b: m.team_b_score },
-        ]),
-      ),
+        ])
+      )
     );
 
     clearDraftFlags();
@@ -133,7 +149,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
     label: string,
     job: () => Promise<void>,
     message: string,
-    options?: { resetDrafts?: boolean; refreshReport?: boolean },
+    options?: { resetDrafts?: boolean; refreshReport?: boolean }
   ) => {
     setBusy(label);
     setError(null);
@@ -151,11 +167,14 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
         await queryClient.invalidateQueries({
           queryKey: ["game-report", community.id, gameId],
         });
+        await reportQuery.refetch();
       }
       setNotice(message);
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Не удалось сохранить изменения",
+        cause instanceof Error
+          ? cause.message
+          : "Не удалось сохранить изменения"
       );
     } finally {
       setBusy(null);
@@ -191,31 +210,42 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
       async () => {
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
-          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
+          ...(effectiveToken
+            ? { Authorization: `Bearer ${effectiveToken}` }
+            : {}),
         };
 
-        const gameResponse = await fetch(buildApiUrl(baseApi, `/games/${gameId}`), {
-          method: "PATCH",
-          headers,
-          body: JSON.stringify({
-            title: title.trim() || data.title,
-            game_date: date,
-            start_time: start,
-            end_time: end,
-          }),
-        });
+        const gameResponse = await fetch(
+          buildApiUrl(baseApi, `/games/${encodedGameId}`),
+          {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify({
+              title: title.trim() || data.title,
+              game_date: date,
+              start_time: start,
+              end_time: end,
+            }),
+          }
+        );
         if (!gameResponse.ok) {
           throw new Error(`Ошибка обновления игры (${gameResponse.status})`);
         }
 
         for (const act of data.actions) {
+          const encodedActId = encodeURIComponent(act.id.trim());
           if (deletedActionIds[act.id]) {
             const delRes = await fetch(
-              buildApiUrl(baseApi, `/games/${gameId}/actions/${act.id}`),
-              { method: "DELETE", headers },
+              buildApiUrl(
+                baseApi,
+                `/games/${encodedGameId}/actions/${encodedActId}`
+              ),
+              { method: "DELETE", headers }
             );
             if (!delRes.ok) {
-              throw new Error(`Ошибка удаления активности «${act.title}» (${delRes.status})`);
+              throw new Error(
+                `Ошибка удаления активности «${act.title}» (${delRes.status})`
+              );
             }
             continue;
           }
@@ -223,10 +253,14 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           const draft = actionDrafts[act.id];
           if (
             draft &&
-            (draft.title.trim() !== act.title || Number(draft.points) !== Number(act.points))
+            (draft.title.trim() !== act.title ||
+              Number(draft.points) !== Number(act.points))
           ) {
             const patchRes = await fetch(
-              buildApiUrl(baseApi, `/games/${gameId}/actions/${act.id}`),
+              buildApiUrl(
+                baseApi,
+                `/games/${encodedGameId}/actions/${encodedActId}`
+              ),
               {
                 method: "PATCH",
                 headers,
@@ -234,22 +268,30 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
                   title: draft.title.trim() || act.title,
                   points: Number(draft.points) || 0,
                 }),
-              },
+              }
             );
             if (!patchRes.ok) {
-              throw new Error(`Ошибка обновления активности «${act.title}» (${patchRes.status})`);
+              throw new Error(
+                `Ошибка обновления активности «${act.title}» (${patchRes.status})`
+              );
             }
           }
         }
 
         for (const match of data.matches) {
+          const encodedMatchId = encodeURIComponent(match.id.trim());
           if (deletedMatchIds[match.id]) {
             const delMatchRes = await fetch(
-              buildApiUrl(baseApi, `/games/${gameId}/matches/${match.id}`),
-              { method: "DELETE", headers },
+              buildApiUrl(
+                baseApi,
+                `/games/${encodedGameId}/matches/${encodedMatchId}`
+              ),
+              { method: "DELETE", headers }
             );
             if (!delMatchRes.ok) {
-              throw new Error(`Ошибка удаления матча #${match.match_order} (${delMatchRes.status})`);
+              throw new Error(
+                `Ошибка удаления матча #${match.match_order} (${delMatchRes.status})`
+              );
             }
             continue;
           }
@@ -260,7 +302,10 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
             (score.a !== match.team_a_score || score.b !== match.team_b_score);
           if (score && (scoreChanged || editingMatchIds[match.id])) {
             const patchMatchRes = await fetch(
-              buildApiUrl(baseApi, `/games/${gameId}/matches/${match.id}`),
+              buildApiUrl(
+                baseApi,
+                `/games/${encodedGameId}/matches/${encodedMatchId}`
+              ),
               {
                 method: "PATCH",
                 headers,
@@ -272,16 +317,18 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
                   team_b_score: score.b,
                   match_status: "finished",
                 }),
-              },
+              }
             );
             if (!patchMatchRes.ok) {
-              throw new Error(`Ошибка сохранения матча #${match.match_order} (${patchMatchRes.status})`);
+              throw new Error(
+                `Ошибка сохранения матча #${match.match_order} (${patchMatchRes.status})`
+              );
             }
           }
         }
       },
       "Изменения игры, активностей и матчей сохранены",
-      { resetDrafts: true, refreshReport: true },
+      { resetDrafts: true, refreshReport: true }
     );
   };
 
@@ -309,29 +356,36 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           {
             ...(baseApi ? { apiBaseUrl: baseApi } : {}),
             ...(effectiveToken ? { token: effectiveToken } : {}),
-          },
+          }
         ).then(() => {
           setActionId("");
           setPlayerId("");
           setNote("");
         }),
       "Активность записана",
-      { refreshReport: true },
+      { refreshReport: true }
     );
   };
 
   const publishReport = () => {
+    const authToken = effectiveToken ?? "";
     void request(
       "report",
       () =>
-        publishGameReport(
-          String(community.id),
-          gameId,
-          effectiveToken,
-        ).then(() => undefined),
-      "Статистика поставлена в очередь публикации",
+        (
+          publishGameReport as (
+            communityId: string,
+            targetGameId: string,
+            authToken: string,
+            apiUrl?: string
+          ) => Promise<unknown>
+        )(String(community.id), gameId, authToken, baseApi || undefined).then(
+          () => undefined
+        ),
+      "Статистика поставлена в очередь публикации"
     );
   };
+
 
   if (query.isLoading) {
     return (
@@ -417,7 +471,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
                   ...(effectiveToken ? { token: effectiveToken } : {}),
                 }),
               "Запись активности удалена",
-              { refreshReport: true },
+              { refreshReport: true }
             )
           }
           onSubmit={addLog}

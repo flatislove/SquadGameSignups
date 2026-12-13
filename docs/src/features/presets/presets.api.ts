@@ -51,23 +51,21 @@ function defaultPresetPath(communityId: string): string {
 }
 
 function getHttpStatus(err: unknown): number | undefined {
-  if (err && typeof err === 'object' && 'status' in err) {
-    return (err as { status?: number }).status;
+  if (!err || typeof err !== 'object' || !('status' in err)) {
+    return undefined;
   }
-  return undefined;
+  const rawStatus = (err as { status?: unknown }).status;
+  return typeof rawStatus === 'number' ? rawStatus : undefined;
 }
 
 export function fetchDefaultCommunityPreset(
   communityId: string,
   token: string,
 ): Promise<CommunityPreset | null> {
-  return apiRequest<CommunityPreset>(
-    defaultPresetPath(communityId),
-    {
-      method: 'GET',
-      token,
-    },
-  ).catch((err: unknown) => {
+  return apiRequest<CommunityPreset>(defaultPresetPath(communityId), {
+    method: 'GET',
+    token,
+  }).catch((err: unknown) => {
     if (getHttpStatus(err) === 404) {
       return null;
     }
@@ -112,15 +110,12 @@ export function upsertDefaultCommunityPreset(
   payload: UpsertCommunityPresetRequest,
   token: string,
 ): Promise<CommunityPreset> {
-  return apiRequest<CommunityPreset>(
-    defaultPresetPath(communityId),
-    {
-      method: 'PUT',
-      body: payload,
-      token,
-      idempotencyKey: createIdempotencyKey(),
-    },
-  );
+  return apiRequest<CommunityPreset>(defaultPresetPath(communityId), {
+    method: 'PUT',
+    body: payload,
+    token,
+    idempotencyKey: createIdempotencyKey(),
+  });
 }
 
 export async function createCommunityPreset(
@@ -129,15 +124,12 @@ export async function createCommunityPreset(
   token: string,
 ): Promise<CommunityPreset> {
   try {
-    return await apiRequest<CommunityPreset>(
-      presetsCollectionPath(communityId),
-      {
-        method: 'POST',
-        body: payload,
-        token,
-        idempotencyKey: createIdempotencyKey(),
-      },
-    );
+    return await apiRequest<CommunityPreset>(presetsCollectionPath(communityId), {
+      method: 'POST',
+      body: payload,
+      token,
+      idempotencyKey: createIdempotencyKey(),
+    });
   } catch (err: unknown) {
     const status = getHttpStatus(err);
     if (status === 404 || status === 405) {
@@ -177,12 +169,9 @@ export function deleteCommunityPreset(
   presetId: string,
   token: string,
 ): Promise<void> {
-  return apiRequest<void>(
-    presetItemPath(communityId, presetId),
-    {
-      method: 'DELETE',
-      token,
-      idempotencyKey: createIdempotencyKey(),
-    },
-  );
+  return apiRequest<void>(presetItemPath(communityId, presetId), {
+    method: 'DELETE',
+    token,
+    idempotencyKey: createIdempotencyKey(),
+  });
 }

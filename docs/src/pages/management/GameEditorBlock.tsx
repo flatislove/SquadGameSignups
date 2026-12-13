@@ -3,7 +3,10 @@ import type {
   CommunityActionItem,
   GameMatchItem,
 } from "../../features/match-tracker/match-tracker.api";
-import { formatGameStatus } from "../../shared/game-status";
+import {
+  formatGameStatus,
+  isClosedGameStatus,
+} from "../../shared/game-status";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -70,6 +73,8 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
   onMatchScoreChange,
   onSubmit,
 }) => {
+  const closedStatus = isClosedGameStatus(status);
+
   return (
     <form
       onSubmit={onSubmit}
@@ -84,9 +89,9 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
             className="badge border text-uppercase"
             style={{
               ...RUSSO_ONE_STYLE,
-              backgroundColor: ACCENT_COLOR,
-              borderColor: DARK_INK_COLOR,
-              color: DARK_INK_COLOR,
+              backgroundColor: closedStatus ? DARK_INK_COLOR : ACCENT_COLOR,
+              borderColor: closedStatus ? "#6c757d" : DARK_INK_COLOR,
+              color: closedStatus ? "#adb5bd" : DARK_INK_COLOR,
             }}
           >
             {formatGameStatus(status)}
@@ -171,11 +176,14 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                     <div className="d-flex justify-content-between align-items-center gap-2">
                       <div
                         className={`small ${
-                          isMarkedDeleted ? "text-decoration-line-through text-danger" : ""
+                          isMarkedDeleted
+                            ? "text-decoration-line-through text-danger"
+                            : ""
                         }`}
                         style={{ fontVariantNumeric: "tabular-nums" }}
                       >
-                        {draft.title || act.title} ({draft.points > 0 ? "+" : ""}
+                        {draft.title || act.title} (
+                        {draft.points > 0 ? "+" : ""}
                         {draft.points})
                         {isMarkedDeleted ? " · будет удалена" : ""}
                       </div>
@@ -183,7 +191,9 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
-                            isEditing && !isMarkedDeleted ? "" : "btn-outline-secondary"
+                            isEditing && !isMarkedDeleted
+                              ? ""
+                              : "btn-outline-secondary"
                           }`}
                           style={
                             isEditing && !isMarkedDeleted
@@ -205,10 +215,20 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
-                            isMarkedDeleted ? "btn-danger" : "btn-outline-danger"
+                            isMarkedDeleted
+                              ? "btn-danger"
+                              : "btn-outline-danger"
                           }`}
-                          title={isMarkedDeleted ? "Отменить удаление активности" : "Удалить активность"}
-                          aria-label={isMarkedDeleted ? "Отменить удаление активности" : "Удалить активность"}
+                          title={
+                            isMarkedDeleted
+                              ? "Отменить удаление активности"
+                              : "Удалить активность"
+                          }
+                          aria-label={
+                            isMarkedDeleted
+                              ? "Отменить удаление активности"
+                              : "Удалить активность"
+                          }
                           aria-pressed={isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleActionDelete(act.id)}
@@ -274,8 +294,10 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                   a: match.team_a_score,
                   b: match.team_b_score,
                 };
-                const teamAName = teamNames.get(match.team_a_id) ?? match.team_a_id;
-                const teamBName = teamNames.get(match.team_b_id) ?? match.team_b_id;
+                const teamAName =
+                  teamNames.get(match.team_a_id) ?? match.team_a_id;
+                const teamBName =
+                  teamNames.get(match.team_b_id) ?? match.team_b_id;
                 const isEditing = Boolean(editingMatchIds[match.id]);
                 const isMarkedDeleted = Boolean(deletedMatchIds[match.id]);
 
@@ -291,18 +313,23 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                     <div className="d-flex justify-content-between align-items-center gap-2">
                       <div
                         className={`small ${
-                          isMarkedDeleted ? "text-decoration-line-through text-danger" : ""
+                          isMarkedDeleted
+                            ? "text-decoration-line-through text-danger"
+                            : ""
                         }`}
                         style={{ fontVariantNumeric: "tabular-nums" }}
                       >
-                        #{match.match_order}: {teamAName} — {teamBName} ({score.a}:
-                        {score.b}){isMarkedDeleted ? " · будет удалён" : ""}
+                        #{match.match_order}: {teamAName} — {teamBName} (
+                        {score.a}:{score.b})
+                        {isMarkedDeleted ? " · будет удалён" : ""}
                       </div>
                       <div className="d-flex gap-1">
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
-                            isEditing && !isMarkedDeleted ? "" : "btn-outline-secondary"
+                            isEditing && !isMarkedDeleted
+                              ? ""
+                              : "btn-outline-secondary"
                           }`}
                           style={
                             isEditing && !isMarkedDeleted
@@ -324,10 +351,20 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
-                            isMarkedDeleted ? "btn-danger" : "btn-outline-danger"
+                            isMarkedDeleted
+                              ? "btn-danger"
+                              : "btn-outline-danger"
                           }`}
-                          title={isMarkedDeleted ? "Отменить удаление матча" : "Удалить матч"}
-                          aria-label={isMarkedDeleted ? "Отменить удаление матча" : "Удалить матч"}
+                          title={
+                            isMarkedDeleted
+                              ? "Отменить удаление матча"
+                              : "Удалить матч"
+                          }
+                          aria-label={
+                            isMarkedDeleted
+                              ? "Отменить удаление матча"
+                              : "Удалить матч"
+                          }
                           aria-pressed={isMarkedDeleted}
                           disabled={isSaving}
                           onClick={() => onToggleMatchDelete(match.id)}

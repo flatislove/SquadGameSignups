@@ -1,4 +1,5 @@
-import { apiRequest } from '../../shared/api/http-client';
+import { ensureSessionToken } from '../auth/session-store';
+import { apiRequest, createIdempotencyKey } from '../../shared/api/http-client';
 
 export type TelegramGroupRole = 'creator' | 'administrator' | 'member';
 export type ParticipantGender = 'male' | 'female' | 'unknown';
@@ -33,54 +34,69 @@ export interface ParticipantUpdateInput {
   is_active?: boolean;
 }
 
-export function fetchParticipants(
+function participantsCollectionPath(communityId: string): string {
+  return `/communities/${encodeURIComponent(communityId.trim())}/participants`;
+}
+
+function participantItemPath(
   communityId: string,
-  token: string,
+  participantId: string,
+): string {
+  return `${participantsCollectionPath(communityId)}/${encodeURIComponent(participantId.trim())}`;
+}
+
+async function resolveToken(explicitToken?: string): Promise<string | null> {
+  return ensureSessionToken(explicitToken);
+}
+
+export async function fetchParticipants(
+  communityId: string,
+  token?: string,
 ): Promise<Participant[]> {
-  return apiRequest<Participant[]>(`/communities/${communityId}/participants`, {
+  return apiRequest<Participant[]>(participantsCollectionPath(communityId), {
     method: 'GET',
-    token,
+    token: await resolveToken(token),
   });
 }
 
-export function createParticipant(
+export async function createParticipant(
   communityId: string,
   payload: ParticipantCreateInput,
-  token: string,
+  token?: string,
 ): Promise<Participant> {
-  return apiRequest<Participant>(`/communities/${communityId}/participants`, {
+  return apiRequest<Participant>(participantsCollectionPath(communityId), {
     method: 'POST',
     body: payload,
-    token,
+    token: await resolveToken(token),
+    idempotencyKey: createIdempotencyKey(),
   });
 }
 
-export function updateParticipant(
+export async function updateParticipant(
   communityId: string,
   participantId: string,
   payload: ParticipantUpdateInput,
-  token: string,
+  token?: string,
 ): Promise<Participant> {
   return apiRequest<Participant>(
-    `/communities/${communityId}/participants/${participantId}`,
+    participantItemPath(communityId, participantId),
     {
       method: 'PATCH',
       body: payload,
-      token,
+      token: await resolveToken(token),
+      idempotencyKey: createIdempotencyKey(),
     },
   );
 }
 
-export function deleteParticipant(
+export async function deleteParticipant(
   communityId: string,
   participantId: string,
-  token: string,
+  token?: string,
 ): Promise<void> {
-  return apiRequest<void>(
-    `/communities/${communityId}/participants/${participantId}`,
-    {
-      method: 'DELETE',
-      token,
-    },
-  );
+  return apiRequest<void>(participantItemPath(communityId, participantId), {
+    method: 'DELETE',
+    token: await resolveToken(token),
+    idempotencyKey: createIdempotencyKey(),
+  });
 }

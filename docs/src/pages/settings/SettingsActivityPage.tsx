@@ -73,6 +73,7 @@ const DeleteIcon: React.FC = () => (
 
 interface SettingsActivityPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
@@ -197,6 +198,18 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
     setIsAddModalOpen(false);
   };
 
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !createMutation.isPending) {
+        setActionError(null);
+        setIsAddModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAddModalOpen, createMutation.isPending]);
+
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) {
@@ -270,7 +283,11 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
 
   return (
     <SubScreen title="Активности" onBack={onBack}>
-      <div data-bs-theme="dark" className="text-light">
+      <div
+        data-bs-theme="dark"
+        className="text-light"
+        style={{ fontVariantNumeric: 'tabular-nums' }}
+      >
         <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
           <h2
             className="h6 text-uppercase m-0 text-light"
@@ -292,7 +309,9 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
         {actionError && !isAddModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{actionError.title}</div>
-            {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+            {actionError.detail && (
+              <div className="mt-1">{actionError.detail}</div>
+            )}
           </div>
         )}
 
@@ -316,7 +335,9 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
         {token && !actionsQuery.isLoading && loadError && (
           <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
             <div className="fw-semibold">{loadError.title}</div>
-            {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+            {loadError.detail && (
+              <div className="mt-1">{loadError.detail}</div>
+            )}
             <button
               type="button"
               className="btn btn-sm text-uppercase mt-2"
@@ -377,7 +398,9 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                             }
                             onClick={() => saveEdit(action.id)}
                           >
-                            {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
+                            {updateMutation.isPending
+                              ? 'Сохранение...'
+                              : 'Сохранить'}
                           </button>
                           <button
                             type="button"
@@ -521,16 +544,24 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                 </div>
 
                 {actionError && (
-                  <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                  <div
+                    className="alert alert-danger py-2 px-3 small mb-3"
+                    role="alert"
+                  >
                     <div className="fw-semibold">{actionError.title}</div>
-                    {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+                    {actionError.detail && (
+                      <div className="mt-1">{actionError.detail}</div>
+                    )}
                   </div>
                 )}
 
                 <form onSubmit={handleAdd}>
                   <div className="row g-2">
                     <div className="col-12 col-sm-8">
-                      <label htmlFor="actionTitle" className="form-label small mb-1">
+                      <label
+                        htmlFor="actionTitle"
+                        className="form-label small mb-1"
+                      >
                         Название активности
                       </label>
                       <input
@@ -544,7 +575,10 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                       />
                     </div>
                     <div className="col-12 col-sm-4">
-                      <label htmlFor="actionPoints" className="form-label small mb-1">
+                      <label
+                        htmlFor="actionPoints"
+                        className="form-label small mb-1"
+                      >
                         Вес
                       </label>
                       <input
@@ -572,7 +606,9 @@ export const SettingsActivityPage: React.FC<SettingsActivityPageProps> = ({
                         !token
                       }
                     >
-                      {createMutation.isPending ? 'Сохранение...' : 'Добавить'}
+                      {createMutation.isPending
+                        ? 'Сохранение...'
+                        : 'Добавить'}
                     </button>
                     <button
                       type="button"

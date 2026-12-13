@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { TelegramGroupRole } from '../../features/participants/participants.api';
 import type { ProblemDetails } from '../../shared/api/http-client';
 import {
@@ -51,6 +51,17 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
   onSubmit,
   onClose,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSaving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSaving, onClose]);
+
   if (!isOpen) {
     return null;
   }
@@ -97,7 +108,10 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
           <form onSubmit={onSubmit}>
             <div className="row g-2">
               <div className="col-12 col-sm-6">
-                <label htmlFor="participantName" className="form-label small mb-1">
+                <label
+                  htmlFor="participantName"
+                  className="form-label small mb-1"
+                >
                   Имя
                 </label>
                 <input
@@ -112,7 +126,10 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
               </div>
 
               <div className="col-12 col-sm-6">
-                <label htmlFor="participantRole" className="form-label small mb-1">
+                <label
+                  htmlFor="participantRole"
+                  className="form-label small mb-1"
+                >
                   Роль
                 </label>
                 <select
@@ -120,7 +137,9 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
                   className="form-select bg-body-tertiary text-light border-secondary-subtle"
                   value={role}
                   disabled={isSaving}
-                  onChange={(e) => onChangeRole(e.target.value as TelegramGroupRole)}
+                  onChange={(e) =>
+                    onChangeRole(e.target.value as TelegramGroupRole)
+                  }
                 >
                   {ROLE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -131,7 +150,10 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
               </div>
 
               <div className="col-12 col-sm-6">
-                <label htmlFor="participantGender" className="form-label small mb-1">
+                <label
+                  htmlFor="participantGender"
+                  className="form-label small mb-1"
+                >
                   Пол
                 </label>
                 <select
@@ -139,7 +161,9 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
                   className="form-select bg-body-tertiary text-light border-secondary-subtle"
                   value={gender}
                   disabled={isSaving}
-                  onChange={(e) => onChangeGender(e.target.value as ParticipantGender)}
+                  onChange={(e) =>
+                    onChangeGender(e.target.value as ParticipantGender)
+                  }
                 >
                   {GENDER_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -150,7 +174,10 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
               </div>
 
               <div className="col-12 col-sm-6">
-                <label htmlFor="participantUsername" className="form-label small mb-1">
+                <label
+                  htmlFor="participantUsername"
+                  className="form-label small mb-1"
+                >
                   Телеграм Username
                 </label>
                 <input
@@ -165,20 +192,30 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
               </div>
 
               <div className="col-12">
-                <label htmlFor="participantTgId" className="form-label small mb-1">
+                <label
+                  htmlFor="participantTgId"
+                  className="form-label small mb-1"
+                >
                   Телеграм ID
                 </label>
                 <input
                   id="participantTgId"
                   type="text"
                   inputMode="numeric"
-                  className="form-control bg-body-tertiary text-light border-secondary-subtle"
+                  className={`form-control bg-body-tertiary text-light border-secondary-subtle ${
+                    hasInvalidTgId ? 'is-invalid' : ''
+                  }`}
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                   placeholder="Например, 123456789"
                   value={telegramId}
                   disabled={isSaving}
                   onChange={(e) => onChangeTelegramId(e.target.value)}
                 />
+                {hasInvalidTgId && (
+                  <div className="invalid-feedback">
+                    Введите положительное целое число.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -187,7 +224,9 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
                 type="submit"
                 className="btn flex-grow-1 py-2 text-uppercase"
                 style={PRIMARY_BTN_STYLE}
-                disabled={isSaving || !name.trim() || hasInvalidTgId || !hasToken}
+                disabled={
+                  isSaving || !name.trim() || hasInvalidTgId || !hasToken
+                }
               >
                 {isSaving ? 'Сохранение...' : 'Добавить участника'}
               </button>

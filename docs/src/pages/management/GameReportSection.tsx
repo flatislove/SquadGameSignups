@@ -91,7 +91,8 @@ export const GameReportSection: React.FC<GameReportSectionProps> = ({
                   className="small"
                   style={{ fontVariantNumeric: "tabular-nums" }}
                 >
-                  {row.playerName} — {row.points} оч. · {row.totalActions} действий
+                  {row.playerName} — {row.points} оч. · {row.totalActions}{" "}
+                  действий
                 </div>
               ))
             )}

@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
-import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
+import type {
+  PaymentStatus,
+  SignupParticipant,
+} from "../../features/signups/signups.api";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -33,11 +36,19 @@ interface SignupParticipantsListProps {
   isPaymentPending?: boolean;
   isRemovePending?: boolean;
   onToggleStatus?: (participant: SignupParticipant) => void;
-  onChangePayment?: (participant: SignupParticipant, nextStatus: PaymentStatus) => void;
+  onChangePayment?: (
+    participant: SignupParticipant,
+    nextStatus: PaymentStatus
+  ) => void;
   onRemoveParticipant?: (participant: SignupParticipant) => void;
 }
 
-const PAYMENT_STATUSES: PaymentStatus[] = ["unpaid", "pending", "approved", "rejected"];
+const PAYMENT_STATUSES: PaymentStatus[] = [
+  "unpaid",
+  "pending",
+  "approved",
+  "rejected",
+];
 
 const formatPaymentLabel = (status: PaymentStatus): string => {
   switch (status) {
@@ -144,7 +155,9 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   onChangePayment,
   onRemoveParticipant,
 }) => {
-  const [openPaymentMenuId, setOpenPaymentMenuId] = useState<string | null>(null);
+  const [openPaymentMenuId, setOpenPaymentMenuId] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -180,7 +193,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   const renderParticipantRow = (
     participant: SignupParticipant,
     index: number,
-    inReserve: boolean,
+    inReserve: boolean
   ) => {
     const isPaid =
       Boolean(participant.is_paid) || participant.payment_status === "approved";
@@ -196,6 +209,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
       : undefined;
     const isRowBusy = busyEntryId === participant.id;
     const isPaymentBusy = busyPaymentId === participant.id;
+    const isAnyRowBusy = isRowBusy || isPaymentBusy;
     const isConfirmed = participant.signup_status === "confirmed";
     const isMenuOpen = openPaymentMenuId === participant.id;
 
@@ -210,6 +224,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             style={{
               ...RUSSO_ONE_STYLE,
               color: isPaid ? DARK_INK_COLOR : ACCENT_COLOR,
+              fontVariantNumeric: "tabular-nums",
             }}
           >
             {index + 1}.
@@ -236,9 +251,13 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               <button
                 type="button"
                 className="btn btn-sm bg-dark text-light border border-secondary-subtle py-0 px-2 d-inline-flex align-items-center"
-                title={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
-                aria-label={isConfirmed ? "Переместить в резерв" : "Переместить в основу"}
-                disabled={isRowBusy || isStatusPending || !onToggleStatus}
+                title={
+                  isConfirmed ? "Переместить в резерв" : "Переместить в основу"
+                }
+                aria-label={
+                  isConfirmed ? "Переместить в резерв" : "Переместить в основу"
+                }
+                disabled={isAnyRowBusy || isStatusPending || !onToggleStatus}
                 onClick={() => onToggleStatus?.(participant)}
               >
                 <MoveRosterIcon toReserve={isConfirmed} />
@@ -253,10 +272,10 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                   className="btn btn-sm bg-dark text-light border border-secondary-subtle dropdown-toggle py-0 px-1"
                   aria-expanded={isMenuOpen}
                   aria-label={`Оплата: ${formatPaymentLabel(participant.payment_status)}`}
-                  disabled={isPaymentBusy || isPaymentPending || !onChangePayment}
+                  disabled={isAnyRowBusy || isPaymentPending || !onChangePayment}
                   onClick={() =>
                     setOpenPaymentMenuId((prev) =>
-                      prev === participant.id ? null : participant.id,
+                      prev === participant.id ? null : participant.id
                     )
                   }
                 >
@@ -264,7 +283,9 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                     className="badge text-uppercase"
                     style={paymentBadgeStyle(participant.payment_status)}
                   >
-                    {isPaymentBusy ? "..." : formatPaymentLabel(participant.payment_status)}
+                    {isPaymentBusy
+                      ? "..."
+                      : formatPaymentLabel(participant.payment_status)}
                   </span>
                 </button>
 
@@ -278,7 +299,9 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                         key={status}
                         type="button"
                         className="btn btn-sm w-100 text-start text-light py-1 px-2"
-                        disabled={status === participant.payment_status || isPaymentBusy}
+                        disabled={
+                          status === participant.payment_status || isPaymentBusy
+                        }
                         onClick={() => {
                           setOpenPaymentMenuId(null);
                           onChangePayment?.(participant, status);
@@ -296,7 +319,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                 className="btn btn-sm btn-danger py-0 px-2 d-inline-flex align-items-center"
                 title="Удалить игрока из списка"
                 aria-label="Удалить игрока из списка"
-                disabled={isRowBusy || isRemovePending || !onRemoveParticipant}
+                disabled={isAnyRowBusy || isRemovePending || !onRemoveParticipant}
                 onClick={() => {
                   if (openPaymentMenuId === participant.id) {
                     setOpenPaymentMenuId(null);
@@ -324,6 +347,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     <div
       data-bs-theme="dark"
       className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3"
+      style={{ fontVariantNumeric: "tabular-nums" }}
     >
       <div className="card-body p-3">
         <div className="d-flex justify-content-between align-items-center mb-2">
@@ -336,10 +360,14 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
         </div>
 
         {confirmedList.length === 0 ? (
-          <div className="small text-body-secondary py-1">Пока никто не записан.</div>
+          <div className="small text-body-secondary py-1">
+            Пока никто не записан.
+          </div>
         ) : (
           <div className="d-flex flex-column gap-1">
-            {confirmedList.map((participant, idx) => renderParticipantRow(participant, idx, false))}
+            {confirmedList.map((participant, idx) =>
+              renderParticipantRow(participant, idx, false)
+            )}
           </div>
         )}
 
@@ -355,7 +383,11 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
           ) : (
             <div className="d-flex flex-column gap-1">
               {reserveList.map((participant, idx) =>
-                renderParticipantRow(participant, confirmedList.length + idx, true),
+                renderParticipantRow(
+                  participant,
+                  confirmedList.length + idx,
+                  true
+                )
               )}
             </div>
           )}

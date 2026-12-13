@@ -27,6 +27,17 @@ export interface PreservedPresetMeta {
   extraSettings: Record<string, unknown>;
 }
 
+type VenueWithAliases = Venue & {
+  venue_id?: string | null;
+  uuid?: string | null;
+};
+
+type PresetWithExtras = CommunityPreset & {
+  game_day_weekday?: number | null;
+  use_scoreboard?: boolean;
+  settings?: Record<string, unknown> | null;
+};
+
 export const INITIAL_FORM: PresetFormState = {
   name: "Основной пресет",
   default_venue_id: "",
@@ -46,6 +57,14 @@ export const INITIAL_META: PreservedPresetMeta = {
   use_scoreboard: false,
   extraSettings: {},
 };
+
+function getHttpStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== "object" || !("status" in err)) {
+    return undefined;
+  }
+  const rawStatus = (err as { status?: unknown }).status;
+  return typeof rawStatus === "number" ? rawStatus : undefined;
+}
 
 export function normalizeTimeInput(val: unknown, fallback: string): string {
   if (typeof val !== "string" || !val.trim()) return fallback;
@@ -75,7 +94,7 @@ export function buildVenuesLookup(allVenues: Venue[]): Map<string, Venue> {
       map.set(v.id, v);
       map.set(v.id.toLowerCase(), v);
     }
-    const extra = v as Venue & { venue_id?: string | null; uuid?: string | null };
+    const extra = v as VenueWithAliases;
     if (extra.venue_id) {
       map.set(extra.venue_id, v);
       map.set(extra.venue_id.toLowerCase(), v);
@@ -99,10 +118,7 @@ export function resolveVenueName(
   if (direct?.name) return direct.name;
 
   const fallback = allVenues.find((v) => {
-    const candidate = v as Venue & {
-      venue_id?: string | null;
-      uuid?: string | null;
-    };
+    const candidate = v as VenueWithAliases;
     return (
       String(v.id ?? "").toLowerCase() === normalizedId ||
       String(candidate.venue_id ?? "").toLowerCase() === normalizedId ||
@@ -116,21 +132,30 @@ export function resolveVenueName(
 export function extractPresetFormAndMeta(
   preset: CommunityPreset,
 ): { form: PresetFormState; meta: PreservedPresetMeta } {
-  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const rec = preset as PresetWithExtras;
   const rawSettings =
     rec.settings && typeof rec.settings === "object" && !Array.isArray(rec.settings)
-      ? { ...(rec.settings as Record<string, unknown>) }
+      ? rec.settings
       : {};
+
+  const {
+    use_scoreboard: _ignoredUseScoreboard,
+    game_day_weekday: _ignoredWeekday,
+    ...restSettings
+  } = rawSettings;
 
   const weekdayRaw = rec.game_day_weekday ?? rawSettings.game_day_weekday ?? null;
   const parsedWeekday =
-    typeof weekdayRaw === "number" && Number.isInteger(weekdayRaw) && weekdayRaw >= 0 && weekdayRaw <= 6
+    typeof weekdayRaw === "number" &&
+    Number.isInteger(weekdayRaw) &&
+    weekdayRaw >= 0 &&
+    weekdayRaw <= 6
       ? weekdayRaw
       : null;
 
-  const useScoreboard = Boolean(rec.use_scoreboard ?? rawSettings.use_scoreboard ?? false);
-  delete rawSettings.use_scoreboard;
-  delete rawSettings.game_day_weekday;
+  const useScoreboard = Boolean(
+    rec.use_scoreboard ?? rawSettings.use_scoreboard ?? false,
+  );
 
   const limitNum = Number(preset.default_player_limit);
   const validLimit =
@@ -141,7 +166,9 @@ export function extractPresetFormAndMeta(
   return {
     form: {
       name: String(preset.name || "Основной пресет").trim() || "Основной пресет",
-      default_venue_id: preset.default_venue_id ? String(preset.default_venue_id) : "",
+      default_venue_id: preset.default_venue_id
+        ? String(preset.default_venue_id)
+        : "",
       game_day_weekday: parsedWeekday,
       default_start_time: normalizeTimeInput(preset.default_start_time, "19:00"),
       default_end_time: normalizeTimeInput(preset.default_end_time, "22:00"),
@@ -158,7 +185,7 @@ export function extractPresetFormAndMeta(
     meta: {
       game_day_weekday: parsedWeekday,
       use_scoreboard: useScoreboard,
-      extraSettings: rawSettings,
+      extraSettings: restSettings,
     },
   };
 }
@@ -174,9 +201,13 @@ export function buildPresetPayload(
       : 18;
 
   const effectiveWeekday =
-    form.game_day_weekday !== undefined ? form.game_day_weekday : meta.game_day_weekday;
+    form.game_day_weekday !== undefined
+      ? form.game_day_weekday
+      : meta.game_day_weekday;
   const effectiveUseScoreboard =
-    form.use_scoreboard !== undefined ? Boolean(form.use_scoreboard) : meta.use_scoreboard;
+    form.use_scoreboard !== undefined
+      ? Boolean(form.use_scoreboard)
+      : meta.use_scoreboard;
 
   const mergedSettings: Record<string, unknown> = {
     ...meta.extraSettings,
@@ -203,17 +234,16 @@ export async function fetchCommunityPresetsList(
   token: string,
 ): Promise<CommunityPreset[]> {
   try {
-    const items = await apiRequest<CommunityPreset[] | { items?: CommunityPreset[] }>(
-      `/communities/${encodeURIComponent(communityId.trim())}/presets`,
-      { method: "GET", token },
-    );
+    const items = await apiRequest<
+      CommunityPreset[] | { items?: CommunityPreset[] }
+    >(`/communities/${encodeURIComponent(communityId.trim())}/presets`, {
+      method: "GET",
+      token,
+    });
     if (Array.isArray(items)) return items;
     if (items && Array.isArray(items.items)) return items.items;
   } catch (err: unknown) {
-    const status =
-      err && typeof err === "object" && "status" in err
-        ? (err as { status?: number }).status
-        : undefined;
+    const status = getHttpStatus(err);
     if (status !== 404 && status !== 405) {
       throw err;
     }
@@ -243,10 +273,7 @@ export async function saveCommunityPresetItem(
         },
       );
     } catch (err: unknown) {
-      const status =
-        err && typeof err === "object" && "status" in err
-          ? (err as { status?: number }).status
-          : undefined;
+      const status = getHttpStatus(err);
       if (status !== 404 && status !== 405) {
         throw err;
       }
@@ -263,10 +290,7 @@ export async function saveCommunityPresetItem(
         },
       );
     } catch (err: unknown) {
-      const status =
-        err && typeof err === "object" && "status" in err
-          ? (err as { status?: number }).status
-          : undefined;
+      const status = getHttpStatus(err);
       if (status !== 404 && status !== 405) {
         throw err;
       }

@@ -70,11 +70,17 @@ const DeleteIcon: React.FC = () => (
   </svg>
 );
 
+type PresetWithExtras = CommunityPreset & {
+  game_day_weekday?: number | null;
+  use_scoreboard?: boolean;
+  settings?: Record<string, unknown> | null;
+};
+
 function resolvePresetWeekdayLabel(preset: CommunityPreset): string | null {
-  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const rec = preset as PresetWithExtras;
   const settings =
     rec.settings && typeof rec.settings === "object"
-      ? (rec.settings as Record<string, unknown>)
+      ? rec.settings
       : undefined;
   const raw = rec.game_day_weekday ?? settings?.game_day_weekday;
   if (typeof raw === "number" && Number.isInteger(raw) && raw in WEEKDAY_LABELS) {
@@ -84,10 +90,10 @@ function resolvePresetWeekdayLabel(preset: CommunityPreset): string | null {
 }
 
 function resolvePresetUseScoreboard(preset: CommunityPreset): boolean {
-  const rec = preset as CommunityPreset & Record<string, unknown>;
+  const rec = preset as PresetWithExtras;
   const settings =
     rec.settings && typeof rec.settings === "object"
-      ? (rec.settings as Record<string, unknown>)
+      ? rec.settings
       : undefined;
   return Boolean(rec.use_scoreboard ?? settings?.use_scoreboard);
 }
@@ -127,8 +133,14 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
               venuesById,
               allVenues,
             );
-            const startFormatted = normalizeTimeInput(preset.default_start_time, "19:00");
-            const endFormatted = normalizeTimeInput(preset.default_end_time, "22:00");
+            const startFormatted = normalizeTimeInput(
+              preset.default_start_time,
+              "19:00",
+            );
+            const endFormatted = normalizeTimeInput(
+              preset.default_end_time,
+              "22:00",
+            );
             const weekdayLabel = resolvePresetWeekdayLabel(preset);
             const usesScoreboard = resolvePresetUseScoreboard(preset);
             const isSelected = editingPresetId === preset.id;
@@ -176,9 +188,15 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                     </div>
                     {(preset.organizer_name || preset.payment_details) && (
                       <div className="small text-body-secondary">
-                        {preset.organizer_name ? `Организатор: ${preset.organizer_name}` : ""}
-                        {preset.organizer_name && preset.payment_details ? " · " : ""}
-                        {preset.payment_details ? `Реквизиты: ${preset.payment_details}` : ""}
+                        {preset.organizer_name
+                          ? `Организатор: ${preset.organizer_name}`
+                          : ""}
+                        {preset.organizer_name && preset.payment_details
+                          ? " · "
+                          : ""}
+                        {preset.payment_details
+                          ? `Реквизиты: ${preset.payment_details}`
+                          : ""}
                       </div>
                     )}
                   </div>
@@ -209,7 +227,15 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                         disabled={isBusy}
                         onClick={() => onRequestDelete(preset.id)}
                       >
-                        <DeleteIcon />
+                        {isDeletingThis ? (
+                          <span
+                            className="spinner-border spinner-border-sm"
+                            role="status"
+                            aria-label="Удаление"
+                          />
+                        ) : (
+                          <DeleteIcon />
+                        )}
                       </button>
                     </div>
                   )}

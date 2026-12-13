@@ -1,3 +1,6 @@
+import { ensureSessionToken } from "../auth/session-store";
+import { apiRequest } from "../../shared/api/http-client";
+
 export interface PaymentReminderItem {
   id: string;
   remindAt: string;
@@ -41,7 +44,7 @@ export function resolveWeekdayFromDateInput(dateValue?: string): number | null {
     ? new Date(
         Number(isoDateMatch[1]),
         Number(isoDateMatch[2]) - 1,
-        Number(isoDateMatch[3])
+        Number(isoDateMatch[3]),
       )
     : new Date(dateValue);
   if (Number.isNaN(parsed.getTime())) return null;
@@ -51,6 +54,33 @@ export function resolveWeekdayFromDateInput(dateValue?: string): number | null {
 export function formatWeekdayLabel(weekday: number | null): string {
   if (weekday === null || weekday < 0 || weekday > 6) return "не определено";
   return `${weekday} (${WEEKDAY_NAMES_RU[weekday]})`;
+}
+
+function getHttpStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== "object" || !("status" in err)) {
+    return undefined;
+  }
+  const rawStatus = (err as { status?: unknown }).status;
+  return typeof rawStatus === "number" ? rawStatus : undefined;
+}
+
+function parseOptionalNumber(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseWeekdayIndex(raw: unknown): number | null {
+  const num = parseOptionalNumber(raw);
+  if (num !== null && Number.isInteger(num) && num >= 0 && num <= 6) {
+    return num;
+  }
+  return null;
 }
 
 function unwrapJsonObject(raw: unknown): Record<string, unknown> {
@@ -66,7 +96,9 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
   const settings =
-    item.settings && typeof item.settings === "object" && !Array.isArray(item.settings)
+    item.settings &&
+    typeof item.settings === "object" &&
+    !Array.isArray(item.settings)
       ? (item.settings as Record<string, unknown>)
       : item;
 
@@ -78,15 +110,10 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     settings.chat_id ??
     settings.chatId ??
     null;
-  const parsedChat =
-    typeof rawChat === "number"
-      ? rawChat
-      : typeof rawChat === "string" && rawChat.trim()
-        ? Number(rawChat.trim())
-        : null;
+  const parsedChat = parseOptionalNumber(rawChat);
 
   const rawPublishAt = String(
-    item.publish_at ?? settings.publish_at ?? settings.publishAt ?? ""
+    item.publish_at ?? settings.publish_at ?? settings.publishAt ?? "",
   ).trim();
 
   const weekdayRaw =
@@ -94,18 +121,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     settings.game_day_weekday ??
     settings.gameDayWeekday ??
     null;
-  const parsedWeekday =
-    typeof weekdayRaw === "number" &&
-    Number.isInteger(weekdayRaw) &&
-    weekdayRaw >= 0 &&
-    weekdayRaw <= 6
-      ? weekdayRaw
-      : typeof weekdayRaw === "string" && weekdayRaw.trim() !== ""
-        ? (() => {
-            const n = Number(weekdayRaw.trim());
-            return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
-          })()
-        : null;
+  const parsedWeekday = parseWeekdayIndex(weekdayRaw);
 
   const slotsRaw =
     item.default_player_limit ??
@@ -114,12 +130,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     settings.slotsCount ??
     settings.limit ??
     null;
-  const parsedSlots =
-    typeof slotsRaw === "number"
-      ? slotsRaw
-      : typeof slotsRaw === "string" && slotsRaw.trim()
-        ? Number(slotsRaw.trim())
-        : undefined;
+  const parsedSlots = parseOptionalNumber(slotsRaw);
 
   const priceRaw =
     item.default_entry_fee ??
@@ -194,19 +205,18 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
         item.preset_name ??
         settings.preset_name ??
         settings.name ??
-        `Пресет #${index + 1}`
+        `Пресет #${index + 1}`,
     ).trim(),
     isDefault: Boolean(
       item.is_default ??
         item.isDefault ??
         settings.is_default ??
         settings.isDefault ??
-        index === 0
+        index === 0,
     ),
     description: typeof descRaw === "string" ? descRaw : undefined,
     targetChatId:
       parsedChat !== null &&
-      Number.isFinite(parsedChat) &&
       Number.isSafeInteger(parsedChat) &&
       parsedChat !== 0
         ? parsedChat
@@ -215,9 +225,7 @@ function parsePresetItem(raw: unknown, index: number): CommunityPresetItem | nul
     venueId: cleanVenue || undefined,
     gameDayWeekday: parsedWeekday,
     slotsCount:
-      parsedSlots !== undefined && Number.isFinite(parsedSlots) && parsedSlots > 0
-        ? parsedSlots
-        : undefined,
+      parsedSlots !== null && parsedSlots > 0 ? parsedSlots : undefined,
     price: trimmedPrice || undefined,
     startTime:
       typeof startRaw === "string" ? formatAnnouncementTime(startRaw) : undefined,
@@ -255,50 +263,50 @@ function parsePresetsPayload(json: unknown): CommunityPresetItem[] {
   return [];
 }
 
-function buildPresetsEndpoint(
-  baseUrl: string,
-  communityId: string,
-  suffix: string
-): string {
-  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+function buildPresetsPath(communityId: string, suffix: string): string {
   const encodedId = encodeURIComponent(communityId.trim());
-  const path = `/communities/${encodedId}${suffix}`;
-  const hasApiInBase = /\/api$/i.test(cleanBase);
-  const normalizedPath = hasApiInBase ? path : `/api${path}`;
-  return cleanBase ? `${cleanBase}${normalizedPath}` : normalizedPath;
+  return `/communities/${encodedId}${suffix}`;
 }
 
 export async function fetchCommunityPresets(
   baseUrl: string,
   communityId: string,
-  authToken: string
+  authToken: string,
 ): Promise<CommunityPresetItem[]> {
-  const headers: Record<string, string> = {};
-  if (authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
+  const token = await ensureSessionToken(authToken);
+  const resolvedBaseUrl = baseUrl.trim() || undefined;
+
+  try {
+    const listJson = await apiRequest<unknown>(
+      buildPresetsPath(communityId, "/presets"),
+      {
+        method: "GET",
+        apiBaseUrl: resolvedBaseUrl,
+        token,
+      },
+    );
+    return parsePresetsPayload(listJson);
+  } catch (err: unknown) {
+    const status = getHttpStatus(err);
+    if (status !== 404 && status !== 405) {
+      throw err;
+    }
   }
 
-  const listRes = await fetch(
-    buildPresetsEndpoint(baseUrl, communityId, "/presets"),
-    { headers }
-  );
-  if (listRes.ok) {
-    return parsePresetsPayload(await listRes.json());
+  try {
+    const defaultJson = await apiRequest<unknown>(
+      buildPresetsPath(communityId, "/presets/default"),
+      {
+        method: "GET",
+        apiBaseUrl: resolvedBaseUrl,
+        token,
+      },
+    );
+    return parsePresetsPayload(defaultJson);
+  } catch (err: unknown) {
+    if (getHttpStatus(err) === 404) {
+      return [];
+    }
+    throw err;
   }
-  if (listRes.status !== 404 && listRes.status !== 405) {
-    throw new Error(`Не удалось загрузить пресеты (${listRes.status})`);
-  }
-
-  const res = await fetch(
-    buildPresetsEndpoint(baseUrl, communityId, "/presets/default"),
-    { headers }
-  );
-  if (res.status === 404) {
-    return [];
-  }
-  if (!res.ok) {
-    throw new Error(`Не удалось загрузить пресеты (${res.status})`);
-  }
-
-  return parsePresetsPayload(await res.json());
 }

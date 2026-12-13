@@ -21,12 +21,22 @@ import {
 
 interface SettingsVenuesPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
 const normalizeMapLink = (value: string): string | null => {
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
+};
+
+const isSafeHttpUrl = (value: string): boolean => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 };
 
 const EditIcon: React.FC = () => (
@@ -72,7 +82,13 @@ function resolveToken(): string {
     return stored.trim();
   }
   for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ['squad_session_token', 'auth_token', 'access_token', 'token', 'initData']) {
+    for (const key of [
+      'squad_session_token',
+      'auth_token',
+      'access_token',
+      'token',
+      'initData',
+    ]) {
       try {
         const val = storage.getItem(key);
         if (val && val.trim()) {
@@ -205,6 +221,18 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
     setIsAddModalOpen(false);
   };
 
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !createMutation.isPending) {
+        setActionError(null);
+        setIsAddModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAddModalOpen, createMutation.isPending]);
+
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) {
@@ -299,7 +327,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         {actionError && !isAddModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{actionError.title}</div>
-            {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+            {actionError.detail && (
+              <div className="mt-1">{actionError.detail}</div>
+            )}
           </div>
         )}
 
@@ -323,7 +353,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
         {token && !venuesQuery.isLoading && loadError && (
           <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
             <div className="fw-semibold">{loadError.title}</div>
-            {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+            {loadError.detail && (
+              <div className="mt-1">{loadError.detail}</div>
+            )}
             <button
               type="button"
               className="btn btn-sm text-uppercase mt-2"
@@ -379,7 +411,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                             disabled={isMutating || !editName.trim()}
                             onClick={() => saveEdit(venue.id)}
                           >
-                            {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
+                            {updateMutation.isPending
+                              ? 'Сохранение...'
+                              : 'Сохранить'}
                           </button>
                           <button
                             type="button"
@@ -404,7 +438,18 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                             </div>
                             {displayMapLink && (
                               <div className="text-body-secondary small text-break">
-                                {displayMapLink}
+                                {isSafeHttpUrl(displayMapLink) ? (
+                                  <a
+                                    href={displayMapLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ color: ACCENT_COLOR }}
+                                  >
+                                    {displayMapLink}
+                                  </a>
+                                ) : (
+                                  displayMapLink
+                                )}
                               </div>
                             )}
                           </div>
@@ -519,16 +564,24 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                 </div>
 
                 {actionError && (
-                  <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                  <div
+                    className="alert alert-danger py-2 px-3 small mb-3"
+                    role="alert"
+                  >
                     <div className="fw-semibold">{actionError.title}</div>
-                    {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+                    {actionError.detail && (
+                      <div className="mt-1">{actionError.detail}</div>
+                    )}
                   </div>
                 )}
 
                 <form onSubmit={handleAdd}>
                   <div className="d-grid gap-2">
                     <div>
-                      <label htmlFor="venueName" className="form-label small mb-1">
+                      <label
+                        htmlFor="venueName"
+                        className="form-label small mb-1"
+                      >
                         Название площадки
                       </label>
                       <input
@@ -542,7 +595,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                       />
                     </div>
                     <div>
-                      <label htmlFor="venueMapLink" className="form-label small mb-1">
+                      <label
+                        htmlFor="venueMapLink"
+                        className="form-label small mb-1"
+                      >
                         Ссылка на карту или примечание
                       </label>
                       <input
@@ -561,7 +617,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                       type="submit"
                       className="btn flex-grow-1 py-2 text-uppercase"
                       style={PRIMARY_BTN_STYLE}
-                      disabled={createMutation.isPending || !name.trim() || !token}
+                      disabled={
+                        createMutation.isPending || !name.trim() || !token
+                      }
                     >
                       {createMutation.isPending ? 'Сохранение...' : 'Добавить'}
                     </button>

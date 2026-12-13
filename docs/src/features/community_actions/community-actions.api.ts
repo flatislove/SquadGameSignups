@@ -1,4 +1,9 @@
-import { apiRequest, type ApiRequestOptions } from '../../shared/api/http-client';
+import { getSessionToken } from '../auth/session-store';
+import {
+  apiRequest,
+  createIdempotencyKey,
+  type ApiRequestOptions,
+} from '../../shared/api/http-client';
 
 export interface CommunityAction {
   id: string;
@@ -23,7 +28,13 @@ type CommunityActionsListResponse =
   | CommunityAction[]
   | { items?: CommunityAction[]; actions?: CommunityAction[] };
 
-function normalizeActionsList(raw: CommunityActionsListResponse | undefined): CommunityAction[] {
+function resolveAuthToken(token?: string | null): string | null {
+  return token?.trim() || getSessionToken();
+}
+
+function normalizeActionsList(
+  raw: CommunityActionsListResponse | undefined,
+): CommunityAction[] {
   if (Array.isArray(raw)) {
     return raw;
   }
@@ -36,16 +47,16 @@ function normalizeActionsList(raw: CommunityActionsListResponse | undefined): Co
 
 export async function fetchCommunityActions(
   communityId: string,
-  token: string,
+  token?: string | null,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<CommunityAction[]> {
-  const params = new URLSearchParams({ community_id: communityId });
+  const params = new URLSearchParams({ community_id: communityId.trim() });
   const raw = await apiRequest<CommunityActionsListResponse>(
     `/community-actions?${params.toString()}`,
     {
       ...options,
       method: 'GET',
-      token: token?.trim() || undefined,
+      token: resolveAuthToken(token),
     },
   );
   return normalizeActionsList(raw);
@@ -53,39 +64,47 @@ export async function fetchCommunityActions(
 
 export async function createCommunityAction(
   payload: CommunityActionCreatePayload,
-  token: string,
+  token?: string | null,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<CommunityAction> {
   return apiRequest<CommunityAction>('/community-actions', {
     ...options,
     method: 'POST',
-    token: token?.trim() || undefined,
-    body: payload,
+    token: resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
+    body: {
+      ...payload,
+      community_id: payload.community_id.trim(),
+    },
   });
 }
 
 export async function updateCommunityAction(
   actionId: string,
   payload: CommunityActionUpdatePayload,
-  token: string,
+  token?: string | null,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<CommunityAction> {
-  return apiRequest<CommunityAction>(`/community-actions/${actionId}`, {
+  const encodedId = encodeURIComponent(actionId.trim());
+  return apiRequest<CommunityAction>(`/community-actions/${encodedId}`, {
     ...options,
     method: 'PATCH',
-    token: token?.trim() || undefined,
+    token: resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
     body: payload,
   });
 }
 
 export async function deleteCommunityAction(
   actionId: string,
-  token: string,
+  token?: string | null,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<void> {
-  return apiRequest<void>(`/community-actions/${actionId}`, {
+  const encodedId = encodeURIComponent(actionId.trim());
+  return apiRequest<void>(`/community-actions/${encodedId}`, {
     ...options,
     method: 'DELETE',
-    token: token?.trim() || undefined,
+    token: resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
   });
 }

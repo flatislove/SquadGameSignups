@@ -70,6 +70,10 @@ export interface PlayerTransaction {
   created_at?: string | null;
 }
 
+function encodeSegment(value: string): string {
+  return encodeURIComponent(value.trim());
+}
+
 export function isCurrentUserSignedUp(payload: SignupGamePagePayload): boolean {
   return (payload.signups ?? []).some(
     (entry) => entry.tg_user_id === payload.current_tg_user_id
@@ -119,7 +123,7 @@ export async function getSignupGameDetails(
   apiBaseUrl?: string,
   token?: string
 ): Promise<SignupGamePagePayload> {
-  return apiRequest<SignupGamePagePayload>(`/signups/${gameId}`, {
+  return apiRequest<SignupGamePagePayload>(`/signups/${encodeSegment(gameId)}`, {
     method: "GET",
     apiBaseUrl,
     token: await resolveToken(token),
@@ -131,11 +135,14 @@ export async function getCommunityPlayers(
   apiBaseUrl?: string,
   token?: string
 ): Promise<CommunityPlayerOption[]> {
-  const json = await apiRequest<unknown>(`/communities/${communityId}/players`, {
-    method: "GET",
-    apiBaseUrl,
-    token: await resolveToken(token),
-  });
+  const json = await apiRequest<unknown>(
+    `/communities/${encodeSegment(communityId)}/players`,
+    {
+      method: "GET",
+      apiBaseUrl,
+      token: await resolveToken(token),
+    }
+  );
 
   const rawItems = Array.isArray(json)
     ? json
@@ -174,7 +181,7 @@ export async function postGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}`, {
+  return apiRequest<void>(`/signups/${encodeSegment(gameId)}`, {
     method: "POST",
     apiBaseUrl,
     token: await resolveToken(token),
@@ -186,7 +193,7 @@ export async function deleteGameSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}`, {
+  return apiRequest<void>(`/signups/${encodeSegment(gameId)}`, {
     method: "DELETE",
     apiBaseUrl,
     token: await resolveToken(token),
@@ -199,7 +206,7 @@ export async function postAdminAddSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}/entries`, {
+  return apiRequest<void>(`/signups/${encodeSegment(gameId)}/entries`, {
     method: "POST",
     apiBaseUrl,
     token: await resolveToken(token),
@@ -213,11 +220,14 @@ export async function deleteAdminSignupEntry(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}`, {
-    method: "DELETE",
-    apiBaseUrl,
-    token: await resolveToken(token),
-  });
+  return apiRequest<void>(
+    `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}`,
+    {
+      method: "DELETE",
+      apiBaseUrl,
+      token: await resolveToken(token),
+    }
+  );
 }
 
 export async function postMarkSignupPaid(
@@ -226,11 +236,14 @@ export async function postMarkSignupPaid(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/pay`, {
-    method: "POST",
-    apiBaseUrl,
-    token: await resolveToken(token),
-  });
+  return apiRequest<void>(
+    `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/pay`,
+    {
+      method: "POST",
+      apiBaseUrl,
+      token: await resolveToken(token),
+    }
+  );
 }
 
 export async function patchSignupStatus(
@@ -240,12 +253,15 @@ export async function patchSignupStatus(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/status`, {
-    method: "PATCH",
-    apiBaseUrl,
-    token: await resolveToken(token),
-    body: { signup_status: signupStatus },
-  });
+  return apiRequest<void>(
+    `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/status`,
+    {
+      method: "PATCH",
+      apiBaseUrl,
+      token: await resolveToken(token),
+      body: { signup_status: signupStatus },
+    }
+  );
 }
 
 export async function patchPaymentStatus(
@@ -255,12 +271,15 @@ export async function patchPaymentStatus(
   apiBaseUrl?: string,
   token?: string
 ): Promise<void> {
-  return apiRequest<void>(`/signups/${gameId}/entries/${signupId}/payment`, {
-    method: "PATCH",
-    apiBaseUrl,
-    token: await resolveToken(token),
-    body: { payment_status: paymentStatus },
-  });
+  return apiRequest<void>(
+    `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/payment`,
+    {
+      method: "PATCH",
+      apiBaseUrl,
+      token: await resolveToken(token),
+      body: { payment_status: paymentStatus },
+    }
+  );
 }
 
 export async function postPlayerDeposit(
@@ -270,10 +289,13 @@ export async function postPlayerDeposit(
   apiBaseUrl?: string,
   token?: string
 ): Promise<{ new_balance: number; transaction: PlayerTransaction }> {
-  const path = buildQueryPath(`/finance/player/${playerId}/deposit`, {
-    community_id: communityId,
-    amount: String(amount),
-  });
+  const path = buildQueryPath(
+    `/finance/player/${encodeSegment(playerId)}/deposit`,
+    {
+      community_id: communityId,
+      amount: String(amount),
+    }
+  );
   return apiRequest<{ new_balance: number; transaction: PlayerTransaction }>(
     path,
     {
@@ -290,9 +312,12 @@ export async function fetchPlayerBalance(
   apiBaseUrl?: string,
   token?: string
 ): Promise<PlayerBalance> {
-  const path = buildQueryPath(`/finance/player/${playerId}/balance`, {
-    community_id: communityId,
-  });
+  const path = buildQueryPath(
+    `/finance/player/${encodeSegment(playerId)}/balance`,
+    {
+      community_id: communityId,
+    }
+  );
   const raw = await apiRequest<number | PlayerBalance>(path, {
     method: "GET",
     apiBaseUrl,
@@ -307,9 +332,12 @@ export async function fetchPlayerTransactions(
   apiBaseUrl?: string,
   token?: string
 ): Promise<PlayerTransaction[]> {
-  const path = buildQueryPath(`/finance/player/${playerId}/transactions`, {
-    community_id: communityId,
-  });
+  const path = buildQueryPath(
+    `/finance/player/${encodeSegment(playerId)}/transactions`,
+    {
+      community_id: communityId,
+    }
+  );
   const raw = await apiRequest<
     PlayerTransaction[] | { items?: PlayerTransaction[]; transactions?: PlayerTransaction[] }
   >(path, {

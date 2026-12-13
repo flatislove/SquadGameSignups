@@ -8,15 +8,20 @@ import {
 } from "../../pages/live_match/matchPage.types";
 import type { PresetFormState } from "./presets.helpers";
 
+export type PresetFormCardState = PresetFormState & {
+  game_day_weekday?: number | null;
+  use_scoreboard?: boolean;
+};
+
 interface PresetFormCardProps {
-  form: PresetFormState;
+  form: PresetFormCardState;
   venues: Venue[];
   venuesLoading: boolean;
   isManager: boolean;
   hasToken: boolean;
   isSaving: boolean;
   isEditing: boolean;
-  onChange: (next: PresetFormState) => void;
+  onChange: (next: PresetFormCardState) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose?: () => void;
 }
@@ -32,6 +37,15 @@ const WEEKDAY_OPTIONS = [
   { value: "6", label: "Воскресенье" },
 ];
 
+const parseTimeToMinutes = (value: string): number | null => {
+  const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+};
+
 export const PresetFormCard: React.FC<PresetFormCardProps> = ({
   form,
   venues,
@@ -45,12 +59,16 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
   onClose,
 }) => {
   const disabled = !isManager || isSaving || !hasToken;
-  const formRecord = form as PresetFormState & Record<string, unknown>;
   const weekdayValue =
-    formRecord.game_day_weekday === null || formRecord.game_day_weekday === undefined
+    form.game_day_weekday === null || form.game_day_weekday === undefined
       ? ""
-      : String(formRecord.game_day_weekday);
-  const useScoreboardValue = Boolean(formRecord.use_scoreboard);
+      : String(form.game_day_weekday);
+  const useScoreboardValue = Boolean(form.use_scoreboard);
+
+  const startMinutes = parseTimeToMinutes(form.default_start_time);
+  const endMinutes = parseTimeToMinutes(form.default_end_time);
+  const hasInvalidTimeRange =
+    startMinutes !== null && endMinutes !== null && endMinutes <= startMinutes;
 
   useEffect(() => {
     if (!onClose) return;
@@ -72,7 +90,9 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
             className="h6 text-uppercase m-0"
             style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
           >
-            {isEditing ? "Редактировать конфигурацию" : "Добавить конфигурацию"}
+            {isEditing
+              ? "Редактировать конфигурацию"
+              : "Добавить конфигурацию"}
           </h2>
           {onClose && (
             <button
@@ -87,8 +107,11 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 
         <div className="d-grid gap-2">
           <div>
-            <label className="form-label small mb-1">Название пресета</label>
+            <label htmlFor="presetName" className="form-label small mb-1">
+              Название пресета
+            </label>
             <input
+              id="presetName"
               type="text"
               maxLength={120}
               placeholder="Например: Вечерний волейбол"
@@ -100,12 +123,17 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
           </div>
 
           <div>
-            <label className="form-label small mb-1">Площадка</label>
+            <label htmlFor="presetVenue" className="form-label small mb-1">
+              Площадка
+            </label>
             <select
+              id="presetVenue"
               className="form-select form-select-sm bg-body-tertiary text-light border-secondary-subtle"
               disabled={disabled || venuesLoading}
               value={form.default_venue_id}
-              onChange={(e) => onChange({ ...form, default_venue_id: e.target.value })}
+              onChange={(e) =>
+                onChange({ ...form, default_venue_id: e.target.value })
+              }
             >
               <option value="">Не выбрана</option>
               {venues.map((venue) => (
@@ -117,16 +145,20 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
           </div>
 
           <div>
-            <label className="form-label small mb-1">День недели</label>
+            <label htmlFor="presetWeekday" className="form-label small mb-1">
+              День недели
+            </label>
             <select
+              id="presetWeekday"
               className="form-select form-select-sm bg-body-tertiary text-light border-secondary-subtle"
               disabled={disabled}
               value={weekdayValue}
               onChange={(e) =>
                 onChange({
                   ...form,
-                  game_day_weekday: e.target.value === "" ? null : Number(e.target.value),
-                } as PresetFormState)
+                  game_day_weekday:
+                    e.target.value === "" ? null : Number(e.target.value),
+                })
               }
             >
               {WEEKDAY_OPTIONS.map((opt) => (
@@ -139,33 +171,57 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 
           <div className="row g-2">
             <div className="col-6">
-              <label className="form-label small mb-1">Время начала</label>
+              <label htmlFor="presetStartTime" className="form-label small mb-1">
+                Время начала
+              </label>
               <input
+                id="presetStartTime"
                 type="time"
-                className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
+                className={`form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle ${
+                  hasInvalidTimeRange ? "is-invalid" : ""
+                }`}
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_start_time}
-                onChange={(e) => onChange({ ...form, default_start_time: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...form, default_start_time: e.target.value })
+                }
               />
             </div>
             <div className="col-6">
-              <label className="form-label small mb-1">Время окончания</label>
+              <label htmlFor="presetEndTime" className="form-label small mb-1">
+                Время окончания
+              </label>
               <input
+                id="presetEndTime"
                 type="time"
-                className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
+                className={`form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle ${
+                  hasInvalidTimeRange ? "is-invalid" : ""
+                }`}
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_end_time}
-                onChange={(e) => onChange({ ...form, default_end_time: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...form, default_end_time: e.target.value })
+                }
               />
             </div>
+            {hasInvalidTimeRange && (
+              <div className="col-12">
+                <div className="invalid-feedback d-block">
+                  Время окончания должно быть позже времени начала.
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="row g-2">
             <div className="col-6">
-              <label className="form-label small mb-1">Стоимость</label>
+              <label htmlFor="presetEntryFee" className="form-label small mb-1">
+                Стоимость
+              </label>
               <input
+                id="presetEntryFee"
                 type="number"
                 min={0}
                 step="0.01"
@@ -173,12 +229,20 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_entry_fee}
-                onChange={(e) => onChange({ ...form, default_entry_fee: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...form, default_entry_fee: e.target.value })
+                }
               />
             </div>
             <div className="col-6">
-              <label className="form-label small mb-1">Лимит игроков</label>
+              <label
+                htmlFor="presetPlayerLimit"
+                className="form-label small mb-1"
+              >
+                Лимит игроков
+              </label>
               <input
+                id="presetPlayerLimit"
                 type="number"
                 min={1}
                 max={100}
@@ -186,30 +250,45 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_player_limit}
-                onChange={(e) => onChange({ ...form, default_player_limit: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...form, default_player_limit: e.target.value })
+                }
               />
             </div>
           </div>
 
           <div>
-            <label className="form-label small mb-1">Организатор</label>
+            <label htmlFor="presetOrganizer" className="form-label small mb-1">
+              Организатор
+            </label>
             <input
+              id="presetOrganizer"
               type="text"
               className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
               disabled={disabled}
               value={form.organizer_name}
-              onChange={(e) => onChange({ ...form, organizer_name: e.target.value })}
+              onChange={(e) =>
+                onChange({ ...form, organizer_name: e.target.value })
+              }
             />
           </div>
 
           <div>
-            <label className="form-label small mb-1">Реквизиты</label>
+            <label
+              htmlFor="presetPaymentDetails"
+              className="form-label small mb-1"
+            >
+              Реквизиты
+            </label>
             <input
+              id="presetPaymentDetails"
               type="text"
               className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
               disabled={disabled}
               value={form.payment_details}
-              onChange={(e) => onChange({ ...form, payment_details: e.target.value })}
+              onChange={(e) =>
+                onChange({ ...form, payment_details: e.target.value })
+              }
             />
           </div>
 
@@ -232,7 +311,7 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
                 onChange({
                   ...form,
                   use_scoreboard: e.target.checked,
-                } as PresetFormState)
+                })
               }
             />
             <label
@@ -259,7 +338,9 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
               }}
               disabled={disabled}
               checked={form.is_default}
-              onChange={(e) => onChange({ ...form, is_default: e.target.checked })}
+              onChange={(e) =>
+                onChange({ ...form, is_default: e.target.checked })
+              }
             />
             <label
               htmlFor="preset-is-default"

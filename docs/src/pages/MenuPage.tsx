@@ -10,7 +10,12 @@ import {
   ensureRussoOneFontLoaded,
 } from "./live_match/matchPage.types";
 
-export type MenuSection = "game" | "signup" | "reports" | "management" | "settings";
+export type MenuSection =
+  | "game"
+  | "signup"
+  | "reports"
+  | "management"
+  | "settings";
 
 interface MenuPageProps {
   community: UserCommunity;
@@ -51,14 +56,16 @@ const MENU_ITEMS: MenuItemConfig[] = [
     label: "Управление",
     icon: "management",
     managerOnly: true,
-    deniedHint: "Недостаточно прав: доступно только организатору и администратору",
+    deniedHint:
+      "Недостаточно прав: доступно только организатору и администратору",
   },
   {
     section: "settings",
     label: "Настройки",
     icon: "settings",
     managerOnly: true,
-    deniedHint: "Недостаточно прав: доступно только организатору и администратору",
+    deniedHint:
+      "Недостаточно прав: доступно только организатору и администратору",
   },
 ];
 
@@ -180,7 +187,7 @@ export const MenuPage: React.FC<MenuPageProps> = ({
     if (locked) {
       setDeniedMessage(
         item.deniedHint ??
-          "Недостаточно прав: доступно только организатору и администратору.",
+          "Недостаточно прав: доступно только организатору и администратору."
       );
       return;
     }

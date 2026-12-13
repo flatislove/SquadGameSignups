@@ -3,7 +3,10 @@ import type {
   CommunityActionItem,
   MatchWorkspaceResponse,
 } from "../../features/match-tracker/match-tracker.api";
-import { PRIMARY_BTN_STYLE, RUSSO_ONE_STYLE } from "../../pages/live_match/matchPage.types";
+import {
+  PRIMARY_BTN_STYLE,
+  RUSSO_ONE_STYLE,
+} from "../../pages/live_match/matchPage.types";
 import { DeleteSvgIcon } from "./GameDetailsIcons";
 
 interface GameActivityLogSectionProps {
@@ -73,14 +76,14 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
         ) : (
           <div className="d-grid gap-2">
             {actionLogs.map((log) => {
-              const logNote = extractLogNote((log as { details?: unknown }).details);
+              const logNote = extractLogNote(log.details);
               return (
                 <div
                   key={log.id}
                   className="border border-secondary-subtle rounded-3 p-2 bg-dark d-flex justify-content-between gap-2 align-items-center"
                 >
                   <div className="small">
-                    <div>
+                    <div style={{ fontVariantNumeric: "tabular-nums" }}>
                       {log.action_title}: {log.points > 0 ? "+" : ""}
                       {log.points}
                       {log.player_name ? ` · ${log.player_name}` : ""}
@@ -113,6 +116,7 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
         <form onSubmit={onSubmit} className="d-grid gap-2">
           <select
             className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+            style={{ fontVariantNumeric: "tabular-nums" }}
             value={actionId}
             onChange={(e) => onActionIdChange(e.target.value)}
           >

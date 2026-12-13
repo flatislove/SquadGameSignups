@@ -1,5 +1,5 @@
 import { getSessionToken } from '../auth/session-store';
-import { apiRequest } from '../../shared/api/http-client';
+import { apiRequest, createIdempotencyKey } from '../../shared/api/http-client';
 
 export interface GameSummaryItem {
   id: string;
@@ -153,6 +153,7 @@ function toRequestOptions(
     token: resolvedToken,
     initData: options?.initDataRaw,
     body,
+    ...(method !== 'GET' ? { idempotencyKey: createIdempotencyKey() } : {}),
   };
 }
 
@@ -179,8 +180,15 @@ function normalizeWorkspace(ws: MatchWorkspaceResponse): MatchWorkspaceResponse 
     scoreboard: ws.scoreboard ?? { enabled: false, version: 0 },
     signups: ws.signups ?? [],
     actions: ws.actions ?? [],
-    teams: ws.teams ?? [],
-    matches: ws.matches ?? [],
+    teams: (ws.teams ?? []).map((team) => ({
+      ...team,
+      player_ids: Array.isArray(team.player_ids) ? team.player_ids : [],
+    })),
+    matches: (ws.matches ?? []).map((match) => ({
+      ...match,
+      team_a_score: Number(match.team_a_score) || 0,
+      team_b_score: Number(match.team_b_score) || 0,
+    })),
     substitutions: ws.substitutions ?? [],
     action_logs: (ws.action_logs ?? []).map((entry) => ({
       ...entry,

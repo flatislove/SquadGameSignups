@@ -4,7 +4,10 @@ import type { UserCommunity } from "../../features/communities/communities.api";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { useSignupSession } from "../../app/providers";
-import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
+import {
+  getSelectedCommunityId,
+  getSessionToken,
+} from "../../features/auth/session-store";
 import {
   deleteAdminSignupEntry,
   deleteGameSignup,
@@ -35,15 +38,16 @@ interface ManagementSignupDetailsPageProps {
 }
 
 const STARTED_GAME_STATUSES = new Set(["live", "started", "in_progress"]);
-const CLOSED_GAME_STATUSES = new Set(["closed", "cancelled", "canceled", "finished"]);
+const CLOSED_GAME_STATUSES = new Set([
+  "closed",
+  "cancelled",
+  "canceled",
+  "finished",
+]);
 
-export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPageProps> = ({
-  community,
-  gameId,
-  token,
-  apiBaseUrl,
-  onBack,
-}) => {
+export const ManagementSignupDetailsPage: React.FC<
+  ManagementSignupDetailsPageProps
+> = ({ community, gameId, token, apiBaseUrl, onBack }) => {
   const queryClient = useQueryClient();
   const session = useSignupSession();
 
@@ -65,7 +69,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     setAdminError(null);
   }, [gameId]);
 
-  const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
+  const effectiveApiBaseUrl =
+    (apiBaseUrl ?? session.apiBaseUrl ?? "").trim().replace(/\/+$/, "") ||
+    undefined;
   const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
   const effectiveInitData = session.initDataRaw || undefined;
   const effectiveCommunityId =
@@ -74,7 +80,8 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   const detailQuery = useQuery({
     queryKey: ["signup-game-details", gameId, effectiveToken ?? ""],
-    queryFn: () => getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
+    queryFn: () =>
+      getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
     enabled:
       canManage &&
       Boolean(gameId) &&
@@ -82,9 +89,17 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
   });
 
   const playersQuery = useQuery({
-    queryKey: ["community-players", effectiveCommunityId, effectiveToken ?? ""],
+    queryKey: [
+      "community-players",
+      effectiveCommunityId,
+      effectiveToken ?? "",
+    ],
     queryFn: () =>
-      getCommunityPlayers(effectiveCommunityId, effectiveApiBaseUrl, effectiveToken),
+      getCommunityPlayers(
+        effectiveCommunityId,
+        effectiveApiBaseUrl,
+        effectiveToken
+      ),
     enabled:
       canManage &&
       Boolean(effectiveCommunityId) &&
@@ -94,13 +109,24 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   const refreshState = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["signup-game-details", gameId] }),
-      queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
+      queryClient.invalidateQueries({
+        queryKey: ["signup-game-details", gameId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["signup-group-games", effectiveCommunityId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["match-tracker-games", effectiveCommunityId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["management-games", effectiveCommunityId],
+      }),
     ]);
   };
 
   const signupMutation = useMutation({
-    mutationFn: () => postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
+    mutationFn: () =>
+      postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
       await refreshState();
@@ -108,7 +134,8 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
   });
 
   const cancelMutation = useMutation({
-    mutationFn: () => deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
+    mutationFn: () =>
+      deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
       await refreshState();
@@ -120,10 +147,17 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
       const addedIds: string[] = [];
       for (const playerId of playerIds) {
         try {
-          await postAdminAddSignupEntry(gameId, playerId, effectiveApiBaseUrl, effectiveToken);
+          await postAdminAddSignupEntry(
+            gameId,
+            playerId,
+            effectiveApiBaseUrl,
+            effectiveToken
+          );
           addedIds.push(playerId);
         } catch (err) {
-          setSelectedPlayerIds((prev) => prev.filter((id) => !addedIds.includes(id)));
+          setSelectedPlayerIds((prev) =>
+            prev.filter((id) => !addedIds.includes(id))
+          );
           if (addedIds.length > 0) {
             await refreshState();
           }
@@ -134,12 +168,16 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     },
     onSuccess: async (addedIds) => {
       setAdminError(null);
-      setSelectedPlayerIds((prev) => prev.filter((id) => !addedIds.includes(id)));
+      setSelectedPlayerIds((prev) =>
+        prev.filter((id) => !addedIds.includes(id))
+      );
       setPlayerSearch("");
       await refreshState();
     },
     onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка добавления игроков");
+      setAdminError(
+        err instanceof Error ? err.message : "Ошибка добавления игроков"
+      );
     },
   });
 
@@ -156,7 +194,7 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
         signupId,
         signupStatus,
         effectiveApiBaseUrl,
-        effectiveToken,
+        effectiveToken
       );
     },
     onSuccess: async () => {
@@ -164,7 +202,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
       await refreshState();
     },
     onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка изменения статуса записи");
+      setAdminError(
+        err instanceof Error ? err.message : "Ошибка изменения статуса записи"
+      );
     },
   });
 
@@ -181,7 +221,7 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
         signupId,
         paymentStatus,
         effectiveApiBaseUrl,
-        effectiveToken,
+        effectiveToken
       );
     },
     onSuccess: async () => {
@@ -189,19 +229,28 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
       await refreshState();
     },
     onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка изменения статуса оплаты");
+      setAdminError(
+        err instanceof Error ? err.message : "Ошибка изменения статуса оплаты"
+      );
     },
   });
 
   const removeEntryMutation = useMutation({
     mutationFn: (signupId: string) =>
-      deleteAdminSignupEntry(gameId, signupId, effectiveApiBaseUrl, effectiveToken),
+      deleteAdminSignupEntry(
+        gameId,
+        signupId,
+        effectiveApiBaseUrl,
+        effectiveToken
+      ),
     onSuccess: async () => {
       setAdminError(null);
       await refreshState();
     },
     onError: (err: unknown) => {
-      setAdminError(err instanceof Error ? err.message : "Ошибка удаления игрока");
+      setAdminError(
+        err instanceof Error ? err.message : "Ошибка удаления игрока"
+      );
     },
   });
 
@@ -213,10 +262,12 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     () =>
       currentTgUserId !== null
         ? allSignups.find(
-            (item) => item.tg_user_id === currentTgUserId && item.signup_status !== "cancelled",
+            (item) =>
+              item.tg_user_id === currentTgUserId &&
+              item.signup_status !== "cancelled"
           ) ?? null
         : null,
-    [allSignups, currentTgUserId],
+    [allSignups, currentTgUserId]
   );
 
   const confirmedList = useMemo(
@@ -224,7 +275,7 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
       [...allSignups]
         .filter((s) => s.signup_status === "confirmed")
         .sort((a, b) => a.created_at.localeCompare(b.created_at)),
-    [allSignups],
+    [allSignups]
   );
 
   const reserveList = useMemo(
@@ -232,23 +283,27 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
       [...allSignups]
         .filter((s) => s.signup_status === "reserve")
         .sort((a, b) => a.created_at.localeCompare(b.created_at)),
-    [allSignups],
+    [allSignups]
   );
 
   const availablePlayers = useMemo(() => {
-    const signedUpPlayerIds = new Set(allSignups.map((entry) => String(entry.player_id)));
+    const signedUpPlayerIds = new Set(
+      allSignups.map((entry) => String(entry.player_id))
+    );
     const q = playerSearch.trim().toLowerCase();
     return communityPlayers.filter((player) => {
       if (signedUpPlayerIds.has(player.id)) return false;
       if (!q) return true;
       const nameMatch = player.name.toLowerCase().includes(q);
-      const userMatch = player.username ? player.username.toLowerCase().includes(q) : false;
+      const userMatch = player.username
+        ? player.username.toLowerCase().includes(q)
+        : false;
       return nameMatch || userMatch;
     });
   }, [communityPlayers, allSignups, playerSearch]);
 
   const rawGameStatus = String(
-    (detailQuery.data?.game as { status?: string } | undefined)?.status ?? "",
+    (detailQuery.data?.game as { status?: string } | undefined)?.status ?? ""
   )
     .trim()
     .toLowerCase();
@@ -258,7 +313,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   const togglePlayerSelection = (playerId: string) => {
     setSelectedPlayerIds((prev) =>
-      prev.includes(playerId) ? prev.filter((id) => id !== playerId) : [...prev, playerId],
+      prev.includes(playerId)
+        ? prev.filter((id) => id !== playerId)
+        : [...prev, playerId]
     );
   };
 
@@ -275,7 +332,8 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     try {
       await statusMutation.mutateAsync({
         signupId: participant.id,
-        signupStatus: participant.signup_status === "confirmed" ? "reserve" : "confirmed",
+        signupStatus:
+          participant.signup_status === "confirmed" ? "reserve" : "confirmed",
       });
     } finally {
       setBusyEntryId(null);
@@ -284,7 +342,7 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   const handleAdminChangePayment = async (
     participant: SignupParticipant,
-    nextStatus: PaymentStatus,
+    nextStatus: PaymentStatus
   ) => {
     if (!canManage) return;
     setAdminError(null);
@@ -299,7 +357,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     }
   };
 
-  const handleAdminRemoveParticipant = async (participant: SignupParticipant) => {
+  const handleAdminRemoveParticipant = async (
+    participant: SignupParticipant
+  ) => {
     if (!canManage) return;
     setAdminError(null);
     setBusyEntryId(participant.id);
@@ -319,9 +379,13 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   if (!canManage) {
     return (
-      <SubScreen title={`Управление записью · ${community.title}`} onBack={handleBackClick}>
+      <SubScreen
+        title={`Управление записью · ${community.title}`}
+        onBack={handleBackClick}
+      >
         <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
-          Управление записью доступно только организаторам и администраторам сообщества.
+          Управление записью доступно только организаторам и администраторам
+          сообщества.
         </div>
       </SubScreen>
     );
@@ -329,7 +393,10 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   if (detailQuery.isLoading) {
     return (
-      <SubScreen title={`Управление записью · ${community.title}`} onBack={handleBackClick}>
+      <SubScreen
+        title={`Управление записью · ${community.title}`}
+        onBack={handleBackClick}
+      >
         <div data-bs-theme="dark" className="text-body-secondary py-3 small">
           Загрузка записи на игру...
         </div>
@@ -339,7 +406,10 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
 
   if (detailQuery.isError || !detailQuery.data) {
     return (
-      <SubScreen title={`Управление записью · ${community.title}`} onBack={handleBackClick}>
+      <SubScreen
+        title={`Управление записью · ${community.title}`}
+        onBack={handleBackClick}
+      >
         <div data-bs-theme="dark" className="alert alert-danger py-2 small">
           {(detailQuery.error as Error)?.message || "Игра не найдена"}
         </div>
@@ -358,7 +428,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
     (removeEntryMutation.error as Error | null)?.message;
 
   const displayTitle =
-    game.title && game.title.trim() && game.title.trim() !== game.community_name?.trim()
+    game.title &&
+    game.title.trim() &&
+    game.title.trim() !== game.community_name?.trim()
       ? game.title
       : "Игра";
 
@@ -380,16 +452,21 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
             <div className="row g-2 small">
               <div className="col-6">
                 <div className="text-body-secondary">Группа</div>
-                <div className="fw-semibold text-truncate">{game.community_name}</div>
+                <div className="fw-semibold text-truncate">
+                  {game.community_name}
+                </div>
               </div>
               <div className="col-6">
                 <div className="text-body-secondary">Площадка</div>
-                <div className="fw-semibold text-truncate">{game.venue_name}</div>
+                <div className="fw-semibold text-truncate">
+                  {game.venue_name}
+                </div>
               </div>
               <div className="col-6">
                 <div className="text-body-secondary">Дата и время</div>
                 <div className="fw-semibold">
-                  {game.game_date} · {game.start_time.slice(0, 5)}–{game.end_time.slice(0, 5)}
+                  {game.game_date} · {game.start_time.slice(0, 5)}–
+                  {game.end_time.slice(0, 5)}
                 </div>
               </div>
               <div className="col-6">
@@ -400,18 +477,24 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
               </div>
               <div className="col-6">
                 <div className="text-body-secondary">Организатор</div>
-                <div className="fw-semibold text-truncate">{game.organizer_name || "—"}</div>
+                <div className="fw-semibold text-truncate">
+                  {game.organizer_name || "—"}
+                </div>
               </div>
               <div className="col-6">
                 <div className="text-body-secondary">Реквизиты</div>
-                <div className="fw-semibold text-break">{game.payment_details || "—"}</div>
+                <div className="fw-semibold text-break">
+                  {game.payment_details || "—"}
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         {actionError && (
-          <div className="alert alert-danger py-1 px-2 small mb-2">{actionError}</div>
+          <div className="alert alert-danger py-1 px-2 small mb-2">
+            {actionError}
+          </div>
         )}
 
         <div className="mb-3">
@@ -447,7 +530,8 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
             <div className="card bg-body-tertiary text-light border-danger rounded-3">
               <div className="card-body p-2">
                 <div className="small fw-semibold mb-2">
-                  Подтвердить отмену записи? Первый из резерва перейдёт в основной список.
+                  Подтвердить отмену записи? Первый из резерва перейдёт в
+                  основной список.
                 </div>
                 <div className="d-flex gap-2">
                   <button
@@ -511,9 +595,13 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
               style={{ maxHeight: "180px", overflowY: "auto" }}
             >
               {playersQuery.isLoading ? (
-                <div className="small text-body-secondary">Загрузка игроков...</div>
+                <div className="small text-body-secondary">
+                  Загрузка игроков...
+                </div>
               ) : availablePlayers.length === 0 ? (
-                <div className="small text-body-secondary">Нет доступных игроков</div>
+                <div className="small text-body-secondary">
+                  Нет доступных игроков
+                </div>
               ) : (
                 availablePlayers.map((player) => {
                   const checked = selectedPlayerIds.includes(player.id);
@@ -547,7 +635,9 @@ export const ManagementSignupDetailsPage: React.FC<ManagementSignupDetailsPagePr
               type="button"
               className="btn btn-sm w-100 py-2 text-uppercase"
               style={PRIMARY_BTN_STYLE}
-              disabled={selectedPlayerIds.length === 0 || addPlayersMutation.isPending}
+              disabled={
+                selectedPlayerIds.length === 0 || addPlayersMutation.isPending
+              }
               onClick={handleAddPlayersManual}
             >
               {addPlayersMutation.isPending

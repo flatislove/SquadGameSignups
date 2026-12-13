@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import type { GameSummaryItem } from "../../features/match-tracker/match-tracker.api";
 import { fetchCommunityGames } from "../../features/match-tracker/match-tracker.api";
@@ -38,7 +38,13 @@ function resolveAuthToken(explicitToken?: string | null): string {
     return sessionToken.trim();
   }
   for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+    for (const key of [
+      "squad_session_token",
+      "auth_token",
+      "access_token",
+      "token",
+      "initData",
+    ]) {
       try {
         const val = storage.getItem(key);
         if (val && val.trim()) {
@@ -81,9 +87,13 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   onBack,
   onSelectGame,
 }) => {
+  const queryClient = useQueryClient();
   const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
-  const effectiveBaseUrl = (apiBaseUrl || sessionApiBaseUrl || "").trim().replace(/\/+$/, "");
+  const effectiveBaseUrl = (apiBaseUrl || sessionApiBaseUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
   const communityId = String(community.id || getSelectedCommunityId() || "");
+  const effectiveToken = resolveAuthToken(token);
   const [closingGameId, setClosingGameId] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<{
     gameId: string;
@@ -100,10 +110,16 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   }, [communityId]);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ["management-games", communityId, effectiveBaseUrl],
+    queryKey: [
+      "management-games",
+      communityId,
+      effectiveBaseUrl,
+      effectiveToken,
+    ],
     queryFn: () =>
       fetchCommunityGames(communityId, {
         ...(effectiveBaseUrl ? { apiBaseUrl: effectiveBaseUrl } : {}),
+        ...(effectiveToken ? { token: effectiveToken } : {}),
       }),
     enabled: Boolean(communityId),
     refetchOnMount: "always",
@@ -113,12 +129,14 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   const loadError = gamesQuery.error ?? null;
 
   const unfinishedGames = useMemo(
-    () => [...games].filter((g) => !isClosedGameStatus(g.status)).sort(gameComparator),
-    [games],
+    () =>
+      [...games].filter((g) => !isClosedGameStatus(g.status)).sort(gameComparator),
+    [games]
   );
   const finishedGames = useMemo(
-    () => [...games].filter((g) => isClosedGameStatus(g.status)).sort(gameComparator),
-    [games],
+    () =>
+      [...games].filter((g) => isClosedGameStatus(g.status)).sort(gameComparator),
+    [games]
   );
 
   const closeGame = async (game: GameSummaryItem) => {
@@ -126,9 +144,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     setClosingGameId(game.id);
     setCloseError(null);
     const authToken = resolveAuthToken(token);
+    const encodedGameId = encodeURIComponent(game.id.trim());
     try {
       const res = await fetch(
-        buildApiUrl(effectiveBaseUrl, `/games/${game.id}`),
+        buildApiUrl(effectiveBaseUrl, `/games/${encodedGameId}`),
         {
           method: "PATCH",
           headers: {
@@ -136,16 +155,24 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
             ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
           },
           body: JSON.stringify({ status: "closed" }),
-        },
+        }
       );
       if (!res.ok) {
         throw new Error(`Ошибка закрытия игры (${res.status})`);
       }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["match-workspace", game.id] }),
+        queryClient.invalidateQueries({ queryKey: ["game-report", game.id] }),
+        queryClient.invalidateQueries({
+          queryKey: ["signup-game-details", game.id],
+        }),
+      ]);
       await gamesQuery.refetch();
     } catch (err) {
       setCloseError({
         gameId: game.id,
-        message: err instanceof Error ? err.message : "Не удалось закрыть игру",
+        message:
+          err instanceof Error ? err.message : "Не удалось закрыть игру",
       });
     } finally {
       setClosingGameId(null);
@@ -301,7 +328,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                 <div className="card-body py-2">
                   <div
                     className="small text-uppercase text-body-secondary mb-2"
-                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                    style={{
+                      ...RUSSO_ONE_STYLE,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
                   >
                     Незавершённые игры ({unfinishedGames.length})
                   </div>
@@ -339,7 +369,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                 <div className="card-body py-2">
                   <div
                     className="small text-uppercase text-body-secondary mb-2"
-                    style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
+                    style={{
+                      ...RUSSO_ONE_STYLE,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
                   >
                     Завершённые игры ({finishedGames.length})
                   </div>
@@ -381,7 +414,7 @@ function gameComparator(a: GameSummaryItem, b: GameSummaryItem): number {
 }
 
 function groupByDate(
-  items: GameSummaryItem[],
+  items: GameSummaryItem[]
 ): [string, GameSummaryItem[]][] {
   const map = new Map<string, GameSummaryItem[]>();
   for (const item of items) {

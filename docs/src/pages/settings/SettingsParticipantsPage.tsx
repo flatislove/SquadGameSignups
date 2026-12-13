@@ -34,6 +34,7 @@ import {
 
 interface SettingsParticipantsPageProps {
   community: UserCommunity;
+  apiBaseUrl?: string;
   onBack: () => void;
 }
 
@@ -124,8 +125,14 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     enabled: Boolean(token),
   });
 
-  const invalidateParticipants = () =>
-    queryClient.invalidateQueries({ queryKey });
+  const invalidateParticipants = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({
+        queryKey: ['community-players', String(community.id)],
+      }),
+    ]);
+  };
 
   const createMutation = useMutation<
     Participant,
@@ -229,6 +236,18 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     updateMutation.isPending ||
     deleteMutation.isPending;
 
+  useEffect(() => {
+    if (!editingId) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isMutating) {
+        setActionError(null);
+        setEditingId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingId, isMutating]);
+
   const parsedAddTgId = telegramId.trim() ? parseTelegramId(telegramId) : null;
   const hasInvalidAddTgId =
     telegramId.trim().length > 0 && parsedAddTgId === null;
@@ -289,7 +308,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
     setEditingId(item.id);
     setEditName(item.name);
     setEditRole(normalizeCommunityRole(item.role) ?? 'member');
-    setEditGender(normalizeGender((item as Participant & { gender?: string | null }).gender));
+    setEditGender(
+      normalizeGender((item as Participant & { gender?: string | null }).gender),
+    );
     setEditTelegramUsername(item.telegram_username ?? '');
     setEditTelegramId(item.telegram_id != null ? String(item.telegram_id) : '');
     setEditIsActive(item.is_active ?? true);
@@ -344,7 +365,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       return;
     }
     setActionError(null);
-    setConfirmDeleteId(participantId);
+    setConfirmDeleteId((prev) => (prev === participantId ? null : participantId));
   };
 
   const cancelDelete = () => {
@@ -364,7 +385,11 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
 
   return (
     <SubScreen title="Участники" onBack={onBack}>
-      <div data-bs-theme="dark" className="text-light">
+      <div
+        data-bs-theme="dark"
+        className="text-light"
+        style={{ fontVariantNumeric: 'tabular-nums' }}
+      >
         <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
           <h2
             className="h6 text-uppercase m-0 text-light"
@@ -386,7 +411,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         {actionError && !isAddModalOpen && (
           <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             <div className="fw-semibold">{actionError.title}</div>
-            {actionError.detail && <div className="mt-1">{actionError.detail}</div>}
+            {actionError.detail && (
+              <div className="mt-1">{actionError.detail}</div>
+            )}
           </div>
         )}
 
@@ -410,7 +437,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
         {token && !participantsQuery.isLoading && loadError && (
           <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
             <div className="fw-semibold">{loadError.title}</div>
-            {loadError.detail && <div className="mt-1">{loadError.detail}</div>}
+            {loadError.detail && (
+              <div className="mt-1">{loadError.detail}</div>
+            )}
             <button
               type="button"
               className="btn btn-sm text-uppercase mt-2"
@@ -439,7 +468,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                 : '—';
               const formattedTgId =
                 item.telegram_id != null ? String(item.telegram_id) : '—';
-              const itemGender = (item as Participant & { gender?: string | null }).gender;
+              const itemGender = (
+                item as Participant & { gender?: string | null }
+              ).gender;
 
               return (
                 <div
@@ -513,8 +544,12 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                               width: '2.4em',
                               height: '1.25em',
                               cursor: isMutating ? 'default' : 'pointer',
-                              backgroundColor: editIsActive ? ACCENT_COLOR : '#2b3035',
-                              borderColor: editIsActive ? DARK_INK_COLOR : '#6c757d',
+                              backgroundColor: editIsActive
+                                ? ACCENT_COLOR
+                                : '#2b3035',
+                              borderColor: editIsActive
+                                ? DARK_INK_COLOR
+                                : '#6c757d',
                             }}
                             checked={editIsActive}
                             onChange={(e) => setEditIsActive(e.target.checked)}
@@ -534,11 +569,15 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                             className="btn btn-sm text-uppercase"
                             style={PRIMARY_BTN_STYLE}
                             disabled={
-                              isMutating || !editName.trim() || hasInvalidEditTgId
+                              isMutating ||
+                              !editName.trim() ||
+                              hasInvalidEditTgId
                             }
                             onClick={() => saveEdit(item.id)}
                           >
-                            {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
+                            {updateMutation.isPending
+                              ? 'Сохранение...'
+                              : 'Сохранить'}
                           </button>
                           <button
                             type="button"
@@ -565,7 +604,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                               className="text-body-secondary small"
                               style={{ fontVariantNumeric: 'tabular-nums' }}
                             >
-                              Роль: {formatRole(item.role)} · Пол: {formatGender(itemGender)} · Username: {formattedUsername} · ID: {formattedTgId}
+                              Роль: {formatRole(item.role)} · Пол:{' '}
+                              {formatGender(itemGender)} · Username:{' '}
+                              {formattedUsername} · ID: {formattedTgId}
                             </div>
                           </div>
                           <div className="d-flex gap-1 flex-shrink-0">
@@ -589,6 +630,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                               className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
                               title="Удалить"
                               aria-label="Удалить"
+                              aria-expanded={isConfirmingDelete}
                               disabled={isMutating}
                               onClick={() => requestDelete(item.id)}
                             >

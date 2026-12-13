@@ -99,7 +99,7 @@ function resolveFallbackInitData(explicitInitData?: string | null): string | und
         return stored;
       }
     } catch {
-      // ignore storage access errors
+      // Игнорируем недоступность sessionStorage
     }
   }
   return undefined;
@@ -185,7 +185,9 @@ function parseErrorResponse(
     status: parsedStatus,
     detail,
     code,
-    details: nestedError?.details ?? (Array.isArray(parsed?.detail) ? parsed.detail : undefined),
+    details:
+      nestedError?.details ??
+      (Array.isArray(parsed?.detail) ? parsed.detail : undefined),
   };
 }
 
@@ -230,6 +232,13 @@ function createCombinedSignal(
     cleanup,
     timedOut: () => isTimeout,
   };
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
 }
 
 export async function apiRequest<T>(
@@ -302,7 +311,7 @@ export async function apiRequest<T>(
         detail: 'Сервер не ответил вовремя. Попробуйте ещё раз.',
       } satisfies ProblemDetails;
     }
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (isAbortError(error)) {
       throw error;
     }
     throw {
@@ -319,7 +328,7 @@ export async function apiRequest<T>(
     throw parseErrorResponse(parsed, response.status);
   }
 
-  if (response.status === 204) {
+  if (response.status === 204 || response.status === 205) {
     return undefined as T;
   }
 

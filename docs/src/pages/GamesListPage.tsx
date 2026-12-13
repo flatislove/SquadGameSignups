@@ -87,7 +87,12 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   }, [activeCommunityId]);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
-    queryKey: ['match-tracker-games', activeCommunityId, apiBaseUrl, resolvedToken ?? ''],
+    queryKey: [
+      'match-tracker-games',
+      activeCommunityId,
+      apiBaseUrl,
+      resolvedToken ?? '',
+    ],
     queryFn: () =>
       fetchCommunityGames(activeCommunityId!, {
         apiBaseUrl,
@@ -154,23 +159,34 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   const handleSaveGameEdit = async (e: React.FormEvent, gameId: string) => {
     e.preventDefault();
     if (isSavingEdit) return;
+
+    const cleanDate = editDraft.game_date.trim();
+    if (!cleanDate) {
+      setEditError('Укажите дату игрового дня.');
+      return;
+    }
+
     setIsSavingEdit(true);
     setEditError(null);
     setEditSuccess(null);
 
     const payload = {
-      title: editDraft.title.trim() || `Игра ${editDraft.game_date}`,
-      game_date: editDraft.game_date.trim(),
+      title: editDraft.title.trim() || `Игра ${cleanDate}`,
+      game_date: cleanDate,
       start_time: editDraft.start_time || '19:00',
       end_time: editDraft.end_time || '22:00',
-      player_limit: Math.max(1, Math.min(100, Number(editDraft.player_limit) || 18)),
+      player_limit: Math.max(
+        1,
+        Math.min(100, Number(editDraft.player_limit) || 18)
+      ),
       entry_fee: Math.max(0, Number(editDraft.entry_fee) || 0),
       status: editDraft.status || 'scheduled',
     };
 
     try {
       const sessionToken = resolvedToken || (await ensureSessionToken());
-      await apiRequest<unknown>(`/games/${gameId}`, {
+      const encodedGameId = encodeURIComponent(gameId.trim());
+      await apiRequest<unknown>(`/games/${encodedGameId}`, {
         method: 'PATCH',
         apiBaseUrl,
         token: sessionToken,
@@ -185,13 +201,17 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
         }),
         queryClient.invalidateQueries({ queryKey: ['match-workspace', gameId] }),
         queryClient.invalidateQueries({ queryKey: ['game-report', gameId] }),
-        queryClient.invalidateQueries({ queryKey: ['signup-game-details', gameId] }),
+        queryClient.invalidateQueries({
+          queryKey: ['signup-game-details', gameId],
+        }),
         queryClient.invalidateQueries({ queryKey: ['signup-group-games'] }),
       ]);
       await gamesQuery.refetch();
     } catch (err) {
       setEditError(
-        err instanceof Error ? err.message : 'Не удалось сохранить изменения игры'
+        err instanceof Error
+          ? err.message
+          : 'Не удалось сохранить изменения игры'
       );
     } finally {
       setIsSavingEdit(false);
@@ -231,7 +251,10 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
             </div>
             <div
               className="small mt-1"
-              style={{ color: ACCENT_COLOR, fontVariantNumeric: 'tabular-nums' }}
+              style={{
+                color: ACCENT_COLOR,
+                fontVariantNumeric: 'tabular-nums',
+              }}
             >
               Записано: {g.confirmed_count}/{g.player_limit}
               {g.reserve_count > 0 ? ` · Резерв: ${g.reserve_count}` : ''}

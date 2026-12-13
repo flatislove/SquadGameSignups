@@ -39,7 +39,13 @@ function resolveAuthToken(explicitToken?: string | null): string {
     return sessionToken.trim();
   }
   for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+    for (const key of [
+      "squad_session_token",
+      "auth_token",
+      "access_token",
+      "token",
+      "initData",
+    ]) {
       try {
         const val = storage.getItem(key);
         if (val && val.trim()) {
@@ -54,6 +60,18 @@ function resolveAuthToken(explicitToken?: string | null): string {
     window as unknown as { Telegram?: { WebApp?: { initData?: string } } }
   ).Telegram?.WebApp?.initData;
   return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
+}
+
+function resolveDefaultPresetUrl(
+  baseUrl: string | undefined,
+  communityId: string
+): string {
+  const cleanBase = (baseUrl ?? "").trim().replace(/\/+$/, "");
+  const encodedId = encodeURIComponent(communityId.trim());
+  const path = `/communities/${encodedId}/presets/default`;
+  const hasApiInBase = /\/api$/i.test(cleanBase);
+  const normalizedPath = hasApiInBase ? path : `/api${path}`;
+  return buildApiUrl(cleanBase, normalizedPath);
 }
 
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
@@ -81,7 +99,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   });
 
   const [presetId, setPresetId] = useState<string | null>(null);
-  const [presetRaw, setPresetRaw] = useState<Record<string, unknown> | null>(null);
+  const [presetRaw, setPresetRaw] = useState<Record<string, unknown> | null>(
+    null
+  );
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +117,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       try {
         const authToken = resolveAuthToken(token);
         const res = await fetch(
-          buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}/presets/default`),
+          resolveDefaultPresetUrl(effectiveBaseUrl, communityId),
           {
             headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
           }
@@ -127,7 +147,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
         setForm({
           auto_reserve: loadedAutoReserve,
-          auto_promote_from_reserve: loadedAutoReserve ? loadedAutoPromote : false,
+          auto_promote_from_reserve: loadedAutoReserve
+            ? loadedAutoPromote
+            : false,
           use_scoreboard:
             typeof data.use_scoreboard === "boolean"
               ? data.use_scoreboard
@@ -147,7 +169,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         });
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Не удалось загрузить настройки");
+          setError(
+            err instanceof Error ? err.message : "Не удалось загрузить настройки"
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -180,9 +204,11 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       const basePreset = presetRaw ?? {};
       const resolvedPresetId =
         presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
-      const effectiveAutoPromote = form.auto_reserve && form.auto_promote_from_reserve;
+      const effectiveAutoPromote =
+        form.auto_reserve && form.auto_promote_from_reserve;
       const mergedSettings = {
-        ...(typeof basePreset.settings === "object" && basePreset.settings !== null
+        ...(typeof basePreset.settings === "object" &&
+        basePreset.settings !== null
           ? (basePreset.settings as Record<string, unknown>)
           : {}),
         auto_reserve: form.auto_reserve,
@@ -196,7 +222,10 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       const presetPayload = {
         id: resolvedPresetId,
         community_id: communityId,
-        name: typeof basePreset.name === "string" ? basePreset.name : "Основной пресет",
+        name:
+          typeof basePreset.name === "string"
+            ? basePreset.name
+            : "Основной пресет",
         default_player_limit: Number(basePreset.default_player_limit ?? 18),
         default_entry_fee: Number(basePreset.default_entry_fee ?? 0),
         default_start_time: String(basePreset.default_start_time ?? "19:00"),
@@ -210,7 +239,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       };
 
       const presetRes = await fetch(
-        buildApiUrl(effectiveBaseUrl, `/api/communities/${communityId}/presets/default`),
+        resolveDefaultPresetUrl(effectiveBaseUrl, communityId),
         {
           method: "PUT",
           headers: {
@@ -231,7 +260,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       setPresetRaw({ ...presetPayload, ...savedPreset });
       setSavedMessage("Настройки успешно сохранены");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сохранить настройки");
+      setError(
+        err instanceof Error ? err.message : "Не удалось сохранить настройки"
+      );
     } finally {
       setSaving(false);
     }
@@ -247,7 +278,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
         {!isManager && (
           <div className="alert alert-warning py-2 px-3 small mb-3">
-            Изменение настроек доступно только организаторам и администраторам сообщества.
+            Изменение настроек доступно только организаторам и администраторам
+            сообщества.
           </div>
         )}
 
@@ -291,7 +323,10 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   checked={form.auto_reserve}
                   onChange={(e) => handleAutoReserveChange(e.target.checked)}
                 />
-                <label htmlFor="setting-auto-reserve" className="form-check-label small">
+                <label
+                  htmlFor="setting-auto-reserve"
+                  className="form-check-label small"
+                >
                   Логика резерва при заполнении состава
                 </label>
               </div>
@@ -304,10 +339,16 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   disabled={!isManager || loading || !form.auto_reserve}
                   checked={form.auto_reserve && form.auto_promote_from_reserve}
                   onChange={(e) =>
-                    setForm({ ...form, auto_promote_from_reserve: e.target.checked })
+                    setForm({
+                      ...form,
+                      auto_promote_from_reserve: e.target.checked,
+                    })
                   }
                 />
-                <label htmlFor="setting-auto-promote-reserve" className="form-check-label small">
+                <label
+                  htmlFor="setting-auto-promote-reserve"
+                  className="form-check-label small"
+                >
                   Автоперевод из резерва при освобождении места
                 </label>
               </div>
@@ -329,9 +370,14 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   className="form-check-input"
                   disabled={!isManager || loading}
                   checked={form.use_scoreboard}
-                  onChange={(e) => setForm({ ...form, use_scoreboard: e.target.checked })}
+                  onChange={(e) =>
+                    setForm({ ...form, use_scoreboard: e.target.checked })
+                  }
                 />
-                <label htmlFor="setting-use-scoreboard" className="form-check-label small">
+                <label
+                  htmlFor="setting-use-scoreboard"
+                  className="form-check-label small"
+                >
                   Использование табло
                 </label>
               </div>
@@ -344,7 +390,10 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   disabled={!isManager || loading}
                   checked={form.update_score_from_actions}
                   onChange={(e) =>
-                    setForm({ ...form, update_score_from_actions: e.target.checked })
+                    setForm({
+                      ...form,
+                      update_score_from_actions: e.target.checked,
+                    })
                   }
                 />
                 <label
@@ -363,10 +412,16 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   disabled={!isManager || loading}
                   checked={form.trueskill_include_substitutes}
                   onChange={(e) =>
-                    setForm({ ...form, trueskill_include_substitutes: e.target.checked })
+                    setForm({
+                      ...form,
+                      trueskill_include_substitutes: e.target.checked,
+                    })
                   }
                 />
-                <label htmlFor="setting-trueskill-subs" className="form-check-label small">
+                <label
+                  htmlFor="setting-trueskill-subs"
+                  className="form-check-label small"
+                >
                   Учитывать замены при расчёте TrueSkill
                 </label>
               </div>
@@ -388,10 +443,16 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                 disabled={!isManager || loading}
                 checked={form.restrict_visibility_to_members}
                 onChange={(e) =>
-                  setForm({ ...form, restrict_visibility_to_members: e.target.checked })
+                  setForm({
+                    ...form,
+                    restrict_visibility_to_members: e.target.checked,
+                  })
                 }
               />
-              <label htmlFor="setting-restrict-visibility" className="form-check-label small">
+              <label
+                htmlFor="setting-restrict-visibility"
+                className="form-check-label small"
+              >
                 Показывать анонсы и матчи только участникам сообщества
               </label>
             </div>

@@ -15,6 +15,10 @@ export interface ReportsRequestOptions {
   initData?: string;
 }
 
+function encodeSegment(value: string): string {
+  return encodeURIComponent(value.trim());
+}
+
 function unwrapPayload(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object') {
     return {};
@@ -34,12 +38,18 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
     {}) as Record<string, unknown>;
 
   const gamesCount =
-    Number(statsRaw.games_count ?? statsRaw.gamesCount ?? statsRaw.days_count ?? 0) || 0;
+    Number(
+      statsRaw.games_count ?? statsRaw.gamesCount ?? statsRaw.days_count ?? 0,
+    ) || 0;
   const rawWinRate =
     Number(statsRaw.win_rate ?? statsRaw.winRate ?? statsRaw.winrate ?? 0) || 0;
-  const winRate = rawWinRate > 0 && rawWinRate <= 1 ? rawWinRate * 100 : rawWinRate;
+  const winRate =
+    rawWinRate > 0 && rawWinRate <= 1 ? rawWinRate * 100 : rawWinRate;
   const lastVisitRaw =
-    statsRaw.last_visit_date ?? statsRaw.lastVisitDate ?? statsRaw.last_visit ?? null;
+    statsRaw.last_visit_date ??
+    statsRaw.lastVisitDate ??
+    statsRaw.last_visit ??
+    null;
 
   const personalStats: PersonalReportStats = {
     gamesCount,
@@ -56,30 +66,41 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
       ? payload.items
       : [];
 
-  const games: ReportGameSummary[] = gamesListRaw.map((item: unknown, idx: number) => {
-    const g = (item ?? {}) as Record<string, unknown>;
-    const gameDate = String(g.game_date ?? g.gameDate ?? g.date ?? '');
-    const liveTableRaw = g.live_table_url ?? g.liveTableUrl ?? null;
-    return {
-      id: String(g.id ?? g.game_id ?? idx),
-      title: String(g.title ?? (gameDate ? `Игра ${gameDate}` : `Игра #${idx + 1}`)),
-      gameDate,
-      startTime: typeof g.start_time === 'string' ? g.start_time : undefined,
-      endTime: typeof g.end_time === 'string' ? g.end_time : undefined,
-      status: typeof g.status === 'string' ? g.status : undefined,
-      participated: Boolean(
-        g.participated ?? g.is_participant ?? g.attended ?? g.user_participated ?? false
-      ),
-      liveTableUrl: typeof liveTableRaw === 'string' && liveTableRaw.trim() ? liveTableRaw.trim() : null,
-    };
-  });
+  const games: ReportGameSummary[] = gamesListRaw.map(
+    (item: unknown, idx: number) => {
+      const g = (item ?? {}) as Record<string, unknown>;
+      const gameDate = String(g.game_date ?? g.gameDate ?? g.date ?? '');
+      const liveTableRaw = g.live_table_url ?? g.liveTableUrl ?? null;
+      return {
+        id: String(g.id ?? g.game_id ?? idx),
+        title: String(
+          g.title ?? (gameDate ? `Игра ${gameDate}` : `Игра #${idx + 1}`),
+        ),
+        gameDate,
+        startTime: typeof g.start_time === 'string' ? g.start_time : undefined,
+        endTime: typeof g.end_time === 'string' ? g.end_time : undefined,
+        status: typeof g.status === 'string' ? g.status : undefined,
+        participated: Boolean(
+          g.participated ??
+            g.is_participant ??
+            g.attended ??
+            g.user_participated ??
+            false,
+        ),
+        liveTableUrl:
+          typeof liveTableRaw === 'string' && liveTableRaw.trim()
+            ? liveTableRaw.trim()
+            : null,
+      };
+    },
+  );
 
   return { personalStats, games };
 }
 
 function normalizeGameReport(
   raw: unknown,
-  fallbackGameId: string
+  fallbackGameId: string,
 ): GameReportDetailsData {
   const payload = unwrapPayload(raw);
   const rawPlayerRows = Array.isArray(payload.player_rows)
@@ -91,14 +112,16 @@ function normalizeGameReport(
   const columnSet = new Set<string>(
     Array.isArray(payload.action_columns)
       ? payload.action_columns.map((c) => String(c))
-      : []
+      : [],
   );
 
   const playerRows: PlayerMatchActionRow[] = rawPlayerRows.map(
     (item: unknown, index: number) => {
       const row = (item ?? {}) as Record<string, unknown>;
-      const breakdownRaw =
-        (row.action_breakdown ?? row.actions ?? {}) as Record<string, unknown>;
+      const breakdownRaw = (row.action_breakdown ?? row.actions ?? {}) as Record<
+        string,
+        unknown
+      >;
       const actionBreakdown: Record<string, number> = {};
       let totalFromBreakdown = 0;
 
@@ -118,7 +141,9 @@ function normalizeGameReport(
 
       return {
         playerId: String(row.player_id ?? row.playerId ?? row.id ?? index),
-        playerName: String(row.player_name ?? row.playerName ?? row.name ?? 'Игрок'),
+        playerName: String(
+          row.player_name ?? row.playerName ?? row.name ?? 'Игрок',
+        ),
         username:
           typeof row.telegram_username === 'string'
             ? row.telegram_username
@@ -131,7 +156,7 @@ function normalizeGameReport(
         totalActions,
         points: Number(row.points ?? 0) || 0,
       };
-    }
+    },
   );
 
   const rawStandings = Array.isArray(payload.standings)
@@ -149,19 +174,21 @@ function normalizeGameReport(
           ? s.players
           : [];
 
-      const roster: TeamRosterMember[] = rawRoster.map((m: unknown, mIdx: number) => {
-        const member = (m ?? {}) as Record<string, unknown>;
-        return {
-          id: String(member.id ?? member.player_id ?? mIdx),
-          name: String(member.name ?? member.player_name ?? 'Игрок'),
-          username:
-            typeof member.telegram_username === 'string'
-              ? member.telegram_username
-              : typeof member.username === 'string'
-                ? member.username
-                : null,
-        };
-      });
+      const roster: TeamRosterMember[] = rawRoster.map(
+        (m: unknown, mIdx: number) => {
+          const member = (m ?? {}) as Record<string, unknown>;
+          return {
+            id: String(member.id ?? member.player_id ?? mIdx),
+            name: String(member.name ?? member.player_name ?? 'Игрок'),
+            username:
+              typeof member.telegram_username === 'string'
+                ? member.telegram_username
+                : typeof member.username === 'string'
+                  ? member.username
+                  : null,
+          };
+        },
+      );
 
       return {
         teamId: String(s.team_id ?? s.teamId ?? s.id ?? idx),
@@ -176,7 +203,7 @@ function normalizeGameReport(
         points: Number(s.points ?? s.score ?? 0) || 0,
         roster,
       };
-    }
+    },
   );
 
   const liveTableRaw = payload.live_table_url ?? payload.liveTableUrl ?? null;
@@ -184,8 +211,13 @@ function normalizeGameReport(
   return {
     gameId: String(payload.game_id ?? payload.id ?? fallbackGameId),
     gameTitle: String(payload.game_title ?? payload.title ?? 'Отчёт по игре'),
-    gameDate: String(payload.game_date ?? payload.gameDate ?? payload.date ?? ''),
-    liveTableUrl: typeof liveTableRaw === 'string' && liveTableRaw.trim() ? liveTableRaw.trim() : null,
+    gameDate: String(
+      payload.game_date ?? payload.gameDate ?? payload.date ?? '',
+    ),
+    liveTableUrl:
+      typeof liveTableRaw === 'string' && liveTableRaw.trim()
+        ? liveTableRaw.trim()
+        : null,
     actionColumns: Array.from(columnSet),
     playerRows,
     standings,
@@ -194,7 +226,7 @@ function normalizeGameReport(
 
 async function requestReportsEndpoint(
   path: string,
-  options: ReportsRequestOptions
+  options: ReportsRequestOptions,
 ): Promise<Record<string, unknown>> {
   return apiRequest<Record<string, unknown>>(path, {
     method: 'GET',
@@ -206,11 +238,11 @@ async function requestReportsEndpoint(
 
 export async function fetchReportsOverview(
   communityId: string,
-  options: ReportsRequestOptions = {}
+  options: ReportsRequestOptions = {},
 ): Promise<ReportsOverviewData> {
   const raw = await requestReportsEndpoint(
-    `/communities/${communityId}/reports`,
-    options
+    `/communities/${encodeSegment(communityId)}/reports`,
+    options,
   );
   return normalizeReportsOverview(raw);
 }
@@ -218,11 +250,11 @@ export async function fetchReportsOverview(
 export async function fetchGameReportDetails(
   communityId: string,
   gameId: string,
-  options: ReportsRequestOptions = {}
+  options: ReportsRequestOptions = {},
 ): Promise<GameReportDetailsData> {
   const raw = await requestReportsEndpoint(
-    `/communities/${communityId}/reports/games/${gameId}`,
-    options
+    `/communities/${encodeSegment(communityId)}/reports/games/${encodeSegment(gameId)}`,
+    options,
   );
   return normalizeGameReport(raw, gameId);
 }
@@ -238,7 +270,7 @@ export async function publishGameReport(
       : tokenOrOptions;
 
   return apiRequest<{ queued: boolean }>(
-    `/communities/${communityId}/reports/games/${gameId}/publish`,
+    `/communities/${encodeSegment(communityId)}/reports/games/${encodeSegment(gameId)}/publish`,
     {
       method: 'POST',
       apiBaseUrl: options.apiBaseUrl,

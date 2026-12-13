@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
+import { getSessionToken } from "../features/auth/session-store";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
 import { ManagementGameDetailsPage } from "./management/ManagementGameDetailsPage";
 import { ManagementAnnouncementsPage } from "./management/ManagementAnnouncementsPage";
@@ -15,7 +16,12 @@ import {
   ensureRussoOneFontLoaded,
 } from "./live_match/matchPage.types";
 
-type ManagementSection = "games" | "announcements" | "signup" | "settings" | "gameDetails";
+type ManagementSection =
+  | "games"
+  | "announcements"
+  | "signup"
+  | "settings"
+  | "gameDetails";
 
 interface ManagementPageProps {
   community: UserCommunity;
@@ -113,8 +119,19 @@ function resolveAuthToken(explicitToken?: string | null): string {
     return explicitToken.trim();
   }
 
+  const sessionToken = getSessionToken();
+  if (sessionToken && sessionToken.trim()) {
+    return sessionToken.trim();
+  }
+
   for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ["squad_session_token", "auth_token", "access_token", "token", "initData"]) {
+    for (const key of [
+      "squad_session_token",
+      "auth_token",
+      "access_token",
+      "token",
+      "initData",
+    ]) {
       try {
         const val = storage.getItem(key);
         if (val && val.trim()) {
@@ -164,7 +181,8 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
     return (
       <SubScreen title="Управление" onBack={onBack}>
         <div data-bs-theme="dark" className="alert alert-warning py-2 px-3 small">
-          Раздел «Управление» доступен только организаторам и администраторам сообщества.
+          Раздел «Управление» доступен только организаторам и администраторам
+          сообщества.
         </div>
       </SubScreen>
     );

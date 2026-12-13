@@ -1,3 +1,4 @@
+import { getSessionToken } from '../auth/session-store';
 import { apiRequest, type ApiRequestOptions } from '../../shared/api/http-client';
 
 export type CommunityRole = 'creator' | 'administrator' | 'member';
@@ -20,27 +21,38 @@ type UserCommunitiesListResponse =
   | UserCommunity[]
   | { items?: UserCommunity[]; communities?: UserCommunity[] };
 
+function resolveAuthToken(token?: string | null): string | null {
+  return token?.trim() || getSessionToken();
+}
+
 function normalizeCommunitiesList(
   raw: UserCommunitiesListResponse | undefined,
 ): UserCommunity[] {
-  if (Array.isArray(raw)) {
-    return raw;
-  }
-  if (raw && typeof raw === 'object') {
-    if (Array.isArray(raw.items)) return raw.items;
-    if (Array.isArray(raw.communities)) return raw.communities;
-  }
-  return [];
+  const items = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Array.isArray(raw.items)
+        ? raw.items
+        : Array.isArray(raw.communities)
+          ? raw.communities
+          : []
+      : [];
+
+  return items.map((item, idx) => ({
+    ...item,
+    id: String(item.id ?? idx),
+    title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : `Сообщество #${idx + 1}`,
+  }));
 }
 
 export async function fetchMyCommunities(
-  token: string,
+  token?: string | null,
   options?: Pick<ApiRequestOptions, 'apiBaseUrl' | 'initData' | 'signal'>,
 ): Promise<UserCommunity[]> {
   const raw = await apiRequest<UserCommunitiesListResponse>('/communities', {
     ...options,
     method: 'GET',
-    token: token?.trim() || undefined,
+    token: resolveAuthToken(token),
   });
   return normalizeCommunitiesList(raw);
 }

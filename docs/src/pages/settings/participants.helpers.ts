@@ -19,31 +19,46 @@ export const GENDER_OPTIONS: { value: ParticipantGender; label: string }[] = [
   { value: 'female', label: 'Женский' },
 ];
 
+const GENDER_LABEL_BY_VALUE: Record<ParticipantGender, string> =
+  GENDER_OPTIONS.reduce(
+    (acc, opt) => {
+      acc[opt.value] = opt.label;
+      return acc;
+    },
+    {} as Record<ParticipantGender, string>,
+  );
+
 export function formatRole(role?: TelegramGroupRole | string | null): string {
   return formatCommunityRole(role);
 }
 
-export function formatGender(gender?: ParticipantGender | string | null): string {
-  switch (gender) {
-    case 'male':
-      return 'Мужской';
-    case 'female':
-      return 'Женский';
-    case 'unknown':
-    case undefined:
-    case null:
-    case '':
-      return 'Не указан';
-    default:
-      return String(gender);
+export function normalizeGender(
+  gender?: ParticipantGender | string | null,
+): ParticipantGender {
+  if (typeof gender !== 'string') {
+    return 'unknown';
   }
-}
-
-export function normalizeGender(gender?: ParticipantGender | string | null): ParticipantGender {
-  if (gender === 'male' || gender === 'female') {
-    return gender;
+  const normalized = gender.trim().toLowerCase();
+  if (normalized === 'male' || normalized === 'female') {
+    return normalized;
   }
   return 'unknown';
+}
+
+export function formatGender(
+  gender?: ParticipantGender | string | null,
+): string {
+  if (typeof gender === 'string' && gender.trim()) {
+    const normalized = gender.trim().toLowerCase();
+    if (normalized === 'male' || normalized === 'female') {
+      return GENDER_LABEL_BY_VALUE[normalized];
+    }
+    if (normalized === 'unknown') {
+      return GENDER_LABEL_BY_VALUE.unknown;
+    }
+    return gender.trim();
+  }
+  return GENDER_LABEL_BY_VALUE.unknown;
 }
 
 export function normalizeUsername(raw: string): string | null {

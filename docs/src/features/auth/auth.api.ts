@@ -1,4 +1,4 @@
-import { apiRequest } from '../../shared/api/http-client';
+import { apiRequest, createIdempotencyKey } from '../../shared/api/http-client';
 
 export interface UserProfileResponse {
   id: string;
@@ -34,7 +34,9 @@ export function authenticateTelegram(initData: string): Promise<SessionResponse>
   });
 }
 
-export function fetchCurrentUser(accessToken: string): Promise<UserProfileResponse> {
+export function fetchCurrentUser(
+  accessToken: string,
+): Promise<UserProfileResponse> {
   return apiRequest<UserProfileResponse>('/auth/me', {
     method: 'GET',
     token: normalizeToken(accessToken),
@@ -53,6 +55,7 @@ export function applyCommunity(
   return apiRequest<UserProfileResponse>('/auth/apply', {
     method: 'POST',
     token: normalizeToken(accessToken),
+    idempotencyKey: createIdempotencyKey(),
     body: {
       community_id: cleanedCommunityId,
       init_data: initData && initData.trim() ? initData.trim() : null,

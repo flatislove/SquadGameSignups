@@ -1,4 +1,5 @@
-import { apiRequest } from '../../shared/api/http-client';
+import { ensureSessionToken } from '../auth/session-store';
+import { apiRequest, createIdempotencyKey } from '../../shared/api/http-client';
 import { buildApiUrl } from '../../app/providers';
 
 export type AnnouncementPublishMode = 'immediate' | 'now' | 'scheduled';
@@ -87,6 +88,10 @@ function resolveAnnouncementsUrl(path: string, apiBaseUrl?: string): string {
   return buildApiUrl(apiBaseUrl, normalizedPath);
 }
 
+async function resolveAuthToken(explicitToken?: string | null): Promise<string | null> {
+  return ensureSessionToken(explicitToken);
+}
+
 function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
   if (Array.isArray(raw)) {
     return raw as AnnouncementResponse[];
@@ -117,35 +122,39 @@ function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
 
 export async function fetchCommunityAnnouncements(
   communityId: string,
-  token: string,
+  token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse[]> {
   const encodedId = encodeURIComponent(communityId.trim());
   const url = resolveAnnouncementsUrl(`/announcements/community/${encodedId}`, apiBaseUrl);
   const raw = await apiRequest<unknown>(url, {
     method: 'GET',
-    token,
+    token: await resolveAuthToken(token),
   });
   return normalizeAnnouncementsList(raw);
 }
 
-export function createAnnouncement(
+export async function createAnnouncement(
   payload: AnnouncementCreateRequest,
-  token: string,
+  token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
   const url = resolveAnnouncementsUrl('/announcements', apiBaseUrl);
   return apiRequest<AnnouncementResponse>(url, {
     method: 'POST',
-    body: payload,
-    token,
+    body: {
+      ...payload,
+      community_id: payload.community_id.trim(),
+    },
+    token: await resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
   });
 }
 
-export function updateAnnouncement(
+export async function updateAnnouncement(
   announcementId: string,
   payload: AnnouncementUpdateRequest,
-  token: string,
+  token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
   const encodedId = encodeURIComponent(announcementId.trim());
@@ -153,19 +162,21 @@ export function updateAnnouncement(
   return apiRequest<AnnouncementResponse>(url, {
     method: 'PATCH',
     body: payload,
-    token,
+    token: await resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
   });
 }
 
-export function deleteAnnouncement(
+export async function deleteAnnouncement(
   announcementId: string,
-  token: string,
+  token?: string | null,
   apiBaseUrl?: string,
 ): Promise<void> {
   const encodedId = encodeURIComponent(announcementId.trim());
   const url = resolveAnnouncementsUrl(`/announcements/${encodedId}`, apiBaseUrl);
   return apiRequest<void>(url, {
     method: 'DELETE',
-    token,
+    token: await resolveAuthToken(token),
+    idempotencyKey: createIdempotencyKey(),
   });
 }

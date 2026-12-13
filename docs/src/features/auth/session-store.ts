@@ -2,6 +2,7 @@ import { authenticateTelegram } from './auth.api';
 
 const TOKEN_KEY = 'squad_session_token';
 const COMMUNITY_ID_KEY = 'squad_active_community_id';
+const INIT_DATA_KEY = 'tg_init_data';
 
 let memoryToken: string | null = null;
 let memoryCommunityId: string | null = null;
@@ -44,23 +45,20 @@ function writeStorage(key: string, value: string | null): void {
 function resolveTelegramInitData(explicitInitData?: string | null): string | null {
   const fromArg = normalizeNonEmpty(explicitInitData);
   if (fromArg) {
+    writeStorage(INIT_DATA_KEY, fromArg);
     return fromArg;
   }
   if (typeof window === 'undefined') {
     return null;
   }
   const fromWebApp = normalizeNonEmpty(
-    (window as unknown as { Telegram?: { WebApp?: { initData?: string } } })?.Telegram
-      ?.WebApp?.initData,
+    (window as unknown as { Telegram?: { WebApp?: { initData?: string } } })
+      ?.Telegram?.WebApp?.initData,
   );
   if (fromWebApp) {
     return fromWebApp;
   }
-  try {
-    return normalizeNonEmpty(window.sessionStorage.getItem('tg_init_data'));
-  } catch {
-    return null;
-  }
+  return readStorage(INIT_DATA_KEY);
 }
 
 export function getSessionToken(): string | null {

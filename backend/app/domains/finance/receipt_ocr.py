@@ -22,10 +22,11 @@ _DATE_TOKEN_RE = re.compile(
     r"^(?:\d{2}[./-]\d{2}(?:[./-]\d{2,4})?|\d{4}[./-]\d{2}[./-]\d{2})$"
 )
 _RECEIPT_LABEL_RE = re.compile(
-    r"(?:№\s*квитанц\w*|квитанц\w*|чек|no\.?|ref|транзакц\w*|операц\w*|№)\s*[:#№|-]*\s*(.+)",
+    r"(?:№\s*квитанц\w*|квитанц\w*|чек|no\.?|ref|транзакц\w*|операц\w*|№)",
     re.IGNORECASE,
 )
-_RECEIPT_TOKEN_RE = re.compile(r"[A-Za-z0-9-]{4,30}")
+_RECEIPT_NUMBER_CANDIDATE_RE = re.compile(r"\b\d{10,24}\b")
+_RECEIPT_ALNUM_RE = re.compile(r"\b[A-Za-z0-9-]{6,30}\b")
 
 
 def _get_ocr_api_key() -> str:
@@ -135,26 +136,37 @@ def _extract_receipt_number(text: str) -> str | None:
 
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for idx, line in enumerate(lines):
-        match = _RECEIPT_LABEL_RE.search(line)
-        if not match:
+        if not _RECEIPT_LABEL_RE.search(line):
             continue
 
-        tail = match.group(1).replace("|", " ").strip()
-        token_match = _RECEIPT_TOKEN_RE.search(tail)
-        if token_match:
-            candidate = token_match.group(0).strip("-")
-            if len(candidate) >= 4:
-                return candidate
+        # 1. Ищем длинный цифровой номер на текущей строке или в ближайших строках ниже
+        for lookahead in range(idx, min(idx + 8, len(lines))):
+            candidate_line = lines[lookahead]
+            if lookahead > idx and _RECEIPT_LABEL_RE.search(candidate_line):
+                break
+            num_match = _RECEIPT_NUMBER_CANDIDATE_RE.search(candidate_line)
+            if num_match:
+                return num_match.group(0)
+
+        # 2. Фолбэк на буквенно-цифровой код после метки или на следующей строке
+        tail = re.sub(
+            r"(?:№\s*квитанц\w*|квитанц\w*|чек|no\.?|ref|транзакц\w*|операц\w*|№)\s*[:º#№|-]*",
+            "",
+            line,
+            flags=re.IGNORECASE,
+        ).replace("|", " ").strip()
+        alnum_match = _RECEIPT_ALNUM_RE.search(tail)
+        if alnum_match and not _DATE_TOKEN_RE.match(alnum_match.group(0)):
+            return alnum_match.group(0).strip("-")
 
         if idx + 1 < len(lines):
             next_line = lines[idx + 1].replace("|", " ").strip()
-            next_match = _RECEIPT_TOKEN_RE.search(next_line)
-            if next_match:
-                candidate = next_match.group(0).strip("-")
-                if len(candidate) >= 4:
-                    return candidate
+            next_alnum = _RECEIPT_ALNUM_RE.search(next_line)
+            if next_alnum and not _DATE_TOKEN_RE.match(next_alnum.group(0)):
+                return next_alnum.group(0).strip("-")
 
-    return None
+    fallback_match = re.search(r"\b\d{12,20}\b", text)
+    return fallback_match.group(0) if fallback_match else None
 
 
 async def _post_ocr_space(

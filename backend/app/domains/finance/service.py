@@ -42,9 +42,14 @@ AMOUNT_TOLERANCE = Decimal("0.01")
 AMOUNT_PATTERN = re.compile(
     r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d{2,7}(?:[.,]\d{1,2})?)(?!\d)",
 )
+RECEIPT_LABEL_PATTERN = re.compile(
+    r"(?:квитанц\w*|чек|receipt|ref|транзакц\w*|операц\w*)",
+    re.IGNORECASE,
+)
+RECEIPT_NUMBER_CANDIDATE_PATTERN = re.compile(r"\b\d{10,24}\b")
 RECEIPT_NUMBER_PATTERNS = [
     re.compile(
-        r"(?:№\s*квитанц\w*|чек|receipt|квитанц\w*|№|no\.?|#)\s*[:#№|-]?\s*([A-Za-z0-9-]{4,36})",
+        r"(?:квитанц\w*|чек|receipt|№|no\.?|#)\s*[:º#№|-]?\s*([A-Za-z0-9-]{4,36})",
         re.IGNORECASE,
     ),
 ]
@@ -209,11 +214,26 @@ class FinanceService:
     def _extract_receipt_number(text_blob: str) -> str | None:
         if not text_blob:
             return None
+
+        lines = [line.strip() for line in text_blob.splitlines() if line.strip()]
+        for idx, line in enumerate(lines):
+            if not RECEIPT_LABEL_PATTERN.search(line):
+                continue
+            for lookahead in range(idx, min(idx + 8, len(lines))):
+                candidate_line = lines[lookahead]
+                if lookahead > idx and RECEIPT_LABEL_PATTERN.search(candidate_line):
+                    break
+                match = RECEIPT_NUMBER_CANDIDATE_PATTERN.search(candidate_line)
+                if match:
+                    return match.group(0)
+
         for pattern in RECEIPT_NUMBER_PATTERNS:
             match = pattern.search(text_blob)
             if match:
                 return match.group(1).strip()
-        return None
+
+        fallback_match = re.search(r"\b\d{12,20}\b", text_blob)
+        return fallback_match.group(0) if fallback_match else None
 
     @staticmethod
     def _parse_paid_at(text_blob: str) -> datetime | None:
@@ -342,6 +362,9 @@ class FinanceService:
 
         if recipient_ok:
             status_val = ReceiptStatus.VERIFIED
+            rejection_reason = None
+        elif not extracted_text:
+            status_val = ReceiptStatus.PENDING
             rejection_reason = None
         else:
             status_val = ReceiptStatus.REJECTED

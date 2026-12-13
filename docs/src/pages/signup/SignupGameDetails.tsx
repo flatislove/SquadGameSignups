@@ -80,14 +80,21 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
   const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
   const effectiveInitData = session.initDataRaw || undefined;
-  const effectiveCommunityId =
-    (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() || "all";
 
   const detailQuery = useQuery({
     queryKey: ["signup-game-details", gameId, effectiveToken ?? ""],
     queryFn: () => getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
     enabled: Boolean(gameId) && (Boolean(effectiveToken) || Boolean(effectiveInitData)),
   });
+
+  const gameCommunityId = (
+    detailQuery.data?.game as { community_id?: string | null } | undefined
+  )?.community_id;
+
+  const effectiveCommunityId =
+    (communityId !== undefined ? communityId : getSelectedCommunityId())?.trim() ||
+    (gameCommunityId ? String(gameCommunityId).trim() : "") ||
+    "all";
 
   const resetReceiptState = () => {
     setCheckFile(null);
@@ -100,6 +107,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["signup-game-details", gameId] }),
       queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
+      queryClient.invalidateQueries({ queryKey: ["signup-group-games", "all"] }),
     ]);
   };
 
@@ -297,10 +305,12 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     (signupMutation.error as Error | null)?.message ||
     (cancelMutation.error as Error | null)?.message;
 
-  const displayTitle =
-    game.title && game.title.trim() && game.title.trim() !== game.community_name?.trim()
-      ? game.title
-      : "Игра";
+  const blockTitle =
+    game.community_name?.trim() ||
+    (game.title && game.title.trim()) ||
+    "Игра";
+
+  const timeRange = `${game.start_time.slice(0, 5)}–${game.end_time.slice(0, 5)}`;
 
   return (
     <div
@@ -335,28 +345,24 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             className="text-uppercase mb-2"
             style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
           >
-            {displayTitle}
+            {blockTitle}
           </div>
           <div className="row g-2 small">
-            <div className="col-6">
-              <div className="text-body-secondary">Группа</div>
-              <div className="fw-semibold text-truncate">{game.community_name}</div>
-            </div>
             <div className="col-6">
               <div className="text-body-secondary">Площадка</div>
               <div className="fw-semibold text-truncate">{game.venue_name}</div>
             </div>
             <div className="col-6">
-              <div className="text-body-secondary">Дата и время</div>
-              <div className="fw-semibold">
-                {game.game_date} · {game.start_time.slice(0, 5)}–{game.end_time.slice(0, 5)}
-              </div>
+              <div className="text-body-secondary">Стоимость</div>
+              <div className="fw-semibold">{game.entry_fee}</div>
             </div>
             <div className="col-6">
-              <div className="text-body-secondary">Стоимость и слоты</div>
-              <div className="fw-semibold">
-                {game.entry_fee} · {game.player_limit} мест
-              </div>
+              <div className="text-body-secondary">Дата</div>
+              <div className="fw-semibold">{game.game_date}</div>
+            </div>
+            <div className="col-6">
+              <div className="text-body-secondary">Время</div>
+              <div className="fw-semibold">{timeRange}</div>
             </div>
             <div className="col-6">
               <div className="text-body-secondary">Организатор</div>

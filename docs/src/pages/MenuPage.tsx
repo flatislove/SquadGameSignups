@@ -34,6 +34,9 @@ interface MenuItemConfig {
   deniedHint?: string;
 }
 
+const MANAGER_ONLY_HINT =
+  "Недостаточно прав: доступно только организатору и администратору";
+
 const MENU_ITEMS: MenuItemConfig[] = [
   {
     section: "game",
@@ -56,16 +59,14 @@ const MENU_ITEMS: MenuItemConfig[] = [
     label: "Управление",
     icon: "management",
     managerOnly: true,
-    deniedHint:
-      "Недостаточно прав: доступно только организатору и администратору",
+    deniedHint: MANAGER_ONLY_HINT,
   },
   {
     section: "settings",
     label: "Настройки",
     icon: "settings",
     managerOnly: true,
-    deniedHint:
-      "Недостаточно прав: доступно только организатору и администратору",
+    deniedHint: MANAGER_ONLY_HINT,
   },
 ];
 
@@ -185,10 +186,7 @@ export const MenuPage: React.FC<MenuPageProps> = ({
 
   const handleSelect = (item: MenuItemConfig, locked: boolean) => {
     if (locked) {
-      setDeniedMessage(
-        item.deniedHint ??
-          "Недостаточно прав: доступно только организатору и администратору."
-      );
+      setDeniedMessage(item.deniedHint ?? MANAGER_ONLY_HINT);
       return;
     }
     setDeniedMessage(null);

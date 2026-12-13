@@ -427,12 +427,12 @@ export const ManagementSignupDetailsPage: React.FC<
     (paymentMutation.error as Error | null)?.message ||
     (removeEntryMutation.error as Error | null)?.message;
 
-  const displayTitle =
-    game.title &&
-    game.title.trim() &&
-    game.title.trim() !== game.community_name?.trim()
-      ? game.title
-      : "Игра";
+  const blockTitle =
+    game.community_name?.trim() ||
+    community.title?.trim() ||
+    (game.title && game.title.trim()) ||
+    "Игра";
+  const timeRange = `${game.start_time.slice(0, 5)}–${game.end_time.slice(0, 5)}`;
 
   return (
     <SubScreen title={`Запись · ${community.title}`} onBack={handleBackClick}>
@@ -447,15 +447,9 @@ export const ManagementSignupDetailsPage: React.FC<
               className="text-uppercase mb-2"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              {displayTitle}
+              {blockTitle}
             </div>
             <div className="row g-2 small">
-              <div className="col-6">
-                <div className="text-body-secondary">Группа</div>
-                <div className="fw-semibold text-truncate">
-                  {game.community_name}
-                </div>
-              </div>
               <div className="col-6">
                 <div className="text-body-secondary">Площадка</div>
                 <div className="fw-semibold text-truncate">
@@ -463,17 +457,16 @@ export const ManagementSignupDetailsPage: React.FC<
                 </div>
               </div>
               <div className="col-6">
-                <div className="text-body-secondary">Дата и время</div>
-                <div className="fw-semibold">
-                  {game.game_date} · {game.start_time.slice(0, 5)}–
-                  {game.end_time.slice(0, 5)}
-                </div>
+                <div className="text-body-secondary">Стоимость</div>
+                <div className="fw-semibold">{game.entry_fee}</div>
               </div>
               <div className="col-6">
-                <div className="text-body-secondary">Стоимость и слоты</div>
-                <div className="fw-semibold">
-                  {game.entry_fee} · {game.player_limit} мест
-                </div>
+                <div className="text-body-secondary">Дата</div>
+                <div className="fw-semibold">{game.game_date}</div>
+              </div>
+              <div className="col-6">
+                <div className="text-body-secondary">Время</div>
+                <div className="fw-semibold">{timeRange}</div>
               </div>
               <div className="col-6">
                 <div className="text-body-secondary">Организатор</div>
@@ -592,7 +585,7 @@ export const ManagementSignupDetailsPage: React.FC<
 
             <div
               className="border border-secondary-subtle rounded-2 bg-dark p-2 mb-2 d-flex flex-column gap-1"
-              style={{ maxHeight: "180px", overflowY: "auto" }}
+              style={{ maxHeight: "200px", overflowY: "auto" }}
             >
               {playersQuery.isLoading ? (
                 <div className="small text-body-secondary">
@@ -609,23 +602,37 @@ export const ManagementSignupDetailsPage: React.FC<
                     ? `@${player.username.replace(/^@/, "")}`
                     : "";
                   return (
-                    <label
+                    <div
                       key={player.id}
-                      className="form-check small d-flex align-items-center gap-2 mb-0 py-1 px-1 rounded-1"
-                      style={{ cursor: "pointer" }}
+                      className="form-check form-switch d-flex align-items-center justify-content-between gap-2 m-0 py-1 px-2 rounded-1"
                     >
+                      <label
+                        htmlFor={`add-player-switch-${player.id}`}
+                        className="form-check-label small text-truncate m-0 flex-grow-1"
+                        style={{ cursor: "pointer" }}
+                      >
+                        {player.name}
+                        {cleanUsername ? ` · ${cleanUsername}` : ""}
+                      </label>
                       <input
+                        id={`add-player-switch-${player.id}`}
                         type="checkbox"
-                        className="form-check-input mt-0"
+                        role="switch"
+                        aria-checked={checked}
+                        className="form-check-input m-0 flex-shrink-0"
+                        style={
+                          checked
+                            ? {
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: ACCENT_COLOR,
+                              }
+                            : undefined
+                        }
                         checked={checked}
                         disabled={addPlayersMutation.isPending}
                         onChange={() => togglePlayerSelection(player.id)}
                       />
-                      <span className="text-truncate">
-                        {player.name}
-                        {cleanUsername ? ` · ${cleanUsername}` : ""}
-                      </span>
-                    </label>
+                    </div>
                   );
                 })
               )}

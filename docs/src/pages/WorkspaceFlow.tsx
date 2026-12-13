@@ -7,7 +7,6 @@ import {
   type GameSummaryItem,
   type MatchWorkspaceResponse,
 } from "../features/match-tracker/match-tracker.api";
-import { isManagerRole } from "../shared/community-role";
 import { GameLineupsPage } from "./lineups/GameLineupsPage";
 import { GameMatchPage } from "./live_match/GameMatchPage";
 import { GamesListPage } from "./GamesListPage";
@@ -76,7 +75,6 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
 
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
-  const isCommunityAdmin = isManagerRole(community.role);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -255,7 +253,6 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
             communityId={communityId}
             gameId={selectedGameId}
             token={resolvedToken}
-            isAdmin={isCommunityAdmin}
             onBack={() => setSelectedGameId(null)}
           />
         );

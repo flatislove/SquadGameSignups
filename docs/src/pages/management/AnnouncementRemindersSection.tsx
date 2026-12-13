@@ -89,7 +89,9 @@ export const AnnouncementRemindersSection: React.FC<
       ) : (
         <div className="d-grid gap-1">
           {reminders.map((rem) => {
-            const rawTimestamp = resolveReminderTimestamp(rem as ReminderWithAliases);
+            const rawTimestamp = resolveReminderTimestamp(
+              rem as ReminderWithAliases,
+            );
             return (
               <div
                 key={rem.id}
@@ -106,12 +108,26 @@ export const AnnouncementRemindersSection: React.FC<
                 </span>
                 <button
                   type="button"
-                  className="btn btn-sm btn-link text-danger p-0 ms-2 text-decoration-none flex-shrink-0"
+                  className="btn btn-sm btn-link text-danger p-0 ms-2 d-inline-flex align-items-center justify-content-center flex-shrink-0"
                   onClick={() => onRemoveReminder(rem.id)}
                   disabled={disabled}
                   aria-label="Удалить напоминание"
                 >
-                  ✕
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4 4L12 12M12 4L4 12"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </button>
               </div>
             );

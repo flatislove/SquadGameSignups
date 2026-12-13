@@ -253,8 +253,10 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
       >
         <div data-bs-theme="dark" className="text-light">
           <SignupGamesList
+            apiBaseUrl={apiBaseUrl}
             communityId={communityId}
             token={resolvedToken}
+            managementMode={true}
             onSelectGame={(gameId) => setSelectedGameId(gameId)}
           />
         </div>

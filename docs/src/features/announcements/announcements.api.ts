@@ -120,12 +120,21 @@ function normalizeAnnouncementsList(raw: unknown): AnnouncementResponse[] {
   return [];
 }
 
+function normalizeRequiredId(value: string, label: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`Не указан идентификатор: ${label}`);
+  }
+  return trimmed;
+}
+
 export async function fetchCommunityAnnouncements(
   communityId: string,
   token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse[]> {
-  const encodedId = encodeURIComponent(communityId.trim());
+  const cleanCommunityId = normalizeRequiredId(communityId, 'communityId');
+  const encodedId = encodeURIComponent(cleanCommunityId);
   const url = resolveAnnouncementsUrl(`/announcements/community/${encodedId}`, apiBaseUrl);
   const raw = await apiRequest<unknown>(url, {
     method: 'GET',
@@ -139,12 +148,13 @@ export async function createAnnouncement(
   token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
+  const cleanCommunityId = normalizeRequiredId(payload.community_id, 'community_id');
   const url = resolveAnnouncementsUrl('/announcements', apiBaseUrl);
   return apiRequest<AnnouncementResponse>(url, {
     method: 'POST',
     body: {
       ...payload,
-      community_id: payload.community_id.trim(),
+      community_id: cleanCommunityId,
     },
     token: await resolveAuthToken(token),
     idempotencyKey: createIdempotencyKey(),
@@ -157,7 +167,8 @@ export async function updateAnnouncement(
   token?: string | null,
   apiBaseUrl?: string,
 ): Promise<AnnouncementResponse> {
-  const encodedId = encodeURIComponent(announcementId.trim());
+  const cleanAnnouncementId = normalizeRequiredId(announcementId, 'announcementId');
+  const encodedId = encodeURIComponent(cleanAnnouncementId);
   const url = resolveAnnouncementsUrl(`/announcements/${encodedId}`, apiBaseUrl);
   return apiRequest<AnnouncementResponse>(url, {
     method: 'PATCH',
@@ -172,7 +183,8 @@ export async function deleteAnnouncement(
   token?: string | null,
   apiBaseUrl?: string,
 ): Promise<void> {
-  const encodedId = encodeURIComponent(announcementId.trim());
+  const cleanAnnouncementId = normalizeRequiredId(announcementId, 'announcementId');
+  const encodedId = encodeURIComponent(cleanAnnouncementId);
   const url = resolveAnnouncementsUrl(`/announcements/${encodedId}`, apiBaseUrl);
   return apiRequest<void>(url, {
     method: 'DELETE',

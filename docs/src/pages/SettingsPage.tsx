@@ -29,6 +29,7 @@ const ParticipantsIcon: React.FC = () => (
     strokeWidth="2.2"
     strokeLinecap="round"
     strokeLinejoin="round"
+    className="flex-shrink-0"
     aria-hidden="true"
   >
     <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -48,6 +49,7 @@ const VenuesIcon: React.FC = () => (
     strokeWidth="2.2"
     strokeLinecap="round"
     strokeLinejoin="round"
+    className="flex-shrink-0"
     aria-hidden="true"
   >
     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
@@ -65,6 +67,7 @@ const ActivitiesIcon: React.FC = () => (
     strokeWidth="2.2"
     strokeLinecap="round"
     strokeLinejoin="round"
+    className="flex-shrink-0"
     aria-hidden="true"
   >
     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -81,6 +84,7 @@ const PresetsIcon: React.FC = () => (
     strokeWidth="2.2"
     strokeLinecap="round"
     strokeLinejoin="round"
+    className="flex-shrink-0"
     aria-hidden="true"
   >
     <circle cx="12" cy="12" r="3" />
@@ -98,6 +102,7 @@ const ChevronRightIcon: React.FC = () => (
     strokeWidth="2.4"
     strokeLinecap="round"
     strokeLinejoin="round"
+    className="flex-shrink-0"
     aria-hidden="true"
   >
     <polyline points="9 18 15 12 9 6" />
@@ -187,13 +192,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <button
             key={item.key}
             type="button"
-            className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between"
+            className="btn w-100 py-2 px-3 text-uppercase d-flex align-items-center justify-content-between gap-2"
             style={PRIMARY_BTN_STYLE}
             onClick={() => setSection(item.key)}
           >
-            <span className="d-flex align-items-center gap-2">
+            <span className="d-flex align-items-center gap-2 text-truncate">
               {item.icon}
-              <span>{item.label}</span>
+              <span className="text-truncate">{item.label}</span>
             </span>
             <ChevronRightIcon />
           </button>

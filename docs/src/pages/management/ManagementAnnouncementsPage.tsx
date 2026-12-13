@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UserCommunity } from "../../features/communities/communities.api";
 import { getSessionToken } from "../../features/auth/session-store";
 import {
+  deleteAnnouncement,
   fetchCommunityAnnouncements,
   type AnnouncementResponse,
 } from "../../features/announcements/announcements.api";
@@ -43,6 +44,19 @@ function formatPublishTimestamp(raw?: string | null): string {
   return parsed.toLocaleString("ru-RU");
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === "object") {
+    const rec = err as { detail?: unknown; message?: unknown };
+    if (typeof rec.detail === "string" && rec.detail.trim()) {
+      return rec.detail.trim();
+    }
+    if (typeof rec.message === "string" && rec.message.trim()) {
+      return rec.message.trim();
+    }
+  }
+  return fallback;
+}
+
 export const ManagementAnnouncementsPage: React.FC<Props> = ({
   community,
   token,
@@ -57,6 +71,9 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   ).replace(/\/+$/, "");
   const communityId = String(community.id);
   const authToken = tokenOf(token);
+
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -88,21 +105,23 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
   const announcements = announcementsQuery.data ?? [];
 
+  const refreshRelatedQueries = async () => {
+    await Promise.all([
+      announcementsQuery.refetch(),
+      queryClient.invalidateQueries({
+        queryKey: ["match-tracker-games", communityId],
+      }),
+      queryClient.invalidateQueries({ queryKey: ["signup-group-games"] }),
+    ]);
+  };
+
   const form = useAnnouncementForm({
     communityId,
     defaultChatId: community.chat_id,
     authToken,
     effectiveBaseUrl,
     presets,
-    onSaved: async () => {
-      await Promise.all([
-        announcementsQuery.refetch(),
-        queryClient.invalidateQueries({
-          queryKey: ["match-tracker-games", communityId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["signup-group-games"] }),
-      ]);
-    },
+    onSaved: refreshRelatedQueries,
   });
 
   const [publishOption, setPublishOption] = useState<"now" | "scheduled">(() =>
@@ -132,18 +151,50 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   };
 
   const handleEditAnnouncement = (item: AnnouncementResponse) => {
+    setActionError(null);
     form.beginEdit(item);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const handleDeleteAnnouncement = async (item: AnnouncementResponse) => {
+    if (!item.id || deletingId) return;
+    setActionError(null);
+    setDeletingId(item.id);
+    try {
+      await deleteAnnouncement(item.id, authToken, effectiveBaseUrl);
+      const editingRecord =
+        form.editing && typeof form.editing === "object"
+          ? (form.editing as { id?: unknown })
+          : undefined;
+      if (editingRecord?.id === item.id) {
+        form.reset();
+      }
+      await refreshRelatedQueries();
+    } catch (err: unknown) {
+      setActionError(
+        getErrorMessage(err, "Не удалось удалить анонс. Попробуйте ещё раз.")
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+
+  const combinedError = actionError || form.error;
+  const isBusy = form.busy || Boolean(deletingId);
+
   return (
     <SubScreen title="Анонсы" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
-        {form.error && (
-          <div className="alert alert-danger py-2 small mb-0">{form.error}</div>
+        {combinedError && (
+          <div className="alert alert-danger py-2 small mb-0">
+            {combinedError}
+          </div>
         )}
         {form.notice && (
-          <div className="alert alert-success py-2 small mb-0">{form.notice}</div>
+          <div className="alert alert-success py-2 small mb-0">
+            {form.notice}
+          </div>
         )}
 
         <form
@@ -164,6 +215,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   className="btn btn-sm text-uppercase"
                   style={PRIMARY_BTN_STYLE}
                   onClick={() => form.reset()}
+                  disabled={isBusy}
                 >
                   Отмена
                 </button>
@@ -178,7 +230,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 value={form.gameDate ?? ""}
                 onChange={(e) => form.setGameDate?.(e.target.value)}
-                disabled={form.busy}
+                disabled={isBusy}
               />
             </div>
 
@@ -189,7 +241,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
                   value={form.selectedPresetId || form.defaultPreset?.id || ""}
                   onChange={(e) => form.selectPreset(e.target.value)}
-                  disabled={form.busy || presetsQuery.isLoading}
+                  disabled={isBusy || presetsQuery.isLoading}
                 >
                   {presets.map((preset) => (
                     <option key={preset.id} value={preset.id}>
@@ -211,7 +263,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.slotsCount}
                   onChange={(e) => form.setSlotsCount(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 />
               </div>
               <div className="col-6">
@@ -222,7 +274,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.price}
                   onChange={(e) => form.setPrice(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 />
               </div>
             </div>
@@ -236,7 +288,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.startTime}
                   onChange={(e) => form.setStartTime(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 />
               </div>
               <div className="col-6">
@@ -247,7 +299,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.endTime}
                   onChange={(e) => form.setEndTime(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 />
               </div>
             </div>
@@ -259,7 +311,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 value={form.organizer}
                 onChange={(e) => form.setOrganizer(e.target.value)}
-                disabled={form.busy}
+                disabled={isBusy}
               />
             </div>
 
@@ -270,7 +322,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 value={form.paymentDetails}
                 onChange={(e) => form.setPaymentDetails(e.target.value)}
-                disabled={form.busy}
+                disabled={isBusy}
               />
             </div>
 
@@ -291,7 +343,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                         }
                   }
                   onClick={() => handlePublishModeChange("now")}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 >
                   Сейчас
                 </button>
@@ -309,7 +361,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                         }
                   }
                   onClick={() => handlePublishModeChange("scheduled")}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 >
                   Запланировать
                 </button>
@@ -327,7 +379,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   style={{ fontVariantNumeric: "tabular-nums" }}
                   value={form.publishAt}
                   onChange={(e) => form.setPublishAt(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 />
               </div>
             )}
@@ -339,7 +391,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                   className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
                   value={form.venueId}
                   onChange={(e) => form.setVenueId(e.target.value)}
-                  disabled={form.busy}
+                  disabled={isBusy}
                 >
                   <option value="">— не выбрана —</option>
                   {venues.map((v) => (
@@ -354,7 +406,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
             <AnnouncementRemindersSection
               reminders={form.reminders}
               reminderAt={form.reminderAt}
-              disabled={form.busy}
+              disabled={isBusy}
               onReminderAtChange={form.setReminderAt}
               onAddReminder={form.addReminder}
               onRemoveReminder={form.removeReminder}
@@ -370,12 +422,12 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 placeholder="Дополнительное описание..."
                 value={form.description}
                 onChange={(e) => form.setDescription(e.target.value)}
-                disabled={form.busy}
+                disabled={isBusy}
               />
             </div>
 
             <button
-              disabled={form.busy}
+              disabled={isBusy}
               className="btn w-100 py-2 text-uppercase mt-1"
               style={PRIMARY_BTN_STYLE}
             >
@@ -394,13 +446,13 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               className="small text-uppercase text-body-secondary mb-2"
               style={RUSSO_ONE_STYLE}
             >
-              Прошлые анонсы
+              Список анонсов
             </div>
             {announcementsQuery.isLoading ? (
               <div className="small text-body-secondary">Загрузка...</div>
             ) : announcements.length === 0 ? (
               <div className="small text-body-secondary">
-                Прошлых анонсов пока нет.
+                Анонсов пока нет.
               </div>
             ) : (
               <div className="d-grid gap-2">
@@ -411,48 +463,69 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                     typeof raw.description === "string"
                       ? raw.description
                       : item.body || "";
+                  const isDeletingThis = deletingId === item.id;
                   return (
                     <div
                       key={item.id}
-                      role="button"
-                      tabIndex={0}
                       className="card bg-dark border-secondary-subtle text-light rounded-3"
-                      style={{ cursor: "pointer" }}
-                      onClick={() => handleEditAnnouncement(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          handleEditAnnouncement(item);
-                        }
-                      }}
                     >
                       <div className="card-body py-2 px-3">
                         <div className="d-flex justify-content-between align-items-start gap-2">
                           <div className="fw-semibold">
                             {item.title || "Анонс"}
                           </div>
-                          <span
-                            className="badge border text-uppercase"
-                            style={{
-                              ...RUSSO_ONE_STYLE,
-                              backgroundColor: ACCENT_COLOR,
-                              borderColor: DARK_INK_COLOR,
-                              color: DARK_INK_COLOR,
-                            }}
-                          >
-                            {item.status}
-                          </span>
+                          {item.status && (
+                            <span
+                              className="badge border text-uppercase"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                backgroundColor: ACCENT_COLOR,
+                                borderColor: DARK_INK_COLOR,
+                                color: DARK_INK_COLOR,
+                              }}
+                            >
+                              {item.status}
+                            </span>
+                          )}
                         </div>
                         {desc && (
                           <div className="small text-body-secondary mt-1 text-break">
                             {desc}
                           </div>
                         )}
-                        <div
-                          className="small text-body-secondary mt-1"
-                          style={{ fontVariantNumeric: "tabular-nums" }}
-                        >
-                          {formatPublishTimestamp(item.publish_at)}
+                        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+                          <div
+                            className="small text-body-secondary"
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {formatPublishTimestamp(item.publish_at)}
+                          </div>
+                          <div className="d-flex gap-2">
+                            <button
+                              type="button"
+                              className="btn btn-sm text-uppercase"
+                              style={PRIMARY_BTN_STYLE}
+                              disabled={isBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleEditAnnouncement(item);
+                              }}
+                            >
+                              Редактировать
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger text-uppercase"
+                              style={RUSSO_ONE_STYLE}
+                              disabled={isBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteAnnouncement(item);
+                              }}
+                            >
+                              {isDeletingThis ? "Удаление..." : "Удалить"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>

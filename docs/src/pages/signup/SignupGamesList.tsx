@@ -133,6 +133,9 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
               : Math.max(0, game.signups_count - game.player_limit);
           const isMainFull = confirmedCount >= game.player_limit;
           const normalizedStatus = String(game.status ?? "").trim().toLowerCase();
+          const hasDistinctTitle =
+            Boolean(game.title?.trim()) &&
+            game.title?.trim() !== game.community_name?.trim();
 
           return (
             <div
@@ -155,10 +158,11 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
                       className="text-uppercase fs-6"
                       style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
                     >
-                      {game.title || game.community_name}
+                      {game.community_name || game.title || "Игра"}
                     </div>
                     <div className="small text-body-secondary mt-1">
-                      {game.community_name} · {game.venue_name}
+                      {hasDistinctTitle ? `${game.title?.trim()} · ` : ""}
+                      {game.venue_name}
                     </div>
                   </div>
                   <div className="d-flex flex-column align-items-end gap-1">

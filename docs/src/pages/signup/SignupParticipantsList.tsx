@@ -38,7 +38,7 @@ interface SignupParticipantsListProps {
   onToggleStatus?: (participant: SignupParticipant) => void;
   onChangePayment?: (
     participant: SignupParticipant,
-    nextStatus: PaymentStatus
+    nextStatus: PaymentStatus,
   ) => void;
   onRemoveParticipant?: (participant: SignupParticipant) => void;
 }
@@ -61,40 +61,6 @@ const formatPaymentLabel = (status: PaymentStatus): string => {
     case "unpaid":
     default:
       return "Не оплачено";
-  }
-};
-
-const paymentBadgeStyle = (status: PaymentStatus): React.CSSProperties => {
-  switch (status) {
-    case "approved":
-      return {
-        ...RUSSO_ONE_STYLE,
-        backgroundColor: "#198754",
-        border: `1px solid ${DARK_INK_COLOR}`,
-        color: "#ffffff",
-      };
-    case "pending":
-      return {
-        ...RUSSO_ONE_STYLE,
-        backgroundColor: ACCENT_COLOR,
-        border: `1px solid ${DARK_INK_COLOR}`,
-        color: DARK_INK_COLOR,
-      };
-    case "rejected":
-      return {
-        ...RUSSO_ONE_STYLE,
-        backgroundColor: "#dc3545",
-        border: `1px solid ${DARK_INK_COLOR}`,
-        color: "#ffffff",
-      };
-    case "unpaid":
-    default:
-      return {
-        ...RUSSO_ONE_STYLE,
-        backgroundColor: DARK_INK_COLOR,
-        border: "1px solid #6c757d",
-        color: "#adb5bd",
-      };
   }
 };
 
@@ -124,6 +90,55 @@ const MoveRosterIcon: React.FC<{ toReserve: boolean }> = ({ toReserve }) => (
   </svg>
 );
 
+const PaymentActionIcon: React.FC<{ status: PaymentStatus }> = ({ status }) => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2" y="5" width="20" height="14" rx="2" />
+    <line x1="2" y1="10" x2="22" y2="10" />
+    {status === "approved" && <polyline points="15 15 17 17 20 14" />}
+    {status === "rejected" && (
+      <>
+        <line x1="15" y1="14" x2="19" y2="18" />
+        <line x1="19" y1="14" x2="15" y2="18" />
+      </>
+    )}
+    {status === "pending" && <circle cx="17" cy="16" r="1.5" />}
+  </svg>
+);
+
+const PaymentOptionIcon: React.FC<{ status: PaymentStatus }> = ({ status }) => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {status === "approved" && <polyline points="20 6 9 17 4 12" />}
+    {status === "pending" && <circle cx="12" cy="12" r="7" />}
+    {status === "rejected" && (
+      <>
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </>
+    )}
+    {status === "unpaid" && <line x1="5" y1="12" x2="19" y2="12" />}
+  </svg>
+);
+
 const RemoveIcon: React.FC = () => (
   <svg
     width="14"
@@ -141,6 +156,36 @@ const RemoveIcon: React.FC = () => (
   </svg>
 );
 
+const paymentIconButtonStyle = (status: PaymentStatus): React.CSSProperties => {
+  switch (status) {
+    case "approved":
+      return {
+        backgroundColor: "#198754",
+        borderColor: DARK_INK_COLOR,
+        color: "#ffffff",
+      };
+    case "pending":
+      return {
+        backgroundColor: ACCENT_COLOR,
+        borderColor: DARK_INK_COLOR,
+        color: DARK_INK_COLOR,
+      };
+    case "rejected":
+      return {
+        backgroundColor: "#dc3545",
+        borderColor: DARK_INK_COLOR,
+        color: "#ffffff",
+      };
+    case "unpaid":
+    default:
+      return {
+        backgroundColor: "#1e2024",
+        borderColor: "#6c757d",
+        color: "#adb5bd",
+      };
+  }
+};
+
 export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   confirmedList,
   reserveList,
@@ -156,7 +201,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   onRemoveParticipant,
 }) => {
   const [openPaymentMenuId, setOpenPaymentMenuId] = useState<string | null>(
-    null
+    null,
   );
 
   useEffect(() => {
@@ -193,7 +238,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   const renderParticipantRow = (
     participant: SignupParticipant,
     index: number,
-    inReserve: boolean
+    inReserve: boolean,
   ) => {
     const isPaid =
       Boolean(participant.is_paid) || participant.payment_status === "approved";
@@ -212,6 +257,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     const isAnyRowBusy = isRowBusy || isPaymentBusy;
     const isConfirmed = participant.signup_status === "confirmed";
     const isMenuOpen = openPaymentMenuId === participant.id;
+    const paymentLabel = formatPaymentLabel(participant.payment_status);
 
     return (
       <div
@@ -269,47 +315,49 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               >
                 <button
                   type="button"
-                  className="btn btn-sm bg-dark text-light border border-secondary-subtle dropdown-toggle py-0 px-1"
+                  className="btn btn-sm border py-0 px-2 d-inline-flex align-items-center"
+                  style={paymentIconButtonStyle(participant.payment_status)}
+                  title={paymentLabel}
                   aria-expanded={isMenuOpen}
-                  aria-label={`Оплата: ${formatPaymentLabel(participant.payment_status)}`}
+                  aria-label={paymentLabel}
                   disabled={isAnyRowBusy || isPaymentPending || !onChangePayment}
                   onClick={() =>
                     setOpenPaymentMenuId((prev) =>
-                      prev === participant.id ? null : participant.id
+                      prev === participant.id ? null : participant.id,
                     )
                   }
                 >
-                  <span
-                    className="badge text-uppercase"
-                    style={paymentBadgeStyle(participant.payment_status)}
-                  >
-                    {isPaymentBusy
-                      ? "..."
-                      : formatPaymentLabel(participant.payment_status)}
-                  </span>
+                  <PaymentActionIcon status={participant.payment_status} />
                 </button>
 
                 {isMenuOpen && (
                   <div
-                    className="position-absolute end-0 mt-1 rounded-2 bg-dark border border-secondary-subtle shadow p-1"
-                    style={{ zIndex: 20, minWidth: "150px" }}
+                    className="position-absolute end-0 mt-1 rounded-2 bg-dark border border-secondary-subtle shadow p-1 d-flex flex-column gap-1"
+                    style={{ zIndex: 20 }}
                   >
-                    {PAYMENT_STATUSES.map((status) => (
-                      <button
-                        key={status}
-                        type="button"
-                        className="btn btn-sm w-100 text-start text-light py-1 px-2"
-                        disabled={
-                          status === participant.payment_status || isPaymentBusy
-                        }
-                        onClick={() => {
-                          setOpenPaymentMenuId(null);
-                          onChangePayment?.(participant, status);
-                        }}
-                      >
-                        {formatPaymentLabel(status)}
-                      </button>
-                    ))}
+                    {PAYMENT_STATUSES.map((status) => {
+                      const statusTitle = formatPaymentLabel(status);
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          className="btn btn-sm border d-inline-flex align-items-center justify-content-center py-1 px-2"
+                          style={paymentIconButtonStyle(status)}
+                          title={statusTitle}
+                          aria-label={statusTitle}
+                          disabled={
+                            status === participant.payment_status ||
+                            isPaymentBusy
+                          }
+                          onClick={() => {
+                            setOpenPaymentMenuId(null);
+                            onChangePayment?.(participant, status);
+                          }}
+                        >
+                          <PaymentOptionIcon status={status} />
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -332,10 +380,12 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             </>
           ) : (
             <span
-              className="badge text-uppercase"
-              style={paymentBadgeStyle(participant.payment_status)}
+              className="d-inline-flex align-items-center justify-content-center rounded-2 border px-2 py-1"
+              style={paymentIconButtonStyle(participant.payment_status)}
+              title={paymentLabel}
+              aria-label={paymentLabel}
             >
-              {formatPaymentLabel(participant.payment_status)}
+              <PaymentActionIcon status={participant.payment_status} />
             </span>
           )}
         </div>
@@ -366,7 +416,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
         ) : (
           <div className="d-flex flex-column gap-1">
             {confirmedList.map((participant, idx) =>
-              renderParticipantRow(participant, idx, false)
+              renderParticipantRow(participant, idx, false),
             )}
           </div>
         )}
@@ -386,8 +436,8 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                 renderParticipantRow(
                   participant,
                   confirmedList.length + idx,
-                  true
-                )
+                  true,
+                ),
               )}
             </div>
           )}

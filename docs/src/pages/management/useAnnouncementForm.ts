@@ -30,6 +30,21 @@ function getLocalTodayDateInput(): string {
   return `${year}-${month}-${day}`;
 }
 
+function resolveNextWeekdayDate(targetWeekday: number): string {
+  const now = new Date();
+  const currentWeekday = (now.getDay() + 6) % 7;
+  const deltaDays = (targetWeekday - currentWeekday + 7) % 7;
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + deltaDays,
+  );
+  const year = target.getFullYear();
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  const day = String(target.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function extractPresetVenueId(preset: CommunityPresetItem): string {
   const rec = preset as CommunityPresetItem & Record<string, unknown>;
   const raw =
@@ -39,6 +54,19 @@ function extractPresetVenueId(preset: CommunityPresetItem): string {
     rec.venue_id ??
     "";
   return typeof raw === "string" ? raw.trim() : "";
+}
+
+function getErrorMessage(cause: unknown, fallback: string): string {
+  if (cause && typeof cause === "object") {
+    const rec = cause as { detail?: unknown; message?: unknown };
+    if (typeof rec.detail === "string" && rec.detail.trim()) {
+      return rec.detail.trim();
+    }
+    if (typeof rec.message === "string" && rec.message.trim()) {
+      return rec.message.trim();
+    }
+  }
+  return fallback;
 }
 
 export function useAnnouncementForm({
@@ -51,7 +79,7 @@ export function useAnnouncementForm({
 }: UseAnnouncementFormParams) {
   const defaultPreset = useMemo(
     () => presets.find((p) => p.isDefault) ?? presets[0] ?? null,
-    [presets]
+    [presets],
   );
 
   const [selectedPresetId, setSelectedPresetId] = useState("");
@@ -77,7 +105,7 @@ export function useAnnouncementForm({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const appliedDefaultCommunityRef = useRef<string | null>(null);
+  const appliedKeyRef = useRef<string | null>(null);
 
   const setPublishMode = (nextMode: "now" | "scheduled") => {
     setPublishModeState(nextMode);
@@ -100,8 +128,17 @@ export function useAnnouncementForm({
     }
     if (typeof presetRecord.gameDate === "string" && presetRecord.gameDate) {
       setGameDate(presetRecord.gameDate.slice(0, 10));
-    } else if (typeof presetRecord.game_date === "string" && presetRecord.game_date) {
+    } else if (
+      typeof presetRecord.game_date === "string" &&
+      presetRecord.game_date
+    ) {
       setGameDate(presetRecord.game_date.slice(0, 10));
+    } else if (
+      typeof preset.gameDayWeekday === "number" &&
+      preset.gameDayWeekday >= 0 &&
+      preset.gameDayWeekday <= 6
+    ) {
+      setGameDate(resolveNextWeekdayDate(preset.gameDayWeekday));
     }
     if (preset.slotsCount !== undefined) {
       setSlotsCount(String(preset.slotsCount));
@@ -133,13 +170,13 @@ export function useAnnouncementForm({
         preset.paymentReminders.map((at, idx) => ({
           id: `preset-rem-${idx}-${Date.now()}`,
           remindAt: at,
-        }))
+        })),
       );
     }
   };
 
   useEffect(() => {
-    appliedDefaultCommunityRef.current = null;
+    appliedKeyRef.current = null;
     setSelectedPresetId("");
     setEditing(null);
     setError(null);
@@ -155,9 +192,10 @@ export function useAnnouncementForm({
   useEffect(() => {
     if (editing) return;
     if (!defaultPreset) return;
-    if (appliedDefaultCommunityRef.current === communityId) return;
+    const key = `${communityId}:${defaultPreset.id}`;
+    if (appliedKeyRef.current === key) return;
 
-    appliedDefaultCommunityRef.current = communityId;
+    appliedKeyRef.current = key;
     applyPresetToForm(defaultPreset);
   }, [communityId, defaultPreset, editing]);
 
@@ -196,6 +234,7 @@ export function useAnnouncementForm({
     if (defaultPreset) {
       applyPresetToForm(defaultPreset);
     } else {
+      setSelectedPresetId("");
       setDescription("");
       setVenueId("");
       setGameDate(getLocalTodayDateInput());
@@ -218,14 +257,20 @@ export function useAnnouncementForm({
     setEditing(item);
     setVenueId(item.venue_id || "");
     setChatId(String(item.target_chat_id || defaultChatId || ""));
-    setDescription(typeof raw.description === "string" ? raw.description : item.body || "");
+    setDescription(
+      typeof raw.description === "string" ? raw.description : item.body || "",
+    );
     setGameDate(
       typeof item.game_date === "string" && item.game_date
         ? item.game_date.slice(0, 10)
-        : getLocalTodayDateInput()
+        : getLocalTodayDateInput(),
     );
-    setSlotsCount(item.slots_count !== undefined ? String(item.slots_count) : "18");
-    setPrice(item.price !== undefined && item.price !== null ? String(item.price) : "");
+    setSlotsCount(
+      item.slots_count !== undefined ? String(item.slots_count) : "18",
+    );
+    setPrice(
+      item.price !== undefined && item.price !== null ? String(item.price) : "",
+    );
     setStartTime(formatAnnouncementTime(item.start_time) || "19:00");
     setEndTime(formatAnnouncementTime(item.end_time) || "22:00");
     setOrganizer(item.organizer || "");
@@ -247,7 +292,10 @@ export function useAnnouncementForm({
       rawReminders
         .map((r, idx) => {
           if (typeof r === "string") {
-            return { id: `edit-rem-${idx}-${Date.now()}`, remindAt: r.slice(0, 16) };
+            return {
+              id: `edit-rem-${idx}-${Date.now()}`,
+              remindAt: r.slice(0, 16),
+            };
           }
           if (!r || typeof r !== "object") return null;
           const rec = r as Record<string, unknown>;
@@ -257,7 +305,7 @@ export function useAnnouncementForm({
             remindAt: atRaw ? atRaw.slice(0, 16) : "",
           };
         })
-        .filter((x): x is PaymentReminderItem => x !== null && Boolean(x.remindAt))
+        .filter((x): x is PaymentReminderItem => x !== null && Boolean(x.remindAt)),
     );
   };
 
@@ -284,7 +332,9 @@ export function useAnnouncementForm({
 
     if (publishMode === "scheduled") {
       if (!publishAt) {
-        setError("Укажите день и время публикации для запланированного анонса.");
+        setError(
+          "Укажите день и время публикации для запланированного анонса.",
+        );
         return;
       }
       if (Number.isNaN(new Date(publishAt).getTime())) {
@@ -338,7 +388,12 @@ export function useAnnouncementForm({
           payment_details: paymentDetails.trim() || null,
           payment_reminders: normalizedPaymentReminders,
         };
-        await updateAnnouncement(editing.id, updatePayload, authToken, effectiveBaseUrl);
+        await updateAnnouncement(
+          editing.id,
+          updatePayload,
+          authToken,
+          effectiveBaseUrl,
+        );
       } else {
         const createPayload: AnnouncementCreateRequest = {
           community_id: communityId,
@@ -369,12 +424,10 @@ export function useAnnouncementForm({
           ? "Анонс обновлён."
           : isScheduled
             ? "Анонс запланирован."
-            : "Анонс создан."
+            : "Анонс создан.",
       );
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Не удалось сохранить анонс."
-      );
+      setError(getErrorMessage(cause, "Не удалось сохранить анонс."));
     } finally {
       setBusy(false);
     }
@@ -409,6 +462,7 @@ export function useAnnouncementForm({
     reminderAt,
     setReminderAt,
     editing,
+    editingId: editing?.id ?? null,
     busy,
     error,
     notice,

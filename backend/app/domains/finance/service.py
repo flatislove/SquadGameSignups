@@ -698,6 +698,7 @@ class FinanceService:
                         paid_at=paid_at,
                     )
         except IntegrityError as exc:
+            self.session.expire_all()
             logger.warning(
                 "Duplicate receipt_number=%s in community_id=%s hit IntegrityError: %s",
                 clean_receipt_number,

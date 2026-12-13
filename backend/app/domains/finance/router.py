@@ -49,6 +49,22 @@ async def _read_upload_bytes(file: UploadFile) -> tuple[str, bytes]:
     return raw_filename, raw_bytes
 
 
+async def _get_community_player_or_404(
+    session: AsyncSession,
+    *,
+    player_id: uuid.UUID,
+    community_id: uuid.UUID,
+) -> Any:
+    repo = PlayersRepository(session)
+    player = await repo.get_by_id(player_id)
+    if not player:
+        raise NotFoundError("Player not found")
+    player_community_id = getattr(player, "community_id", None)
+    if player_community_id is not None and player_community_id != community_id:
+        raise NotFoundError("Player not found in community")
+    return player
+
+
 @router.post(
     "/games/{game_id}/receipts",
     response_model=PaymentReceiptResponse,
@@ -93,10 +109,11 @@ async def get_player_balance(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> float:
-    repo = PlayersRepository(session)
-    player = await repo.get_by_id(player_id)
-    if not player:
-        raise NotFoundError("Player not found")
+    await _get_community_player_or_404(
+        session,
+        player_id=player_id,
+        community_id=community_id,
+    )
     service = _build_finance_service(session, bot=_get_bot(request))
     return await service.get_player_balance(community_id, player_id)
 
@@ -109,10 +126,11 @@ async def list_player_transactions(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[dict]:
-    repo = PlayersRepository(session)
-    player = await repo.get_by_id(player_id)
-    if not player:
-        raise NotFoundError("Player not found")
+    await _get_community_player_or_404(
+        session,
+        player_id=player_id,
+        community_id=community_id,
+    )
     service = _build_finance_service(session, bot=_get_bot(request))
     return await service.list_player_transactions(community_id, player_id)
 

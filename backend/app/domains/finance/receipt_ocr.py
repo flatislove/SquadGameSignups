@@ -177,7 +177,7 @@ async def _post_ocr_space(
     content_type: str,
     ocr_engine: str,
 ) -> tuple[str, str | None]:
-    async with httpx.AsyncClient(timeout=25.0) as client:
+    async with httpx.AsyncClient(timeout=15.0) as client:
         response = await client.post(
             OCR_SPACE_API_URL,
             headers={"apikey": api_key},

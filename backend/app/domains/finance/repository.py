@@ -10,12 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domains.finance.models import (
     DepositTransactions,
+    DepositTxnType,
     PaymentReceipt,
     PlayerGroupDeposits,
     ReceiptStatus,
 )
 
 logger = logging.getLogger(__name__)
+
+_VALID_TXN_TYPES = {item.value for item in DepositTxnType}
 
 
 def _normalize_status_value(status: str | ReceiptStatus) -> str:
@@ -25,16 +28,26 @@ def _normalize_status_value(status: str | ReceiptStatus) -> str:
     return cleaned or ReceiptStatus.PENDING.value
 
 
+def _normalize_txn_type_value(txn_type: str | DepositTxnType) -> str:
+    if isinstance(txn_type, DepositTxnType):
+        return txn_type.value
+    cleaned = str(txn_type).strip().lower()
+    if cleaned in _VALID_TXN_TYPES:
+        return cleaned
+    return DepositTxnType.DEPOSIT.value
+
+
 def _serialize_transaction(row: DepositTransactions) -> dict:
+    txn_val = row.txn_type.value if isinstance(row.txn_type, DepositTxnType) else str(row.txn_type)
     return {
         "id": str(row.id),
-        "txn_type": row.txn_type,
+        "txn_type": txn_val,
         "amount": float(row.amount),
         "game_id": str(row.game_id) if row.game_id else None,
         "game_signup_id": str(row.game_signup_id) if row.game_signup_id else None,
         "receipt_number": row.receipt_number,
         "paid_at": row.paid_at.isoformat() if row.paid_at else None,
-        "notes": row.notes,
+        "notes": row.notes or "",
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
@@ -217,25 +230,26 @@ class FinanceRepository:
         community_id: uuid.UUID,
         player_id: uuid.UUID,
         amount: float,
-        txn_type: str,
+        txn_type: str | DepositTxnType,
         game_id: uuid.UUID | None = None,
         game_signup_id: uuid.UUID | None = None,
         receipt_number: str | None = None,
         paid_at: datetime | None = None,
-        notes: str | None = None,
+        notes: str | None = "",
     ) -> dict:
         """Create a new deposit transaction record."""
         clean_receipt_number = (receipt_number or "").strip() or None
+        clean_notes = (notes or "").strip()
         txn = DepositTransactions(
             community_id=community_id,
             player_id=player_id,
             amount=round(float(amount), 2),
-            txn_type=txn_type,
+            txn_type=_normalize_txn_type_value(txn_type),
             game_id=game_id,
             game_signup_id=game_signup_id,
             receipt_number=clean_receipt_number,
             paid_at=paid_at,
-            notes=notes,
+            notes=clean_notes,
         )
         async with self.session.begin_nested():
             self.session.add(txn)

@@ -29,11 +29,28 @@ class ReceiptStatus(str, enum.Enum):
     REJECTED = "rejected"
 
 
+class DepositTxnType(str, enum.Enum):
+    DEPOSIT = "deposit"
+    GAME_CHARGE = "game_charge"
+    REFUND = "refund"
+    ADJUSTMENT = "adjustment"
+
+
 receipt_status_enum = PG_ENUM(
     ReceiptStatus.PENDING.value,
     ReceiptStatus.VERIFIED.value,
     ReceiptStatus.REJECTED.value,
     name="receipt_status",
+    schema="public",
+    create_type=False,
+)
+
+deposit_txn_type_enum = PG_ENUM(
+    DepositTxnType.DEPOSIT.value,
+    DepositTxnType.GAME_CHARGE.value,
+    DepositTxnType.REFUND.value,
+    DepositTxnType.ADJUSTMENT.value,
+    name="deposit_txn_type",
     schema="public",
     create_type=False,
 )
@@ -124,7 +141,7 @@ class PlayerGroupDeposit(Base):
     )
     player_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("players.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -162,12 +179,17 @@ class DepositTransaction(Base):
     )
     player_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("players.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    txn_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    txn_type: Mapped[str] = mapped_column(
+        deposit_txn_type_enum,
+        default=DepositTxnType.DEPOSIT.value,
+        server_default=text(f"'{DepositTxnType.DEPOSIT.value}'"),
+        nullable=False,
+    )
     game_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("games.id", ondelete="SET NULL"),

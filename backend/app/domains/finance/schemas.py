@@ -14,6 +14,22 @@ _ALLOWED_RECEIPT_STATUSES = frozenset(item.value for item in ReceiptStatus)
 CheckDepositStatus = Literal["approved", "pending", "rejected"]
 
 
+def _clean_finite_amount(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, Decimal):
+            if not value.is_finite():
+                raise ValueError("amount must be a finite number")
+            return float(value.quantize(Decimal("0.01")))
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return value
+    if not math.isfinite(parsed):
+        raise ValueError("amount must be a finite number")
+    return round(parsed, 2)
+
+
 class PaymentReceiptResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
@@ -49,19 +65,7 @@ class PaymentReceiptResponse(BaseModel):
     @field_validator("amount", mode="before")
     @classmethod
     def _normalize_amount(cls, value: Any) -> Any:
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            if isinstance(value, Decimal):
-                if not value.is_finite():
-                    raise ValueError("amount must be a finite number")
-                return float(value.quantize(Decimal("0.01")))
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return value
-        if not math.isfinite(parsed):
-            raise ValueError("amount must be a finite number")
-        return round(parsed, 2)
+        return _clean_finite_amount(value)
 
     @field_validator("status", mode="before")
     @classmethod
@@ -109,6 +113,21 @@ class CheckDepositResultResponse(BaseModel):
     existing_transaction: dict[str, Any] | None = None
     reason: str | None = None
     message: str | None = None
+
+    @field_validator("extracted_amount", "expected_amount", "new_balance", mode="before")
+    @classmethod
+    def _normalize_numeric_fields(cls, value: Any) -> Any:
+        return _clean_finite_amount(value)
+
+    @field_validator("receipt_number", mode="before")
+    @classmethod
+    def _normalize_receipt_number(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
 
     @field_validator("payment_status", mode="before")
     @classmethod

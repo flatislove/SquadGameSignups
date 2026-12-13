@@ -19,13 +19,10 @@ import {
 import { GameStartCard } from "./GameStartCard";
 import { GameStartConfirmModal } from "./GameStartConfirmModal";
 import {
-  buildGameEditDraft,
-  INITIAL_GAME_EDIT_DRAFT,
   isGameFinished,
   isGameReadyToStart,
   isGameStarted,
   resolveRoleAndPermissions,
-  type GameEditDraft,
 } from "./gamesList.helpers";
 
 interface GamesListPageProps {
@@ -70,24 +67,17 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   const [startingGameId, setStartingGameId] = useState<string | null>(null);
   const [pendingStartGame, setPendingStartGame] =
     useState<GameSummaryItem | null>(null);
-
-  const [editingGameId, setEditingGameId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<GameEditDraft>(
-    INITIAL_GAME_EDIT_DRAFT
-  );
-  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
   useEffect(() => {
-    setEditingGameId(null);
     setPendingStartGame(null);
-    setEditError(null);
-    setEditSuccess(null);
+    setActionError(null);
+    setActionSuccess(null);
   }, [activeCommunityId]);
 
   const gamesQuery = useQuery<GameSummaryItem[], Error>({
@@ -156,8 +146,8 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     if (!pendingStartGame || !canManage || startingGameId) return;
     const target = pendingStartGame;
     setStartingGameId(target.id);
-    setEditError(null);
-    setEditSuccess(null);
+    setActionError(null);
+    setActionSuccess(null);
 
     try {
       const sessionToken = resolvedToken || (await ensureSessionToken());
@@ -170,77 +160,14 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
       });
 
       setPendingStartGame(null);
-      setEditSuccess(`Игра «${target.title || target.game_date}» запущена`);
+      setActionSuccess(`Игра «${target.title || target.game_date}» запущена`);
       await invalidateGameQueries(target.id);
     } catch (err) {
-      setEditError(
+      setActionError(
         err instanceof Error ? err.message : "Не удалось запустить игру"
       );
     } finally {
       setStartingGameId(null);
-    }
-  };
-
-  const startEditGame = (game: GameSummaryItem) => {
-    setEditError(null);
-    setEditSuccess(null);
-    setEditingGameId(game.id);
-    setEditDraft(buildGameEditDraft(game));
-  };
-
-  const cancelEditGame = () => {
-    setEditingGameId(null);
-    setEditError(null);
-  };
-
-  const handleSaveGameEdit = async (e: React.FormEvent, gameId: string) => {
-    e.preventDefault();
-    if (isSavingEdit || !canManage) return;
-
-    const cleanDate = editDraft.game_date.trim();
-    if (!cleanDate) {
-      setEditError("Укажите дату игрового дня.");
-      return;
-    }
-
-    setIsSavingEdit(true);
-    setEditError(null);
-    setEditSuccess(null);
-
-    const payload = {
-      title: editDraft.title.trim() || `Игра ${cleanDate}`,
-      game_date: cleanDate,
-      start_time: editDraft.start_time || "19:00",
-      end_time: editDraft.end_time || "22:00",
-      player_limit: Math.max(
-        1,
-        Math.min(100, Number(editDraft.player_limit) || 18)
-      ),
-      entry_fee: Math.max(0, Number(editDraft.entry_fee) || 0),
-      status: editDraft.status || "scheduled",
-    };
-
-    try {
-      const sessionToken = resolvedToken || (await ensureSessionToken());
-      const encodedGameId = encodeURIComponent(gameId.trim());
-      await apiRequest<unknown>(`/games/${encodedGameId}`, {
-        method: "PATCH",
-        apiBaseUrl,
-        token: sessionToken,
-        body: payload,
-      });
-
-      setEditingGameId(null);
-      setEditSuccess("Игровой день обновлён");
-      await invalidateGameQueries(gameId);
-    } catch (err) {
-      setEditError(
-        err instanceof Error
-          ? err.message
-          : "Не удалось сохранить изменения игры"
-      );
-    } finally {
-      setIsSavingEdit(false);
     }
   };
 
@@ -257,14 +184,14 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
           </div>
         )}
 
-        {editSuccess && (
+        {actionSuccess && (
           <div className="alert alert-success py-2 px-3 small">
-            {editSuccess}
+            {actionSuccess}
           </div>
         )}
 
-        {editError && (
-          <div className="alert alert-danger py-2 px-3 small">{editError}</div>
+        {actionError && (
+          <div className="alert alert-danger py-2 px-3 small">{actionError}</div>
         )}
 
         {activeCommunityId && gamesQuery.isLoading && (
@@ -318,17 +245,8 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                       isStarting={startingGameId === g.id}
                       isAnyOpening={Boolean(openingGameId)}
                       isAnyStarting={Boolean(startingGameId)}
-                      isEditing={editingGameId === g.id}
-                      isSavingEdit={isSavingEdit}
-                      editDraft={editDraft}
-                      onChangeEditDraft={setEditDraft}
                       onOpenLiveGame={(game) => void handleOpenLiveGameClick(game)}
                       onRequestStartGame={setPendingStartGame}
-                      onStartEdit={startEditGame}
-                      onCancelEdit={cancelEditGame}
-                      onSaveEdit={(e, gameId) =>
-                        void handleSaveGameEdit(e, gameId)
-                      }
                     />
                   ))}
                 </div>
@@ -360,17 +278,8 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                       isStarting={startingGameId === g.id}
                       isAnyOpening={Boolean(openingGameId)}
                       isAnyStarting={Boolean(startingGameId)}
-                      isEditing={editingGameId === g.id}
-                      isSavingEdit={isSavingEdit}
-                      editDraft={editDraft}
-                      onChangeEditDraft={setEditDraft}
                       onOpenLiveGame={(game) => void handleOpenLiveGameClick(game)}
                       onRequestStartGame={setPendingStartGame}
-                      onStartEdit={startEditGame}
-                      onCancelEdit={cancelEditGame}
-                      onSaveEdit={(e, gameId) =>
-                        void handleSaveGameEdit(e, gameId)
-                      }
                     />
                   ))}
                 </div>

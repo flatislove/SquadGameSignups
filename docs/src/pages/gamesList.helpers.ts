@@ -1,26 +1,6 @@
 import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
 import { isManagerRole } from "../shared/community-role";
 
-export interface GameEditDraft {
-  title: string;
-  game_date: string;
-  start_time: string;
-  end_time: string;
-  player_limit: string;
-  entry_fee: string;
-  status: string;
-}
-
-export const INITIAL_GAME_EDIT_DRAFT: GameEditDraft = {
-  title: "",
-  game_date: "",
-  start_time: "19:00",
-  end_time: "22:00",
-  player_limit: "18",
-  entry_fee: "0",
-  status: "scheduled",
-};
-
 const STARTED_STATUSES = new Set(["live", "started", "in_progress"]);
 const FINISHED_STATUSES = new Set([
   "finished",
@@ -46,6 +26,35 @@ export function formatTimeRange(startTime: string, endTime: string): string {
   return `${start}–${end}`;
 }
 
+export function getGameVenueName(game: GameSummaryItem): string | null {
+  const raw = game as unknown as Record<string, unknown>;
+  const candidates = [
+    raw.venue_name,
+    raw.venue,
+    raw.court_name,
+    raw.court,
+    raw.hall_name,
+    raw.location_name,
+    raw.location,
+    raw.place_name,
+    raw.address,
+  ];
+
+  for (const val of candidates) {
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+    if (val && typeof val === "object") {
+      const obj = val as Record<string, unknown>;
+      const nested = obj.name ?? obj.title ?? obj.label;
+      if (typeof nested === "string" && nested.trim()) {
+        return nested.trim();
+      }
+    }
+  }
+  return null;
+}
+
 export function isGameStarted(status?: string | null): boolean {
   const normalized = String(status ?? "").trim().toLowerCase();
   return STARTED_STATUSES.has(normalized);
@@ -61,19 +70,6 @@ export function isGameReadyToStart(status?: string | null): boolean {
   if (!normalized) return true;
   if (isGameStarted(normalized) || isGameFinished(normalized)) return false;
   return READY_TO_START_STATUSES.has(normalized) || true;
-}
-
-export function buildGameEditDraft(game: GameSummaryItem): GameEditDraft {
-  const raw = game as unknown as Record<string, unknown>;
-  return {
-    title: game.title || "",
-    game_date: game.game_date || "",
-    start_time: game.start_time ? game.start_time.slice(0, 5) : "19:00",
-    end_time: game.end_time ? game.end_time.slice(0, 5) : "22:00",
-    player_limit: String(game.player_limit ?? 18),
-    entry_fee: String(raw.entry_fee ?? raw.default_entry_fee ?? 0),
-    status: game.status || "scheduled",
-  };
 }
 
 function readRoleFromStorage(communityId: string | null): string | null {

@@ -75,13 +75,14 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       <div className="d-flex align-items-center justify-content-between gap-2 mb-2 flex-shrink-0">
         <button
           type="button"
-          className="btn btn-sm text-uppercase"
+          className="btn btn-sm text-uppercase flex-shrink-0"
           style={PRIMARY_BTN_STYLE}
           onClick={onBack}
         >
           ← Назад
         </button>
-        <div className="d-flex align-items-center gap-2">
+
+        <div className="d-flex align-items-center justify-content-center gap-2 flex-grow-1 min-w-0">
           {c.isSyncingLiveMatch && (
             <span
               className="spinner-border spinner-border-sm text-warning"
@@ -90,7 +91,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
             />
           )}
           <span
-            className="badge border text-uppercase"
+            className="badge border text-uppercase text-truncate"
             style={{
               ...RUSSO_ONE_STYLE,
               backgroundColor: ACCENT_COLOR,
@@ -102,74 +103,98 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
             Матч №{c.matchNumber}
           </span>
         </div>
-      </div>
 
-      <div className="d-flex gap-2 align-items-stretch mb-2 flex-shrink-0">
-        <button
-          type="button"
-          className="btn flex-grow-1 py-2 text-uppercase"
-          style={PRIMARY_BTN_STYLE}
-          onClick={onOpenLineups}
-        >
-          Составы
-        </button>
-
-        <button
-          type="button"
-          className="btn d-inline-flex align-items-center justify-content-center p-0 flex-shrink-0"
-          style={{
-            ...PRIMARY_BTN_STYLE,
-            width: "42px",
-            height: "42px",
-          }}
-          aria-label="Опубликовать или обновить"
-          disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
-          onClick={() => void onPublishClick()}
-        >
-          {c.isPublishingLiveTable ? (
-            <span
-              className="spinner-border spinner-border-sm"
-              style={{ color: DARK_INK_COLOR }}
-              role="status"
-              aria-hidden="true"
-            />
-          ) : justPublished ? (
+        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+          <button
+            type="button"
+            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
+            style={{
+              ...PRIMARY_BTN_STYLE,
+              width: "34px",
+              height: "34px",
+            }}
+            aria-label="Составы"
+            title="Составы"
+            onClick={onOpenLineups}
+          >
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
+              width="16"
+              height="16"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.4"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
               style={{ color: DARK_INK_COLOR }}
               aria-hidden="true"
             >
-              <path d="M20 6 9 17l-5-5" />
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
-          ) : (
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{ color: DARK_INK_COLOR }}
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
-              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-              <path d="M16 16h5v5" />
-            </svg>
-          )}
-        </button>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
+            style={{
+              ...PRIMARY_BTN_STYLE,
+              width: "34px",
+              height: "34px",
+            }}
+            aria-label="Обновить"
+            title="Обновить"
+            disabled={c.isPublishingLiveTable || c.isSyncingLiveMatch}
+            onClick={() => void onPublishClick()}
+          >
+            {c.isPublishingLiveTable ? (
+              <span
+                className="spinner-border spinner-border-sm"
+                style={{ color: DARK_INK_COLOR }}
+                role="status"
+                aria-hidden="true"
+              />
+            ) : justPublished ? (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ color: DARK_INK_COLOR }}
+                aria-hidden="true"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+            ) : (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ color: DARK_INK_COLOR }}
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+            )}
+          </button>
+        </div>
       </div>
 
       {c.statusMessage && !c.finishModalOpen && (
@@ -225,6 +250,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         actions={c.actions}
         actionsLoading={c.actionsLoading}
         benchPlayers={c.benchPlayers}
+        substitutions={c.substitutions}
         getTeamName={c.getTeamName}
         onClosePlayerModal={() => {
           c.setSubMode(false);
@@ -234,6 +260,8 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         onExitSubMode={() => c.setSubMode(false)}
         onSelectAction={(act) => void c.handleSelectAction(act)}
         onSubstitute={(candidate) => void c.handleSubstitute(candidate)}
+        onRevertSubstitution={() => void c.handleRevertSubstitution()}
+        onToggleSubPlayedMostOfGame={c.handleToggleSubPlayedMostOfGame}
         finishModalOpen={c.finishModalOpen}
         matchNumber={c.matchNumber}
         leftTeamId={c.leftTeamId}

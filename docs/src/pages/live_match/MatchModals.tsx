@@ -4,6 +4,7 @@ import {
   ensureRussoOneFontLoaded,
   type CommunityActionItem,
   type MatchPlayer,
+  type SubstitutionRecord,
 } from "./matchPage.types";
 import { PlayerActionOrSubModal } from "./PlayerActionOrSubModal";
 
@@ -13,12 +14,15 @@ export interface MatchModalsProps {
   actions: CommunityActionItem[];
   actionsLoading: boolean;
   benchPlayers: MatchPlayer[];
+  substitutions?: SubstitutionRecord[];
   getTeamName: (teamId: string) => string;
   onClosePlayerModal: () => void;
   onEnterSubMode: () => void;
   onExitSubMode: () => void;
   onSelectAction: (action: CommunityActionItem) => void;
   onSubstitute: (replacement: MatchPlayer) => void;
+  onRevertSubstitution?: () => void;
+  onToggleSubPlayedMostOfGame?: (subId: string, playedMostOfGame: boolean) => void;
   finishModalOpen: boolean;
   matchNumber: number;
   leftTeamId: string;
@@ -39,12 +43,15 @@ export const MatchModals: React.FC<MatchModalsProps> = ({
   actions,
   actionsLoading,
   benchPlayers,
+  substitutions = [],
   getTeamName,
   onClosePlayerModal,
   onEnterSubMode,
   onExitSubMode,
   onSelectAction,
   onSubstitute,
+  onRevertSubstitution,
+  onToggleSubPlayedMostOfGame,
   finishModalOpen,
   matchNumber,
   leftTeamId,
@@ -81,6 +88,7 @@ export const MatchModals: React.FC<MatchModalsProps> = ({
           onExitSubMode={onExitSubMode}
           onSelectAction={onSelectAction}
           onSubstitute={onSubstitute}
+          onRevertSubstitution={onRevertSubstitution}
         />
       )}
 
@@ -91,11 +99,13 @@ export const MatchModals: React.FC<MatchModalsProps> = ({
           rightTeamId={rightTeamId}
           finalScoreLeft={finalScoreLeft}
           finalScoreRight={finalScoreRight}
+          substitutions={substitutions}
           isSubmitting={isSubmitting}
           errorMessage={errorMessage}
           getTeamName={getTeamName}
           onChangeFinalScoreLeft={onChangeFinalScoreLeft}
           onChangeFinalScoreRight={onChangeFinalScoreRight}
+          onToggleSubPlayedMostOfGame={onToggleSubPlayedMostOfGame}
           onClose={onCloseFinishModal}
           onConfirm={onConfirmFinish}
         />

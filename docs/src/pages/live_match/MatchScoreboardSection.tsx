@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ACCENT_COLOR,
+  LIGHT_TEXT_COLOR,
+  POSITIVE_ACTION_COLOR,
+  NEGATIVE_ACTION_COLOR,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
   type MatchTeam,
@@ -44,7 +46,17 @@ const ScoreboardSwipeZone: React.FC<ScoreboardSwipeZoneProps> = ({
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
   const triggeredRef = useRef<boolean>(false);
   const cleanupPointerListenersRef = useRef<(() => void) | null>(null);
+  const [pulseActive, setPulseActive] = useState<boolean>(false);
   const threshold = 16;
+
+  useEffect(() => {
+    if (anim.tick === 0 || anim.dir === "none") return;
+    setPulseActive(true);
+    const timer = window.setTimeout(() => {
+      setPulseActive(false);
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [anim.dir, anim.tick]);
 
   const tryStep = useCallback(
     (clientX: number, clientY: number) => {
@@ -152,12 +164,15 @@ const ScoreboardSwipeZone: React.FC<ScoreboardSwipeZoneProps> = ({
     }
   };
 
-  const animColor =
-    anim.tick === 0 || anim.dir === "none"
-      ? ACCENT_COLOR
-      : anim.dir === "up"
-        ? "#4ade80"
-        : "#fbbf24";
+  const swipeGlowColor =
+    anim.dir === "up" ? POSITIVE_ACTION_COLOR : NEGATIVE_ACTION_COLOR;
+  const digitTransform = !pulseActive
+    ? "translateY(0px) scale(1)"
+    : anim.dir === "up"
+      ? "translateY(-4px) scale(1.22)"
+      : anim.dir === "down"
+        ? "translateY(4px) scale(0.86)"
+        : "translateY(0px) scale(1.06)";
 
   return (
     <div
@@ -167,15 +182,30 @@ const ScoreboardSwipeZone: React.FC<ScoreboardSwipeZoneProps> = ({
       aria-label={`${label}: ${value}`}
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
-      className="card bg-body-tertiary border border-secondary-subtle rounded-3 text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
+      className="card bg-body-tertiary border rounded-3 text-center user-select-none px-2 py-2 d-flex align-items-center justify-content-center"
+      style={{
+        borderColor: pulseActive ? swipeGlowColor : undefined,
+        boxShadow: pulseActive
+          ? `0 0 0 2px ${swipeGlowColor}, 0 8px 20px rgba(0, 0, 0, 0.45)`
+          : undefined,
+        transform: pulseActive ? "scale(1.03)" : "scale(1)",
+        transition:
+          "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease, border-color 240ms ease",
+      }}
     >
       <div
         key={`${side}-${anim.tick}`}
         className="fs-1 lh-1"
         style={{
           ...RUSSO_ONE_STYLE,
-          color: animColor,
+          color: LIGHT_TEXT_COLOR,
           fontVariantNumeric: "tabular-nums",
+          transform: digitTransform,
+          textShadow: pulseActive
+            ? `0 0 14px ${swipeGlowColor}`
+            : "0 2px 6px rgba(0, 0, 0, 0.35)",
+          transition:
+            "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), text-shadow 260ms ease",
         }}
       >
         {value}

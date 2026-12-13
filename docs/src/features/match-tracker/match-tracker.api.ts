@@ -63,8 +63,18 @@ export interface SubstitutionItem {
   outgoing_player_id: string;
   incoming_player_id: string;
   played_full_set: boolean;
+  played_most_of_game?: boolean;
   credit_player_id: string;
   created_at: string;
+}
+
+export interface MatchSubstitutionPayload {
+  team_id: string;
+  outgoing_player_id: string;
+  incoming_player_id: string;
+  played_most_of_game: boolean;
+  played_full_set?: boolean;
+  credit_player_id?: string;
 }
 
 export interface ActionLogItem {
@@ -286,6 +296,7 @@ export async function saveMatchResult(
     team_a_score: number;
     team_b_score: number;
     match_status?: 'pending' | 'scheduled' | 'live' | 'finished';
+    substitutions?: MatchSubstitutionPayload[];
   },
   options?: MatchTrackerApiOptions,
 ): Promise<GameMatchItem> {
@@ -342,6 +353,7 @@ export async function createSubstitution(
     outgoing_player_id: string;
     incoming_player_id: string;
     played_full_set?: boolean;
+    played_most_of_game?: boolean;
     credit_player_id?: string;
   },
   options?: MatchTrackerApiOptions,

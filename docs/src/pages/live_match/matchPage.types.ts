@@ -2,16 +2,35 @@ import type { CSSProperties } from "react";
 import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 
 export const ACCENT_COLOR = "#d98a00";
+export const POSITIVE_ACTION_COLOR = "#2f855a";
+export const NEGATIVE_ACTION_COLOR = "#c53030";
 export const DARK_INK_COLOR = "#1e2024";
+export const LIGHT_TEXT_COLOR = "#f8f9fa";
+
 export const RUSSO_ONE_STYLE: CSSProperties = {
   fontFamily: '"Russo One", sans-serif',
   fontWeight: 400,
 };
+
 export const PRIMARY_BTN_STYLE: CSSProperties = {
   ...RUSSO_ONE_STYLE,
   backgroundColor: ACCENT_COLOR,
   borderColor: ACCENT_COLOR,
   color: DARK_INK_COLOR,
+};
+
+export const POSITIVE_ACTION_BTN_STYLE: CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: POSITIVE_ACTION_COLOR,
+  borderColor: POSITIVE_ACTION_COLOR,
+  color: LIGHT_TEXT_COLOR,
+};
+
+export const NEGATIVE_ACTION_BTN_STYLE: CSSProperties = {
+  ...RUSSO_ONE_STYLE,
+  backgroundColor: NEGATIVE_ACTION_COLOR,
+  borderColor: NEGATIVE_ACTION_COLOR,
+  color: LIGHT_TEXT_COLOR,
 };
 
 export function ensureRussoOneFontLoaded(): void {
@@ -40,6 +59,20 @@ export interface MatchPlayer {
   name: string;
   username?: string | null;
   teamId: string;
+  isSubstitute?: boolean;
+  replacedPlayerId?: string | null;
+  replacedPlayerName?: string | null;
+  playedMostOfGameAsSub?: boolean;
+}
+
+export interface SubstitutionRecord {
+  id: string;
+  teamId: string;
+  outgoingPlayerId: string;
+  outgoingPlayerName: string;
+  incomingPlayerId: string;
+  incomingPlayerName: string;
+  playedMostOfGame: boolean;
 }
 
 export interface CommunityActionItem {
@@ -128,6 +161,10 @@ export function buildPlayersFromWorkspace(ws: MatchWorkspaceResponse): MatchPlay
         name: info?.name ?? pid.slice(0, 8),
         username: info?.username ?? null,
         teamId: team.id,
+        isSubstitute: false,
+        replacedPlayerId: null,
+        replacedPlayerName: null,
+        playedMostOfGameAsSub: false,
       });
     }
   }

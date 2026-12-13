@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ensureSessionToken } from "../../features/auth/session-store";
 import {
-  createSubstitution,
   deleteGameActionLog,
   fetchMatchWorkspace,
   recordGameAction,
@@ -15,6 +14,7 @@ import {
   type MatchPlayer,
 } from "./matchPage.types";
 import { useLiveMatchSync } from "./useLiveMatchSync";
+import { useMatchSubstitutions } from "./useMatchSubstitutions";
 import { useMatchWorkspaceState } from "./useMatchWorkspaceState";
 
 async function resolveAuthToken(explicitToken?: string): Promise<string> {
@@ -50,7 +50,9 @@ function resolveLiveTableUrl(path: string, explicitBaseUrl?: string): string {
   const cleanExplicit = explicitBaseUrl?.trim().replace(/\/+$/, "");
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   const hasApiPrefix = /^\/api(\/|$)/i.test(cleanPath);
-  const explicitEndsWithApi = cleanExplicit ? /\/api$/i.test(cleanExplicit) : false;
+  const explicitEndsWithApi = cleanExplicit
+    ? /\/api$/i.test(cleanExplicit)
+    : false;
 
   const normalizedPath =
     explicitEndsWithApi && hasApiPrefix
@@ -98,7 +100,8 @@ export function useMatchTrackerController({
   const [finalScoreRight, setFinalScoreRight] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isUndoing, setIsUndoing] = useState<boolean>(false);
-  const [isPublishingLiveTable, setIsPublishingLiveTable] = useState<boolean>(false);
+  const [isPublishingLiveTable, setIsPublishingLiveTable] =
+    useState<boolean>(false);
   const [liveTableStatus, setLiveTableStatus] = useState<string | null>(null);
   const [liveTableUrl, setLiveTableUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -106,25 +109,19 @@ export function useMatchTrackerController({
 
   useEffect(() => {
     if (!errorMessage) return;
-    const timer = window.setTimeout(() => {
-      setErrorMessage(null);
-    }, 3000);
+    const timer = window.setTimeout(() => setErrorMessage(null), 3000);
     return () => window.clearTimeout(timer);
   }, [errorMessage]);
 
   useEffect(() => {
     if (!statusMessage) return;
-    const timer = window.setTimeout(() => {
-      setStatusMessage(null);
-    }, 3000);
+    const timer = window.setTimeout(() => setStatusMessage(null), 3000);
     return () => window.clearTimeout(timer);
   }, [statusMessage]);
 
   useEffect(() => {
     if (!liveTableStatus) return;
-    const timer = window.setTimeout(() => {
-      setLiveTableStatus(null);
-    }, 4000);
+    const timer = window.setTimeout(() => setLiveTableStatus(null), 4000);
     return () => window.clearTimeout(timer);
   }, [liveTableStatus]);
 
@@ -146,6 +143,23 @@ export function useMatchTrackerController({
     setErrorMessage,
   });
 
+  const subs = useMatchSubstitutions({
+    gameId,
+    apiBaseUrl,
+    token,
+    matchNumber: wsState.matchNumber,
+    scoreLeft: wsState.scoreLeft,
+    scoreRight: wsState.scoreRight,
+    players: wsState.players,
+    setPlayers: wsState.setPlayers,
+    activePlayer,
+    setActivePlayer,
+    setSubMode,
+    setActiveMatchId: wsState.setActiveMatchId,
+    ensureLiveMatchId: sync.ensureLiveMatchId,
+    setErrorMessage,
+  });
+
   const leftPlayers = useMemo(
     () => wsState.players.filter((p) => p.teamId === wsState.leftTeamId),
     [wsState.players, wsState.leftTeamId]
@@ -154,14 +168,6 @@ export function useMatchTrackerController({
   const rightPlayers = useMemo(
     () => wsState.players.filter((p) => p.teamId === wsState.rightTeamId),
     [wsState.players, wsState.rightTeamId]
-  );
-
-  const benchPlayers = useMemo(
-    () =>
-      activePlayer
-        ? wsState.players.filter((p) => p.id !== activePlayer.id)
-        : [],
-    [wsState.players, activePlayer]
   );
 
   const getTeamName = useCallback(
@@ -217,7 +223,10 @@ export function useMatchTrackerController({
         );
       }
 
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      const data = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
       const resolvedUrl =
         typeof data.url === "string" && data.url.trim()
           ? data.url.trim()
@@ -342,59 +351,6 @@ export function useMatchTrackerController({
     }
   };
 
-  const handleSubstitute = async (replacement: MatchPlayer) => {
-    if (!activePlayer) return;
-    const outgoing = activePlayer;
-
-    wsState.setPlayers((prev) =>
-      prev.map((p) => {
-        if (p.id === outgoing.id) return { ...p, teamId: replacement.teamId };
-        if (p.id === replacement.id) return { ...p, teamId: outgoing.teamId };
-        return p;
-      })
-    );
-
-    setActivePlayer(null);
-    setSubMode(false);
-
-    if (
-      isUuid(outgoing.teamId) &&
-      isUuid(outgoing.id) &&
-      isUuid(replacement.id)
-    ) {
-      try {
-        const authToken = await resolveAuthToken(token);
-        const resolvedMatchId = await sync.ensureLiveMatchId({
-          nextLeft: wsState.scoreLeft,
-          nextRight: wsState.scoreRight,
-        });
-        const createdSub = await createSubstitution(
-          gameId,
-          {
-            match_id:
-              resolvedMatchId && isUuid(resolvedMatchId)
-                ? resolvedMatchId
-                : undefined,
-            match_order: wsState.matchNumber,
-            team_id: outgoing.teamId,
-            outgoing_player_id: outgoing.id,
-            incoming_player_id: replacement.id,
-            played_full_set: false,
-            credit_player_id: outgoing.id,
-          },
-          { apiBaseUrl, token: authToken || undefined }
-        );
-        if (createdSub.match_id) {
-          wsState.setActiveMatchId(createdSub.match_id);
-        }
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error ? err.message : "Не удалось сохранить замену в БД"
-        );
-      }
-    }
-  };
-
   const handleUndoAction = async () => {
     setIsUndoing(true);
     setErrorMessage(null);
@@ -426,8 +382,7 @@ export function useMatchTrackerController({
             });
           }
         }
-        const restoredLeft =
-          lastLocal.scoreSnapshot?.left ?? wsState.scoreLeft;
+        const restoredLeft = lastLocal.scoreSnapshot?.left ?? wsState.scoreLeft;
         const restoredRight =
           lastLocal.scoreSnapshot?.right ?? wsState.scoreRight;
         wsState.setLogs(restLocal);
@@ -509,6 +464,7 @@ export function useMatchTrackerController({
     wsState.setScoreLeft(0);
     wsState.setScoreRight(0);
     wsState.setLogs([]);
+    subs.resetSubstitutions();
     setErrorMessage(null);
     sync.setAnimLeft((a) => ({ dir: "none", tick: a.tick + 1 }));
     sync.setAnimRight((a) => ({ dir: "none", tick: a.tick + 1 }));
@@ -575,11 +531,22 @@ export function useMatchTrackerController({
           team_a_score: parsedLeft,
           team_b_score: parsedRight,
           match_status: "finished",
+          substitutions: subs.substitutions.map((s) => ({
+            team_id: s.teamId,
+            outgoing_player_id: s.outgoingPlayerId,
+            incoming_player_id: s.incomingPlayerId,
+            played_most_of_game: s.playedMostOfGame,
+            played_full_set: s.playedMostOfGame,
+            credit_player_id: s.playedMostOfGame
+              ? s.incomingPlayerId
+              : s.outgoingPlayerId,
+          })),
         },
         { apiBaseUrl, token: authToken || undefined }
       );
 
       setFinishModalOpen(false);
+      subs.resetSubstitutions();
       wsState.setActiveMatchId(null);
       wsState.setMatchNumber((n) => n + 1);
       wsState.setScoreLeft(0);
@@ -608,7 +575,9 @@ export function useMatchTrackerController({
     animRight: sync.animRight,
     leftPlayers,
     rightPlayers,
-    benchPlayers,
+    benchPlayers: subs.benchPlayers,
+    activePlayerSubstitution: subs.activePlayerSubstitution,
+    substitutions: subs.substitutions,
     actions: wsState.actions,
     actionsLoading: wsState.actionsLoading,
     logs: wsState.logs,
@@ -636,7 +605,9 @@ export function useMatchTrackerController({
     handleSwipeSide: sync.handleSwipeSide,
     handlePublishOrUpdateLiveTable,
     handleSelectAction,
-    handleSubstitute,
+    handleSubstitute: subs.handleSubstitute,
+    handleRevertSubstitution: subs.handleRevertSubstitution,
+    handleToggleSubPlayedMostOfGame: subs.handleToggleSubPlayedMostOfGame,
     handleUndoAction,
     handleReset,
     openFinishModal,

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo } from "react";
 import {
-  ACCENT_COLOR,
   DARK_INK_COLOR,
+  NEGATIVE_ACTION_BTN_STYLE,
+  POSITIVE_ACTION_BTN_STYLE,
   PRIMARY_BTN_STYLE,
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
@@ -21,6 +22,7 @@ export interface PlayerActionOrSubModalProps {
   onExitSubMode: () => void;
   onSelectAction: (action: CommunityActionItem) => void;
   onSubstitute: (replacement: MatchPlayer) => void;
+  onRevertSubstitution?: () => void;
 }
 
 function resolveActionWeight(act: CommunityActionItem): number {
@@ -38,25 +40,12 @@ function resolveActionWeight(act: CommunityActionItem): number {
 
 function getActionButtonStyle(weight: number): React.CSSProperties {
   if (weight > 0) {
-    return {
-      ...RUSSO_ONE_STYLE,
-      backgroundColor: ACCENT_COLOR,
-      borderColor: ACCENT_COLOR,
-      color: DARK_INK_COLOR,
-    };
+    return POSITIVE_ACTION_BTN_STYLE;
   }
   if (weight < 0) {
-    return {
-      ...RUSSO_ONE_STYLE,
-      backgroundColor: ACCENT_COLOR,
-      borderColor: "#dc3545",
-      borderWidth: "2px",
-      color: DARK_INK_COLOR,
-    };
+    return NEGATIVE_ACTION_BTN_STYLE;
   }
-  return {
-    ...PRIMARY_BTN_STYLE,
-  };
+  return PRIMARY_BTN_STYLE;
 }
 
 export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
@@ -71,6 +60,7 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
   onExitSubMode,
   onSelectAction,
   onSubstitute,
+  onRevertSubstitution,
 }) => {
   const sortedActions = useMemo(() => {
     return actions
@@ -91,12 +81,20 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
       .map((entry) => ({ act: entry.act, weight: entry.weight }));
   }, [actions]);
 
-  const sortedBenchPlayers = useMemo(
+  const availableReplacements = useMemo(
     () =>
-      [...benchPlayers].sort((a, b) =>
-        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
-      ),
-    [benchPlayers]
+      benchPlayers
+        .filter((p) => p.id !== activePlayer.id && p.teamId !== activePlayer.teamId)
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
+        ),
+    [activePlayer.id, activePlayer.teamId, benchPlayers]
+  );
+
+  const canRevertSub = Boolean(
+    activePlayer.isSubstitute &&
+      activePlayer.replacedPlayerId &&
+      onRevertSubstitution
   );
 
   useEffect(() => {
@@ -195,14 +193,30 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
 
                   <hr className="border-secondary" />
 
-                  <button
-                    type="button"
-                    className="btn w-100 py-2 text-uppercase"
-                    style={PRIMARY_BTN_STYLE}
-                    onClick={onEnterSubMode}
-                  >
-                    ⇄ Замена
-                  </button>
+                  <div className="d-grid gap-2">
+                    <button
+                      type="button"
+                      className="btn w-100 py-2 text-uppercase"
+                      style={PRIMARY_BTN_STYLE}
+                      onClick={onEnterSubMode}
+                    >
+                      ⇄ Замена
+                    </button>
+
+                    {canRevertSub && (
+                      <button
+                        type="button"
+                        className="btn w-100 py-2 text-uppercase"
+                        style={PRIMARY_BTN_STYLE}
+                        onClick={onRevertSubstitution}
+                      >
+                        ↩ Обратная замена
+                        {activePlayer.replacedPlayerName
+                          ? ` (${activePlayer.replacedPlayerName})`
+                          : ""}
+                      </button>
+                    )}
+                  </div>
                 </>
               ) : (
                 <>
@@ -212,13 +226,28 @@ export const PlayerActionOrSubModal: React.FC<PlayerActionOrSubModalProps> = ({
                   >
                     Выберите игрока для замены ({activePlayer.name})
                   </div>
-                  {sortedBenchPlayers.length === 0 ? (
+
+                  {canRevertSub && (
+                    <button
+                      type="button"
+                      className="btn w-100 py-2 text-uppercase mb-2"
+                      style={PRIMARY_BTN_STYLE}
+                      onClick={onRevertSubstitution}
+                    >
+                      ↩ Обратная замена
+                      {activePlayer.replacedPlayerName
+                        ? ` (${activePlayer.replacedPlayerName})`
+                        : ""}
+                    </button>
+                  )}
+
+                  {availableReplacements.length === 0 ? (
                     <div className="small text-body-secondary py-2 mb-3">
-                      Нет доступных игроков для замены
+                      Нет доступных игроков вне этого состава
                     </div>
                   ) : (
                     <div className="d-grid gap-2 mb-3">
-                      {sortedBenchPlayers.map((candidate) => (
+                      {availableReplacements.map((candidate) => (
                         <button
                           key={candidate.id}
                           type="button"

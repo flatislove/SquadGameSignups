@@ -61,22 +61,21 @@ async def _get_community_player_or_404(
         sa.column("community_id"),
     )
     stmt = (
-        sa.select(sa.func.to_jsonb(players_tbl).label("row_json"))
+        sa.select(players_tbl.c.id, players_tbl.c.community_id)
         .select_from(players_tbl)
         .where(players_tbl.c.id == player_id)
         .limit(1)
     )
     res = await session.execute(stmt)
     row = res.mappings().first()
-    row_json = row.get("row_json") if row else None
-    if not isinstance(row_json, dict):
+    if row is None:
         raise NotFoundError("Player not found")
 
-    player_community_id = row_json.get("community_id")
+    player_community_id = row.get("community_id")
     if player_community_id is not None and str(player_community_id) != str(community_id):
         raise NotFoundError("Player not found in community")
 
-    return row_json
+    return dict(row)
 
 
 @router.post(

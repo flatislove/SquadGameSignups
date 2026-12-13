@@ -40,8 +40,7 @@ ALLOWED_CONTENT_TYPES = {
 AMOUNT_TOLERANCE = Decimal("0.01")
 
 AMOUNT_PATTERN = re.compile(
-    r"(?<!\d)(\d{2,7}(?:[.,]\d{1,2})?)\s*(?:₸|kzt|тг|тенге)?",
-    re.IGNORECASE,
+    r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d{2,7}(?:[.,]\d{1,2})?)(?!\d)",
 )
 RECEIPT_NUMBER_PATTERNS = [
     re.compile(
@@ -80,7 +79,8 @@ def _to_decimal_amount(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        dec = Decimal(str(value).replace(",", ".").strip())
+        cleaned = str(value).replace("\u00a0", "").replace(" ", "").replace(",", ".").strip()
+        dec = Decimal(cleaned)
     except (InvalidOperation, ValueError, TypeError):
         return None
     if not dec.is_finite() or dec <= 0:
@@ -152,7 +152,13 @@ class FinanceService:
             logger.warning("OCR request failed: %s", exc, exc_info=True)
             return ""
 
-        if not isinstance(payload, dict) or payload.get("IsErroredOnProcessing"):
+        if not isinstance(payload, dict):
+            return ""
+        if payload.get("IsErroredOnProcessing"):
+            logger.warning(
+                "OCR.space processing error: %s",
+                payload.get("ErrorMessage"),
+            )
             return ""
 
         parsed_results = payload.get("ParsedResults") or []
@@ -167,7 +173,7 @@ class FinanceService:
         matches = AMOUNT_PATTERN.findall(text_blob)
         candidates: list[float] = []
         for raw_num in matches:
-            normalized = raw_num.replace(",", ".")
+            normalized = raw_num.replace("\u00a0", "").replace(" ", "").replace(",", ".")
             try:
                 val = float(normalized)
             except ValueError:

@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from typing import Any
@@ -6,7 +7,17 @@ import httpx
 
 from backend.app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 OCR_SPACE_API_URL = "https://api.ocr.space/parse/image"
+
+_CURRENCY_OR_TOTAL_RE = re.compile(
+    r"(?:итого|сумма|к\s+оплате|оплачено|перевод|₸|kzt|тг|тенге)",
+    re.IGNORECASE,
+)
+_DATE_TOKEN_RE = re.compile(
+    r"^(?:\d{2}[./-]\d{2}(?:[./-]\d{2,4})?|\d{4}[./-]\d{2}[./-]\d{2})$"
+)
 
 
 def _get_ocr_api_key() -> str:
@@ -17,29 +28,61 @@ def _get_ocr_api_key() -> str:
 
 
 def _extract_receipt_amount(text: str) -> float | None:
-    matches = re.findall(
-        r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)",
-        text,
-    )
-    amounts: list[float] = []
-    for raw in matches:
-        normalized = raw.replace(" ", "").replace("\u00a0", "").replace(",", ".")
-        try:
-            value = float(normalized)
-            if 10.0 <= value <= 5_000_000.0:
-                amounts.append(value)
-        except ValueError:
+    if not text:
+        return None
+
+    prioritized: list[float] = []
+    fallback: list[float] = []
+
+    for line in text.splitlines():
+        line_clean = line.strip()
+        if not line_clean:
             continue
-    return max(amounts) if amounts else None
+        has_context = bool(_CURRENCY_OR_TOTAL_RE.search(line_clean))
+
+        for match in re.finditer(
+            r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)",
+            line_clean,
+        ):
+            raw = match.group(1)
+            # Отсекаем токены, которые выглядят как даты (например, 13.12.2026)
+            start, end = match.span(1)
+            prev_ch = line_clean[start - 1] if start > 0 else ""
+            next_ch = line_clean[end] if end < len(line_clean) else ""
+            if prev_ch in "./-" or next_ch in "./-":
+                continue
+            if _DATE_TOKEN_RE.match(raw.strip()):
+                continue
+
+            normalized = raw.replace(" ", "").replace("\u00a0", "").replace(",", ".")
+            try:
+                value = round(float(normalized), 2)
+            except ValueError:
+                continue
+
+            if 10.0 <= value <= 5_000_000.0:
+                if has_context:
+                    prioritized.append(value)
+                else:
+                    fallback.append(value)
+
+    if prioritized:
+        return max(prioritized)
+    return max(fallback) if fallback else None
 
 
 def _extract_receipt_number(text: str) -> str | None:
+    if not text:
+        return None
     match = re.search(
-        r"(?:чек|№|no\.?|ref|транзакц\w*|операц\w*)\s*[:#№-]?\s*([A-Za-z0-9-]{3,24})",
+        r"(?:чек|№|no\.?|ref|транзакц\w*|операц\w*)\s*[:#№-]?\s*([A-Za-z0-9][A-Za-z0-9\s-]{2,26})",
         text,
         flags=re.IGNORECASE,
     )
-    return match.group(1) if match else None
+    if not match:
+        return None
+    candidate = re.sub(r"\s+", "", match.group(1)).strip("-")
+    return candidate if len(candidate) >= 3 else None
 
 
 async def _run_ocr_space(
@@ -82,7 +125,7 @@ async def _run_ocr_space(
             response.raise_for_status()
             payload = response.json()
 
-        if payload.get("IsErroredOnProcessing"):
+        if isinstance(payload, dict) and payload.get("IsErroredOnProcessing"):
             err = payload.get("ErrorMessage")
             if isinstance(err, list):
                 ocr_warning = "; ".join(str(item) for item in err if item)
@@ -90,8 +133,9 @@ async def _run_ocr_space(
                 ocr_warning = str(err)
             else:
                 ocr_warning = "Ошибка обработки чека в OCR.space"
+            logger.warning("OCR.space reported error: %s", ocr_warning)
 
-        parsed_results = payload.get("ParsedResults")
+        parsed_results = payload.get("ParsedResults") if isinstance(payload, dict) else None
         if isinstance(parsed_results, list):
             chunks = [
                 str(item.get("ParsedText") or "").strip()
@@ -100,7 +144,8 @@ async def _run_ocr_space(
             ]
             raw_text = "\n".join(chunks).strip()
     except Exception as exc:
-        ocr_warning = str(exc)
+        ocr_warning = str(exc).strip() or exc.__class__.__name__
+        logger.warning("OCR.space request failed: %s", ocr_warning, exc_info=True)
 
     return {
         "raw_text": raw_text,

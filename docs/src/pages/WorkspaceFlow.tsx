@@ -20,6 +20,7 @@ import { ReportsPage } from "./reports/ReportsPage";
 import { SettingsPage } from "./SettingsPage";
 import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
+import { isManagerRole } from "../shared/community-role";
 import {
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
@@ -39,6 +40,11 @@ interface PendingLiveSelection {
   game: GameSummaryItem;
   workspace: MatchWorkspaceResponse;
   liveMatches: LiveWorkspaceMatch[];
+}
+
+function isOwnerRole(role?: string | null): boolean {
+  const normalized = String(role ?? "").trim().toLowerCase();
+  return normalized === "owner" || normalized === "владелец";
 }
 
 function focusWorkspaceOnMatch(
@@ -75,6 +81,8 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
 
   const communityId = String(community.id);
   const resolvedToken = token ?? undefined;
+  const userIsOwner = isOwnerRole(community.role);
+  const userIsAdmin = isManagerRole(community.role) || userIsOwner;
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -136,6 +144,42 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     },
     [resolvedApiBaseUrl, resolvedToken, session.initDataRaw]
   );
+
+const handleOpenLiveFromReports = useCallback(
+  (info: { gameId: string; link: string }) => {
+    if (info.gameId) {
+      const existingWorkspace = workspaceByGame[info.gameId];
+      const fallbackGame: GameSummaryItem = {
+        id: info.gameId,
+        community_id: communityId,
+        title: `Игра ${info.gameId}`,
+        game_date: "",
+        start_time: "",
+        end_time: "",
+        player_limit: 0,
+        confirmed_count: 0,
+        reserve_count: 0,
+        status: "live",
+      };
+      setSelectedMatchGame(fallbackGame);
+      setMatchSubView("match");
+      setView("game");
+      if (!existingWorkspace) {
+        void loadWorkspaceForGame(info.gameId);
+      }
+      return;
+    }
+    if (info.link) {
+      if (info.link.startsWith("#")) {
+        window.location.hash = info.link;
+      } else {
+        window.location.assign(info.link);
+      }
+    }
+  },
+  [communityId, loadWorkspaceForGame, workspaceByGame]
+);
+
 
   const handlePickLiveMatch = useCallback(
     (chosenMatch: LiveWorkspaceMatch) => {
@@ -227,8 +271,15 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
           <GamesListPage
             apiBaseUrl={resolvedApiBaseUrl}
             communityId={communityId}
+            token={resolvedToken}
+            userRole={community.role}
+            isOwner={userIsOwner}
+            isAdmin={userIsAdmin}
             onBack={() => setView("menu")}
             onSelectGame={(game) => {
+              void handleSelectGameForMatch(game);
+            }}
+            onOpenLiveGame={(game) => {
               void handleSelectGameForMatch(game);
             }}
           />
@@ -295,6 +346,7 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
           activeGameId={activeGameId}
           activeWorkspace={activeWorkspace}
           onBack={() => setView("menu")}
+          onOpenLiveMatch={handleOpenLiveFromReports}
         />
       );
     }

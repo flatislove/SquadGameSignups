@@ -5,6 +5,7 @@ from typing import Any
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -15,7 +16,6 @@ from backend.app.domains.finance.schemas import (
     PaymentReceiptResponse,
 )
 from backend.app.domains.finance.service import MAX_RECEIPT_FILE_BYTES, FinanceService
-from backend.app.domains.players.repository import PlayersRepository
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +54,29 @@ async def _get_community_player_or_404(
     *,
     player_id: uuid.UUID,
     community_id: uuid.UUID,
-) -> Any:
-    repo = PlayersRepository(session)
-    player = await repo.get_by_id(player_id)
-    if not player:
+) -> dict[str, Any]:
+    players_tbl = sa.table(
+        "players",
+        sa.column("id"),
+        sa.column("community_id"),
+    )
+    stmt = (
+        sa.select(sa.func.to_jsonb(players_tbl).label("row_json"))
+        .select_from(players_tbl)
+        .where(players_tbl.c.id == player_id)
+        .limit(1)
+    )
+    res = await session.execute(stmt)
+    row = res.mappings().first()
+    row_json = row.get("row_json") if row else None
+    if not isinstance(row_json, dict):
         raise NotFoundError("Player not found")
-    player_community_id = getattr(player, "community_id", None)
-    if player_community_id is not None and player_community_id != community_id:
+
+    player_community_id = row_json.get("community_id")
+    if player_community_id is not None and str(player_community_id) != str(community_id):
         raise NotFoundError("Player not found in community")
-    return player
+
+    return row_json
 
 
 @router.post(

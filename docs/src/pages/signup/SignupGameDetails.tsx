@@ -1,18 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSignupSession } from "../../app/providers";
 import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
-import { apiRequest } from "../../shared/api/http-client";
 import {
   deleteGameSignup,
   getSignupGameDetails,
   postGameSignup,
   type PaymentStatus,
 } from "../../features/signups/signups.api";
-import {
-  SignupParticipantsList,
-  type ReceiptCheckResponse,
-} from "./SignupParticipantsList";
+import { SignupParticipantsList } from "./SignupParticipantsList";
+import { SignupReceiptPanel } from "./SignupReceiptPanel";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -29,21 +26,15 @@ interface SignupGameDetailsProps {
   onBack: () => void;
 }
 
-const ALLOWED_RECEIPT_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "application/pdf",
-]);
-const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 const STARTED_GAME_STATUSES = new Set(["live", "started", "in_progress"]);
 const CLOSED_GAME_STATUSES = new Set(["closed", "cancelled", "canceled", "finished"]);
-const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
-  "unpaid",
-  "pending",
-  "approved",
-  "rejected",
-];
+
+const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
+  unpaid: "Не оплачено",
+  pending: "На проверке",
+  approved: "Оплачено",
+  rejected: "Отклонено",
+};
 
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
@@ -54,16 +45,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const session = useSignupSession();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [confirmCancel, setConfirmCancel] = useState(false);
-
-  const [checkFile, setCheckFile] = useState<File | null>(null);
-  const [checkUploadError, setCheckUploadError] = useState<string | null>(null);
-  const [checkUploadInfo, setCheckUploadInfo] = useState<string | null>(null);
-  const [checkUploadStatus, setCheckUploadStatus] = useState<
-    "idle" | "uploading" | "success" | "error"
-  >("idle");
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -71,18 +54,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   useEffect(() => {
     setConfirmCancel(false);
-    setCheckFile(null);
-    setCheckUploadStatus("idle");
-    setCheckUploadError(null);
-    setCheckUploadInfo(null);
   }, [gameId]);
 
   const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
   const effectiveToken = (token && token.trim()) || getSessionToken() || undefined;
   const effectiveInitData = session.initDataRaw || undefined;
+  const detailQueryKey = ["signup-game-details", gameId, effectiveToken ?? ""] as const;
 
   const detailQuery = useQuery({
-    queryKey: ["signup-game-details", gameId, effectiveToken ?? ""],
+    queryKey: detailQueryKey,
     queryFn: () => getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
     enabled: Boolean(gameId) && (Boolean(effectiveToken) || Boolean(effectiveInitData)),
   });
@@ -96,13 +76,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     (gameCommunityId ? String(gameCommunityId).trim() : "") ||
     "all";
 
-  const resetReceiptState = () => {
-    setCheckFile(null);
-    setCheckUploadStatus("idle");
-    setCheckUploadError(null);
-    setCheckUploadInfo(null);
-  };
-
   const refreshState = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["signup-game-details", gameId] }),
@@ -115,7 +88,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     mutationFn: () => postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
-      resetReceiptState();
       await refreshState();
     },
   });
@@ -124,10 +96,38 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     mutationFn: () => deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
       setConfirmCancel(false);
-      resetReceiptState();
       await refreshState();
     },
   });
+
+  const handlePaymentStatusUpdated = async (
+    signupId: string,
+    paymentStatus: PaymentStatus,
+  ) => {
+    queryClient.setQueryData(detailQueryKey, (prev: unknown) => {
+      if (!prev || typeof prev !== "object") return prev;
+      const typed = prev as {
+        signups?: Array<Record<string, unknown>>;
+        [key: string]: unknown;
+      };
+      if (!Array.isArray(typed.signups)) return prev;
+      return {
+        ...typed,
+        signups: typed.signups.map((item) =>
+          item.id === signupId ? { ...item, payment_status: paymentStatus } : item,
+        ),
+      };
+    });
+
+    if (paymentStatus === "approved") {
+      await refreshState();
+    } else {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
+        queryClient.invalidateQueries({ queryKey: ["signup-group-games", "all"] }),
+      ]);
+    }
+  };
 
   const allSignups = detailQuery.data?.signups ?? [];
   const currentTgUserId = detailQuery.data?.current_tg_user_id ?? null;
@@ -159,6 +159,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   const isUserSignedUp = Boolean(userSignup);
   const userSignupStatus = userSignup?.signup_status ?? null;
+  const userPaymentStatus = (userSignup?.payment_status ?? "unpaid") as PaymentStatus;
 
   const rawGameStatus = String(
     (detailQuery.data?.game as { status?: string } | undefined)?.status ?? ""
@@ -168,94 +169,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const isGameStarted = STARTED_GAME_STATUSES.has(rawGameStatus);
   const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
   const canSignupToGame = !isGameStarted && !isGameClosed;
-
-  const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    const mime = (file.type || "").toLowerCase();
-    const isAllowed =
-      ALLOWED_RECEIPT_TYPES.has(mime) || file.name.toLowerCase().endsWith(".pdf");
-    if (!isAllowed) {
-      setCheckFile(null);
-      setCheckUploadStatus("error");
-      setCheckUploadInfo(null);
-      setCheckUploadError("Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF");
-      return;
-    }
-
-    if (file.size > MAX_RECEIPT_BYTES) {
-      setCheckFile(null);
-      setCheckUploadStatus("error");
-      setCheckUploadInfo(null);
-      setCheckUploadError("Файл слишком большой. Максимальный размер: 10 МБ");
-      return;
-    }
-
-    if (!userSignup?.player_id || effectiveCommunityId === "all") {
-      setCheckFile(null);
-      setCheckUploadStatus("error");
-      setCheckUploadInfo(null);
-      setCheckUploadError("Не удалось определить игрока или сообщество для загрузки чека");
-      return;
-    }
-
-    setCheckFile(file);
-    setCheckUploadError(null);
-    setCheckUploadInfo(null);
-    setCheckUploadStatus("uploading");
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const query = new URLSearchParams({
-        community_id: effectiveCommunityId,
-        player_id: userSignup.player_id,
-        game_id: gameId,
-      }).toString();
-
-      const resp = await apiRequest<ReceiptCheckResponse>(
-        `/finance/check-deposit?${query}`,
-        {
-          method: "POST",
-          apiBaseUrl: effectiveApiBaseUrl,
-          token: effectiveToken,
-          initData: effectiveInitData,
-          body: formData,
-        }
-      );
-
-      const rawStatus = String(resp?.payment_status ?? resp?.status ?? "")
-        .trim()
-        .toLowerCase() as PaymentStatus;
-      const nextPaymentStatus: PaymentStatus | null = VALID_PAYMENT_STATUSES.includes(
-        rawStatus
-      )
-        ? rawStatus
-        : null;
-
-      await refreshState();
-
-      if (nextPaymentStatus === "rejected") {
-        setCheckUploadStatus("error");
-        setCheckUploadError(
-          resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."
-        );
-      } else if (nextPaymentStatus === "approved") {
-        setCheckUploadStatus("success");
-        setCheckUploadInfo("Чек распознан и оплата подтверждена.");
-      } else {
-        setCheckUploadStatus("success");
-        setCheckUploadInfo(resp?.message || "Чек обработан.");
-      }
-    } catch (err: unknown) {
-      setCheckUploadStatus("error");
-      setCheckUploadInfo(null);
-      setCheckUploadError(err instanceof Error ? err.message : "Ошибка при загрузке чека");
-    }
-  };
 
   if (detailQuery.isLoading) {
     return (
@@ -378,33 +291,51 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
       {/* Статус текущего пользователя */}
       {userSignupStatus && (
-        <div className="small text-body-secondary mb-1">
-          Ваш статус:{" "}
-          <span
-            className="badge border text-uppercase"
-            style={{
-              ...RUSSO_ONE_STYLE,
-              backgroundColor:
-                userSignupStatus === "confirmed"
-                  ? ACCENT_COLOR
-                  : userSignupStatus === "reserve"
-                    ? "#0dcaf0"
-                    : DARK_INK_COLOR,
-              borderColor:
-                userSignupStatus === "confirmed" || userSignupStatus === "reserve"
-                  ? DARK_INK_COLOR
-                  : "#6c757d",
-              color:
-                userSignupStatus === "confirmed" || userSignupStatus === "reserve"
-                  ? DARK_INK_COLOR
-                  : "#adb5bd",
-            }}
-          >
-            {userSignupStatus === "confirmed"
-              ? "В основе"
-              : userSignupStatus === "reserve"
-                ? "В резерве"
-                : userSignupStatus}
+        <div className="d-flex flex-wrap align-items-center gap-2 small text-body-secondary mb-2">
+          <span>
+            Ваш статус:{" "}
+            <span
+              className="badge border text-uppercase"
+              style={{
+                ...RUSSO_ONE_STYLE,
+                backgroundColor:
+                  userSignupStatus === "confirmed"
+                    ? ACCENT_COLOR
+                    : userSignupStatus === "reserve"
+                      ? "#0dcaf0"
+                      : DARK_INK_COLOR,
+                borderColor:
+                  userSignupStatus === "confirmed" || userSignupStatus === "reserve"
+                    ? DARK_INK_COLOR
+                    : "#6c757d",
+                color:
+                  userSignupStatus === "confirmed" || userSignupStatus === "reserve"
+                    ? DARK_INK_COLOR
+                    : "#adb5bd",
+              }}
+            >
+              {userSignupStatus === "confirmed"
+                ? "В основе"
+                : userSignupStatus === "reserve"
+                  ? "В резерве"
+                  : userSignupStatus}
+            </span>
+          </span>
+          <span>
+            Оплата:{" "}
+            <span
+              className={`badge border text-uppercase ${
+                userPaymentStatus === "approved"
+                  ? "text-bg-success border-success-subtle"
+                  : userPaymentStatus === "rejected"
+                    ? "text-bg-danger border-danger-subtle"
+                    : userPaymentStatus === "pending"
+                      ? "text-bg-warning border-warning-subtle"
+                      : "text-bg-secondary border-secondary-subtle"
+              }`}
+            >
+              {PAYMENT_STATUS_LABELS[userPaymentStatus] ?? userPaymentStatus}
+            </span>
           </span>
         </div>
       )}
@@ -449,55 +380,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
               </button>
             )}
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              className="d-none"
-              onChange={handleCheckFileChange}
+            <SignupReceiptPanel
+              apiBaseUrl={effectiveApiBaseUrl}
+              communityId={effectiveCommunityId}
+              gameId={gameId}
+              token={effectiveToken}
+              initData={effectiveInitData}
+              userSignup={userSignup}
+              onPaymentStatusUpdated={handlePaymentStatusUpdated}
             />
-
-            {userSignup?.payment_status === "rejected" && (
-              <div className="alert alert-danger py-1 px-2 small mb-0">
-                Чек отклонён. Загрузите новый чек для повторной проверки.
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="btn w-100 py-2 text-uppercase"
-              style={PRIMARY_BTN_STYLE}
-              disabled={checkUploadStatus === "uploading"}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {checkUploadStatus === "uploading"
-                ? "Загрузка чека..."
-                : userSignup?.payment_status === "rejected"
-                  ? "Загрузить новый чек (JPG/PNG/WebP/PDF)"
-                  : "Загрузить чек (JPG/PNG/WebP/PDF)"}
-            </button>
-
-            {checkFile && (
-              <div className="d-flex align-items-center justify-content-between small text-body-secondary">
-                <span className="text-truncate">Файл: {checkFile.name}</span>
-                <button
-                  type="button"
-                  className="btn btn-link btn-sm p-0 text-decoration-none"
-                  style={{ color: ACCENT_COLOR }}
-                  onClick={resetReceiptState}
-                >
-                  Сбросить
-                </button>
-              </div>
-            )}
-
-            {checkUploadStatus === "error" && checkUploadError && (
-              <div className="alert alert-danger py-1 px-2 small mb-0">{checkUploadError}</div>
-            )}
-
-            {checkUploadStatus === "success" && checkUploadInfo && (
-              <div className="alert alert-success py-1 px-2 small mb-0">{checkUploadInfo}</div>
-            )}
           </div>
         ) : (
           <div className="card bg-body-tertiary text-light border-danger rounded-3">

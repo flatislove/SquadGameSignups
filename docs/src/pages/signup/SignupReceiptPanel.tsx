@@ -21,7 +21,7 @@ interface SignupReceiptPanelProps {
   gameId: string;
   token?: string;
   initData?: string;
-  userSignup: SignupParticipant;
+  userSignup: SignupParticipant | null;
   onPaymentStatusUpdated: (
     signupId: string,
     paymentStatus: PaymentStatus,
@@ -79,6 +79,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   onPaymentStatusUpdated,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
 
   const [checkFile, setCheckFile] = useState<File | null>(null);
   const [checkUploadError, setCheckUploadError] = useState<string | null>(null);
@@ -95,8 +96,16 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     useState<PaymentStatus>("pending");
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
 
+  const signupId = userSignup?.id ?? null;
+  const playerId = userSignup?.player_id ?? null;
+  const currentPaymentStatus = userSignup?.payment_status ?? null;
+
   useEffect(() => {
+    mountedRef.current = true;
     ensureRussoOneFontLoaded();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -108,7 +117,11 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setOcrResponse(null);
     setPendingPaymentStatus("pending");
     setConfirmingReceipt(false);
-  }, [gameId, userSignup.id]);
+  }, [gameId, signupId]);
+
+  if (!userSignup || !signupId) {
+    return null;
+  }
 
   const resetLocalState = () => {
     setCheckFile(null);
@@ -137,10 +150,12 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           : serverStatus;
 
     try {
-      await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
+      await onPaymentStatusUpdated(signupId, nextPaymentStatus);
     } catch {
       // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
     }
+
+    if (!mountedRef.current) return;
 
     const effectiveAmount =
       override?.amount !== undefined ? override.amount : null;
@@ -159,6 +174,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         ? { receipt_number: effectiveNumber }
         : {}),
     };
+
+    setOcrResponse(mergedResp);
+    setPendingPaymentStatus(nextPaymentStatus);
 
     const metaLabel = formatReceiptMeta(mergedResp);
     const duplicateSuffix = resp?.duplicate ? " Повторный чек." : "";
@@ -213,7 +231,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       return;
     }
 
-    if (!userSignup.player_id || communityId === "all") {
+    if (!playerId || !communityId || communityId === "all") {
       setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
@@ -232,7 +250,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       const resp = await postCheckDeposit(
         {
           communityId,
-          playerId: userSignup.player_id,
+          playerId,
           gameId,
           file,
         },
@@ -241,17 +259,18 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         initData,
       );
 
+      if (!mountedRef.current) return;
       setOcrResponse(resp);
       setPendingPaymentStatus(resolveServerPaymentStatus(resp));
       setOcrModalOpen(true);
     } catch (err: unknown) {
+      if (!mountedRef.current) return;
       const message =
         err instanceof Error ? err.message : "Ошибка при загрузке чека";
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
       setCheckUploadError(message);
 
-      // Показываем попап даже при ошибке запроса, чтобы пользователь мог проверить/ввести данные вручную
       setOcrResponse({
         message,
         reason: message,
@@ -267,9 +286,13 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setConfirmingReceipt(true);
     try {
       await applyCheckResult(ocrResponse, confirmed);
-      setOcrModalOpen(false);
+      if (mountedRef.current) {
+        setOcrModalOpen(false);
+      }
     } finally {
-      setConfirmingReceipt(false);
+      if (mountedRef.current) {
+        setConfirmingReceipt(false);
+      }
     }
   };
 
@@ -283,7 +306,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         onChange={handleCheckFileChange}
       />
 
-      {userSignup.payment_status === "rejected" && (
+      {currentPaymentStatus === "rejected" && (
         <div className="alert alert-danger py-1 px-2 small mb-0">
           Чек отклонён. Загрузите новый чек для повторной проверки.
         </div>
@@ -298,22 +321,37 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       >
         {checkUploadStatus === "uploading"
           ? "Загрузка чека..."
-          : userSignup.payment_status === "rejected"
+          : currentPaymentStatus === "rejected"
             ? "Загрузить новый чек (JPG/PNG/WebP/PDF)"
             : "Загрузить чек (JPG/PNG/WebP/PDF)"}
       </button>
 
-      {checkFile && (
-        <div className="d-flex align-items-center justify-content-between small text-body-secondary">
-          <span className="text-truncate">Файл: {checkFile.name}</span>
-          <button
-            type="button"
-            className="btn btn-link btn-sm p-0 text-decoration-none"
-            style={{ color: ACCENT_COLOR }}
-            onClick={resetLocalState}
-          >
-            Сбросить
-          </button>
+      {(checkFile || ocrResponse) && (
+        <div className="d-flex align-items-center justify-content-between gap-2 small text-body-secondary">
+          <span className="text-truncate">
+            {checkFile ? `Файл: ${checkFile.name}` : "Результат проверки сохранён"}
+          </span>
+          <div className="d-flex align-items-center gap-2 shrink-0">
+            {ocrResponse && (
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 text-decoration-none"
+                style={{ color: ACCENT_COLOR }}
+                onClick={() => setOcrModalOpen(true)}
+              >
+                Открыть данные
+              </button>
+            )}
+            {checkFile && (
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 text-decoration-none text-secondary"
+                onClick={resetLocalState}
+              >
+                Сбросить
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { PaymentStatus } from "../../features/signups/signups.api";
 import type { ReceiptCheckResponse } from "./SignupParticipantsList";
 import {
@@ -75,13 +76,13 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
     Boolean(response.reason) ||
     (paymentStatus !== "approved" && !amount.trim() && !rawText.trim());
 
-  return (
+  const modalContent = (
     <div
       data-bs-theme="dark"
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
       style={{
         backgroundColor: "rgba(0, 0, 0, 0.78)",
-        zIndex: 1060,
+        zIndex: 2000,
         fontVariantNumeric: "tabular-nums",
       }}
       role="dialog"
@@ -194,4 +195,10 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+
+  return modalContent;
 };

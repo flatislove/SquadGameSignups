@@ -246,35 +246,35 @@ async def mark_signup_paid(
     )
 
 
-@router.post("/{game_id}/entries/{signup_id}/pay-with-balance", response_model=dict)
+@router.post("/{game_id}/entries/{signup_id}/pay-with-balance", response_model=dict[str, Any])
 async def pay_signup_with_balance(
     game_id: UUID,
     signup_id: UUID,
     request: Request,
-    tg_user_id: int = Depends(get_current_tg_user_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
-) -> dict:
+) -> dict[str, Any]:
     service = SignupsService(session, bot=_get_bot_from_request(request))
     result = await service.mark_signup_paid(
         game_id=game_id,
         signup_id=signup_id,
-        actor_tg_user_id=tg_user_id,
+        actor_tg_user_id=current_user.telegram_id,
     )
-    return result
+    return result if isinstance(result, dict) else {"status": "ok"}
 
 
-@router.post("/{game_id}/entries/{signup_id}/refund", response_model=dict)
+@router.post("/{game_id}/entries/{signup_id}/refund", response_model=dict[str, Any])
 async def refund_signup(
     game_id: UUID,
     signup_id: UUID,
     request: Request,
-    tg_user_id: int = Depends(get_current_tg_user_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
-) -> dict:
+) -> dict[str, Any]:
     service = SignupsService(session, bot=_get_bot_from_request(request))
     result = await service.refund_to_balance(
         game_id=game_id,
         signup_id=signup_id,
-        actor_tg_user_id=tg_user_id,
+        actor_tg_user_id=current_user.telegram_id,
     )
-    return result
+    return result if isinstance(result, dict) else {"status": "ok"}

@@ -50,7 +50,8 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
               className="badge border text-uppercase"
               style={{
                 ...RUSSO_ONE_STYLE,
-                backgroundColor: mode === "started" ? ACCENT_COLOR : DARK_INK_COLOR,
+                backgroundColor:
+                  mode === "started" ? ACCENT_COLOR : DARK_INK_COLOR,
                 borderColor: mode === "started" ? DARK_INK_COLOR : "#6c757d",
                 color: mode === "started" ? DARK_INK_COLOR : ACCENT_COLOR,
               }}
@@ -94,11 +95,11 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
                 height: "34px",
               }}
               disabled={!liveAllowed || isAnyOpening}
-              aria-label="Перейти в лайв-матч"
+              aria-label="Войти в игру"
               title={
                 !canManage
                   ? "Доступно только админам и владельцу"
-                  : "Перейти в лайв-матч"
+                  : "Войти в игру"
               }
               onClick={() => onOpenLiveGame(g)}
             >
@@ -123,7 +124,9 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
                   style={{ color: DARK_INK_COLOR }}
                   aria-hidden="true"
                 >
-                  <polygon points="6 4 20 12 6 20 6 4" />
+                  <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                  <polyline points="10 17 15 12 10 7" />
+                  <line x1="15" y1="12" x2="3" y2="12" />
                 </svg>
               )}
             </button>

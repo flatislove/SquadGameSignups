@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PaymentStatus } from "../../features/signups/signups.api";
 import type { ReceiptCheckResponse } from "./SignupParticipantsList";
@@ -10,10 +10,18 @@ import {
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
 
+export interface ReceiptRecipientOption {
+  id: string;
+  name: string;
+  payment_status?: PaymentStatus | string | null;
+}
+
 export interface ConfirmedReceiptPayload {
   amount: string;
   receiptNumber: string;
   rawText: string;
+  targetPlayerId?: string | null;
+  targetPlayerName?: string | null;
 }
 
 interface PaymentReceiptModalProps {
@@ -21,6 +29,9 @@ interface PaymentReceiptModalProps {
   response: ReceiptCheckResponse | null;
   paymentStatus: PaymentStatus;
   submitting?: boolean;
+  currentUserName?: string;
+  currentPlayerId?: string | null;
+  unpaidPlayers?: ReceiptRecipientOption[];
   onClose: () => void;
   onChangeFile: () => void;
   onConfirm: (payload: ConfirmedReceiptPayload) => void | Promise<void>;
@@ -48,6 +59,9 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   response,
   paymentStatus,
   submitting = false,
+  currentUserName = "вам",
+  currentPlayerId = null,
+  unpaidPlayers = [],
   onClose,
   onChangeFile,
   onConfirm,
@@ -55,10 +69,19 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   const [amount, setAmount] = useState("");
   const [receiptNumber, setReceiptNumber] = useState("");
   const [rawText, setRawText] = useState("");
+  const [selectingOther, setSelectingOther] = useState(false);
+  const [selectedOtherId, setSelectedOtherId] = useState<string>("");
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  const filteredUnpaidPlayers = useMemo(() => {
+    return unpaidPlayers.filter((p) => {
+      const st = String(p.payment_status ?? "unpaid").toLowerCase();
+      return st !== "approved";
+    });
+  }, [unpaidPlayers]);
 
   useEffect(() => {
     if (!open || !response) return;
@@ -67,14 +90,44 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
       response.receipt_number ? String(response.receipt_number) : "",
     );
     setRawText(extractInitialText(response));
-  }, [open, response]);
+    setSelectingOther(false);
+    setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
+  }, [open, response, filteredUnpaidPlayers]);
 
   if (!open || !response) return null;
 
   const isPartialOrIssue =
     paymentStatus === "rejected" ||
     Boolean(response.reason) ||
-    (paymentStatus !== "approved" && !amount.trim() && !rawText.trim());
+    response.success === false;
+
+  const isVerifiedSuccess =
+    !isPartialOrIssue &&
+    (paymentStatus === "approved" || response.success === true);
+
+  const displayUserName = (currentUserName || "").trim() || "вам";
+
+  const handleConfirmForSelf = () => {
+    void onConfirm({
+      amount: amount.trim(),
+      receiptNumber: receiptNumber.trim(),
+      rawText,
+      targetPlayerId: currentPlayerId,
+      targetPlayerName: displayUserName,
+    });
+  };
+
+  const handleConfirmForOther = () => {
+    const chosen = filteredUnpaidPlayers.find((p) => p.id === selectedOtherId);
+    if (!chosen) return;
+    void onConfirm({
+      amount: amount.trim(),
+      receiptNumber: receiptNumber.trim(),
+      rawText,
+      targetPlayerId: chosen.id,
+      targetPlayerName: chosen.name,
+    });
+  };
 
   const modalContent = (
     <div
@@ -124,6 +177,15 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             </div>
           )}
 
+          {isVerifiedSuccess && (
+            <div className="alert alert-success py-2 px-3 small mb-0">
+              <div className="fw-semibold">Чек прошёл проверку.</div>
+              <div className="mt-1">
+                Зачислить оплату для <strong>{displayUserName}</strong>?
+              </div>
+            </div>
+          )}
+
           <div className="row g-2">
             <div className="col-6">
               <label className="form-label small mb-1">Сумма</label>
@@ -150,47 +212,154 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="form-label small mb-1">Текст / детали чека</label>
-            <textarea
-              rows={5}
-              className="form-control form-control-sm bg-dark text-light border-secondary-subtle small"
-              placeholder="Распознанный текст отсутствует"
-              value={rawText}
-              disabled={submitting}
-              onChange={(e) => setRawText(e.target.value)}
-            />
-          </div>
+          {!isVerifiedSuccess && (
+            <div>
+              <label className="form-label small mb-1">Текст / детали чека</label>
+              <textarea
+                rows={4}
+                className="form-control form-control-sm bg-dark text-light border-secondary-subtle small"
+                placeholder="Распознанный текст отсутствует"
+                value={rawText}
+                disabled={submitting}
+                onChange={(e) => setRawText(e.target.value)}
+              />
+            </div>
+          )}
 
-          <div className="d-flex gap-2 mt-1">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-secondary flex-fill text-uppercase"
-              style={RUSSO_ONE_STYLE}
-              disabled={submitting}
-              onClick={onChangeFile}
-            >
-              Другой файл
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm flex-fill text-uppercase"
-              style={{
-                ...PRIMARY_BTN_STYLE,
-                color: DARK_INK_COLOR,
-              }}
-              disabled={submitting}
-              onClick={() =>
-                void onConfirm({
-                  amount: amount.trim(),
-                  receiptNumber: receiptNumber.trim(),
-                  rawText,
-                })
-              }
-            >
-              {submitting ? "Применяем..." : "Применить"}
-            </button>
-          </div>
+          {isVerifiedSuccess && selectingOther && (
+            <div className="border border-secondary-subtle rounded-2 p-2 bg-dark d-grid gap-2">
+              <div className="d-flex justify-content-between align-items-center">
+                <span className="small fw-semibold">
+                  Выберите участника без проставленной оплаты:
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm text-decoration-none p-0 text-secondary"
+                  disabled={submitting}
+                  onClick={() => setSelectingOther(false)}
+                >
+                  Назад
+                </button>
+              </div>
+
+              {filteredUnpaidPlayers.length === 0 ? (
+                <div className="small text-secondary py-1">
+                  У всех участников уже проставлена оплата.
+                </div>
+              ) : (
+                <div
+                  className="d-grid gap-1"
+                  style={{ maxHeight: "170px", overflowY: "auto" }}
+                >
+                  {filteredUnpaidPlayers.map((player) => {
+                    const checked = player.id === selectedOtherId;
+                    return (
+                      <label
+                        key={player.id}
+                        className={`d-flex align-items-center justify-content-between px-2 py-1 rounded-2 border small ${
+                          checked
+                            ? "border-warning bg-body-tertiary text-light"
+                            : "border-secondary-subtle text-light"
+                        }`}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <span className="d-flex align-items-center gap-2 text-truncate">
+                          <input
+                            type="radio"
+                            name="receiptTargetPlayer"
+                            className="form-check-input mt-0"
+                            checked={checked}
+                            disabled={submitting}
+                            onChange={() => setSelectedOtherId(player.id)}
+                          />
+                          <span className="text-truncate">{player.name}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-sm text-uppercase"
+                style={{
+                  ...PRIMARY_BTN_STYLE,
+                  color: DARK_INK_COLOR,
+                }}
+                disabled={submitting || !selectedOtherId}
+                onClick={handleConfirmForOther}
+              >
+                {submitting ? "Зачисляем..." : "Зачислить выбранному"}
+              </button>
+            </div>
+          )}
+
+          {isVerifiedSuccess && !selectingOther ? (
+            <div className="d-grid gap-2 mt-1">
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary text-uppercase"
+                  style={RUSSO_ONE_STYLE}
+                  disabled={submitting}
+                  onClick={onChangeFile}
+                >
+                  Другой файл
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm flex-fill text-uppercase"
+                  style={{
+                    ...PRIMARY_BTN_STYLE,
+                    color: DARK_INK_COLOR,
+                  }}
+                  disabled={submitting}
+                  onClick={handleConfirmForSelf}
+                >
+                  {submitting ? "Зачисляем..." : "Зачислить оплату"}
+                </button>
+              </div>
+
+              <div className="d-flex justify-content-center">
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm text-secondary text-decoration-underline py-0"
+                  style={{ fontSize: "0.78rem" }}
+                  disabled={submitting}
+                  onClick={() => setSelectingOther(true)}
+                >
+                  Зачислить оплату другому человеку
+                </button>
+              </div>
+            </div>
+          ) : (
+            !selectingOther && (
+              <div className="d-flex gap-2 mt-1">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary flex-fill text-uppercase"
+                  style={RUSSO_ONE_STYLE}
+                  disabled={submitting}
+                  onClick={onChangeFile}
+                >
+                  Другой файл
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm flex-fill text-uppercase"
+                  style={{
+                    ...PRIMARY_BTN_STYLE,
+                    color: DARK_INK_COLOR,
+                  }}
+                  disabled={submitting}
+                  onClick={handleConfirmForSelf}
+                >
+                  {submitting ? "Применяем..." : "Применить"}
+                </button>
+              </div>
+            )
+          )}
         </div>
       </div>
     </div>

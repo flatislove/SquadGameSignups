@@ -26,6 +26,38 @@ export interface ReceiptCheckResponse {
   raw_text?: string | null;
 }
 
+export interface ReceiptRecipientOption {
+  id: string;
+  name: string;
+  payment_status?: PaymentStatus | string | null;
+}
+
+export function extractUnpaidReceiptRecipients(
+  confirmedList: SignupParticipant[],
+  reserveList: SignupParticipant[],
+): ReceiptRecipientOption[] {
+  const seen = new Set<string>();
+  const result: ReceiptRecipientOption[] = [];
+
+  for (const participant of [...confirmedList, ...reserveList]) {
+    const isPaid =
+      Boolean(participant.is_paid) || participant.payment_status === "approved";
+    if (isPaid) continue;
+
+    const targetId = String(participant.player_id || participant.id || "").trim();
+    if (!targetId || seen.has(targetId)) continue;
+    seen.add(targetId);
+
+    result.push({
+      id: targetId,
+      name: participant.player_name,
+      payment_status: participant.payment_status,
+    });
+  }
+
+  return result;
+}
+
 interface SignupParticipantsListProps {
   confirmedList: SignupParticipant[];
   reserveList: SignupParticipant[];

@@ -47,7 +47,7 @@ END
 $$;
 
 -- ============================================================================
--- 2. SHARED TRIGGER FUNCTION
+-- 2. SHARED TRIGGER FUNCTIONS
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.set_updated_at()
@@ -56,6 +56,18 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     NEW.updated_at = timezone('utc'::text, now());
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.set_announcement_published_at()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.status = 'published' AND NEW.published_at IS NULL THEN
+        NEW.published_at = timezone('utc'::text, now());
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -319,6 +331,7 @@ CREATE TABLE IF NOT EXISTS public.announcements (
     status public.announcement_status NOT NULL DEFAULT 'draft',
     publish_mode public.announcement_publish_mode NOT NULL DEFAULT 'immediate',
     published_messages jsonb NOT NULL DEFAULT '[]'::jsonb,
+    published_at timestamptz,
     created_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
@@ -326,13 +339,24 @@ CREATE TABLE IF NOT EXISTS public.announcements (
 
 ALTER TABLE public.announcements
     ADD COLUMN IF NOT EXISTS target_chat_id bigint,
+    ADD COLUMN IF NOT EXISTS published_at timestamptz,
     DROP COLUMN IF EXISTS target_chat_ids;
+
+UPDATE public.announcements
+SET published_at = COALESCE(published_at, updated_at, created_at)
+WHERE status = 'published' AND published_at IS NULL;
 
 DROP TRIGGER IF EXISTS trg_announcements_updated_at ON public.announcements;
 CREATE TRIGGER trg_announcements_updated_at
     BEFORE UPDATE ON public.announcements
     FOR EACH ROW
     EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_announcements_published_at ON public.announcements;
+CREATE TRIGGER trg_announcements_published_at
+    BEFORE INSERT OR UPDATE ON public.announcements
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_announcement_published_at();
 
 CREATE TABLE IF NOT EXISTS public.game_signups (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -508,6 +532,10 @@ ALTER TABLE public.deposit_transactions
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_community_receipt
     ON public.deposit_transactions (community_id, receipt_number)
+    WHERE receipt_number IS NOT NULL AND btrim(receipt_number) <> '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_receipt_number_global
+    ON public.deposit_transactions (receipt_number)
     WHERE receipt_number IS NOT NULL AND btrim(receipt_number) <> '';
 
 CREATE INDEX IF NOT EXISTS ix_deposit_transactions_player_id

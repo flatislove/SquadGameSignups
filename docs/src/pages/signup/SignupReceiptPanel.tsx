@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   postCheckDeposit,
   type CheckDepositResponse,
@@ -9,6 +9,7 @@ import {
   PaymentReceiptModal,
   type ConfirmedReceiptPayload,
 } from "./PaymentReceiptModal";
+import { extractUnpaidReceiptRecipients } from "./SignupParticipantsList";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -22,8 +23,10 @@ interface SignupReceiptPanelProps {
   token?: string;
   initData?: string;
   userSignup: SignupParticipant | null;
+  confirmedList?: SignupParticipant[];
+  reserveList?: SignupParticipant[];
   onPaymentStatusUpdated: (
-    signupId: string,
+    targetId: string,
     paymentStatus: PaymentStatus,
   ) => Promise<unknown>;
 }
@@ -76,6 +79,8 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   token,
   initData,
   userSignup,
+  confirmedList = [],
+  reserveList = [],
   onPaymentStatusUpdated,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -99,6 +104,12 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   const signupId = userSignup?.id ?? null;
   const playerId = userSignup?.player_id ?? null;
   const currentPaymentStatus = userSignup?.payment_status ?? null;
+  const currentUserName = userSignup?.player_name ?? "вам";
+
+  const unpaidPlayers = useMemo(
+    () => extractUnpaidReceiptRecipients(confirmedList, reserveList),
+    [confirmedList, reserveList],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -149,8 +160,17 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           ? "pending"
           : serverStatus;
 
+    const targetId =
+      override?.targetPlayerId && override.targetPlayerId.trim()
+        ? override.targetPlayerId.trim()
+        : playerId || signupId;
+    const targetName =
+      override?.targetPlayerName && override.targetPlayerName.trim()
+        ? override.targetPlayerName.trim()
+        : currentUserName;
+
     try {
-      await onPaymentStatusUpdated(signupId, nextPaymentStatus);
+      await onPaymentStatusUpdated(targetId, nextPaymentStatus);
     } catch {
       // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
     }
@@ -190,8 +210,8 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       setCheckUploadStatus("success");
       setCheckUploadInfo(
         metaLabel
-          ? `Чек распознан и оплата подтверждена. ${metaLabel}.${duplicateSuffix}`
-          : `Чек распознан и оплата подтверждена.${duplicateSuffix}`,
+          ? `Чек распознан, оплата зачислена для ${targetName}. ${metaLabel}.${duplicateSuffix}`
+          : `Чек распознан, оплата зачислена для ${targetName}.${duplicateSuffix}`,
       );
     } else {
       setCheckUploadStatus("success");
@@ -372,6 +392,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         response={ocrResponse}
         paymentStatus={pendingPaymentStatus}
         submitting={confirmingReceipt}
+        currentUserName={currentUserName}
+        currentPlayerId={playerId}
+        unpaidPlayers={unpaidPlayers}
         onClose={() => setOcrModalOpen(false)}
         onChangeFile={() => {
           setOcrModalOpen(false);

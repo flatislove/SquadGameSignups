@@ -1,0 +1,351 @@
+from __future__ import annotations
+
+from decimal import Decimal
+import logging
+from typing import TYPE_CHECKING, Any
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.domains.finance.models import DepositTransactions
+from backend.app.domains.finance.receipt_extractor import (
+    extract_text_with_pdf_ocr_fallback,
+    validate_upload_payload,
+)
+from backend.app.domains.finance.receipt_parser import (
+    extract_receipt_number,
+    normalize_filename,
+    parse_amount,
+    parse_paid_at,
+    to_decimal_amount,
+    to_utc_datetime,
+)
+from backend.app.domains.finance.repository import FinanceRepository
+
+if TYPE_CHECKING:
+    from backend.app.domains.communities.service import CommunitiesService
+    from backend.app.domains.games.service import GamesService
+
+logger = logging.getLogger(__name__)
+
+AMOUNT_TOLERANCE = Decimal("0.01")
+
+
+class CheckDepositService:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        repo: FinanceRepository,
+        communities_service: CommunitiesService,
+        games_service_getter,
+    ) -> None:
+        self.session = session
+        self.repo = repo
+        self.communities_service = communities_service
+        self._get_games_service = games_service_getter
+
+    async def _resolve_expected_game_amount(self, game_id: uuid.UUID | None) -> Decimal | None:
+        if game_id is None:
+            return None
+        games_service: GamesService = self._get_games_service()
+        game = await games_service.get_game_or_404(game_id)
+        for attr in ("entry_fee", "price", "fee", "cost"):
+            parsed = to_decimal_amount(getattr(game, attr, None))
+            if parsed is not None:
+                return parsed
+        return None
+
+    async def _resolve_announcement_published_at(self, game_id: uuid.UUID | None):
+        if game_id is None:
+            return None
+
+        stmt = (
+            select(func.to_jsonb(text_table := "announcements").label("row_json"))
+            .select_from(text_table)
+            .where(f"{text_table}.game_id = :game_id")
+            .params(game_id=game_id)
+            .order_by(f"{text_table}.created_at DESC")
+            .limit(1)
+        )
+        try:
+            res = await self.session.execute(stmt)
+            row = res.mappings().first()
+        except Exception as exc:
+            logger.debug("Could not query announcements for game_id=%s: %s", game_id, exc)
+            row = None
+
+        if row and isinstance(row.get("row_json"), dict):
+            ann = row["row_json"]
+            status_val = str(ann.get("status") or "").strip().lower()
+            for field in ("published_at", "updated_at", "created_at"):
+                if field == "updated_at" and status_val and status_val != "published":
+                    continue
+                dt = to_utc_datetime(ann.get(field))
+                if dt is not None:
+                    return dt
+
+        games_service: GamesService = self._get_games_service()
+        game = await games_service.get_game_or_404(game_id)
+        return to_utc_datetime(getattr(game, "publish_at", None))
+
+    async def _find_global_duplicate_receipt(self, receipt_number: str) -> dict[str, Any] | None:
+        clean_number = (receipt_number or "").strip()
+        if not clean_number:
+            return None
+
+        stmt = (
+            select(DepositTransactions)
+            .where(DepositTransactions.receipt_number == clean_number)
+            .order_by(DepositTransactions.created_at.desc(), DepositTransactions.id.desc())
+            .limit(1)
+        )
+        result = await self.session.execute(stmt)
+        row = result.scalar_one_or_none()
+        if row is None:
+            return None
+        return {
+            "id": str(row.id),
+            "amount": float(row.amount),
+            "txn_type": row.txn_type.value if hasattr(row.txn_type, "value") else str(row.txn_type),
+            "paid_at": row.paid_at.isoformat() if row.paid_at else None,
+        }
+
+    async def process(
+        self,
+        *,
+        community_id: uuid.UUID,
+        player_id: uuid.UUID,
+        game_id: uuid.UUID | None = None,
+        receipt_file_bytes: bytes,
+        receipt_file_name: str,
+        receipt_content_type: str,
+        actor_tg_user_id: int,
+    ) -> dict:
+        await self.communities_service.get_community_or_404(community_id)
+        await self.communities_service.ensure_member(community_id, actor_tg_user_id)
+
+        normalized_ct, _ = validate_upload_payload(
+            raw_bytes=receipt_file_bytes,
+            content_type=receipt_content_type,
+        )
+
+        safe_file_name = normalize_filename(receipt_file_name)
+        extracted_text, ocr_warning, ocr_amount, ocr_number = (
+            await extract_text_with_pdf_ocr_fallback(
+                raw_bytes=receipt_file_bytes,
+                file_name=safe_file_name,
+                content_type=normalized_ct,
+            )
+        )
+
+        amount_float = parse_amount(extracted_text)
+        if amount_float is None and ocr_amount is not None:
+            amount_float = float(ocr_amount)
+        parsed_amount = to_decimal_amount(amount_float)
+
+        receipt_number = (
+            ocr_number.strip()
+            if isinstance(ocr_number, str) and ocr_number.strip()
+            else extract_receipt_number(extracted_text)
+        )
+        clean_receipt_number = receipt_number.strip() if receipt_number else None
+        paid_at = parse_paid_at(extracted_text)
+
+        if parsed_amount is None and not clean_receipt_number:
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать сумму и номер чека."
+            )
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": None,
+                "receipt_number": None,
+                "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
+                "reason": reason,
+                "message": reason,
+            }
+
+        if parsed_amount is None:
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать сумму в чеке."
+            )
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": None,
+                "receipt_number": clean_receipt_number,
+                "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
+                "reason": reason,
+                "message": reason,
+            }
+
+        expected_amount = await self._resolve_expected_game_amount(game_id)
+        if expected_amount is not None and abs(parsed_amount - expected_amount) > AMOUNT_TOLERANCE:
+            reason = (
+                f"Сумма в чеке ({parsed_amount:.2f}) не совпадает со стоимостью игры ({expected_amount:.2f})"
+            )
+            return {
+                "success": False,
+                "payment_status": "rejected",
+                "duplicate": False,
+                "extracted_amount": float(parsed_amount),
+                "expected_amount": float(expected_amount),
+                "receipt_number": clean_receipt_number,
+                "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
+                "reason": reason,
+                "message": reason,
+            }
+
+        announcement_published_at = await self._resolve_announcement_published_at(game_id)
+        if announcement_published_at is not None:
+            if paid_at is None:
+                reason = "Не удалось распознать дату и время оплаты в чеке для проверки времени публикации анонса."
+                return {
+                    "success": False,
+                    "payment_status": "pending",
+                    "duplicate": False,
+                    "extracted_amount": float(parsed_amount),
+                    "expected_amount": float(expected_amount) if expected_amount is not None else None,
+                    "receipt_number": clean_receipt_number,
+                    "raw_text": extracted_text,
+                    "ocr_warning": ocr_warning,
+                    "reason": reason,
+                    "message": reason,
+                }
+            if paid_at <= announcement_published_at:
+                reason = "Дата оплаты в чеке должна быть позже времени публикации анонса."
+                return {
+                    "success": False,
+                    "payment_status": "rejected",
+                    "duplicate": False,
+                    "extracted_amount": float(parsed_amount),
+                    "expected_amount": float(expected_amount) if expected_amount is not None else None,
+                    "receipt_number": clean_receipt_number,
+                    "paid_at": paid_at.isoformat(),
+                    "announcement_published_at": announcement_published_at.isoformat(),
+                    "raw_text": extracted_text,
+                    "ocr_warning": ocr_warning,
+                    "reason": reason,
+                    "message": reason,
+                }
+
+        if not clean_receipt_number:
+            reason = (
+                ocr_warning
+                if (not extracted_text and ocr_warning)
+                else "Не удалось распознать номер чека."
+            )
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": float(parsed_amount),
+                "receipt_number": None,
+                "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
+                "reason": reason,
+                "message": reason,
+            }
+
+        duplicate_hit = False
+        existing_dup: dict[str, Any] | None = None
+        new_balance = 0.0
+        txn_result: dict[str, Any] | None = None
+
+        try:
+            async with self.session.begin_nested():
+                duplicate = await self._find_global_duplicate_receipt(clean_receipt_number)
+                if duplicate is not None:
+                    duplicate_hit = True
+                    existing_dup = duplicate
+                else:
+                    current_balance = to_decimal_amount(
+                        await self.repo.get_player_group_deposits(community_id, player_id)
+                    ) or Decimal("0.00")
+                    new_balance = float(
+                        (current_balance + parsed_amount).quantize(Decimal("0.01"))
+                    )
+
+                    if hasattr(self.repo, "set_player_group_deposit"):
+                        await self.repo.set_player_group_deposit(
+                            community_id=community_id,
+                            player_id=player_id,
+                            balance=new_balance,
+                        )
+
+                    txn_result = await self.repo.create_deposit_transaction(
+                        community_id=community_id,
+                        player_id=player_id,
+                        amount=float(parsed_amount),
+                        txn_type="deposit",
+                        game_id=game_id,
+                        receipt_number=clean_receipt_number,
+                        paid_at=paid_at,
+                    )
+        except IntegrityError as exc:
+            await self.session.expire_all()
+            logger.warning(
+                "Duplicate receipt_number=%s globally hit IntegrityError: %s",
+                clean_receipt_number,
+                exc,
+            )
+            duplicate_hit = True
+            existing_dup = await self._find_global_duplicate_receipt(clean_receipt_number)
+
+        if duplicate_hit:
+            payload: dict[str, Any] = {
+                "success": False,
+                "payment_status": "rejected",
+                "duplicate": True,
+                "receipt_number": clean_receipt_number,
+                "extracted_amount": float(parsed_amount),
+                "raw_text": extracted_text,
+                "ocr_warning": ocr_warning,
+                "reason": "Чек с таким номером уже был использован ранее",
+                "message": "Чек с таким номером уже был использован ранее",
+            }
+            if isinstance(existing_dup, dict):
+                payload["existing_transaction"] = {
+                    "id": str(existing_dup.get("id", "")),
+                    "amount": float(existing_dup.get("amount") or 0.0),
+                    "txn_type": existing_dup.get("txn_type"),
+                    "paid_at": existing_dup.get("paid_at"),
+                }
+            return payload
+
+        await self.session.commit()
+
+        txn_dict = txn_result if isinstance(txn_result, dict) else {}
+        return {
+            "success": True,
+            "payment_status": "approved",
+            "duplicate": False,
+            "new_balance": new_balance,
+            "transaction": {
+                "id": str(txn_dict.get("id", "")),
+                "txn_type": txn_dict.get("txn_type", "deposit"),
+                "amount": float(txn_dict.get("amount") or parsed_amount),
+                "game_id": str(game_id) if game_id else txn_dict.get("game_id"),
+                "receipt_number": txn_dict.get("receipt_number", clean_receipt_number),
+                "paid_at": txn_dict.get(
+                    "paid_at", paid_at.isoformat() if paid_at else None
+                ),
+                "created_at": txn_dict.get("created_at"),
+            },
+            "receipt_number": clean_receipt_number,
+            "extracted_amount": float(parsed_amount),
+            "raw_text": extracted_text,
+            "ocr_warning": ocr_warning,
+        }

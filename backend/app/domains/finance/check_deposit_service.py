@@ -5,7 +5,8 @@ import logging
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from sqlalchemy import func, select
+import sqlalchemy as sa
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,12 +63,19 @@ class CheckDepositService:
         if game_id is None:
             return None
 
+        announcements_tbl = sa.table(
+            "announcements",
+            sa.column("game_id"),
+            sa.column("status"),
+            sa.column("published_at"),
+            sa.column("updated_at"),
+            sa.column("created_at"),
+        )
         stmt = (
-            select(func.to_jsonb(text_table := "announcements").label("row_json"))
-            .select_from(text_table)
-            .where(f"{text_table}.game_id = :game_id")
-            .params(game_id=game_id)
-            .order_by(f"{text_table}.created_at DESC")
+            select(sa.func.to_jsonb(announcements_tbl).label("row_json"))
+            .select_from(announcements_tbl)
+            .where(announcements_tbl.c.game_id == game_id)
+            .order_by(announcements_tbl.c.created_at.desc())
             .limit(1)
         )
         try:
@@ -208,38 +216,39 @@ class CheckDepositService:
                 "message": reason,
             }
 
-        announcement_published_at = await self._resolve_announcement_published_at(game_id)
-        if announcement_published_at is not None:
-            if paid_at is None:
-                reason = "Не удалось распознать дату и время оплаты в чеке для проверки времени публикации анонса."
-                return {
-                    "success": False,
-                    "payment_status": "pending",
-                    "duplicate": False,
-                    "extracted_amount": float(parsed_amount),
-                    "expected_amount": float(expected_amount) if expected_amount is not None else None,
-                    "receipt_number": clean_receipt_number,
-                    "raw_text": extracted_text,
-                    "ocr_warning": ocr_warning,
-                    "reason": reason,
-                    "message": reason,
-                }
-            if paid_at <= announcement_published_at:
-                reason = "Дата оплаты в чеке должна быть позже времени публикации анонса."
-                return {
-                    "success": False,
-                    "payment_status": "rejected",
-                    "duplicate": False,
-                    "extracted_amount": float(parsed_amount),
-                    "expected_amount": float(expected_amount) if expected_amount is not None else None,
-                    "receipt_number": clean_receipt_number,
-                    "paid_at": paid_at.isoformat(),
-                    "announcement_published_at": announcement_published_at.isoformat(),
-                    "raw_text": extracted_text,
-                    "ocr_warning": ocr_warning,
-                    "reason": reason,
-                    "message": reason,
-                }
+        # Проверка даты оплаты относительно публикации анонса временно отключена:
+        # announcement_published_at = await self._resolve_announcement_published_at(game_id)
+        # if announcement_published_at is not None:
+        #     if paid_at is None:
+        #         reason = "Не удалось распознать дату и время оплаты в чеке для проверки времени публикации анонса."
+        #         return {
+        #             "success": False,
+        #             "payment_status": "pending",
+        #             "duplicate": False,
+        #             "extracted_amount": float(parsed_amount),
+        #             "expected_amount": float(expected_amount) if expected_amount is not None else None,
+        #             "receipt_number": clean_receipt_number,
+        #             "raw_text": extracted_text,
+        #             "ocr_warning": ocr_warning,
+        #             "reason": reason,
+        #             "message": reason,
+        #         }
+        #     if paid_at <= announcement_published_at:
+        #         reason = "Дата оплаты в чеке должна быть позже времени публикации анонса."
+        #         return {
+        #             "success": False,
+        #             "payment_status": "rejected",
+        #             "duplicate": False,
+        #             "extracted_amount": float(parsed_amount),
+        #             "expected_amount": float(expected_amount) if expected_amount is not None else None,
+        #             "receipt_number": clean_receipt_number,
+        #             "paid_at": paid_at.isoformat(),
+        #             "announcement_published_at": announcement_published_at.isoformat(),
+        #             "raw_text": extracted_text,
+        #             "ocr_warning": ocr_warning,
+        #             "reason": reason,
+        #             "message": reason,
+        #         }
 
         if not clean_receipt_number:
             reason = (

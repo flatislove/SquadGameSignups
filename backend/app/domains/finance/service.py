@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +32,16 @@ if TYPE_CHECKING:
     from backend.app.domains.games.service import GamesService
 
 logger = logging.getLogger(__name__)
+
+PG_PAYMENT_STATUS = postgresql.ENUM(
+    "unpaid",
+    "pending",
+    "approved",
+    "rejected",
+    name="payment_status",
+    schema="public",
+    create_type=False,
+)
 
 
 class FinanceService:
@@ -76,7 +87,7 @@ class FinanceService:
             sa.column("updated_at"),
         )
 
-        conditions = [sa.literal_column("signup_status::text") != "cancelled"]
+        conditions = [sa.cast(signups_tbl.c.signup_status, sa.String) != "cancelled"]
         if game_signup_id is not None:
             conditions.append(signups_tbl.c.id == game_signup_id)
         else:
@@ -87,9 +98,7 @@ class FinanceService:
             sa.update(signups_tbl)
             .where(*conditions)
             .values(
-                payment_status=sa.cast(
-                    sa.literal("approved"), sa.text("public.payment_status")
-                ),
+                payment_status=sa.cast(sa.literal("approved"), PG_PAYMENT_STATUS),
                 updated_at=sa.func.timezone("utc", sa.func.now()),
             )
         )

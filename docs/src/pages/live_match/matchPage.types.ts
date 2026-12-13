@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import type { MatchWorkspaceResponse } from "../../features/match-tracker/match-tracker.api";
 
-export const ACCENT_COLOR = "#d98a00";
+// export const ACCENT_COLOR = "#d98a00";
+export const ACCENT_COLOR = "#1E776D";
 export const POSITIVE_ACTION_COLOR = "#2f855a";
 export const NEGATIVE_ACTION_COLOR = "#c53030";
 export const DARK_INK_COLOR = "#1e2024";

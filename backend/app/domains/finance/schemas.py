@@ -14,20 +14,26 @@ _ALLOWED_RECEIPT_STATUSES = frozenset(item.value for item in ReceiptStatus)
 CheckDepositStatus = Literal["approved", "pending", "rejected"]
 
 
-def _clean_finite_amount(value: Any) -> Any:
+def _clean_finite_amount(value: Any, *, non_negative: bool = False) -> Any:
     if value is None or isinstance(value, bool):
         return None
     try:
         if isinstance(value, Decimal):
             if not value.is_finite():
                 raise ValueError("amount must be a finite number")
-            return float(value.quantize(Decimal("0.01")))
+            cleaned_dec = value.quantize(Decimal("0.01"))
+            if non_negative and cleaned_dec < Decimal("0.00"):
+                raise ValueError("amount must be non-negative")
+            return float(cleaned_dec)
         parsed = float(value)
     except (TypeError, ValueError):
         return value
     if not math.isfinite(parsed):
         raise ValueError("amount must be a finite number")
-    return round(parsed, 2)
+    rounded = round(parsed, 2)
+    if non_negative and rounded < 0.0:
+        raise ValueError("amount must be non-negative")
+    return rounded
 
 
 class PaymentReceiptResponse(BaseModel):
@@ -65,7 +71,7 @@ class PaymentReceiptResponse(BaseModel):
     @field_validator("amount", mode="before")
     @classmethod
     def _normalize_amount(cls, value: Any) -> Any:
-        return _clean_finite_amount(value)
+        return _clean_finite_amount(value, non_negative=True)
 
     @field_validator("status", mode="before")
     @classmethod
@@ -103,12 +109,12 @@ class CheckDepositResultResponse(BaseModel):
     success: bool
     payment_status: CheckDepositStatus
     duplicate: bool = False
-    extracted_amount: float | None = None
-    expected_amount: float | None = None
+    extracted_amount: float | None = Field(default=None, ge=0.0)
+    expected_amount: float | None = Field(default=None, ge=0.0)
     receipt_number: str | None = None
     raw_text: str | None = None
     ocr_warning: str | None = None
-    new_balance: float | None = None
+    new_balance: float | None = Field(default=None, ge=0.0)
     transaction: dict[str, Any] | None = None
     existing_transaction: dict[str, Any] | None = None
     reason: str | None = None
@@ -117,7 +123,7 @@ class CheckDepositResultResponse(BaseModel):
     @field_validator("extracted_amount", "expected_amount", "new_balance", mode="before")
     @classmethod
     def _normalize_numeric_fields(cls, value: Any) -> Any:
-        return _clean_finite_amount(value)
+        return _clean_finite_amount(value, non_negative=True)
 
     @field_validator("receipt_number", mode="before")
     @classmethod

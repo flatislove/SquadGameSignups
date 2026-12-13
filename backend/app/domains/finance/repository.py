@@ -5,6 +5,7 @@ import logging
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -159,46 +160,48 @@ class FinanceRepository:
         player_id: uuid.UUID,
         balance: float,
     ) -> float:
-        """Create or update player group deposit balance."""
-        stmt = select(PlayerGroupDeposits).where(
-            PlayerGroupDeposits.community_id == community_id,
-            PlayerGroupDeposits.player_id == player_id,
-        )
-        result = await self.session.execute(stmt)
-        record = result.scalar_one_or_none()
+        """Create or update player group deposit balance atomically."""
         rounded_balance = round(float(balance), 2)
         now_utc = datetime.now(timezone.utc)
-        if record is None:
-            kwargs: dict = {
-                "community_id": community_id,
-                "player_id": player_id,
-                "balance": rounded_balance,
-            }
-            if hasattr(PlayerGroupDeposits, "updated_at"):
-                kwargs["updated_at"] = now_utc
-            record = PlayerGroupDeposits(**kwargs)
-            self.session.add(record)
-        else:
-            record.balance = rounded_balance
-            if hasattr(record, "updated_at"):
-                record.updated_at = now_utc
-        await self.session.flush()
-        return float(record.balance)
+
+        values: dict = {
+            "community_id": community_id,
+            "player_id": player_id,
+            "balance": rounded_balance,
+        }
+        update_set: dict = {"balance": rounded_balance}
+        if hasattr(PlayerGroupDeposits, "updated_at"):
+            values["updated_at"] = now_utc
+            update_set["updated_at"] = now_utc
+
+        stmt = (
+            pg_insert(PlayerGroupDeposits)
+            .values(**values)
+            .on_conflict_do_update(
+                constraint="uq_player_group_deposits_community_player",
+                set_=update_set,
+            )
+            .returning(PlayerGroupDeposits.balance)
+        )
+        async with self.session.begin_nested():
+            result = await self.session.execute(stmt)
+            saved_balance = result.scalar_one()
+        return float(saved_balance)
 
     async def get_transaction_by_receipt_number(
         self,
-        community_id: uuid.UUID,
+        community_id: uuid.UUID | None,
         receipt_number: str,
     ) -> dict | None:
         clean_number = (receipt_number or "").strip()
         if not clean_number:
             return None
+        conditions = [DepositTransactions.receipt_number == clean_number]
+        if community_id is not None:
+            conditions.append(DepositTransactions.community_id == community_id)
         stmt = (
             select(DepositTransactions)
-            .where(
-                DepositTransactions.community_id == community_id,
-                DepositTransactions.receipt_number == clean_number,
-            )
+            .where(*conditions)
             .order_by(DepositTransactions.created_at.desc(), DepositTransactions.id.desc())
             .limit(1)
         )

@@ -32,6 +32,13 @@ export interface ReceiptRecipientOption {
   payment_status?: PaymentStatus | string | null;
 }
 
+function resolveParticipantPaid(participant: SignupParticipant): boolean {
+  if (participant.payment_status) {
+    return participant.payment_status === "approved";
+  }
+  return Boolean(participant.is_paid);
+}
+
 export function extractUnpaidReceiptRecipients(
   confirmedList: SignupParticipant[],
   reserveList: SignupParticipant[],
@@ -40,17 +47,18 @@ export function extractUnpaidReceiptRecipients(
   const result: ReceiptRecipientOption[] = [];
 
   for (const participant of [...confirmedList, ...reserveList]) {
-    const isPaid =
-      Boolean(participant.is_paid) || participant.payment_status === "approved";
-    if (isPaid) continue;
+    if (resolveParticipantPaid(participant)) continue;
 
     const targetId = String(participant.player_id || participant.id || "").trim();
     if (!targetId || seen.has(targetId)) continue;
     seen.add(targetId);
 
+    const displayName =
+      String(participant.player_name ?? "").trim() || `Игрок ${result.length + 1}`;
+
     result.push({
       id: targetId,
-      name: participant.player_name,
+      name: displayName,
       payment_status: participant.payment_status,
     });
   }
@@ -273,8 +281,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     index: number,
     inReserve: boolean,
   ) => {
-    const isPaid =
-      Boolean(participant.is_paid) || participant.payment_status === "approved";
+    const isPaid = resolveParticipantPaid(participant);
     const rowClasses = isPaid
       ? "text-dark fw-semibold"
       : "bg-dark border border-secondary-subtle text-light";

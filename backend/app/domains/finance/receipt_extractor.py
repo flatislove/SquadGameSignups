@@ -23,6 +23,10 @@ ALLOWED_CONTENT_TYPES = {
 }
 
 
+def has_pdf_extension(file_name: str) -> bool:
+    return bool(re.search(r"\.pdf$", (file_name or "").strip(), flags=re.IGNORECASE))
+
+
 def validate_upload_payload(
     *,
     raw_bytes: bytes,
@@ -46,6 +50,15 @@ def validate_upload_payload(
             status_code=415,
         )
     return normalized_ct, file_size
+
+
+def validate_pdf_bytes(raw_bytes: bytes) -> None:
+    if not raw_bytes.startswith(b"%PDF-"):
+        raise AppError(
+            "INVALID_PDF",
+            "Uploaded PDF file is corrupted or invalid",
+            status_code=422,
+        )
 
 
 def extract_pdf_text(raw_bytes: bytes) -> str:
@@ -100,7 +113,8 @@ async def extract_text_with_pdf_ocr_fallback(
     file_name: str,
     content_type: str,
 ) -> tuple[str, str | None, float | None, str | None]:
-    if content_type == "application/pdf" or file_name.lower().endswith(".pdf"):
+    if content_type == "application/pdf" or has_pdf_extension(file_name):
+        validate_pdf_bytes(raw_bytes)
         pdf_text = extract_pdf_text(raw_bytes)
         if pdf_text.strip():
             return (
@@ -131,7 +145,3 @@ async def extract_text_with_pdf_ocr_fallback(
         content_type,
         file_name=file_name,
     )
-
-
-def has_pdf_extension(file_name: str) -> bool:
-    return bool(re.search(r"\.pdf$", file_name or "", flags=re.IGNORECASE))

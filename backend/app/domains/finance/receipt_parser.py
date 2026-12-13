@@ -8,12 +8,20 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.app.core.config import settings
-from backend.app.core.time import to_receipt_tz
+from backend.app.core.time import to_receipt_tz, utc_now
 
 logger = logging.getLogger(__name__)
 
 AMOUNT_PATTERN = re.compile(
     r"(?<!\d)(\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|\d{2,7}(?:[.,]\d{1,2})?)(?!\d)",
+)
+CURRENCY_CONTEXT_PATTERN = re.compile(
+    r"(?:₸|kzt|тенге|сумма|итого|оплат\w*|перевод\w*)",
+    re.IGNORECASE,
+)
+NON_RECEIPT_NUMBER_CONTEXT = re.compile(
+    r"(?:иин|бин|сч[её]т|iban|карт\w*|тел\w*)",
+    re.IGNORECASE,
 )
 RECEIPT_LABEL_PATTERN = re.compile(
     r"(?:квитанц\w*|чек|receipt|ref|транзакц\w*|операц\w*)",
@@ -50,7 +58,7 @@ def resolve_receipt_tz():
                 "Unknown RECEIPT_TIMEZONE=%s, falling back to to_receipt_tz",
                 tz_name,
             )
-    return None
+    return to_receipt_tz(utc_now()).tzinfo
 
 
 def to_decimal_amount(value: Any) -> Decimal | None:
@@ -85,17 +93,31 @@ def to_utc_datetime(value: Any) -> datetime | None:
 def parse_amount(text_blob: str) -> float | None:
     if not text_blob:
         return None
-    matches = AMOUNT_PATTERN.findall(text_blob)
-    candidates: list[float] = []
-    for raw_num in matches:
-        normalized = raw_num.replace("\u00a0", "").replace(" ", "").replace(",", ".")
-        try:
-            val = float(normalized)
-        except ValueError:
+
+    contextual_candidates: list[float] = []
+    all_candidates: list[float] = []
+
+    for line in text_blob.splitlines():
+        clean_line = line.strip()
+        if not clean_line:
             continue
-        if 50.0 <= val <= 5_000_000.0:
-            candidates.append(round(val, 2))
-    return max(candidates) if candidates else None
+        has_currency = bool(CURRENCY_CONTEXT_PATTERN.search(clean_line))
+        for match in AMOUNT_PATTERN.finditer(clean_line):
+            raw_num = match.group(1)
+            normalized = raw_num.replace("\u00a0", "").replace(" ", "").replace(",", ".")
+            try:
+                val = float(normalized)
+            except ValueError:
+                continue
+            if 50.0 <= val <= 5_000_000.0:
+                rounded = round(val, 2)
+                all_candidates.append(rounded)
+                if has_currency:
+                    contextual_candidates.append(rounded)
+
+    if contextual_candidates:
+        return max(contextual_candidates)
+    return max(all_candidates) if all_candidates else None
 
 
 def extract_receipt_number(text_blob: str) -> str | None:
@@ -119,14 +141,20 @@ def extract_receipt_number(text_blob: str) -> str | None:
         if match:
             return match.group(1).strip()
 
-    fallback_match = re.search(r"\b\d{12,20}\b", text_blob)
-    return fallback_match.group(0) if fallback_match else None
+    for line in lines:
+        if NON_RECEIPT_NUMBER_CONTEXT.search(line):
+            continue
+        fallback_match = re.search(r"\b\d{12,20}\b", line)
+        if fallback_match:
+            return fallback_match.group(0)
+
+    return None
 
 
 def parse_paid_at(text_blob: str) -> datetime | None:
     if not text_blob:
         return None
-    custom_tz = resolve_receipt_tz()
+    receipt_tz = resolve_receipt_tz()
     for pattern in DATE_TIME_PATTERNS:
         match = pattern.search(text_blob)
         if not match:
@@ -146,11 +174,9 @@ def parse_paid_at(text_blob: str) -> datetime | None:
                 naive_dt = datetime.strptime(f"{date_part} {time_part}", fmt)
             except ValueError:
                 continue
-            if custom_tz is not None:
-                return naive_dt.replace(tzinfo=custom_tz).astimezone(timezone.utc)
-            return to_receipt_tz(naive_dt.replace(tzinfo=timezone.utc)).astimezone(
-                timezone.utc
-            )
+            if receipt_tz is not None:
+                return naive_dt.replace(tzinfo=receipt_tz).astimezone(timezone.utc)
+            return naive_dt.replace(tzinfo=timezone.utc)
     return None
 
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PaymentStatus } from "../../features/signups/signups.api";
 import type { ReceiptCheckResponse } from "./SignupParticipantsList";
@@ -71,6 +71,8 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   const [rawText, setRawText] = useState("");
   const [selectingOther, setSelectingOther] = useState(false);
   const [selectedOtherId, setSelectedOtherId] = useState<string>("");
+  const prevOpenRef = useRef(false);
+  const prevResponseRef = useRef<ReceiptCheckResponse | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -84,7 +86,15 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   }, [unpaidPlayers]);
 
   useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    const responseChanged = open && response !== prevResponseRef.current;
+
+    prevOpenRef.current = open;
+    prevResponseRef.current = response;
+
     if (!open || !response) return;
+    if (!justOpened && !responseChanged) return;
+
     setAmount(extractInitialAmount(response));
     setReceiptNumber(
       response.receipt_number ? String(response.receipt_number) : "",
@@ -93,6 +103,18 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
     setSelectingOther(false);
     setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
   }, [open, response, filteredUnpaidPlayers]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedOtherId && filteredUnpaidPlayers.length > 0) {
+      setSelectedOtherId(filteredUnpaidPlayers[0].id);
+    } else if (
+      selectedOtherId &&
+      !filteredUnpaidPlayers.some((p) => p.id === selectedOtherId)
+    ) {
+      setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
+    }
+  }, [open, filteredUnpaidPlayers, selectedOtherId]);
 
   if (!open || !response) return null;
 
@@ -163,17 +185,19 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             />
           </div>
 
-          {isPartialOrIssue && (
+          {response.duplicate && (
+            <div className="alert alert-info py-2 px-3 small mb-0">
+              {response.reason ||
+                response.message ||
+                "Внимание: чек отмечен как повторный."}
+            </div>
+          )}
+
+          {!response.duplicate && isPartialOrIssue && (
             <div className="alert alert-warning py-2 px-3 small mb-0">
               {response.reason ||
                 response.message ||
                 "Не удалось полностью распознать чек. Проверьте или введите данные вручную."}
-            </div>
-          )}
-
-          {response.duplicate && (
-            <div className="alert alert-info py-1 px-2 small mb-0">
-              Внимание: отмечен как повторный чек.
             </div>
           )}
 

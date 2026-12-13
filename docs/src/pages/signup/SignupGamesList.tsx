@@ -58,6 +58,11 @@ function isGameAvailableForSignup(game: SignupGameItem): boolean {
   return true;
 }
 
+function formatShortTime(value?: string | null): string {
+  if (!value || typeof value !== "string") return "--:--";
+  return value.trim().slice(0, 5) || "--:--";
+}
+
 export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   apiBaseUrl,
   communityId,
@@ -77,6 +82,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   const gamesQuery = useQuery({
     queryKey: ["signup-group-games", effectiveCommunityId, cacheTokenKey],
     queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, resolvedToken),
+    refetchOnMount: "always",
   });
 
   const rawGames = (gamesQuery.data ?? []) as SignupGameItem[];
@@ -208,8 +214,8 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
 
                 <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 small fw-semibold mt-2">
                   <span>
-                    {game.game_date} · {game.start_time.slice(0, 5)} – {game.end_time.slice(0, 5)} ·{" "}
-                    {game.entry_fee}
+                    {game.game_date} · {formatShortTime(game.start_time)} –{" "}
+                    {formatShortTime(game.end_time)} · {game.entry_fee}
                   </span>
                   {isMainFull && (
                     <span style={{ color: ACCENT_COLOR }}>

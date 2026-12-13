@@ -36,6 +36,11 @@ const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   rejected: "Отклонено",
 };
 
+function formatTimeSlice(value?: string | null): string {
+  if (!value || typeof value !== "string") return "--:--";
+  return value.trim().slice(0, 5) || "--:--";
+}
+
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
   communityId,
@@ -126,12 +131,15 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             itemId === targetId ||
             itemPlayerId === targetId;
 
-          return isMatch ? { ...item, payment_status: paymentStatus } : item;
+          return isMatch
+            ? { ...item, payment_status: paymentStatus, is_paid: paymentStatus === "approved" }
+            : item;
         }),
       };
     });
 
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["signup-game-details", gameId] }),
       queryClient.invalidateQueries({ queryKey: ["signup-group-games", effectiveCommunityId] }),
       queryClient.invalidateQueries({ queryKey: ["signup-group-games", "all"] }),
     ]);
@@ -231,7 +239,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     (game.title && game.title.trim()) ||
     "Игра";
 
-  const timeRange = `${game.start_time.slice(0, 5)}–${game.end_time.slice(0, 5)}`;
+  const timeRange = `${formatTimeSlice(game.start_time)}–${formatTimeSlice(game.end_time)}`;
 
   return (
     <div

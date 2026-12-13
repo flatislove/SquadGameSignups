@@ -21,6 +21,9 @@ _CURRENCY_OR_TOTAL_RE = re.compile(
 _DATE_TOKEN_RE = re.compile(
     r"^(?:\d{2}[./-]\d{2}(?:[./-]\d{2,4})?|\d{4}[./-]\d{2}[./-]\d{2})$"
 )
+_TIME_OR_DATE_LIKE_RE = re.compile(
+    r"^(?:\d{1,2}[:./-]\d{2}(?:[:./-]\d{2,4})?|\d{6})$"
+)
 _RECEIPT_LABEL_RE = re.compile(
     r"(?:№\s*квитанц\w*|квитанц\w*|чек|no\.?|ref|транзакц\w*|операц\w*|№)",
     re.IGNORECASE,
@@ -130,6 +133,17 @@ def _extract_receipt_amount(text: str) -> float | None:
     return max(fallback) if fallback else None
 
 
+def _is_valid_alnum_receipt_code(candidate: str) -> bool:
+    cleaned = candidate.strip("-")
+    if len(cleaned) < 6:
+        return False
+    if _DATE_TOKEN_RE.match(cleaned) or _TIME_OR_DATE_LIKE_RE.match(cleaned):
+        return False
+    if cleaned.isdigit() and len(cleaned) < 10:
+        return False
+    return True
+
+
 def _extract_receipt_number(text: str) -> str | None:
     if not text:
         return None
@@ -156,13 +170,13 @@ def _extract_receipt_number(text: str) -> str | None:
             flags=re.IGNORECASE,
         ).replace("|", " ").strip()
         alnum_match = _RECEIPT_ALNUM_RE.search(tail)
-        if alnum_match and not _DATE_TOKEN_RE.match(alnum_match.group(0)):
+        if alnum_match and _is_valid_alnum_receipt_code(alnum_match.group(0)):
             return alnum_match.group(0).strip("-")
 
         if idx + 1 < len(lines):
             next_line = lines[idx + 1].replace("|", " ").strip()
             next_alnum = _RECEIPT_ALNUM_RE.search(next_line)
-            if next_alnum and not _DATE_TOKEN_RE.match(next_alnum.group(0)):
+            if next_alnum and _is_valid_alnum_receipt_code(next_alnum.group(0)):
                 return next_alnum.group(0).strip("-")
 
     fallback_match = re.search(r"\b\d{12,20}\b", text)
@@ -177,7 +191,7 @@ async def _post_ocr_space(
     content_type: str,
     ocr_engine: str,
 ) -> tuple[str, str | None]:
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=20.0) as client:
         response = await client.post(
             OCR_SPACE_API_URL,
             headers={"apikey": api_key},

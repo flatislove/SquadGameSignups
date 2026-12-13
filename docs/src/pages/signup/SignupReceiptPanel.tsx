@@ -176,9 +176,11 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     const nextPaymentStatus: PaymentStatus =
       serverStatus === "approved"
         ? "approved"
-        : override && hasManualDetails
-          ? "pending"
-          : serverStatus;
+        : serverStatus === "rejected"
+          ? "rejected"
+          : override && hasManualDetails
+            ? "pending"
+            : serverStatus;
 
     const resolvedPlayerId =
       override?.targetPlayerId && override.targetPlayerId.trim()
@@ -304,6 +306,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
           communityId,
           playerId,
           gameId,
+          gameSignupId: signupId,
           file,
         },
         apiBaseUrl,
@@ -337,10 +340,50 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     if (!ocrResponse) return;
     setConfirmingReceipt(true);
     try {
-      await applyCheckResult(ocrResponse, confirmed);
+      const chosenPlayerId =
+        confirmed.targetPlayerId && confirmed.targetPlayerId.trim()
+          ? confirmed.targetPlayerId.trim()
+          : playerId;
+      const chosenSignupId = findSignupIdByPlayerId(
+        chosenPlayerId,
+        confirmedList,
+        reserveList,
+        signupId,
+      );
+
+      let effectiveResp = ocrResponse;
+      if (
+        checkFile &&
+        chosenPlayerId &&
+        chosenPlayerId !== playerId &&
+        resolveServerPaymentStatus(ocrResponse) === "approved"
+      ) {
+        effectiveResp = await postCheckDeposit(
+          {
+            communityId,
+            playerId: chosenPlayerId,
+            gameId,
+            gameSignupId: chosenSignupId,
+            file: checkFile,
+          },
+          apiBaseUrl,
+          token,
+          initData,
+        );
+      }
+
+      if (!mountedRef.current) return;
+      await applyCheckResult(effectiveResp, confirmed);
       if (mountedRef.current) {
         setOcrModalOpen(false);
       }
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      const message =
+        err instanceof Error ? err.message : "Ошибка при зачислении оплаты";
+      setCheckUploadStatus("error");
+      setCheckUploadInfo(null);
+      setCheckUploadError(message);
     } finally {
       if (mountedRef.current) {
         setConfirmingReceipt(false);

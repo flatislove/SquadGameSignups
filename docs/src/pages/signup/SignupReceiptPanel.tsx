@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../shared/api/http-client";
-import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
+import type {
+  PaymentStatus,
+  SignupParticipant,
+} from "../../features/signups/signups.api";
 import type { ReceiptCheckResponse } from "./SignupParticipantsList";
+import {
+  PaymentReceiptModal,
+  type ConfirmedReceiptPayload,
+} from "./PaymentReceiptModal";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -73,6 +80,14 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     "idle" | "uploading" | "success" | "error"
   >("idle");
 
+  const [ocrModalOpen, setOcrModalOpen] = useState(false);
+  const [ocrResponse, setOcrResponse] = useState<ReceiptCheckResponse | null>(
+    null,
+  );
+  const [pendingPaymentStatus, setPendingPaymentStatus] =
+    useState<PaymentStatus>("pending");
+  const [confirmingReceipt, setConfirmingReceipt] = useState(false);
+
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
@@ -82,6 +97,10 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setCheckUploadError(null);
     setCheckUploadInfo(null);
     setCheckUploadStatus("idle");
+    setOcrModalOpen(false);
+    setOcrResponse(null);
+    setPendingPaymentStatus("pending");
+    setConfirmingReceipt(false);
   }, [gameId, userSignup.id]);
 
   const resetLocalState = () => {
@@ -89,6 +108,74 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setCheckUploadStatus("idle");
     setCheckUploadError(null);
     setCheckUploadInfo(null);
+    setOcrModalOpen(false);
+    setOcrResponse(null);
+    setPendingPaymentStatus("pending");
+    setConfirmingReceipt(false);
+  };
+
+  const applyServerCheckResult = async (
+    resp: ReceiptCheckResponse,
+    override?: ConfirmedReceiptPayload,
+  ) => {
+    const resolvedStatus = String(
+      resp?.payment_status ?? resp?.status ?? "pending",
+    )
+      .trim()
+      .toLowerCase() as PaymentStatus;
+    const nextPaymentStatus: PaymentStatus = VALID_PAYMENT_STATUSES.includes(
+      resolvedStatus,
+    )
+      ? resolvedStatus
+      : "pending";
+
+    try {
+      await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
+    } catch {
+      // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
+    }
+
+    const effectiveAmount =
+      override?.amount !== undefined ? override.amount : null;
+    const effectiveNumber =
+      override?.receiptNumber !== undefined ? override.receiptNumber : null;
+
+    const mergedResp: ReceiptCheckResponse = {
+      ...resp,
+      ...(effectiveAmount !== null && effectiveAmount !== ""
+        ? { extracted_amount: effectiveAmount, recognized_amount: effectiveAmount }
+        : {}),
+      ...(effectiveNumber !== null && effectiveNumber !== ""
+        ? { receipt_number: effectiveNumber }
+        : {}),
+    };
+
+    const metaLabel = formatReceiptMeta(mergedResp);
+    const duplicateSuffix = resp?.duplicate ? " Повторный чек." : "";
+
+    if (nextPaymentStatus === "rejected") {
+      setCheckUploadStatus("error");
+      setCheckUploadError(
+        `${resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."}${duplicateSuffix}`,
+      );
+    } else if (nextPaymentStatus === "approved") {
+      setCheckUploadStatus("success");
+      setCheckUploadInfo(
+        metaLabel
+          ? `Чек распознан и оплата подтверждена. ${metaLabel}.${duplicateSuffix}`
+          : `Чек распознан и оплата подтверждена.${duplicateSuffix}`,
+      );
+    } else {
+      setCheckUploadStatus("success");
+      setCheckUploadInfo(
+        `${
+          resp?.message ||
+          (metaLabel
+            ? `Чек загружен. ${metaLabel}. Статус оплаты: на проверке.`
+            : "Чек загружен. Статус оплаты: на проверке.")
+        }${duplicateSuffix}`,
+      );
+    }
   };
 
   const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -103,7 +190,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
-      setCheckUploadError("Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF");
+      setCheckUploadError(
+        "Неподдерживаемый формат файла. Разрешены: JPG, PNG, WebP, PDF",
+      );
       return;
     }
 
@@ -119,7 +208,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       setCheckFile(null);
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
-      setCheckUploadError("Не удалось определить игрока или сообщество для загрузки чека");
+      setCheckUploadError(
+        "Не удалось определить игрока или сообщество для загрузки чека",
+      );
       return;
     }
 
@@ -160,42 +251,35 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         ? resolvedStatus
         : "pending";
 
-      try {
-        await onPaymentStatusUpdated(userSignup.id, nextPaymentStatus);
-      } catch {
-        // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
-      }
-
-      const metaLabel = formatReceiptMeta(resp);
-      const duplicateSuffix = resp?.duplicate ? " Повторный чек." : "";
-
-      if (nextPaymentStatus === "rejected") {
-        setCheckUploadStatus("error");
-        setCheckUploadError(
-          `${resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."}${duplicateSuffix}`,
-        );
-      } else if (nextPaymentStatus === "approved") {
-        setCheckUploadStatus("success");
-        setCheckUploadInfo(
-          metaLabel
-            ? `Чек распознан и оплата подтверждена. ${metaLabel}.${duplicateSuffix}`
-            : `Чек распознан и оплата подтверждена.${duplicateSuffix}`,
-        );
-      } else {
-        setCheckUploadStatus("success");
-        setCheckUploadInfo(
-          `${
-            resp?.message ||
-            (metaLabel
-              ? `Чек загружен. ${metaLabel}. Статус оплаты: на проверке.`
-              : "Чек загружен. Статус оплаты: на проверке.")
-          }${duplicateSuffix}`,
-        );
-      }
+      setOcrResponse(resp);
+      setPendingPaymentStatus(nextPaymentStatus);
+      setOcrModalOpen(true);
     } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Ошибка при загрузке чека";
       setCheckUploadStatus("error");
       setCheckUploadInfo(null);
-      setCheckUploadError(err instanceof Error ? err.message : "Ошибка при загрузке чека");
+      setCheckUploadError(message);
+
+      // Показываем попап даже при ошибке запроса, чтобы пользователь мог проверить/ввести данные вручную
+      setOcrResponse({
+        message,
+        reason: message,
+        payment_status: "pending",
+      });
+      setPendingPaymentStatus("pending");
+      setOcrModalOpen(true);
+    }
+  };
+
+  const handleConfirmOcrModal = async (confirmed: ConfirmedReceiptPayload) => {
+    if (!ocrResponse) return;
+    setConfirmingReceipt(true);
+    try {
+      await applyServerCheckResult(ocrResponse, confirmed);
+      setOcrModalOpen(false);
+    } finally {
+      setConfirmingReceipt(false);
     }
   };
 
@@ -244,12 +328,29 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       )}
 
       {checkUploadStatus === "error" && checkUploadError && (
-        <div className="alert alert-danger py-1 px-2 small mb-0">{checkUploadError}</div>
+        <div className="alert alert-danger py-1 px-2 small mb-0">
+          {checkUploadError}
+        </div>
       )}
 
       {checkUploadStatus === "success" && checkUploadInfo && (
-        <div className="alert alert-success py-1 px-2 small mb-0">{checkUploadInfo}</div>
+        <div className="alert alert-success py-1 px-2 small mb-0">
+          {checkUploadInfo}
+        </div>
       )}
+
+      <PaymentReceiptModal
+        open={ocrModalOpen}
+        response={ocrResponse}
+        paymentStatus={pendingPaymentStatus}
+        submitting={confirmingReceipt}
+        onClose={() => setOcrModalOpen(false)}
+        onChangeFile={() => {
+          setOcrModalOpen(false);
+          fileInputRef.current?.click();
+        }}
+        onConfirm={handleConfirmOcrModal}
+      />
     </div>
   );
 };

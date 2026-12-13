@@ -23,6 +23,7 @@ export interface ReceiptCheckResponse {
   recognized_amount?: number | string | null;
   expected_amount?: number | string | null;
   new_balance?: number | null;
+  raw_text?: string | null;
 }
 
 interface SignupParticipantsListProps {

@@ -503,12 +503,35 @@ class FinanceService:
 
         amount_float = self._parse_amount(extracted_text)
         parsed_amount = _to_decimal_amount(amount_float)
+        receipt_number = self._extract_receipt_number(extracted_text)
+        clean_receipt_number = receipt_number.strip() if receipt_number else None
+        paid_at = self._parse_paid_at(extracted_text)
+
+        if parsed_amount is None and not clean_receipt_number:
+            reason = "Не удалось распознать сумму и номер чека."
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": None,
+                "receipt_number": None,
+                "raw_text": extracted_text,
+                "reason": reason,
+                "message": reason,
+            }
+
         if parsed_amount is None:
-            raise AppError(
-                "UNRECOGNIZED_AMOUNT",
-                "Не удалось распознать сумму в чеке.",
-                status_code=422,
-            )
+            reason = "Не удалось распознать сумму в чеке."
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": None,
+                "receipt_number": clean_receipt_number,
+                "raw_text": extracted_text,
+                "reason": reason,
+                "message": reason,
+            }
 
         expected_amount = await self._resolve_expected_game_amount(game_id)
         if expected_amount is not None and abs(parsed_amount - expected_amount) > AMOUNT_TOLERANCE:
@@ -521,20 +544,24 @@ class FinanceService:
                 "duplicate": False,
                 "extracted_amount": float(parsed_amount),
                 "expected_amount": float(expected_amount),
+                "receipt_number": clean_receipt_number,
+                "raw_text": extracted_text,
                 "reason": reason,
                 "message": reason,
             }
 
-        receipt_number = self._extract_receipt_number(extracted_text)
-        if not receipt_number:
-            raise AppError(
-                "MISSING_RECEIPT_NUMBER",
-                "Не удалось распознать номер чека.",
-                status_code=422,
-            )
-
-        clean_receipt_number = receipt_number.strip()
-        paid_at = self._parse_paid_at(extracted_text)
+        if not clean_receipt_number:
+            reason = "Не удалось распознать номер чека."
+            return {
+                "success": False,
+                "payment_status": "pending",
+                "duplicate": False,
+                "extracted_amount": float(parsed_amount),
+                "receipt_number": None,
+                "raw_text": extracted_text,
+                "reason": reason,
+                "message": reason,
+            }
 
         try:
             async with self.session.begin_nested():
@@ -563,6 +590,8 @@ class FinanceService:
                         "payment_status": "rejected",
                         "duplicate": True,
                         "receipt_number": clean_receipt_number,
+                        "extracted_amount": float(parsed_amount),
+                        "raw_text": extracted_text,
                         "existing_transaction": {
                             "id": str(duplicate.get("id", "")),
                             "amount": float(duplicate.get("amount") or 0.0),
@@ -607,6 +636,8 @@ class FinanceService:
                 "payment_status": "rejected",
                 "duplicate": True,
                 "receipt_number": clean_receipt_number,
+                "extracted_amount": float(parsed_amount),
+                "raw_text": extracted_text,
                 "reason": "Чек с таким номером уже был использован ранее",
                 "message": "Чек с таким номером уже был использован ранее",
             }
@@ -632,4 +663,5 @@ class FinanceService:
             },
             "receipt_number": clean_receipt_number,
             "extracted_amount": float(parsed_amount),
+            "raw_text": extracted_text,
         }

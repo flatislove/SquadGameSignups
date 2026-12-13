@@ -8,39 +8,73 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'community_role') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'community_role'
+    ) THEN
         CREATE TYPE public.community_role AS ENUM ('creator', 'administrator', 'member');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'game_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'game_status'
+    ) THEN
         CREATE TYPE public.game_status AS ENUM ('draft', 'scheduled', 'open', 'live', 'closed', 'cancelled');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'signup_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'signup_status'
+    ) THEN
         CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'cancelled');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'payment_status'
+    ) THEN
         CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'match_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'receipt_status'
+    ) THEN
+        CREATE TYPE public.receipt_status AS ENUM ('pending', 'verified', 'rejected');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'match_status'
+    ) THEN
         CREATE TYPE public.match_status AS ENUM ('pending', 'scheduled', 'live', 'finished');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'announcement_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'announcement_status'
+    ) THEN
         CREATE TYPE public.announcement_status AS ENUM ('draft', 'scheduled', 'published', 'cancelled');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'announcement_publish_mode') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'announcement_publish_mode'
+    ) THEN
         CREATE TYPE public.announcement_publish_mode AS ENUM ('immediate', 'scheduled');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'deposit_txn_type') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'deposit_txn_type'
+    ) THEN
         CREATE TYPE public.deposit_txn_type AS ENUM ('deposit', 'game_charge', 'refund', 'adjustment');
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'outbox_status') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'outbox_status'
+    ) THEN
         CREATE TYPE public.outbox_status AS ENUM ('pending', 'processing', 'sent', 'failed');
     END IF;
 END
@@ -506,10 +540,35 @@ CREATE INDEX IF NOT EXISTS ix_scoreboards_community_id
     WHERE community_id IS NOT NULL;
 
 -- ============================================================================
--- 8. GROUP DEPOSIT TRANSACTIONS
+-- 8. GROUP DEPOSIT TRANSACTIONS & PAYMENT RECEIPTS
 -- ============================================================================
 
 DROP TABLE IF EXISTS public.receipt_verifications CASCADE;
+
+CREATE TABLE IF NOT EXISTS public.payment_receipts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    file_name varchar(255) NOT NULL,
+    content_type varchar(128) NOT NULL,
+    file_size_bytes integer NOT NULL CHECK (file_size_bytes > 0),
+    file_sha256 varchar(64) NOT NULL,
+    expected_recipient varchar(256),
+    detected_recipient varchar(256),
+    amount numeric(12, 2),
+    extracted_text text,
+    status public.receipt_status NOT NULL DEFAULT 'pending',
+    rejection_reason varchar(256),
+    receipt_local_time timestamptz,
+    created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_payment_receipts_game_sha256 UNIQUE (game_id, file_sha256)
+);
+
+CREATE INDEX IF NOT EXISTS ix_payment_receipts_game_id
+    ON public.payment_receipts (game_id);
+
+CREATE INDEX IF NOT EXISTS ix_payment_receipts_game_status_created
+    ON public.payment_receipts (game_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -519,7 +578,7 @@ CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     txn_type public.deposit_txn_type NOT NULL DEFAULT 'deposit',
     game_id uuid REFERENCES public.games(id) ON DELETE SET NULL,
     game_signup_id uuid REFERENCES public.game_signups(id) ON DELETE SET NULL,
-    receipt_number text,
+    receipt_number varchar(64),
     paid_at timestamptz,
     notes text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
@@ -527,12 +586,16 @@ CREATE TABLE IF NOT EXISTS public.deposit_transactions (
 
 ALTER TABLE public.deposit_transactions
     DROP COLUMN IF EXISTS receipt_verification_id,
-    ADD COLUMN IF NOT EXISTS receipt_number text,
-    ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+    ADD COLUMN IF NOT EXISTS receipt_number varchar(64),
+    ADD COLUMN IF NOT EXISTS paid_at timestamptz,
+    ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_community_receipt
-    ON public.deposit_transactions (community_id, receipt_number)
-    WHERE receipt_number IS NOT NULL AND btrim(receipt_number) <> '';
+ALTER TABLE public.deposit_transactions
+    ALTER COLUMN receipt_number TYPE varchar(64),
+    ALTER COLUMN notes SET DEFAULT '',
+    ALTER COLUMN notes SET NOT NULL;
+
+DROP INDEX IF EXISTS public.uq_deposit_transactions_community_receipt;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_receipt_number_global
     ON public.deposit_transactions (receipt_number)
@@ -540,6 +603,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_receipt_number_global
 
 CREATE INDEX IF NOT EXISTS ix_deposit_transactions_player_id
     ON public.deposit_transactions (player_id);
+
+CREATE INDEX IF NOT EXISTS ix_deposit_transactions_community_player
+    ON public.deposit_transactions (community_id, player_id);
 
 -- ============================================================================
 -- 9. IDEMPOTENCY KEYS & TRANSACTIONAL OUTBOX
@@ -618,6 +684,7 @@ DECLARE
         'community_actions',
         'game_action_logs',
         'scoreboards',
+        'payment_receipts',
         'deposit_transactions',
         'idempotency_keys',
         'outbox_events'

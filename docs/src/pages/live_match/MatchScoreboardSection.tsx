@@ -25,6 +25,7 @@ export interface MatchScoreboardSectionProps {
   onChangeLeftTeam: (teamId: string) => void;
   onChangeRightTeam: (teamId: string) => void;
   onSwipeDelta: (side: "left" | "right", delta: number) => void;
+  showScoreboard?: boolean;
 }
 
 interface ScoreboardSwipeZoneProps {
@@ -226,6 +227,7 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
   onChangeLeftTeam,
   onChangeRightTeam,
   onSwipeDelta,
+  showScoreboard = true,
 }) => {
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -233,32 +235,34 @@ export const MatchScoreboardSection: React.FC<MatchScoreboardSectionProps> = ({
 
   return (
     <div data-bs-theme="dark" className="text-light">
-      <div className="row g-2 align-items-center mb-2">
-        <div className="col">
-          <ScoreboardSwipeZone
-            side="left"
-            label={getTeamName(leftTeamId) || "K1"}
-            value={scoreLeft}
-            anim={animLeft}
-            onSwipeDelta={onSwipeDelta}
-          />
+      {showScoreboard && (
+        <div className="row g-2 align-items-center mb-2">
+          <div className="col">
+            <ScoreboardSwipeZone
+              side="left"
+              label={getTeamName(leftTeamId) || "K1"}
+              value={scoreLeft}
+              anim={animLeft}
+              onSwipeDelta={onSwipeDelta}
+            />
+          </div>
+          <div
+            className="col-auto px-1 fs-4 text-body-secondary"
+            style={RUSSO_ONE_STYLE}
+          >
+            :
+          </div>
+          <div className="col">
+            <ScoreboardSwipeZone
+              side="right"
+              label={getTeamName(rightTeamId) || "K2"}
+              value={scoreRight}
+              anim={animRight}
+              onSwipeDelta={onSwipeDelta}
+            />
+          </div>
         </div>
-        <div
-          className="col-auto px-1 fs-4 text-body-secondary"
-          style={RUSSO_ONE_STYLE}
-        >
-          :
-        </div>
-        <div className="col">
-          <ScoreboardSwipeZone
-            side="right"
-            label={getTeamName(rightTeamId) || "K2"}
-            value={scoreRight}
-            anim={animRight}
-            onSwipeDelta={onSwipeDelta}
-          />
-        </div>
-      </div>
+      )}
 
       <div className="row g-2 mb-2">
         <div className="col-6">

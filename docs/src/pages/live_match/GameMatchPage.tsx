@@ -256,8 +256,8 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       )}
 
-      {scoreboardEnabled && (
-        <div className="flex-shrink-0 bg-dark border border-secondary rounded-3 p-2 mb-2">
+      <div className="flex-shrink-0 bg-dark border border-secondary rounded-3 p-2 mb-2">
+        {scoreboardEnabled ? (
           <MatchScoreboardSection
             teams={c.teams}
             leftTeamId={c.leftTeamId}
@@ -271,8 +271,41 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
             onChangeRightTeam={c.handleChangeRightTeam}
             onSwipeDelta={c.handleSwipeSide}
           />
-        </div>
-      )}
+        ) : (
+          <div className="row g-2 mb-2">
+            <div className="col-6">
+              <select
+                aria-label="Левая команда"
+                className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
+                style={RUSSO_ONE_STYLE}
+                value={c.leftTeamId}
+                onChange={(e) => c.handleChangeLeftTeam(e.target.value)}
+              >
+                {c.teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-6">
+              <select
+                aria-label="Правая команда"
+                className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
+                style={RUSSO_ONE_STYLE}
+                value={c.rightTeamId}
+                onChange={(e) => c.handleChangeRightTeam(e.target.value)}
+              >
+                {c.teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
 
       <div
         className="flex-grow-1 d-flex flex-column overflow-hidden bg-dark border border-secondary rounded-3 p-2"

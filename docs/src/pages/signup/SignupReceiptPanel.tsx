@@ -417,8 +417,8 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         {checkUploadStatus === "uploading"
           ? "Загрузка чека..."
           : currentPaymentStatus === "rejected"
-            ? "Загрузить новый чек (JPG/PNG/WebP/PDF)"
-            : "Загрузить чек (JPG/PNG/WebP/PDF)"}
+            ? "Загрузить новый чек (PDF)"
+            : "Загрузить чек (PDF)"}
       </button>
 
       {(checkFile || ocrResponse) && (

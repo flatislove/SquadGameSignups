@@ -143,7 +143,7 @@ async def on_start(message: Message) -> None:
         message.chat.id,
         message.from_user.id if message.from_user else None,
     )
-    await message.answer("Бот активен. Используйте меню или команды для работы с записями.")
+    await message.answer("🫡")
 
 
 @router.message(F.photo)

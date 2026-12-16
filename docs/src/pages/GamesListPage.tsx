@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SubScreen } from "../components/SubScreen";
 import {
@@ -16,7 +16,6 @@ import {
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../pages/live_match/matchPage.types";
-import { GameStartCard } from "./GameStartCard";
 import { GameStartConfirmModal } from "./GameStartConfirmModal";
 import {
   isGameFinished,
@@ -36,6 +35,126 @@ interface GamesListPageProps {
   onSelectGame: (game: GameSummaryItem) => void | Promise<void>;
   onOpenLiveGame?: (game: GameSummaryItem) => void | Promise<void>;
 }
+
+const LIVE_PULSE_STYLE_ID = "games-list-live-pulse-keyframes";
+
+function ensureLivePulseAnimation(): void {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(LIVE_PULSE_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = LIVE_PULSE_STYLE_ID;
+  style.textContent = `
+    @keyframes liveDotPulse {
+      0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      50% {
+        opacity: 0.25;
+        transform: scale(0.78);
+      }
+    }
+    .live-dot-blink {
+      animation: liveDotPulse 1.15s ease-in-out infinite;
+      transform-origin: center;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+interface GameRowItemProps {
+  game: GameSummaryItem;
+  mode: "started" | "ready";
+  disabled: boolean;
+  isBusy: boolean;
+  onSelect: (game: GameSummaryItem) => void;
+}
+
+const GameRowItem: React.FC<GameRowItemProps> = ({
+  game,
+  mode,
+  disabled,
+  isBusy,
+  onSelect,
+}) => {
+  const titleText = game.title?.trim() || `Игра от ${game.game_date}`;
+  const metaParts: string[] = [];
+  if (game.game_date) metaParts.push(game.game_date);
+  if (game.start_time) {
+    metaParts.push(
+      game.end_time ? `${game.start_time}–${game.end_time}` : game.start_time
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => onSelect(game)}
+      className="card bg-body-tertiary border-secondary-subtle rounded-3 text-start text-light p-0 w-100"
+      style={{
+        cursor: disabled ? "default" : "pointer",
+        opacity: disabled && !isBusy ? 0.65 : 1,
+      }}
+    >
+      <div className="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-3">
+        <div className="min-w-0 flex-grow-1">
+          <div className="fw-semibold text-truncate">{titleText}</div>
+          {metaParts.length > 0 && (
+            <div className="small text-body-secondary text-truncate">
+              {metaParts.join(" · ")}
+            </div>
+          )}
+        </div>
+
+        <div
+          className="d-inline-flex align-items-center justify-content-center flex-shrink-0"
+          style={{ width: "24px", height: "24px" }}
+        >
+          {isBusy ? (
+            <span
+              className="spinner-border spinner-border-sm text-light"
+              role="status"
+              aria-hidden="true"
+            />
+          ) : mode === "started" ? (
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              aria-label="Игра идёт"
+              role="img"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                r="5.5"
+                fill="#ef4444"
+                className="live-dot-blink"
+              />
+            </svg>
+          ) : (
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-label="Открыть игру"
+              role="img"
+            >
+              <path d="M5 12h14" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+};
 
 export const GamesListPage: React.FC<GamesListPageProps> = ({
   apiBaseUrl,
@@ -69,9 +188,15 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
     useState<GameSummaryItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     ensureRussoOneFontLoaded();
+    ensureLivePulseAnimation();
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -138,7 +263,9 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
         await onSelectGame(game);
       }
     } finally {
-      setOpeningGameId(null);
+      if (isMountedRef.current) {
+        setOpeningGameId(null);
+      }
     }
   };
 
@@ -159,17 +286,23 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
         body: { status: "live" },
       });
 
+      if (!isMountedRef.current) return;
       setPendingStartGame(null);
       setActionSuccess(`Игра «${target.title || target.game_date}» запущена`);
       await invalidateGameQueries(target.id);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setActionError(
         err instanceof Error ? err.message : "Не удалось запустить игру"
       );
     } finally {
-      setStartingGameId(null);
+      if (isMountedRef.current) {
+        setStartingGameId(null);
+      }
     }
   };
+
+  const isAnyActionInProgress = Boolean(openingGameId || startingGameId);
 
   return (
     <SubScreen title="Игры" onBack={onBack}>
@@ -236,17 +369,13 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
               ) : (
                 <div className="d-grid gap-2">
                   {startedGames.map((g) => (
-                    <GameStartCard
+                    <GameRowItem
                       key={g.id}
                       game={g}
                       mode="started"
-                      canManage={canManage}
-                      isOpening={openingGameId === g.id}
-                      isStarting={startingGameId === g.id}
-                      isAnyOpening={Boolean(openingGameId)}
-                      isAnyStarting={Boolean(startingGameId)}
-                      onOpenLiveGame={(game) => void handleOpenLiveGameClick(game)}
-                      onRequestStartGame={setPendingStartGame}
+                      disabled={!canManage || isAnyActionInProgress}
+                      isBusy={openingGameId === g.id}
+                      onSelect={(game) => void handleOpenLiveGameClick(game)}
                     />
                   ))}
                 </div>
@@ -269,17 +398,13 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
               ) : (
                 <div className="d-grid gap-2">
                   {readyToStartGames.map((g) => (
-                    <GameStartCard
+                    <GameRowItem
                       key={g.id}
                       game={g}
                       mode="ready"
-                      canManage={canManage}
-                      isOpening={openingGameId === g.id}
-                      isStarting={startingGameId === g.id}
-                      isAnyOpening={Boolean(openingGameId)}
-                      isAnyStarting={Boolean(startingGameId)}
-                      onOpenLiveGame={(game) => void handleOpenLiveGameClick(game)}
-                      onRequestStartGame={setPendingStartGame}
+                      disabled={!canManage || isAnyActionInProgress}
+                      isBusy={startingGameId === g.id}
+                      onSelect={(game) => setPendingStartGame(game)}
                     />
                   ))}
                 </div>

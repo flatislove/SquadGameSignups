@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -31,11 +31,7 @@ interface MenuItemConfig {
   icon: MenuIconName;
   badgeText?: string;
   managerOnly?: boolean;
-  deniedHint?: string;
 }
-
-const MANAGER_ONLY_HINT =
-  "Недостаточно прав: доступно только организатору и администратору";
 
 const MENU_ITEMS: MenuItemConfig[] = [
   {
@@ -59,14 +55,12 @@ const MENU_ITEMS: MenuItemConfig[] = [
     label: "Управление",
     icon: "management",
     managerOnly: true,
-    deniedHint: MANAGER_ONLY_HINT,
   },
   {
     section: "settings",
     label: "Настройки",
     icon: "settings",
     managerOnly: true,
-    deniedHint: MANAGER_ONLY_HINT,
   },
 ];
 
@@ -174,22 +168,13 @@ export const MenuPage: React.FC<MenuPageProps> = ({
   onSelectSection,
 }) => {
   const isManager = isManagerRole(community.role);
-  const [deniedMessage, setDeniedMessage] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
-  useEffect(() => {
-    setDeniedMessage(null);
-  }, [community.id]);
-
   const handleSelect = (item: MenuItemConfig, locked: boolean) => {
-    if (locked) {
-      setDeniedMessage(item.deniedHint ?? MANAGER_ONLY_HINT);
-      return;
-    }
-    setDeniedMessage(null);
+    if (locked) return;
     onSelectSection(item.section);
   };
 
@@ -200,15 +185,6 @@ export const MenuPage: React.FC<MenuPageProps> = ({
         className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
       >
         <div className="card-body p-3">
-          {deniedMessage && (
-            <div
-              className="alert alert-warning py-2 px-3 small mb-3"
-              role="alert"
-            >
-              {deniedMessage}
-            </div>
-          )}
-
           <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
             {MENU_ITEMS.map((item) => {
               const locked = Boolean(item.managerOnly && !isManager);
@@ -218,7 +194,6 @@ export const MenuPage: React.FC<MenuPageProps> = ({
                     type="button"
                     disabled={locked}
                     aria-disabled={locked}
-                    title={locked ? item.deniedHint : undefined}
                     className="btn text-uppercase text-start px-3 d-flex justify-content-between align-items-center gap-2"
                     style={{
                       ...PRIMARY_BTN_STYLE,
@@ -257,11 +232,6 @@ export const MenuPage: React.FC<MenuPageProps> = ({
                       {locked ? <LockIcon /> : <ChevronRightIcon />}
                     </span>
                   </button>
-                  {locked && item.deniedHint && (
-                    <div className="small text-body-secondary px-1">
-                      {item.deniedHint}
-                    </div>
-                  )}
                 </div>
               );
             })}

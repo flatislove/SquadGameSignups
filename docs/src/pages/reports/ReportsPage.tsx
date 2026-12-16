@@ -13,6 +13,7 @@ import {
 } from "../../pages/live_match/matchPage.types";
 import { GameReportDetailsPage } from "./GameReportDetailsPage";
 import type {
+  CommunityActionStatItem,
   PersonalReportStats,
   ReportGameSummary,
   ReportsOverviewData,
@@ -32,6 +33,13 @@ interface LiveMatchBannerInfo {
   gameId: string;
   opponent: string;
   link: string;
+}
+
+interface OverviewStatsViewModel extends PersonalReportStats {
+  totalGamesCount: number;
+  wins: number;
+  losses: number;
+  communityActions: CommunityActionStatItem[];
 }
 
 const LIVE_DOT_STYLE_ID = "live-match-pulse-dot-style";
@@ -59,25 +67,139 @@ function ensureLiveDotPulseAnimation(): void {
   document.head.appendChild(style);
 }
 
-function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverviewData {
+function readNumericStat(obj: Record<string, unknown>, keys: string[]): number {
+  for (const key of keys) {
+    const val = obj[key];
+    if (val !== undefined && val !== null && val !== "") {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return 0;
+}
+
+function parseActionCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : 0;
+  }
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const num = Number(obj.count ?? obj.total ?? obj.value ?? 0);
+    return Number.isFinite(num) ? num : 0;
+  }
+  return 0;
+}
+
+function normalizeCommunityActions(
+  raw: Record<string, unknown>,
+  statsRaw: Record<string, unknown>,
+): CommunityActionStatItem[] {
+  const source =
+    raw.community_actions ??
+    raw.communityActions ??
+    statsRaw.community_actions ??
+    statsRaw.communityActions ??
+    statsRaw.actions ??
+    statsRaw.action_breakdown ??
+    statsRaw.actionBreakdown ??
+    [];
+
+  const merged = new Map<string, number>();
+
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const title = String(
+        obj.title ?? obj.name ?? obj.action_title ?? obj.label ?? "",
+      ).trim();
+      if (!title) continue;
+      const count = parseActionCount(obj.count ?? obj.total ?? obj.value ?? 0);
+      merged.set(title, (merged.get(title) ?? 0) + count);
+    }
+  } else if (source && typeof source === "object") {
+    for (const [key, val] of Object.entries(source as Record<string, unknown>)) {
+      const title = String(key).trim();
+      if (!title) continue;
+      merged.set(title, (merged.get(title) ?? 0) + parseActionCount(val));
+    }
+  }
+
+  return Array.from(merged.entries()).map(([title, count]) => ({
+    title,
+    count,
+  }));
+}
+
+function normalizeReportsOverview(
+  raw: Record<string, unknown>,
+): ReportsOverviewData & { viewStats: OverviewStatsViewModel } {
   const statsRaw = (raw.personal_stats ??
     raw.personalStats ??
     raw.stats ??
     {}) as Record<string, unknown>;
 
-  const gamesCount =
-    Number(statsRaw.games_count ?? statsRaw.gamesCount ?? statsRaw.days_count ?? 0) ||
-    0;
-  const rawWinRate =
-    Number(statsRaw.win_rate ?? statsRaw.winRate ?? statsRaw.winrate ?? 0) || 0;
-  const winRate = rawWinRate > 0 && rawWinRate <= 1 ? rawWinRate * 100 : rawWinRate;
+  const gamesCount = readNumericStat(statsRaw, [
+    "games_count",
+    "gamesCount",
+    "days_count",
+    "daysCount",
+  ]);
+  const wins = readNumericStat(statsRaw, ["wins", "win_count", "winCount"]);
+  const losses = readNumericStat(statsRaw, ["losses", "loss_count", "lossCount"]);
+  const explicitTotalGames = readNumericStat(statsRaw, [
+    "total_games",
+    "totalGames",
+    "matches_count",
+    "matchesCount",
+  ]);
+  const totalGamesCount =
+    explicitTotalGames > 0
+      ? explicitTotalGames
+      : wins + losses > 0
+        ? wins + losses
+        : gamesCount;
+
+  const rawWinRate = readNumericStat(statsRaw, [
+    "win_rate",
+    "winRate",
+    "winrate",
+  ]);
+  const computedWinRate =
+    rawWinRate > 0
+      ? rawWinRate <= 1
+        ? rawWinRate * 100
+        : rawWinRate
+      : wins + losses > 0
+        ? (wins / (wins + losses)) * 100
+        : 0;
+
+  const communityActions = normalizeCommunityActions(raw, statsRaw);
+
   const lastVisitRaw =
     statsRaw.last_visit_date ?? statsRaw.lastVisitDate ?? statsRaw.last_visit ?? null;
 
   const personalStats: PersonalReportStats = {
     gamesCount,
-    winRate,
-    lastVisitDate: typeof lastVisitRaw === "string" && lastVisitRaw ? lastVisitRaw : null,
+    winRate: computedWinRate,
+    lastVisitDate:
+      typeof lastVisitRaw === "string" && lastVisitRaw ? lastVisitRaw : null,
+    totalGamesCount,
+    wins,
+    losses,
+    communityActions,
+  };
+
+  const viewStats: OverviewStatsViewModel = {
+    ...personalStats,
+    totalGamesCount,
+    wins,
+    losses,
+    communityActions,
   };
 
   const gamesListRaw = Array.isArray(raw.games)
@@ -105,7 +227,7 @@ function normalizeReportsOverview(raw: Record<string, unknown>): ReportsOverview
     };
   });
 
-  return { personalStats, games };
+  return { personalStats, viewStats, games };
 }
 
 function extractWorkspaceLiveBanner(
@@ -151,9 +273,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   activeGameId,
   activeWorkspace,
   onBack,
-  onOpenLiveMatch,
 }) => {
-  const [overview, setOverview] = useState<ReportsOverviewData | null>(null);
+  const [overview, setOverview] = useState<
+    (ReportsOverviewData & { viewStats: OverviewStatsViewModel }) | null
+  >(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [liveMatchInfo, setLiveMatchInfo] = useState<LiveMatchBannerInfo | null>(
@@ -182,20 +305,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     setReloadTick((prev) => prev + 1);
   }, []);
 
-  const handleOpenLiveClick = useCallback(
+  const handleOpenLiveReportClick = useCallback(
     (info: LiveMatchBannerInfo) => {
-      if (onOpenLiveMatch) {
-        onOpenLiveMatch({ gameId: info.gameId, link: info.link });
-        return;
-      }
-      if (!info.link) return;
-      if (info.link.startsWith("#")) {
-        window.location.hash = info.link;
-      } else {
-        window.location.assign(info.link);
+      const targetGameId = info.gameId || overview?.games[0]?.id || "";
+      if (targetGameId) {
+        setSelectedGameId(targetGameId);
       }
     },
-    [onOpenLiveMatch]
+    [overview]
   );
 
   useEffect(() => {
@@ -302,9 +419,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     );
   }
 
-  const stats = overview?.personalStats ?? {
+  const stats: OverviewStatsViewModel = overview?.viewStats ?? {
     gamesCount: 0,
+    totalGamesCount: 0,
     winRate: 0,
+    wins: 0,
+    losses: 0,
+    communityActions: [],
     lastVisitDate: null,
   };
   const games = overview?.games ?? [];
@@ -356,9 +477,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   type="button"
                   className="btn btn-sm d-inline-flex align-items-center justify-content-center gap-1 text-uppercase"
                   style={PRIMARY_BTN_STYLE}
-                  aria-label="Перейти на страницу лайв-игры"
-                  title="Перейти на страницу лайв-игры"
-                  onClick={() => handleOpenLiveClick(liveMatchInfo)}
+                  aria-label="Открыть лайв-отчёт"
+                  title="Открыть лайв-отчёт"
+                  onClick={() => handleOpenLiveReportClick(liveMatchInfo)}
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -376,15 +497,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
                   <span>Лайв</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary text-uppercase"
-                  style={RUSSO_ONE_STYLE}
-                  onClick={() => setLiveMatchInfo(null)}
-                >
-                  Скрыть
                 </button>
               </div>
             </div>
@@ -426,12 +538,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 Общая личная статистика
               </div>
               <div className="card-body p-3">
-                <div className="row g-2 text-center">
+                <div className="row g-2 text-center mb-2">
                   <div className="col-4">
                     <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
                       <div className="card-body p-2 d-flex flex-column justify-content-center">
                         <div className="small text-body-secondary mb-1">
-                          Игр / дней
+                          Всего игр
                         </div>
                         <div
                           className="fs-5 lh-1"
@@ -441,7 +553,27 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                             fontVariantNumeric: "tabular-nums",
                           }}
                         >
-                          {stats.gamesCount}
+                          {stats.totalGamesCount}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="col-4">
+                    <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
+                      <div className="card-body p-2 d-flex flex-column justify-content-center">
+                        <div className="small text-body-secondary mb-1">
+                          Победы / Поражения
+                        </div>
+                        <div
+                          className="fs-5 lh-1"
+                          style={{
+                            ...RUSSO_ONE_STYLE,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          <span style={{ color: "#4ade80" }}>{stats.wins}</span>
+                          <span className="text-body-secondary"> / </span>
+                          <span style={{ color: "#f87171" }}>{stats.losses}</span>
                         </div>
                       </div>
                     </div>
@@ -465,26 +597,36 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div className="col-4">
-                    <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
-                      <div className="card-body p-2 d-flex flex-column justify-content-center">
-                        <div className="small text-body-secondary mb-1">
-                          Последний визит
-                        </div>
-                        <div
-                          className="fs-6 lh-1 text-truncate"
-                          style={{
-                            ...RUSSO_ONE_STYLE,
-                            color: "#f8f9fa",
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {stats.lastVisitDate || "—"}
+                </div>
+
+                {stats.communityActions.length > 0 && (
+                  <div className="row g-2 text-center">
+                    {stats.communityActions.map((action) => (
+                      <div key={action.title} className="col-6 col-sm-4">
+                        <div className="card bg-dark text-light border border-secondary-subtle rounded-3 h-100">
+                          <div className="card-body p-2 d-flex flex-column justify-content-center">
+                            <div
+                              className="small text-body-secondary mb-1 text-truncate"
+                              title={action.title}
+                            >
+                              {action.title}
+                            </div>
+                            <div
+                              className="fs-5 lh-1"
+                              style={{
+                                ...RUSSO_ONE_STYLE,
+                                color: "#f8f9fa",
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {action.count}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    ))}
                   </div>
-                </div>
+                )}
               </div>
             </div>
 

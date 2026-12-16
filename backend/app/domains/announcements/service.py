@@ -54,6 +54,7 @@ class AnnouncementsService:
             venues_repo=self.venues_repo,
             count_signups=self._count_active_signups,
             send_or_edit=self.publisher.send_or_edit,
+            count_signup_breakdown=self._count_signup_breakdown,
         )
 
     async def _count_signup_breakdown(self, game_id: UUID) -> tuple[int, int]:
@@ -277,6 +278,8 @@ class AnnouncementsService:
                     created_by_user_id=author.id,
                     status="draft" if publish_now else "scheduled",
                     publish_mode=normalized_mode,
+                    title=clean_title,
+                    body=description_text,
                 )
                 logger.info(
                     "Created announcement record announcement_id=%s game_id=%s target_chat_id=%s publish_now=%s",
@@ -411,7 +414,14 @@ class AnnouncementsService:
             payload.publish_at if payload.publish_at is not None else getattr(game, "publish_at", None)
         )
 
-        values: dict[str, Any] = {"publish_mode": mode}
+        description_text = extract_description(payload)
+        announcement_title = ((payload.title or game.title) or "").strip()
+
+        values: dict[str, Any] = {
+            "publish_mode": mode,
+            "title": announcement_title,
+            "body": description_text,
+        }
         if payload.target_chat_id is not None:
             values["target_chat_id"] = payload.target_chat_id
         if mode == "scheduled":
@@ -474,10 +484,8 @@ class AnnouncementsService:
             else (str(preset.get("payment_details") or "") if preset is not None else None)
         )
 
-        description_text = extract_description(payload)
         venue_id = getattr(payload, "venue_id", None) or game.venue_id
         venue_name, venue_map_link = await self._get_venue_info(game.community_id, venue_id)
-        announcement_title = ((payload.title or game.title) or "").strip()
         text_value = build_announcement_text(
             title=announcement_title,
             game=game,
@@ -563,8 +571,11 @@ class AnnouncementsService:
         confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
         signups_count = confirmed_count + reserve_count
 
+        saved_title = (getattr(announcement, "title", None) or game.title or "").strip()
+        saved_body = str(getattr(announcement, "body", None) or "")
+
         message = build_announcement_text(
-            title=(game.title or "").strip(),
+            title=saved_title,
             game=game,
             player_limit=player_limit,
             signups_count=signups_count,
@@ -573,6 +584,7 @@ class AnnouncementsService:
             payment_details=payment_details,
             venue_name=venue_name,
             venue_map_link=venue_map_link,
+            body=saved_body,
         )
         logger.info(
             "Refreshing announcement signups for game_id=%s announcement_id=%s signups_count=%s (confirmed=%s, reserve=%s)",
@@ -582,7 +594,7 @@ class AnnouncementsService:
             confirmed_count,
             reserve_count,
         )
-        announcement.published_messages = await self.publisher.send_or_edit(
+        updated_messages = await self.publisher.send_or_edit(
             announcement,
             message,
             reply_markup=build_signup_keyboard(game),
@@ -590,6 +602,15 @@ class AnnouncementsService:
             player_limit=player_limit,
             reserve_count=reserve_count,
         )
+        if hasattr(self.repo, "update_announcement"):
+            await self.repo.update_announcement(
+                announcement,
+                published_messages=updated_messages,
+                status="published",
+            )
+        else:
+            announcement.published_messages = updated_messages
+            announcement.status = "published"
         await self.session.flush()
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:

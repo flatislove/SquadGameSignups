@@ -164,6 +164,7 @@ class ReportsService:
                 attended_dates.append(g_date)
 
         wins = 0
+        losses = 0
         decided_matches = 0
         for match in matches:
             gid = str(match.get("game_id") or "").strip()
@@ -178,10 +179,46 @@ class ReportsService:
                 decided_matches += 1
                 if winner in user_team_ids:
                     wins += 1
+                else:
+                    losses += 1
+
+        action_counts: Dict[str, int] = defaultdict(int)
+        if clean_user_player_id:
+            for gid in participated_game_ids:
+                try:
+                    logs = await self._repo.get_game_action_logs(gid)
+                except Exception:
+                    continue
+                for log in logs:
+                    if str(log.get("player_id") or "").strip() != clean_user_player_id:
+                        continue
+                    details = log.get("details") if isinstance(log.get("details"), dict) else {}
+                    title = _normalize_name(
+                        log.get("action_title") or details.get("action_title"),
+                        "",
+                    )
+                    if title:
+                        action_counts[title] += 1
+
+        community_actions = [
+            {"title": title, "count": count}
+            for title, count in sorted(action_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+        ]
 
         games_count = len(participated_game_ids)
+        total_games = len(games)
         win_rate = round((wins / decided_matches) * 100.0, 1) if decided_matches > 0 else 0.0
         last_visit_date = max(attended_dates) if attended_dates else None
+
+        personal_stats = PersonalReportStatsOut(
+            games_count=games_count,
+            win_rate=win_rate,
+            last_visit_date=last_visit_date,
+        )
+        object.__setattr__(personal_stats, "total_games", total_games)
+        object.__setattr__(personal_stats, "wins", wins)
+        object.__setattr__(personal_stats, "losses", losses)
+        object.__setattr__(personal_stats, "community_actions", community_actions)
 
         game_summaries: List[ReportGameSummaryOut] = []
         for g in games:
@@ -204,11 +241,7 @@ class ReportsService:
             )
 
         return ReportsOverviewOut(
-            personal_stats=PersonalReportStatsOut(
-                games_count=games_count,
-                win_rate=win_rate,
-                last_visit_date=last_visit_date,
-            ),
+            personal_stats=personal_stats,
             games=game_summaries,
         )
 

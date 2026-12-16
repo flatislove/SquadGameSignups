@@ -26,8 +26,17 @@ def _normalize_optional_str(value: object) -> object:
     return value
 
 
+class CommunityActionStatOut(_ReportBaseSchema):
+    title: str
+    count: int = Field(default=0, ge=0)
+
+
 class PersonalReportStatsOut(_ReportBaseSchema):
     games_count: int = Field(default=0, ge=0)
+    total_games: int = Field(default=0, ge=0)
+    wins: int = Field(default=0, ge=0)
+    losses: int = Field(default=0, ge=0)
+    community_actions: List[CommunityActionStatOut] = Field(default_factory=list)
     win_rate: float = Field(default=0.0, ge=0.0, le=100.0)
     last_visit_date: Optional[str] = None
 

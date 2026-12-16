@@ -13,6 +13,18 @@ _SIGNUP_LINE_RE = re.compile(
     r"^Основной список:\s*\d+/\d+;\s*Резерв:\s*\d+\s*$",
     re.MULTILINE,
 )
+_SLOTS_LINE_RE = re.compile(
+    r"^👥\s*Слотов:\s*\d+/\d+\s*$",
+    re.MULTILINE,
+)
+_SIGNUPS_COUNT_LINE_RE = re.compile(
+    r"^👥\s*Записалось:\s*\d+\s*$",
+    re.MULTILINE,
+)
+_RESERVE_LINE_RE = re.compile(
+    r"^⏳\s*Резерв:\s*\d+\s*$",
+    re.MULTILINE,
+)
 
 
 def format_signup_summary_line(
@@ -34,19 +46,64 @@ def inject_signup_summary(
     player_limit: int | None = None,
     reserve_count: int | None = None,
 ) -> str:
-    if confirmed_count is None or player_limit is None or reserve_count is None:
+    if confirmed_count is None or reserve_count is None:
+        return text_value
+
+    confirmed = max(0, int(confirmed_count))
+    reserve = max(0, int(reserve_count))
+
+    if _SIGNUP_LINE_RE.search(text_value):
+        limit = max(0, int(player_limit)) if player_limit is not None else 0
+        summary_line = format_signup_summary_line(
+            confirmed_count=confirmed,
+            player_limit=limit,
+            reserve_count=reserve,
+        )
+        return _SIGNUP_LINE_RE.sub(summary_line, text_value, count=1)
+
+    has_slots_format = bool(
+        _SLOTS_LINE_RE.search(text_value) or _SIGNUPS_COUNT_LINE_RE.search(text_value)
+    )
+    if has_slots_format:
+        updated = text_value
+        total_active = confirmed + reserve
+        if player_limit is not None and int(player_limit) > 0:
+            slots_line = f"👥 Слотов: {total_active}/{int(player_limit)}"
+            if _SLOTS_LINE_RE.search(updated):
+                updated = _SLOTS_LINE_RE.sub(slots_line, updated, count=1)
+            elif _SIGNUPS_COUNT_LINE_RE.search(updated):
+                updated = _SIGNUPS_COUNT_LINE_RE.sub(slots_line, updated, count=1)
+        else:
+            count_line = f"👥 Записалось: {total_active}"
+            if _SIGNUPS_COUNT_LINE_RE.search(updated):
+                updated = _SIGNUPS_COUNT_LINE_RE.sub(count_line, updated, count=1)
+            elif _SLOTS_LINE_RE.search(updated):
+                updated = _SLOTS_LINE_RE.sub(count_line, updated, count=1)
+
+        if reserve > 0:
+            reserve_line = f"⏳ Резерв: {reserve}"
+            if _RESERVE_LINE_RE.search(updated):
+                updated = _RESERVE_LINE_RE.sub(reserve_line, updated, count=1)
+            elif _SLOTS_LINE_RE.search(updated):
+                updated = _SLOTS_LINE_RE.sub(f"{slots_line}\n{reserve_line}", updated, count=1)
+        elif _RESERVE_LINE_RE.search(updated):
+            updated = re.sub(r"\n?^⏳\s*Резерв:\s*\d+\s*$", "", updated, count=1, flags=re.MULTILINE)
+        return updated
+
+    if player_limit is None:
         return text_value
 
     summary_line = format_signup_summary_line(
-        confirmed_count=confirmed_count,
-        player_limit=player_limit,
-        reserve_count=reserve_count,
+        confirmed_count=confirmed,
+        player_limit=int(player_limit),
+        reserve_count=reserve,
     )
-    if _SIGNUP_LINE_RE.search(text_value):
-        return _SIGNUP_LINE_RE.sub(summary_line, text_value, count=1)
-
     base = text_value.rstrip()
     return f"{base}\n\n{summary_line}" if base else summary_line
+
+
+def _is_not_modified_error(exc: Exception) -> bool:
+    return "message is not modified" in str(exc).lower()
 
 
 class AnnouncementPublisher:
@@ -69,7 +126,11 @@ class AnnouncementPublisher:
                 announcement.id,
                 announcement.target_chat_id,
             )
-            raise AppError("BOT_UNAVAILABLE", "Telegram bot instance is not configured", status_code=503)
+            raise AppError(
+                "BOT_UNAVAILABLE",
+                "Telegram bot instance is not configured",
+                status_code=503,
+            )
 
         rendered_text = inject_signup_summary(
             text_value,
@@ -78,9 +139,20 @@ class AnnouncementPublisher:
             reserve_count=reserve_count,
         )
 
-        saved = announcement.published_messages if isinstance(announcement.published_messages, list) else []
-        messages = [item for item in saved if isinstance(item, dict)]
+        saved = (
+            announcement.published_messages
+            if isinstance(announcement.published_messages, list)
+            else []
+        )
+        messages: list[dict[str, int]] = []
         target_chat_id = int(announcement.target_chat_id)
+
+        for item in saved:
+            if not isinstance(item, dict) or item.get("message_id") is None:
+                continue
+            msg_chat_id = int(item.get("chat_id") or target_chat_id)
+            msg_id = int(item["message_id"])
+            messages.append({"chat_id": msg_chat_id, "message_id": msg_id})
 
         if messages:
             first = messages[0]
@@ -88,12 +160,12 @@ class AnnouncementPublisher:
                 logger.info(
                     "Editing existing announcement message announcement_id=%s chat_id=%s message_id=%s",
                     announcement.id,
-                    first.get("chat_id"),
-                    first.get("message_id"),
+                    first["chat_id"],
+                    first["message_id"],
                 )
                 await self.bot.edit_message_text(
-                    chat_id=int(first["chat_id"]),
-                    message_id=int(first["message_id"]),
+                    chat_id=first["chat_id"],
+                    message_id=first["message_id"],
                     text=rendered_text,
                     parse_mode="HTML",
                     reply_markup=reply_markup,
@@ -101,15 +173,24 @@ class AnnouncementPublisher:
                 logger.info(
                     "Successfully edited announcement message announcement_id=%s message_id=%s",
                     announcement.id,
-                    first.get("message_id"),
+                    first["message_id"],
                 )
                 return messages
             except Exception as edit_exc:
+                if _is_not_modified_error(edit_exc):
+                    logger.debug(
+                        "Announcement message unchanged announcement_id=%s chat_id=%s message_id=%s",
+                        announcement.id,
+                        first["chat_id"],
+                        first["message_id"],
+                    )
+                    return messages
+
                 logger.warning(
                     "Failed to edit announcement message announcement_id=%s chat_id=%s message_id=%s (%s: %s); sending replacement",
                     announcement.id,
-                    first.get("chat_id"),
-                    first.get("message_id"),
+                    first["chat_id"],
+                    first["message_id"],
                     type(edit_exc).__name__,
                     edit_exc,
                     exc_info=True,
@@ -123,7 +204,11 @@ class AnnouncementPublisher:
                 len(rendered_text),
                 reply_markup is not None,
             )
-            logger.debug("Announcement HTML text for announcement_id=%s: %s", announcement.id, rendered_text)
+            logger.debug(
+                "Announcement HTML text for announcement_id=%s: %s",
+                announcement.id,
+                rendered_text,
+            )
             sent = await self.bot.send_message(
                 chat_id=target_chat_id,
                 text=rendered_text,

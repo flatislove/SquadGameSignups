@@ -152,6 +152,10 @@ def build_announcement_text(
 ) -> str:
     lines: list[str] = []
 
+    clean_title = (title or "").strip()
+    if clean_title:
+        lines.append(f"<b>{html.escape(clean_title)}</b>")
+
     if game.game_date is not None:
         lines.append(f"📅 Дата: {game.game_date.isoformat()}")
     if game.start_time is not None and game.end_time is not None:

@@ -11,6 +11,10 @@ import {
 import { MatchPlayersAndLogSection } from "./MatchPlayersAndLogSection";
 import { MatchScoreboardSection } from "./MatchScoreboardSection";
 import { useMatchTrackerController } from "./useMatchTrackerController";
+import {
+  COMMUNITY_SETTINGS_UPDATED_EVENT,
+  getScoreboardConfig,
+} from "../../shared/scoreboard-settings";
 
 export type { GameMatchPageProps } from "./matchPage.types";
 
@@ -35,7 +39,11 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     initialWorkspace,
   });
 
+  const resolvedCommunityId = String(communityId ?? "");
   const [justPublished, setJustPublished] = useState(false);
+  const [scoreboardEnabled, setScoreboardEnabled] = useState<boolean>(
+    () => getScoreboardConfig(resolvedCommunityId).scoreboardEnabled,
+  );
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -45,6 +53,38 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const syncScoreboardFlag = () => {
+      setScoreboardEnabled(
+        getScoreboardConfig(resolvedCommunityId).scoreboardEnabled,
+      );
+    };
+    syncScoreboardFlag();
+
+    const handleSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ communityId?: string }>).detail;
+      if (!detail?.communityId || detail.communityId === resolvedCommunityId) {
+        syncScoreboardFlag();
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (!event.key || event.key.endsWith(`_${resolvedCommunityId}`)) {
+        syncScoreboardFlag();
+      }
+    };
+
+    window.addEventListener(COMMUNITY_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(
+        COMMUNITY_SETTINGS_UPDATED_EVENT,
+        handleSettingsUpdated,
+      );
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [resolvedCommunityId]);
 
   useEffect(() => {
     if (!c.liveTableStatus || c.isPublishingLiveTable) return;
@@ -216,21 +256,23 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
         </div>
       )}
 
-      <div className="flex-shrink-0 bg-dark border border-secondary rounded-3 p-2 mb-2">
-        <MatchScoreboardSection
-          teams={c.teams}
-          leftTeamId={c.leftTeamId}
-          rightTeamId={c.rightTeamId}
-          scoreLeft={c.scoreLeft}
-          scoreRight={c.scoreRight}
-          animLeft={c.animLeft}
-          animRight={c.animRight}
-          getTeamName={c.getTeamName}
-          onChangeLeftTeam={c.handleChangeLeftTeam}
-          onChangeRightTeam={c.handleChangeRightTeam}
-          onSwipeDelta={c.handleSwipeSide}
-        />
-      </div>
+      {scoreboardEnabled && (
+        <div className="flex-shrink-0 bg-dark border border-secondary rounded-3 p-2 mb-2">
+          <MatchScoreboardSection
+            teams={c.teams}
+            leftTeamId={c.leftTeamId}
+            rightTeamId={c.rightTeamId}
+            scoreLeft={c.scoreLeft}
+            scoreRight={c.scoreRight}
+            animLeft={c.animLeft}
+            animRight={c.animRight}
+            getTeamName={c.getTeamName}
+            onChangeLeftTeam={c.handleChangeLeftTeam}
+            onChangeRightTeam={c.handleChangeRightTeam}
+            onSwipeDelta={c.handleSwipeSide}
+          />
+        </div>
+      )}
 
       <div
         className="flex-grow-1 d-flex flex-column overflow-hidden bg-dark border border-secondary rounded-3 p-2"

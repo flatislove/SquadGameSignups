@@ -32,11 +32,39 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
   onOpenLiveGame,
   onRequestStartGame,
 }) => {
-  const liveAllowed = canManage && mode === "started";
+  const isStartedMode = mode === "started";
+  const isCardActionAllowed = canManage && (isStartedMode ? !isAnyOpening : !isAnyStarting);
   const venueName = getGameVenueName(g);
 
+  const triggerCardAction = () => {
+    if (!isCardActionAllowed) return;
+    if (isStartedMode) {
+      onOpenLiveGame(g);
+    } else {
+      onRequestStartGame(g);
+    }
+  };
+
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!isCardActionAllowed) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      triggerCardAction();
+    }
+  };
+
   return (
-    <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 p-3">
+    <div
+      role={isCardActionAllowed ? "button" : undefined}
+      tabIndex={isCardActionAllowed ? 0 : undefined}
+      className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 p-3"
+      style={{
+        cursor: isCardActionAllowed ? "pointer" : "default",
+        userSelect: "none",
+      }}
+      onClick={triggerCardAction}
+      onKeyDown={handleCardKeyDown}
+    >
       <div className="d-flex justify-content-between align-items-start gap-2">
         <div className="flex-grow-1 min-w-0">
           <div className="d-flex align-items-center flex-wrap gap-2">
@@ -50,10 +78,9 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
               className="badge border text-uppercase"
               style={{
                 ...RUSSO_ONE_STYLE,
-                backgroundColor:
-                  mode === "started" ? ACCENT_COLOR : DARK_INK_COLOR,
-                borderColor: mode === "started" ? DARK_INK_COLOR : "#6c757d",
-                color: mode === "started" ? DARK_INK_COLOR : ACCENT_COLOR,
+                backgroundColor: isStartedMode ? ACCENT_COLOR : DARK_INK_COLOR,
+                borderColor: isStartedMode ? DARK_INK_COLOR : "#6c757d",
+                color: isStartedMode ? DARK_INK_COLOR : ACCENT_COLOR,
               }}
             >
               {formatGameStatus(g.status)}
@@ -85,7 +112,7 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-shrink-0">
-          {mode === "started" ? (
+          {isStartedMode ? (
             <button
               type="button"
               className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
@@ -94,14 +121,13 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
                 width: "34px",
                 height: "34px",
               }}
-              disabled={!liveAllowed || isAnyOpening}
+              disabled={!canManage || isAnyOpening}
               aria-label="Войти в игру"
-              title={
-                !canManage
-                  ? "Доступно только админам и владельцу"
-                  : "Войти в игру"
-              }
-              onClick={() => onOpenLiveGame(g)}
+              title="Войти в игру"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenLiveGame(g);
+              }}
             >
               {isOpening ? (
                 <span
@@ -141,12 +167,11 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
               }}
               disabled={!canManage || isAnyStarting}
               aria-label="Стартовать игру"
-              title={
-                !canManage
-                  ? "Запускать игру могут только админы и владелец"
-                  : "Стартовать игру"
-              }
-              onClick={() => onRequestStartGame(g)}
+              title="Стартовать игру"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestStartGame(g);
+              }}
             >
               {isStarting ? (
                 <span

@@ -4,10 +4,12 @@ import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import html
+import json
 import logging
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -158,14 +160,64 @@ class SignupsService:
         _, player_limit, _, _ = self._extract_preset_fields(preset)
         return player_limit
 
-    async def _count_confirmed_signups(self, game_id: UUID) -> int:
-        if hasattr(self.repo, "count_confirmed_signups"):
-            return int(await self.repo.count_confirmed_signups(game_id))
+    async def _get_signup_counts(self, game_id: UUID) -> tuple[int, int]:
         signups = await self.repo.list_game_signups(game_id)
-        return sum(
+        confirmed = sum(
             1
             for item in signups
             if getattr(item, "signup_status", None) == SignupStatus.CONFIRMED.value
+        )
+        reserve = sum(
+            1
+            for item in signups
+            if getattr(item, "signup_status", None) == SignupStatus.RESERVE.value
+        )
+        return confirmed, reserve
+
+    async def _count_confirmed_signups(self, game_id: UUID) -> int:
+        if hasattr(self.repo, "count_confirmed_signups"):
+            return int(await self.repo.count_confirmed_signups(game_id))
+        confirmed, _ = await self._get_signup_counts(game_id)
+        return confirmed
+
+    async def _enqueue_announcement_refresh_if_changed(
+        self,
+        *,
+        game_id: UUID,
+        before_counts: tuple[int, int],
+        after_counts: tuple[int, int],
+    ) -> None:
+        if before_counts == after_counts:
+            return
+        confirmed_count, reserve_count = after_counts
+        payload = {
+            "game_id": str(game_id),
+            "confirmed_count": confirmed_count,
+            "reserve_count": reserve_count,
+        }
+        await self.session.execute(
+            text("""
+                INSERT INTO public.outbox_events (
+                    event_type,
+                    aggregate_type,
+                    aggregate_id,
+                    payload,
+                    status,
+                    next_retry_at
+                )
+                VALUES (
+                    'announcement.refresh',
+                    'game',
+                    :game_id,
+                    CAST(:payload AS jsonb),
+                    'pending',
+                    timezone('utc'::text, now())
+                )
+            """),
+            {
+                "game_id": str(game_id),
+                "payload": json.dumps(payload),
+            },
         )
 
     async def _create_signup_with_status(
@@ -473,8 +525,9 @@ class SignupsService:
             await self.session.commit()
             return
 
+        before_counts = await self._get_signup_counts(game.id)
         player_limit = await self._get_game_player_limit(game, community.id)
-        confirmed_count = await self._count_confirmed_signups(game.id)
+        confirmed_count, _ = before_counts
         target_status = (
             SignupStatus.RESERVE.value
             if confirmed_count >= player_limit
@@ -486,6 +539,12 @@ class SignupsService:
             community_id=community.id,
             player_id=player.id,
             target_status=target_status,
+        )
+        after_counts = await self._get_signup_counts(game.id)
+        await self._enqueue_announcement_refresh_if_changed(
+            game_id=game.id,
+            before_counts=before_counts,
+            after_counts=after_counts,
         )
         await self.session.commit()
 
@@ -518,6 +577,7 @@ class SignupsService:
             display_name=display_name,
         )
 
+        before_counts = await self._get_signup_counts(game.id)
         existing = await self.repo.get_active_signup_by_player(game.id, player.id)
         was_confirmed = (
             getattr(existing, "signup_status", None) == SignupStatus.CONFIRMED.value
@@ -528,6 +588,12 @@ class SignupsService:
             game=game,
             community=community,
             was_confirmed=was_confirmed,
+        )
+        after_counts = await self._get_signup_counts(game.id)
+        await self._enqueue_announcement_refresh_if_changed(
+            game_id=game.id,
+            before_counts=before_counts,
+            after_counts=after_counts,
         )
         await self.session.commit()
 

@@ -4,10 +4,19 @@ export interface PersonalInfoIdentity {
   username?: string | null;
 }
 
+export interface CommunityActionStatItem {
+  title: string;
+  count: number;
+}
+
 export interface PersonalReportStats {
   gamesCount: number;
   winRate: number;
   lastVisitDate: string | null;
+  totalGamesCount?: number;
+  wins?: number;
+  losses?: number;
+  communityActions?: CommunityActionStatItem[];
 }
 
 export interface ReportGameSummary {
@@ -46,11 +55,23 @@ export interface DayTeamStandingRow {
   roster: TeamRosterMember[];
 }
 
+export interface LiveMatchScoreSummary {
+  matchId?: string;
+  teamAName: string;
+  teamBName: string;
+  scoreA: number;
+  scoreB: number;
+  setsA?: number | null;
+  setsB?: number | null;
+  status?: string | null;
+}
+
 export interface GameReportDetailsData {
   gameId: string;
   gameTitle: string;
   gameDate: string;
   liveTableUrl?: string | null;
+  liveScore?: LiveMatchScoreSummary | null;
   actionColumns: string[];
   playerRows: PlayerMatchActionRow[];
   standings: DayTeamStandingRow[];

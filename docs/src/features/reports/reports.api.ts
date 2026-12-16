@@ -1,7 +1,9 @@
 import { apiRequest } from '../../shared/api/http-client';
 import type {
+  CommunityActionStatItem,
   DayTeamStandingRow,
   GameReportDetailsData,
+  LiveMatchScoreSummary,
   PersonalReportStats,
   PlayerMatchActionRow,
   ReportGameSummary,
@@ -41,11 +43,11 @@ function unwrapPayload(raw: unknown): Record<string, unknown> {
   return obj;
 }
 
-function parseActionCount(value: unknown): number {
+function parseNumberValue(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value;
   }
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && value.trim() !== '') {
     const num = Number(value);
     return Number.isFinite(num) ? num : 0;
   }
@@ -58,6 +60,148 @@ function parseActionCount(value: unknown): number {
   return 0;
 }
 
+function pickNumber(obj: Record<string, unknown>, keys: string[]): number {
+  for (const key of keys) {
+    if (key in obj && obj[key] !== undefined && obj[key] !== null) {
+      const parsed = parseNumberValue(obj[key]);
+      if (parsed !== 0 || String(obj[key]).trim() === '0') {
+        return parsed;
+      }
+    }
+  }
+  return 0;
+}
+
+function normalizeCommunityActions(
+  payload: Record<string, unknown>,
+  statsRaw: Record<string, unknown>,
+): CommunityActionStatItem[] {
+  const source =
+    payload.community_actions ??
+    payload.communityActions ??
+    statsRaw.community_actions ??
+    statsRaw.communityActions ??
+    statsRaw.actions ??
+    statsRaw.action_breakdown ??
+    statsRaw.actionBreakdown ??
+    [];
+
+  const merged = new Map<string, number>();
+
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const title = String(
+        obj.title ?? obj.name ?? obj.action_title ?? obj.label ?? '',
+      ).trim();
+      if (!title) continue;
+      const count = parseNumberValue(obj.count ?? obj.total ?? obj.value ?? 0);
+      merged.set(title, (merged.get(title) ?? 0) + count);
+    }
+  } else if (source && typeof source === 'object') {
+    for (const [key, val] of Object.entries(source as Record<string, unknown>)) {
+      const title = String(key).trim();
+      if (!title) continue;
+      merged.set(title, (merged.get(title) ?? 0) + parseNumberValue(val));
+    }
+  }
+
+  return Array.from(merged.entries()).map(([title, count]) => ({
+    title,
+    count,
+  }));
+}
+
+function normalizeLiveScore(
+  payload: Record<string, unknown>,
+): LiveMatchScoreSummary | null {
+  const rawScoreObj =
+    (payload.live_score ??
+      payload.liveScore ??
+      payload.current_score ??
+      payload.currentScore ??
+      payload.score) as Record<string, unknown> | undefined;
+
+  const activeMatch = Array.isArray(payload.matches)
+    ? ((payload.matches as Record<string, unknown>[]).find(
+        (m) => String(m.match_status ?? m.status ?? '').toLowerCase() !== 'finished',
+      ) ?? (payload.matches[0] as Record<string, unknown> | undefined))
+    : undefined;
+
+  const source = rawScoreObj && typeof rawScoreObj === 'object' ? rawScoreObj : activeMatch;
+  if (!source) {
+    return null;
+  }
+
+  const teamAName = String(
+    source.team_a_name ??
+      source.teamAName ??
+      source.team1_name ??
+      source.home_name ??
+      'Команда А',
+  );
+  const teamBName = String(
+    source.team_b_name ??
+      source.teamBName ??
+      source.team2_name ??
+      source.away_name ??
+      'Команда Б',
+  );
+  const scoreA = pickNumber(source, [
+    'score_a',
+    'scoreA',
+    'points_a',
+    'pointsA',
+    'team_a_score',
+    'home_score',
+    'score1',
+  ]);
+  const scoreB = pickNumber(source, [
+    'score_b',
+    'scoreB',
+    'points_b',
+    'pointsB',
+    'team_b_score',
+    'away_score',
+    'score2',
+  ]);
+
+  const setsARaw = source.sets_a ?? source.setsA ?? source.set_wins_a ?? null;
+  const setsBRaw = source.sets_b ?? source.setsB ?? source.set_wins_b ?? null;
+  const setsA =
+    setsARaw !== null && setsARaw !== undefined && setsARaw !== ''
+      ? parseNumberValue(setsARaw)
+      : null;
+  const setsB =
+    setsBRaw !== null && setsBRaw !== undefined && setsBRaw !== ''
+      ? parseNumberValue(setsBRaw)
+      : null;
+
+  const statusVal =
+    typeof source.match_status === 'string'
+      ? source.match_status
+      : typeof source.status === 'string'
+        ? source.status
+        : null;
+
+  return {
+    matchId:
+      typeof source.id === 'string'
+        ? source.id
+        : typeof source.match_id === 'string'
+          ? source.match_id
+          : undefined,
+    teamAName,
+    teamBName,
+    scoreA,
+    scoreB,
+    setsA,
+    setsB,
+    status: statusVal,
+  };
+}
+
 function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
   const payload = unwrapPayload(raw);
   const statsRaw = (payload.personal_stats ??
@@ -65,14 +209,43 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
     payload.stats ??
     {}) as Record<string, unknown>;
 
-  const gamesCount =
-    Number(
-      statsRaw.games_count ?? statsRaw.gamesCount ?? statsRaw.days_count ?? 0,
-    ) || 0;
-  const rawWinRate =
-    Number(statsRaw.win_rate ?? statsRaw.winRate ?? statsRaw.winrate ?? 0) || 0;
+  const gamesCount = pickNumber(statsRaw, [
+    'games_count',
+    'gamesCount',
+    'days_count',
+    'daysCount',
+  ]);
+  const wins = pickNumber(statsRaw, ['wins', 'win_count', 'winCount']);
+  const losses = pickNumber(statsRaw, ['losses', 'loss_count', 'lossCount']);
+  const explicitTotalGames = pickNumber(statsRaw, [
+    'total_games',
+    'totalGames',
+    'matches_count',
+    'matchesCount',
+  ]);
+  const totalGamesCount =
+    explicitTotalGames > 0
+      ? explicitTotalGames
+      : wins + losses > 0
+        ? wins + losses
+        : gamesCount;
+
+  const rawWinRate = pickNumber(statsRaw, [
+    'win_rate',
+    'winRate',
+    'winrate',
+  ]);
   const winRate =
-    rawWinRate > 0 && rawWinRate <= 1 ? rawWinRate * 100 : rawWinRate;
+    rawWinRate > 0
+      ? rawWinRate <= 1
+        ? rawWinRate * 100
+        : rawWinRate
+      : wins + losses > 0
+        ? (wins / (wins + losses)) * 100
+        : 0;
+
+  const communityActions = normalizeCommunityActions(payload, statsRaw);
+
   const lastVisitRaw =
     statsRaw.last_visit_date ??
     statsRaw.lastVisitDate ??
@@ -86,6 +259,10 @@ function normalizeReportsOverview(raw: unknown): ReportsOverviewData {
       typeof lastVisitRaw === 'string' && lastVisitRaw.trim()
         ? lastVisitRaw.trim()
         : null,
+    totalGamesCount,
+    wins,
+    losses,
+    communityActions,
   };
 
   const gamesListRaw = Array.isArray(payload.games)
@@ -160,7 +337,7 @@ function normalizeGameReport(
             eObj.action_title ?? eObj.title ?? eObj.name ?? eObj.action_name ?? '',
           ).trim();
           if (!title) continue;
-          const count = parseActionCount(
+          const count = parseNumberValue(
             eObj.count ?? eObj.total ?? eObj.quantity ?? 1,
           );
           actionBreakdown[title] = (actionBreakdown[title] ?? 0) + count;
@@ -173,7 +350,7 @@ function normalizeGameReport(
         )) {
           const key = String(k).trim();
           if (!key) continue;
-          const count = parseActionCount(v);
+          const count = parseNumberValue(v);
           actionBreakdown[key] = count;
           totalFromBreakdown += count;
           columnSet.add(key);
@@ -273,6 +450,7 @@ function normalizeGameReport(
       typeof liveTableRaw === 'string' && liveTableRaw.trim()
         ? liveTableRaw.trim()
         : null,
+    liveScore: normalizeLiveScore(payload),
     actionColumns: Array.from(columnSet),
     playerRows,
     standings,

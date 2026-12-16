@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -21,6 +23,7 @@ class SignupAdminService:
         get_player_limit: Any | None = None,
         count_confirmed: Any | None = None,
         create_signup_with_status: Any | None = None,
+        on_signups_changed: Any | None = None,
     ) -> None:
         self.session = session
         self.bot = bot
@@ -30,6 +33,7 @@ class SignupAdminService:
         self._get_player_limit = get_player_limit
         self._count_confirmed = count_confirmed
         self._create_signup_with_status = create_signup_with_status
+        self._on_signups_changed = on_signups_changed
 
     async def _require_community_admin(
         self,
@@ -40,6 +44,69 @@ class SignupAdminService:
         if actor_tg_user_id is None:
             raise ForbiddenError("Недостаточно прав для выполнения действия")
         await self.communities_service.ensure_manager(community_id, actor_tg_user_id)
+
+    async def _get_signup_counts(self, game_id: UUID) -> tuple[int, int]:
+        signups = await self.repo.list_game_signups(game_id)
+        confirmed = sum(
+            1
+            for item in signups
+            if getattr(item, "signup_status", None) == SignupStatus.CONFIRMED.value
+        )
+        reserve = sum(
+            1
+            for item in signups
+            if getattr(item, "signup_status", None) == SignupStatus.RESERVE.value
+        )
+        return confirmed, reserve
+
+    async def _notify_signups_changed(
+        self,
+        *,
+        game_id: UUID,
+        before_counts: tuple[int, int],
+        after_counts: tuple[int, int],
+    ) -> None:
+        if before_counts == after_counts:
+            return
+
+        if self._on_signups_changed is not None:
+            await self._on_signups_changed(
+                game_id=game_id,
+                before_counts=before_counts,
+                after_counts=after_counts,
+            )
+            return
+
+        confirmed_count, reserve_count = after_counts
+        payload = {
+            "game_id": str(game_id),
+            "confirmed_count": confirmed_count,
+            "reserve_count": reserve_count,
+        }
+        await self.session.execute(
+            text("""
+                INSERT INTO public.outbox_events (
+                    event_type,
+                    aggregate_type,
+                    aggregate_id,
+                    payload,
+                    status,
+                    next_retry_at
+                )
+                VALUES (
+                    'announcement.refresh',
+                    'game',
+                    :game_id,
+                    CAST(:payload AS jsonb),
+                    'pending',
+                    timezone('utc'::text, now())
+                )
+            """),
+            {
+                "game_id": str(game_id),
+                "payload": json.dumps(payload),
+            },
+        )
 
     async def add_player_to_game(
         self,
@@ -70,16 +137,13 @@ class SignupAdminService:
             await self.session.commit()
             return
 
+        before_counts = await self._get_signup_counts(game.id)
         player_limit = (
             await self._get_player_limit(game, community.id)
             if self._get_player_limit
             else 18
         )
-        confirmed_count = (
-            await self._count_confirmed(game.id)
-            if self._count_confirmed
-            else 0
-        )
+        confirmed_count, _ = before_counts
         target_status = (
             SignupStatus.RESERVE.value
             if confirmed_count >= player_limit
@@ -100,6 +164,13 @@ class SignupAdminService:
                 player_id=player.id,
                 signup_status=target_status,
             )
+
+        after_counts = await self._get_signup_counts(game.id)
+        await self._notify_signups_changed(
+            game_id=game.id,
+            before_counts=before_counts,
+            after_counts=after_counts,
+        )
         await self.session.commit()
 
     async def remove_signup_entry(
@@ -123,6 +194,7 @@ class SignupAdminService:
         if not signup:
             raise NotFoundError("Запись участника не найдена")
 
+        before_counts = await self._get_signup_counts(game.id)
         was_confirmed = (
             getattr(signup, "signup_status", None) == SignupStatus.CONFIRMED.value
         )
@@ -134,6 +206,13 @@ class SignupAdminService:
                 community=community,
                 was_confirmed=was_confirmed,
             )
+
+        after_counts = await self._get_signup_counts(game.id)
+        await self._notify_signups_changed(
+            game_id=game.id,
+            before_counts=before_counts,
+            after_counts=after_counts,
+        )
         await self.session.commit()
 
     async def change_signup_status(
@@ -164,6 +243,7 @@ class SignupAdminService:
         if signup_status not in {SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value}:
             raise ConflictError("Статус записи может быть только 'confirmed' или 'reserve'")
 
+        before_counts = await self._get_signup_counts(game.id)
         was_confirmed = signup.signup_status == SignupStatus.CONFIRMED.value
         await self.repo.update_signup_status(game.id, signup_id, signup_status)
         if was_confirmed and signup_status == SignupStatus.RESERVE.value and self._on_promote_reserve:
@@ -172,4 +252,11 @@ class SignupAdminService:
                 community=community,
                 was_confirmed=True,
             )
+
+        after_counts = await self._get_signup_counts(game.id)
+        await self._notify_signups_changed(
+            game_id=game.id,
+            before_counts=before_counts,
+            after_counts=after_counts,
+        )
         await self.session.commit()

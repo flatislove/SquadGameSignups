@@ -20,6 +20,8 @@ from backend.app.domains.announcements.announcement_format import (
 
 logger = logging.getLogger(__name__)
 
+_REFRESH_EVENT_TYPES = {"announcement.refresh", "announcement.update", "game.signups_changed"}
+
 
 class AnnouncementOutboxService:
     def __init__(
@@ -87,6 +89,189 @@ class AnnouncementOutboxService:
                 "run_at": utc_run_at,
             },
         )
+
+    async def enqueue_announcement_refresh(
+        self,
+        *,
+        game_id: UUID,
+        confirmed_count: int | None = None,
+        reserve_count: int | None = None,
+        run_at: datetime | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"game_id": str(game_id)}
+        if confirmed_count is not None:
+            payload["confirmed_count"] = max(0, int(confirmed_count))
+        if reserve_count is not None:
+            payload["reserve_count"] = max(0, int(reserve_count))
+
+        await self.enqueue_event(
+            event_type="announcement.refresh",
+            aggregate_type="game",
+            aggregate_id=game_id,
+            payload=payload,
+            run_at=run_at,
+        )
+
+    async def _get_signup_counts(self, game_id: UUID) -> tuple[int, int, int]:
+        if self._count_signup_breakdown is not None:
+            confirmed_raw, reserve_raw = await self._count_signup_breakdown(game_id)
+            confirmed_count = max(0, int(confirmed_raw))
+            reserve_count = max(0, int(reserve_raw))
+            return confirmed_count, reserve_count, confirmed_count + reserve_count
+
+        signups_count = max(0, int(await self._count_active_signups(game_id)))
+        return signups_count, 0, signups_count
+
+    async def _persist_published_state(
+        self,
+        announcement: Any,
+        published_messages: list[dict[str, int]],
+    ) -> None:
+        if hasattr(self.repo, "update_announcement"):
+            await self.repo.update_announcement(
+                announcement,
+                published_messages=published_messages,
+                status="published",
+            )
+            return
+
+        announcement.published_messages = published_messages
+        announcement.status = "published"
+        for method_name in ("save", "update", "mark_published"):
+            method = getattr(self.repo, method_name, None)
+            if callable(method):
+                await method(announcement)
+                return
+
+    async def _publish_single_announcement(
+        self,
+        announcement: Any,
+        *,
+        game: Any,
+        venue_name: str | None,
+        venue_map_link: str | None,
+        confirmed_count: int,
+        reserve_count: int,
+        signups_count: int,
+        override_payload: dict[str, Any] | None = None,
+    ) -> None:
+        extra = override_payload or {}
+        title = str(
+            extra.get("title")
+            or getattr(announcement, "title", None)
+            or getattr(game, "title", None)
+            or ""
+        )
+        body = str(
+            extra.get("body")
+            if extra.get("body") is not None
+            else (getattr(announcement, "body", None) or "")
+        )
+
+        player_limit_raw = (
+            extra.get("player_limit")
+            if extra.get("player_limit") is not None
+            else getattr(game, "player_limit", None)
+        )
+        player_limit = int(player_limit_raw) if player_limit_raw is not None else None
+
+        entry_fee_raw = (
+            extra.get("entry_fee")
+            if extra.get("entry_fee") is not None
+            else getattr(game, "entry_fee", None)
+        )
+        organizer_name = (
+            extra.get("organizer_name")
+            if extra.get("organizer_name") is not None
+            else getattr(announcement, "organizer_name", None)
+        )
+        payment_details = (
+            extra.get("payment_details")
+            if extra.get("payment_details") is not None
+            else getattr(announcement, "payment_details", None)
+        )
+
+        message = build_announcement_text(
+            title=title,
+            game=game,
+            player_limit=player_limit,
+            signups_count=signups_count,
+            entry_fee=parse_optional_decimal(entry_fee_raw),
+            organizer_name=organizer_name,
+            payment_details=payment_details,
+            venue_name=venue_name,
+            venue_map_link=venue_map_link,
+            body=body,
+        )
+        published_messages = await self._send_or_edit(
+            announcement,
+            message,
+            reply_markup=build_signup_keyboard(game),
+            confirmed_count=confirmed_count,
+            player_limit=player_limit,
+            reserve_count=reserve_count,
+        )
+        await self._persist_published_state(announcement, published_messages)
+
+    async def _load_announcements_for_game(self, game_id: UUID) -> list[Any]:
+        list_by_game = getattr(self.repo, "list_by_game", None)
+        if callable(list_by_game):
+            found = await list_by_game(game_id)
+            return list(found or [])
+
+        get_by_game_id = getattr(self.repo, "get_by_game_id", None)
+        if callable(get_by_game_id):
+            single = await get_by_game_id(game_id)
+            return [single] if single is not None else []
+
+        return []
+
+    async def _refresh_game_announcements(
+        self,
+        game_id: UUID,
+        *,
+        override_payload: dict[str, Any] | None = None,
+    ) -> int:
+        game = await self.games_repo.get_by_id(game_id)
+        if game is None:
+            raise NotFoundError("Game not found")
+
+        announcements = await self._load_announcements_for_game(game_id)
+        published = [
+            item
+            for item in announcements
+            if getattr(item, "status", None) == "published"
+            and isinstance(getattr(item, "published_messages", None), list)
+            and len(item.published_messages) > 0
+        ]
+        if not published:
+            logger.debug("No published announcements to refresh for game_id=%s", game_id)
+            return 0
+
+        venue = (
+            await self.venues_repo.get_by_id_in_community(game.community_id, game.venue_id)
+            if getattr(game, "venue_id", None) is not None
+            else None
+        )
+        venue_name = (getattr(venue, "name", None) or "").strip() or None if venue else None
+        venue_map_link = (getattr(venue, "map_link", None) or "").strip() or None if venue else None
+
+        confirmed_count, reserve_count, signups_count = await self._get_signup_counts(game_id)
+
+        updated = 0
+        for announcement in published:
+            await self._publish_single_announcement(
+                announcement,
+                game=game,
+                venue_name=venue_name,
+                venue_map_link=venue_map_link,
+                confirmed_count=confirmed_count,
+                reserve_count=reserve_count,
+                signups_count=signups_count,
+                override_payload=override_payload,
+            )
+            updated += 1
+        return updated
 
     async def schedule_payment_reminders(
         self,
@@ -190,38 +375,21 @@ class AnnouncementOutboxService:
                     venue_name = (getattr(venue, "name", None) or "").strip() or None if venue else None
                     venue_map_link = (getattr(venue, "map_link", None) or "").strip() or None if venue else None
 
-                    if self._count_signup_breakdown is not None:
-                        confirmed_count, reserve_count = await self._count_signup_breakdown(game.id)
-                        signups_count = confirmed_count + reserve_count
-                    else:
-                        signups_count = await self._count_active_signups(game.id)
-                        confirmed_count = signups_count
-                        reserve_count = 0
-
-                    player_limit_raw = payload.get("player_limit")
-                    player_limit = int(player_limit_raw) if player_limit_raw is not None else None
-
-                    message = build_announcement_text(
-                        title=str(payload.get("title") or game.title or ""),
+                    confirmed_count, reserve_count, signups_count = await self._get_signup_counts(game.id)
+                    await self._publish_single_announcement(
+                        announcement,
                         game=game,
-                        player_limit=player_limit,
-                        signups_count=signups_count,
-                        entry_fee=parse_optional_decimal(payload.get("entry_fee")),
-                        organizer_name=payload.get("organizer_name"),
-                        payment_details=payload.get("payment_details"),
                         venue_name=venue_name,
                         venue_map_link=venue_map_link,
-                        body=str(payload.get("body") or ""),
-                    )
-                    announcement.published_messages = await self._send_or_edit(
-                        announcement,
-                        message,
-                        reply_markup=build_signup_keyboard(game),
                         confirmed_count=confirmed_count,
-                        player_limit=player_limit,
                         reserve_count=reserve_count,
+                        signups_count=signups_count,
+                        override_payload=payload,
                     )
-                    announcement.status = "published"
+                elif row["event_type"] in _REFRESH_EVENT_TYPES:
+                    raw_game_id = payload.get("game_id") or row["aggregate_id"]
+                    game_id = UUID(str(raw_game_id))
+                    await self._refresh_game_announcements(game_id, override_payload=payload)
                 elif row["event_type"] == "payment.reminder":
                     game_id = UUID(str(payload["game_id"]))
                     recipients = (

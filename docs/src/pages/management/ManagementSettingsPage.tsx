@@ -22,6 +22,9 @@ interface ManagementSettingsPageProps {
 }
 
 interface SettingsFormState {
+  memberPriorityEnabled: boolean;
+  memberPriorityWindowHours: number;
+  signupDeadlineHours: number;
   auto_reserve: boolean;
   auto_promote_from_reserve: boolean;
   use_scoreboard: boolean;
@@ -90,6 +93,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   }, []);
 
   const [form, setForm] = useState<SettingsFormState>({
+    memberPriorityEnabled: true,
+    memberPriorityWindowHours: 24,
+    signupDeadlineHours: 2,
     auto_reserve: true,
     auto_promote_from_reserve: true,
     use_scoreboard: false,
@@ -146,6 +152,20 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             : true;
 
         setForm({
+          memberPriorityEnabled:
+            typeof settingsObj.member_priority_enabled === "boolean"
+              ? settingsObj.member_priority_enabled
+              : true,
+          memberPriorityWindowHours:
+            typeof settingsObj.member_priority_window_hours === "number" &&
+            Number.isFinite(settingsObj.member_priority_window_hours)
+              ? settingsObj.member_priority_window_hours
+              : 24,
+          signupDeadlineHours:
+            typeof settingsObj.signup_deadline_hours === "number" &&
+            Number.isFinite(settingsObj.signup_deadline_hours)
+              ? settingsObj.signup_deadline_hours
+              : 2,
           auto_reserve: loadedAutoReserve,
           auto_promote_from_reserve: loadedAutoReserve
             ? loadedAutoPromote
@@ -211,6 +231,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         basePreset.settings !== null
           ? (basePreset.settings as Record<string, unknown>)
           : {}),
+        member_priority_enabled: form.memberPriorityEnabled,
+        member_priority_window_hours: form.memberPriorityWindowHours,
+        signup_deadline_hours: form.signupDeadlineHours,
         auto_reserve: form.auto_reserve,
         auto_promote_from_reserve: effectiveAutoPromote,
         use_scoreboard: form.use_scoreboard,
@@ -306,10 +329,104 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
               className="small text-uppercase mb-3"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
             >
-              Запись и резерв
+              Запись, приоритет и резерв
             </div>
             <div className="d-grid gap-3">
-              <div className="form-check form-switch">
+              <div className="form-check form-switch m-0 d-flex justify-content-between align-items-center ps-0">
+                <label
+                  htmlFor="memberPrioritySwitch"
+                  className="form-check-label small fw-medium pe-2"
+                >
+                  Приоритет записи участникам группы
+                </label>
+                <input
+                  id="memberPrioritySwitch"
+                  className="form-check-input ms-0 flex-shrink-0"
+                  type="checkbox"
+                  role="switch"
+                  disabled={!isManager || loading}
+                  checked={form.memberPriorityEnabled}
+                  onChange={(e) =>
+                    setForm({ ...form, memberPriorityEnabled: e.target.checked })
+                  }
+                />
+              </div>
+
+              <div>
+                <div className="d-flex justify-content-between align-items-center mb-1">
+                  <label
+                    htmlFor="memberPrioritySlider"
+                    className="form-label small mb-0"
+                  >
+                    Окно приоритета участников
+                  </label>
+                  <span
+                    className="small fw-semibold"
+                    style={{
+                      color: ACCENT_COLOR,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {form.memberPriorityWindowHours} ч
+                  </span>
+                </div>
+                <input
+                  id="memberPrioritySlider"
+                  type="range"
+                  className="form-range"
+                  min={0}
+                  max={72}
+                  step={1}
+                  disabled={
+                    !isManager || loading || !form.memberPriorityEnabled
+                  }
+                  value={form.memberPriorityWindowHours}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      memberPriorityWindowHours: Number(e.target.value),
+                    })
+                  }
+                />
+              </div>
+
+              <div>
+                <div className="d-flex justify-content-between align-items-center mb-1">
+                  <label
+                    htmlFor="signupDeadlineSlider"
+                    className="form-label small mb-0"
+                  >
+                    Дедлайн записи (до начала игры)
+                  </label>
+                  <span
+                    className="small fw-semibold"
+                    style={{
+                      color: ACCENT_COLOR,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {form.signupDeadlineHours} ч
+                  </span>
+                </div>
+                <input
+                  id="signupDeadlineSlider"
+                  type="range"
+                  className="form-range"
+                  min={0}
+                  max={48}
+                  step={1}
+                  disabled={!isManager || loading}
+                  value={form.signupDeadlineHours}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      signupDeadlineHours: Number(e.target.value),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="form-check form-switch pt-2 border-top border-secondary-subtle">
                 <input
                   id="setting-auto-reserve"
                   type="checkbox"
@@ -373,7 +490,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-use-scoreboard"
                   className="form-check-label small"
                 >
-                  Использование табло
+                  Использовать табло
                 </label>
               </div>
 

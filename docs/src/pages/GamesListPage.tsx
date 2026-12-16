@@ -140,14 +140,14 @@ const GameRowItem: React.FC<GameRowItemProps> = ({
               viewBox="0 0 24 24"
               fill="none"
               stroke="#ffffff"
-              strokeWidth="2.2"
+              strokeWidth="2.8"
               strokeLinecap="round"
               strokeLinejoin="round"
+              className="flex-shrink-0"
               aria-label="Открыть игру"
               role="img"
             >
-              <path d="M5 12h14" />
-              <path d="m13 6 6 6-6 6" />
+              <polyline points="9 18 15 12 9 6" />
             </svg>
           )}
         </div>
@@ -358,12 +358,12 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                 className="small text-uppercase mb-2"
                 style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
               >
-                Стартованные ({startedGames.length})
+                Live ({startedGames.length})
               </div>
               {startedGames.length === 0 ? (
                 <div className="card bg-body-tertiary border-secondary-subtle rounded-3">
                   <div className="card-body py-2 px-3 small text-body-secondary">
-                    Нет стартованных игр.
+                    Нет Live-игр.
                   </div>
                 </div>
               ) : (
@@ -387,12 +387,12 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                 className="small text-uppercase mb-2"
                 style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
               >
-                Готовые для старта ({readyToStartGames.length})
+                Открытые ({readyToStartGames.length})
               </div>
               {readyToStartGames.length === 0 ? (
                 <div className="card bg-body-tertiary border-secondary-subtle rounded-3">
                   <div className="card-body py-2 px-3 small text-body-secondary">
-                    Нет игр, готовых для старта.
+                    Нет открытых игр.
                   </div>
                 </div>
               ) : (

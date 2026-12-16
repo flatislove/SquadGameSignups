@@ -26,7 +26,7 @@ interface SettingsPageProps {
   onBack: () => void;
 }
 
-interface SignupAndScoreboardSettings {
+export interface SignupAndScoreboardSettings {
   memberPriorityEnabled: boolean;
   memberPriorityWindowHours: number;
   signupDeadlineHours: number;
@@ -177,7 +177,7 @@ const PresetsIcon: React.FC = () => (
     aria-hidden="true"
   >
     <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
   </svg>
 );
 
@@ -417,120 +417,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         data-bs-theme="dark"
         className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
       >
-        <div className="card-body p-3 d-grid gap-3">
-          <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
-            <div className="form-check form-switch m-0 d-flex justify-content-between align-items-center ps-0">
-              <label
-                htmlFor="memberPrioritySwitch"
-                className="form-check-label small fw-medium pe-2"
-              >
-                Приоритет записи участникам группы
-              </label>
-              <input
-                id="memberPrioritySwitch"
-                className="form-check-input ms-0 flex-shrink-0"
-                type="checkbox"
-                role="switch"
-                checked={settings.memberPriorityEnabled}
-                onChange={(e) =>
-                  updateSettings({ memberPriorityEnabled: e.target.checked })
-                }
-              />
-            </div>
-
-            <div>
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <label
-                  htmlFor="memberPrioritySlider"
-                  className="form-label small mb-0"
-                >
-                  Окно приоритета участников
-                </label>
-                <span
-                  className="small fw-semibold"
-                  style={{
-                    color: ACCENT_COLOR,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {settings.memberPriorityWindowHours} ч
-                </span>
-              </div>
-              <input
-                id="memberPrioritySlider"
-                type="range"
-                className="form-range"
-                min={0}
-                max={72}
-                step={1}
-                disabled={!settings.memberPriorityEnabled}
-                value={settings.memberPriorityWindowHours}
-                onChange={(e) =>
-                  updateSettings({
-                    memberPriorityWindowHours: Number(e.target.value),
-                  })
-                }
-              />
-            </div>
-
-            <div>
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <label
-                  htmlFor="signupDeadlineSlider"
-                  className="form-label small mb-0"
-                >
-                  Дедлайн записи (до начала игры)
-                </label>
-                <span
-                  className="small fw-semibold"
-                  style={{
-                    color: ACCENT_COLOR,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {settings.signupDeadlineHours} ч
-                </span>
-              </div>
-              <input
-                id="signupDeadlineSlider"
-                type="range"
-                className="form-range"
-                min={0}
-                max={48}
-                step={1}
-                value={settings.signupDeadlineHours}
-                onChange={(e) =>
-                  updateSettings({
-                    signupDeadlineHours: Number(e.target.value),
-                  })
-                }
-              />
-            </div>
-
-            <div className="form-check form-switch m-0 d-flex justify-content-between align-items-center ps-0 pt-1 border-top border-secondary-subtle">
-              <label
-                htmlFor="scoreboardEnabledSwitch"
-                className="form-check-label small fw-medium pe-2"
-              >
-                Использовать табло
-              </label>
-              <input
-                id="scoreboardEnabledSwitch"
-                className="form-check-input ms-0 flex-shrink-0"
-                type="checkbox"
-                role="switch"
-                checked={settings.scoreboardEnabled}
-                onChange={(e) => {
-                  const enabled = e.target.checked;
-                  updateSettings({ scoreboardEnabled: enabled });
-                  if (!enabled && section === "scoreboard") {
-                    setSection(null);
-                  }
-                }}
-              />
-            </div>
-          </div>
-
+        <div className="card-body p-3">
           <div className="bg-dark border border-secondary rounded-3 p-3 d-grid gap-3">
             {sectionItems.map((item) => (
               <button

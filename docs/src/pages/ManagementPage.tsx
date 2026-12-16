@@ -71,7 +71,7 @@ const ManagementIcon: React.FC<{ name: ManagementIconName }> = ({ name }) => {
     stroke: "currentColor",
     strokeWidth: 2.8,
     strokeLinecap: "round",
-    strokeLinejoin: "round",
+    strokeLinejoin: "round" as const,
     className: "flex-shrink-0",
     style: { color: DARK_INK_COLOR },
     "aria-hidden": true,
@@ -245,21 +245,20 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
   if (section === "signup") {
     if (selectedGameId) {
       return (
-        <ManagementSignupDetailsPage
-          community={community}
-          apiBaseUrl={apiBaseUrl}
-          gameId={selectedGameId}
-          token={resolvedToken}
-          onBack={() => setSelectedGameId(null)}
-        />
+        <SubScreen title={null} onBack={() => setSelectedGameId(null)}>
+          <ManagementSignupDetailsPage
+            community={community}
+            apiBaseUrl={apiBaseUrl}
+            gameId={selectedGameId}
+            token={resolvedToken}
+            onBack={() => setSelectedGameId(null)}
+          />
+        </SubScreen>
       );
     }
 
     return (
-      <SubScreen
-        title={`Запись · ${community.title}`}
-        onBack={() => setSection(null)}
-      >
+      <SubScreen title="Запись" onBack={() => setSection(null)}>
         <div data-bs-theme="dark" className="text-light">
           <SignupGamesList
             apiBaseUrl={apiBaseUrl}

@@ -20,6 +20,24 @@ import { buildApiUrl, useSignupSession } from "../../app/providers";
 
 export type { GameMatchPageProps } from "./matchPage.types";
 
+const BackChevronIcon: React.FC = () => (
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className="flex-shrink-0"
+    style={{ color: DARK_INK_COLOR }}
+    aria-hidden="true"
+  >
+    <polyline points="15 18 9 12 15 6" />
+  </svg>
+);
+
 function resolvePresetUrl(baseUrl: string | undefined, communityId: string): string {
   const cleanBase = (baseUrl ?? "").trim().replace(/\/+$/, "");
   const encodedId = encodeURIComponent(communityId.trim());
@@ -231,11 +249,12 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       <div className="d-flex align-items-center justify-content-between gap-2 mb-2 flex-shrink-0">
         <button
           type="button"
-          className="btn btn-sm text-uppercase flex-shrink-0"
+          className="btn btn-sm text-uppercase d-inline-flex align-items-center gap-1 flex-shrink-0"
           style={PRIMARY_BTN_STYLE}
           onClick={onBack}
         >
-          ← Назад
+          <BackChevronIcon />
+          <span>Назад</span>
         </button>
 
         <div className="d-flex align-items-center justify-content-center gap-1 flex-grow-1 min-w-0">

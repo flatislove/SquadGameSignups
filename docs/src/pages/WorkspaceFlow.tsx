@@ -22,7 +22,8 @@ import { SignupGameDetails } from "./signup/SignupGameDetails";
 import { SignupGamesList } from "./signup/SignupGamesList";
 import { isManagerRole } from "../shared/community-role";
 import {
-  RUSSO_ONE_STYLE,
+  DARK_INK_COLOR,
+  PRIMARY_BTN_STYLE,
   ensureRussoOneFontLoaded,
 } from "./live_match/matchPage.types";
 
@@ -41,6 +42,24 @@ interface PendingLiveSelection {
   workspace: MatchWorkspaceResponse;
   liveMatches: LiveWorkspaceMatch[];
 }
+
+const BackChevronIcon: React.FC = () => (
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className="flex-shrink-0"
+    style={{ color: DARK_INK_COLOR }}
+    aria-hidden="true"
+  >
+    <polyline points="15 18 9 12 15 6" />
+  </svg>
+);
 
 function isOwnerRole(role?: string | null): boolean {
   const normalized = String(role ?? "").trim().toLowerCase();
@@ -145,41 +164,40 @@ export const WorkspaceFlow: React.FC<WorkspaceFlowProps> = ({
     [resolvedApiBaseUrl, resolvedToken, session.initDataRaw]
   );
 
-const handleOpenLiveFromReports = useCallback(
-  (info: { gameId: string; link: string }) => {
-    if (info.gameId) {
-      const existingWorkspace = workspaceByGame[info.gameId];
-      const fallbackGame: GameSummaryItem = {
-        id: info.gameId,
-        community_id: communityId,
-        title: `Игра ${info.gameId}`,
-        game_date: "",
-        start_time: "",
-        end_time: "",
-        player_limit: 0,
-        confirmed_count: 0,
-        reserve_count: 0,
-        status: "live",
-      };
-      setSelectedMatchGame(fallbackGame);
-      setMatchSubView("match");
-      setView("game");
-      if (!existingWorkspace) {
-        void loadWorkspaceForGame(info.gameId);
+  const handleOpenLiveFromReports = useCallback(
+    (info: { gameId: string; link: string }) => {
+      if (info.gameId) {
+        const existingWorkspace = workspaceByGame[info.gameId];
+        const fallbackGame: GameSummaryItem = {
+          id: info.gameId,
+          community_id: communityId,
+          title: `Игра ${info.gameId}`,
+          game_date: "",
+          start_time: "",
+          end_time: "",
+          player_limit: 0,
+          confirmed_count: 0,
+          reserve_count: 0,
+          status: "live",
+        };
+        setSelectedMatchGame(fallbackGame);
+        setMatchSubView("match");
+        setView("game");
+        if (!existingWorkspace) {
+          void loadWorkspaceForGame(info.gameId);
+        }
+        return;
       }
-      return;
-    }
-    if (info.link) {
-      if (info.link.startsWith("#")) {
-        window.location.hash = info.link;
-      } else {
-        window.location.assign(info.link);
+      if (info.link) {
+        if (info.link.startsWith("#")) {
+          window.location.hash = info.link;
+        } else {
+          window.location.assign(info.link);
+        }
       }
-    }
-  },
-  [communityId, loadWorkspaceForGame, workspaceByGame]
-);
-
+    },
+    [communityId, loadWorkspaceForGame, workspaceByGame]
+  );
 
   const handlePickLiveMatch = useCallback(
     (chosenMatch: LiveWorkspaceMatch) => {
@@ -314,11 +332,12 @@ const handleOpenLiveFromReports = useCallback(
           <div className="container pt-3 pb-1">
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary text-uppercase"
-              style={RUSSO_ONE_STYLE}
+              className="btn btn-sm text-uppercase d-inline-flex align-items-center gap-1"
+              style={PRIMARY_BTN_STYLE}
               onClick={() => setView("menu")}
             >
-              ← В меню
+              <BackChevronIcon />
+              <span>В меню</span>
             </button>
           </div>
           <SignupGamesList

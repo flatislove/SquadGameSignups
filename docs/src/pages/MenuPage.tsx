@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -65,58 +65,85 @@ const MENU_ITEMS: MenuItemConfig[] = [
 ];
 
 const MarqueeTitle: React.FC<{ text: string }> = ({ text }) => {
-  const containerRef = useRef<HTMLSpanElement | null>(null);
-  const textRef = useRef<HTMLSpanElement | null>(null);
-  const [overflowPx, setOverflowPx] = useState(0);
+  const animId = useId().replace(/:/g, "");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const firstCopyRef = useRef<HTMLSpanElement | null>(null);
+  const [shiftPx, setShiftPx] = useState(0);
 
   const measure = useCallback(() => {
     const container = containerRef.current;
-    const label = textRef.current;
-    if (!container || !label) return;
-    const diff = Math.ceil(label.scrollWidth - container.clientWidth);
-    setOverflowPx(diff > 4 ? diff : 0);
+    const copy = firstCopyRef.current;
+    if (!container || !copy) return;
+    const containerWidth = container.clientWidth;
+    const copyWidth = copy.scrollWidth;
+    if (containerWidth > 0 && copyWidth > containerWidth + 4) {
+      setShiftPx(Math.ceil(copyWidth));
+    } else {
+      setShiftPx(0);
+    }
   }, []);
 
   useEffect(() => {
     measure();
-    if (typeof ResizeObserver === "undefined") return;
+    const raf = window.requestAnimationFrame(measure);
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(raf);
+    }
     const observer = new ResizeObserver(measure);
     if (containerRef.current) observer.observe(containerRef.current);
-    if (textRef.current) observer.observe(textRef.current);
-    return () => observer.disconnect();
+    if (firstCopyRef.current) observer.observe(firstCopyRef.current);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
   }, [text, measure]);
 
-  const durationSec = Math.max(4.5, Math.min(14, overflowPx / 28 + 3));
+  const isScrolling = shiftPx > 0;
+  const durationSec = Math.max(5, Math.min(16, shiftPx / 35 + 2));
 
   return (
-    <span
+    <div
       ref={containerRef}
-      className="d-inline-block overflow-hidden align-middle text-nowrap"
+      className="w-100 overflow-hidden position-relative"
       style={{ maxWidth: "100%" }}
     >
-      {overflowPx > 0 && (
-        <style>
-          {`@keyframes menuTitleMarquee {
-            0%, 18% { transform: translateX(0px); }
-            82%, 100% { transform: translateX(-${overflowPx}px); }
-          }`}
-        </style>
+      {isScrolling ? (
+        <>
+          <style>
+            {`@keyframes ${animId} {
+              0%, 15% { transform: translate3d(0, 0, 0); }
+              100% { transform: translate3d(-${shiftPx}px, 0, 0); }
+            }`}
+          </style>
+          <div
+            className="d-inline-flex text-nowrap"
+            style={{
+              animation: `${animId} ${durationSec}s linear infinite`,
+              willChange: "transform",
+            }}
+          >
+            <span
+              ref={firstCopyRef}
+              className="d-inline-block"
+              style={{ paddingRight: "2.5rem" }}
+            >
+              {text}
+            </span>
+            <span
+              className="d-inline-block"
+              style={{ paddingRight: "2.5rem" }}
+              aria-hidden="true"
+            >
+              {text}
+            </span>
+          </div>
+        </>
+      ) : (
+        <span ref={firstCopyRef} className="d-block text-truncate">
+          {text}
+        </span>
       )}
-      <span
-        ref={textRef}
-        className="d-inline-block text-nowrap"
-        style={
-          overflowPx > 0
-            ? {
-                animation: `menuTitleMarquee ${durationSec}s ease-in-out infinite alternate`,
-                willChange: "transform",
-              }
-            : undefined
-        }
-      >
-        {text}
-      </span>
-    </span>
+    </div>
   );
 };
 

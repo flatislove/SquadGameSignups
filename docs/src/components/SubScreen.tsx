@@ -7,7 +7,7 @@ import {
 } from "../pages/live_match/matchPage.types";
 
 interface SubScreenProps {
-  title: string;
+  title: React.ReactNode;
   onBack: () => void;
   children?: React.ReactNode;
 }
@@ -40,7 +40,7 @@ export const SubScreen: React.FC<SubScreenProps> = ({ title, onBack, children })
       <div className="d-flex align-items-center gap-2 pb-2 mb-3 border-bottom border-secondary-subtle">
         <button
           type="button"
-          className="btn btn-sm text-uppercase d-inline-flex align-items-center gap-1"
+          className="btn btn-sm text-uppercase d-inline-flex align-items-center gap-1 flex-shrink-0"
           style={PRIMARY_BTN_STYLE}
           onClick={onBack}
         >
@@ -48,7 +48,7 @@ export const SubScreen: React.FC<SubScreenProps> = ({ title, onBack, children })
           <span>Назад</span>
         </button>
         <h1
-          className="h5 text-uppercase m-0 text-light text-truncate"
+          className="h5 text-uppercase m-0 text-light flex-grow-1 min-w-0"
           style={RUSSO_ONE_STYLE}
         >
           {title}

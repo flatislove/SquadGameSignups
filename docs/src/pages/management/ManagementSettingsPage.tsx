@@ -7,6 +7,7 @@ import {
   getSessionToken,
 } from "../../features/auth/session-store";
 import { buildApiUrl, useSignupSession } from "../../app/providers";
+import { COMMUNITY_SETTINGS_UPDATED_EVENT } from "../../shared/scoreboard-settings";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -28,6 +29,8 @@ interface SettingsFormState {
   auto_reserve: boolean;
   auto_promote_from_reserve: boolean;
   use_scoreboard: boolean;
+  scoreboard_device_id: string;
+  scoreboard_endpoint: string;
   update_score_from_actions: boolean;
   trueskill_include_substitutes: boolean;
   restrict_visibility_to_members: boolean;
@@ -77,6 +80,41 @@ function resolveDefaultPresetUrl(
   return buildApiUrl(cleanBase, normalizedPath);
 }
 
+function syncScoreboardLocalStorage(
+  targetCommunityId: string,
+  useScoreboard: boolean,
+  deviceId: string,
+  endpoint: string,
+  notify = true
+): void {
+  if (typeof window === "undefined" || !targetCommunityId) return;
+  const storageKey = `community_settings_${targetCommunityId}`;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const changed =
+      prev.scoreboardEnabled !== useScoreboard ||
+      prev.scoreboardDeviceId !== deviceId ||
+      prev.scoreboardEndpoint !== endpoint;
+    const next = {
+      ...prev,
+      scoreboardEnabled: useScoreboard,
+      scoreboardDeviceId: deviceId,
+      scoreboardEndpoint: endpoint,
+    };
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
+    if (notify && changed) {
+      window.dispatchEvent(
+        new CustomEvent(COMMUNITY_SETTINGS_UPDATED_EVENT, {
+          detail: { communityId: targetCommunityId },
+        })
+      );
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   community,
   token,
@@ -99,6 +137,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     auto_reserve: true,
     auto_promote_from_reserve: true,
     use_scoreboard: false,
+    scoreboard_device_id: "",
+    scoreboard_endpoint: "",
     update_score_from_actions: false,
     trueskill_include_substitutes: true,
     restrict_visibility_to_members: false,
@@ -150,6 +190,25 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
           typeof settingsObj.auto_promote_from_reserve === "boolean"
             ? settingsObj.auto_promote_from_reserve
             : true;
+        const loadedUseScoreboard =
+          typeof data.use_scoreboard === "boolean"
+            ? data.use_scoreboard
+            : Boolean(settingsObj.use_scoreboard);
+        const loadedDeviceId =
+          typeof settingsObj.scoreboard_device_id === "string"
+            ? settingsObj.scoreboard_device_id
+            : "";
+        const loadedEndpoint =
+          typeof settingsObj.scoreboard_endpoint === "string"
+            ? settingsObj.scoreboard_endpoint
+            : "";
+
+        syncScoreboardLocalStorage(
+          communityId,
+          loadedUseScoreboard,
+          loadedDeviceId,
+          loadedEndpoint
+        );
 
         setForm({
           memberPriorityEnabled:
@@ -170,10 +229,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
           auto_promote_from_reserve: loadedAutoReserve
             ? loadedAutoPromote
             : false,
-          use_scoreboard:
-            typeof data.use_scoreboard === "boolean"
-              ? data.use_scoreboard
-              : Boolean(settingsObj.use_scoreboard),
+          use_scoreboard: loadedUseScoreboard,
+          scoreboard_device_id: loadedDeviceId,
+          scoreboard_endpoint: loadedEndpoint,
           update_score_from_actions:
             typeof settingsObj.update_score_from_actions === "boolean"
               ? settingsObj.update_score_from_actions
@@ -226,6 +284,9 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
       const effectiveAutoPromote =
         form.auto_reserve && form.auto_promote_from_reserve;
+      const trimmedDeviceId = form.scoreboard_device_id.trim();
+      const trimmedEndpoint = form.scoreboard_endpoint.trim();
+
       const mergedSettings = {
         ...(typeof basePreset.settings === "object" &&
         basePreset.settings !== null
@@ -237,6 +298,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         auto_reserve: form.auto_reserve,
         auto_promote_from_reserve: effectiveAutoPromote,
         use_scoreboard: form.use_scoreboard,
+        scoreboard_device_id: trimmedDeviceId,
+        scoreboard_endpoint: trimmedEndpoint,
         update_score_from_actions: form.update_score_from_actions,
         trueskill_include_substitutes: form.trueskill_include_substitutes,
         restrict_visibility_to_members: form.restrict_visibility_to_members,
@@ -280,7 +343,19 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       if (typeof savedPreset.id === "string") {
         setPresetId(savedPreset.id);
       }
+      setForm((prev) => ({
+        ...prev,
+        scoreboard_device_id: trimmedDeviceId,
+        scoreboard_endpoint: trimmedEndpoint,
+      }));
       setPresetRaw({ ...presetPayload, ...savedPreset });
+      syncScoreboardLocalStorage(
+        communityId,
+        form.use_scoreboard,
+        trimmedDeviceId,
+        trimmedEndpoint,
+        true
+      );
       setSavedMessage("Настройки успешно сохранены");
     } catch (err) {
       setError(
@@ -490,11 +565,51 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-use-scoreboard"
                   className="form-check-label small"
                 >
-                  Использовать табло
+                  Использование табло
                 </label>
               </div>
 
-              <div className="form-check form-switch">
+              <div>
+                <label
+                  htmlFor="setting-scoreboard-device-id"
+                  className="form-label small"
+                >
+                  ID устройства / табло
+                </label>
+                <input
+                  id="setting-scoreboard-device-id"
+                  type="text"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  placeholder="Например: esp32-court-1"
+                  disabled={!isManager || loading}
+                  value={form.scoreboard_device_id}
+                  onChange={(e) =>
+                    setForm({ ...form, scoreboard_device_id: e.target.value })
+                  }
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setting-scoreboard-endpoint"
+                  className="form-label small"
+                >
+                  Адрес / URL подключения табло
+                </label>
+                <input
+                  id="setting-scoreboard-endpoint"
+                  type="text"
+                  className="form-control form-control-sm bg-dark text-light border-secondary"
+                  placeholder="wss://... или http://..."
+                  disabled={!isManager || loading}
+                  value={form.scoreboard_endpoint}
+                  onChange={(e) =>
+                    setForm({ ...form, scoreboard_endpoint: e.target.value })
+                  }
+                />
+              </div>
+
+              <div className="form-check form-switch pt-2 border-top border-secondary-subtle">
                 <input
                   id="setting-update-score-from-actions"
                   type="checkbox"

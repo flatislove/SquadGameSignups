@@ -15,8 +15,76 @@ import {
   COMMUNITY_SETTINGS_UPDATED_EVENT,
   getScoreboardConfig,
 } from "../../shared/scoreboard-settings";
+import { getSessionToken } from "../../features/auth/session-store";
+import { buildApiUrl, useSignupSession } from "../../app/providers";
 
 export type { GameMatchPageProps } from "./matchPage.types";
+
+function resolvePresetUrl(baseUrl: string | undefined, communityId: string): string {
+  const cleanBase = (baseUrl ?? "").trim().replace(/\/+$/, "");
+  const encodedId = encodeURIComponent(communityId.trim());
+  const path = `/communities/${encodedId}/presets/default`;
+  const hasApiInBase = /\/api$/i.test(cleanBase);
+  const normalizedPath = hasApiInBase ? path : `/api${path}`;
+  return buildApiUrl(cleanBase, normalizedPath);
+}
+
+function resolveAuthToken(explicitToken?: string): string {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  const sessionToken = getSessionToken();
+  if (sessionToken && sessionToken.trim()) {
+    return sessionToken.trim();
+  }
+  if (typeof window === "undefined") return "";
+  for (const storage of [window.sessionStorage, window.localStorage]) {
+    for (const key of [
+      "squad_session_token",
+      "auth_token",
+      "access_token",
+      "token",
+      "initData",
+    ]) {
+      try {
+        const val = storage.getItem(key);
+        if (val && val.trim()) {
+          return val.trim();
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+  const tgInitData = (
+    window as unknown as { Telegram?: { WebApp?: { initData?: string } } }
+  ).Telegram?.WebApp?.initData;
+  return tgInitData && tgInitData.trim() ? tgInitData.trim() : "";
+}
+
+function persistScoreboardEnabledCache(
+  targetCommunityId: string,
+  enabled: boolean,
+): void {
+  if (typeof window === "undefined" || !targetCommunityId) return;
+  const key = `community_settings_${targetCommunityId}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    if (parsed.scoreboardEnabled === enabled) return;
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ ...parsed, scoreboardEnabled: enabled }),
+    );
+    window.dispatchEvent(
+      new CustomEvent(COMMUNITY_SETTINGS_UPDATED_EVENT, {
+        detail: { communityId: targetCommunityId },
+      }),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export const GameMatchPage: React.FC<GameMatchPageProps> = ({
   gameId,
@@ -39,6 +107,8 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
     initialWorkspace,
   });
 
+  const { apiBaseUrl: sessionApiBaseUrl } = useSignupSession();
+  const effectiveBaseUrl = apiBaseUrl || sessionApiBaseUrl;
   const resolvedCommunityId = String(communityId ?? "");
   const [justPublished, setJustPublished] = useState(false);
   const [scoreboardEnabled, setScoreboardEnabled] = useState<boolean>(
@@ -85,6 +155,52 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
       window.removeEventListener("storage", handleStorage);
     };
   }, [resolvedCommunityId]);
+
+  useEffect(() => {
+    if (!resolvedCommunityId) return;
+    let cancelled = false;
+
+    const loadPresetScoreboardFlag = async () => {
+      try {
+        const authToken = resolveAuthToken(token);
+        const res = await fetch(
+          resolvePresetUrl(effectiveBaseUrl, resolvedCommunityId),
+          {
+            headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+          },
+        );
+        if (!res.ok || cancelled) return;
+
+        const data = (await res.json()) as Record<string, unknown>;
+        if (cancelled) return;
+
+        const settingsObj =
+          data.settings && typeof data.settings === "object"
+            ? (data.settings as Record<string, unknown>)
+            : {};
+        const enabled =
+          typeof data.use_scoreboard === "boolean"
+            ? data.use_scoreboard
+            : typeof settingsObj.use_scoreboard === "boolean"
+              ? settingsObj.use_scoreboard
+              : undefined;
+
+        if (typeof enabled === "boolean") {
+          persistScoreboardEnabledCache(resolvedCommunityId, enabled);
+          if (isMountedRef.current) {
+            setScoreboardEnabled(enabled);
+          }
+        }
+      } catch {
+        // Fallback to localStorage config on network error
+      }
+    };
+
+    void loadPresetScoreboardFlag();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveBaseUrl, resolvedCommunityId, token]);
 
   useEffect(() => {
     if (!c.liveTableStatus || c.isPublishingLiveTable) return;
@@ -272,7 +388,7 @@ export const GameMatchPage: React.FC<GameMatchPageProps> = ({
             onSwipeDelta={c.handleSwipeSide}
           />
         ) : (
-          <div className="row g-2 mb-2">
+          <div className="row g-2">
             <div className="col-6">
               <select
                 aria-label="Левая команда"

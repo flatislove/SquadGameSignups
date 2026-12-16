@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -63,6 +63,62 @@ const MENU_ITEMS: MenuItemConfig[] = [
     managerOnly: true,
   },
 ];
+
+const MarqueeTitle: React.FC<{ text: string }> = ({ text }) => {
+  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [overflowPx, setOverflowPx] = useState(0);
+
+  const measure = useCallback(() => {
+    const container = containerRef.current;
+    const label = textRef.current;
+    if (!container || !label) return;
+    const diff = Math.ceil(label.scrollWidth - container.clientWidth);
+    setOverflowPx(diff > 4 ? diff : 0);
+  }, []);
+
+  useEffect(() => {
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    if (containerRef.current) observer.observe(containerRef.current);
+    if (textRef.current) observer.observe(textRef.current);
+    return () => observer.disconnect();
+  }, [text, measure]);
+
+  const durationSec = Math.max(4.5, Math.min(14, overflowPx / 28 + 3));
+
+  return (
+    <span
+      ref={containerRef}
+      className="d-inline-block overflow-hidden align-middle text-nowrap"
+      style={{ maxWidth: "100%" }}
+    >
+      {overflowPx > 0 && (
+        <style>
+          {`@keyframes menuTitleMarquee {
+            0%, 18% { transform: translateX(0px); }
+            82%, 100% { transform: translateX(-${overflowPx}px); }
+          }`}
+        </style>
+      )}
+      <span
+        ref={textRef}
+        className="d-inline-block text-nowrap"
+        style={
+          overflowPx > 0
+            ? {
+                animation: `menuTitleMarquee ${durationSec}s ease-in-out infinite alternate`,
+                willChange: "transform",
+              }
+            : undefined
+        }
+      >
+        {text}
+      </span>
+    </span>
+  );
+};
 
 const ChevronRightIcon: React.FC = () => (
   <svg
@@ -179,7 +235,7 @@ export const MenuPage: React.FC<MenuPageProps> = ({
   };
 
   return (
-    <SubScreen title={`Меню — ${community.title}`} onBack={onBack}>
+    <SubScreen title={<MarqueeTitle text={community.title} />} onBack={onBack}>
       <div
         data-bs-theme="dark"
         className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"

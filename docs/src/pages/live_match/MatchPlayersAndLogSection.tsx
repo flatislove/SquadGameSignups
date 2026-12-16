@@ -111,10 +111,10 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
         style={{ minHeight: 0 }}
       >
         <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
-          {renderPlayerColumn(sortedLeftPlayers, "Нет игроков слева")}
+          {renderPlayerColumn(sortedLeftPlayers, "Нет игроков")}
         </div>
         <div className="col-6 d-flex flex-column" style={{ minHeight: 0 }}>
-          {renderPlayerColumn(sortedRightPlayers, "Нет игроков справа")}
+          {renderPlayerColumn(sortedRightPlayers, "Нет игроков")}
         </div>
       </div>
 
@@ -123,7 +123,7 @@ export const MatchPlayersAndLogSection: React.FC<MatchPlayersAndLogSectionProps>
           className="small text-body-secondary text-uppercase mb-1"
           style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
         >
-          Лог активностей ({activityLogs.length})
+          Действия ({activityLogs.length})
         </div>
         {visibleLogs.length > 0 ? (
           <div

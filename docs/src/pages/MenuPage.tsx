@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useEffect } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
@@ -63,89 +63,6 @@ const MENU_ITEMS: MenuItemConfig[] = [
     managerOnly: true,
   },
 ];
-
-const MarqueeTitle: React.FC<{ text: string }> = ({ text }) => {
-  const animId = useId().replace(/:/g, "");
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const firstCopyRef = useRef<HTMLSpanElement | null>(null);
-  const [shiftPx, setShiftPx] = useState(0);
-
-  const measure = useCallback(() => {
-    const container = containerRef.current;
-    const copy = firstCopyRef.current;
-    if (!container || !copy) return;
-    const containerWidth = container.clientWidth;
-    const copyWidth = copy.scrollWidth;
-    if (containerWidth > 0 && copyWidth > containerWidth + 4) {
-      setShiftPx(Math.ceil(copyWidth));
-    } else {
-      setShiftPx(0);
-    }
-  }, []);
-
-  useEffect(() => {
-    measure();
-    const raf = window.requestAnimationFrame(measure);
-    if (typeof ResizeObserver === "undefined") {
-      return () => window.cancelAnimationFrame(raf);
-    }
-    const observer = new ResizeObserver(measure);
-    if (containerRef.current) observer.observe(containerRef.current);
-    if (firstCopyRef.current) observer.observe(firstCopyRef.current);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
-  }, [text, measure]);
-
-  const isScrolling = shiftPx > 0;
-  const durationSec = Math.max(5, Math.min(16, shiftPx / 35 + 2));
-
-  return (
-    <div
-      ref={containerRef}
-      className="w-100 overflow-hidden position-relative"
-      style={{ maxWidth: "100%" }}
-    >
-      {isScrolling ? (
-        <>
-          <style>
-            {`@keyframes ${animId} {
-              0%, 15% { transform: translate3d(0, 0, 0); }
-              100% { transform: translate3d(-${shiftPx}px, 0, 0); }
-            }`}
-          </style>
-          <div
-            className="d-inline-flex text-nowrap"
-            style={{
-              animation: `${animId} ${durationSec}s linear infinite`,
-              willChange: "transform",
-            }}
-          >
-            <span
-              ref={firstCopyRef}
-              className="d-inline-block"
-              style={{ paddingRight: "2.5rem" }}
-            >
-              {text}
-            </span>
-            <span
-              className="d-inline-block"
-              style={{ paddingRight: "2.5rem" }}
-              aria-hidden="true"
-            >
-              {text}
-            </span>
-          </div>
-        </>
-      ) : (
-        <span ref={firstCopyRef} className="d-block text-truncate">
-          {text}
-        </span>
-      )}
-    </div>
-  );
-};
 
 const ChevronRightIcon: React.FC = () => (
   <svg
@@ -262,7 +179,7 @@ export const MenuPage: React.FC<MenuPageProps> = ({
   };
 
   return (
-    <SubScreen title={<MarqueeTitle text={community.title} />} onBack={onBack}>
+    <SubScreen title={community.title} onBack={onBack}>
       <div
         data-bs-theme="dark"
         className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"

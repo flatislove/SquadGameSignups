@@ -142,7 +142,7 @@ export const GameLineupsPage: React.FC<GameLineupsPageProps> = ({
           disabled={c.isSaving}
           onClick={() => void c.persistRosters(c.teams)}
         >
-          {c.isSaving ? "Сохранение составов..." : "Сохранить составы в БД"}
+          {c.isSaving ? "Сохранение составов..." : "Сохранить составы"}
         </button>
       </div>
 

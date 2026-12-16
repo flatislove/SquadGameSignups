@@ -94,23 +94,6 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
       className="container py-3 text-light"
       style={{ fontVariantNumeric: "tabular-nums" }}
     >
-      <div className="d-flex align-items-center justify-content-between mb-3">
-        <h4 className="text-uppercase mb-0" style={RUSSO_ONE_STYLE}>
-          {managementMode ? "Управление записью" : "Игры для записи"}
-        </h4>
-        <span
-          className="badge rounded-pill border"
-          style={{
-            ...RUSSO_ONE_STYLE,
-            backgroundColor: ACCENT_COLOR,
-            borderColor: DARK_INK_COLOR,
-            color: DARK_INK_COLOR,
-          }}
-        >
-          {games.length}
-        </span>
-      </div>
-
       {gamesQuery.isLoading && (
         <div className="text-body-secondary py-4">Загрузка игр группы...</div>
       )}

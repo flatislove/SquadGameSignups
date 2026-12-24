@@ -18,6 +18,8 @@ from backend.app.domains.games import models as games_models  # noqa: F401
 from backend.app.domains.notifications import models as notifications_models  # noqa: F401
 from backend.app.domains.participants import models as participants_models  # noqa: F401
 from backend.app.domains.players import models as players_models  # noqa: F401
+from backend.app.domains.scoreboard import close_client
+from backend.app.domains.scoreboard import models as scoreboard_models  # noqa: F401
 from backend.app.domains.signups import models as signups_models  # noqa: F401
 from backend.app.domains.venues import models as venues_models  # noqa: F401
 
@@ -34,6 +36,11 @@ async def _init_database_schema() -> None:
 
 
 async def _shutdown_resources(app: FastAPI) -> None:
+    try:
+        await close_client()
+    except Exception as exc:
+        logger.warning("Failed to close scoreboard API client cleanly: %s", exc)
+
     bot: Any = getattr(app.state, "bot", None)
     if bot is not None and getattr(bot, "session", None) is not None:
         try:

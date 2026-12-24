@@ -36,6 +36,13 @@ interface SettingsFormState {
   restrict_visibility_to_members: boolean;
 }
 
+const BOARD_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+function normalizeBoardIdInput(raw: string): string {
+  const candidate = raw.trim();
+  return BOARD_ID_RE.test(candidate) ? candidate : "";
+}
+
 function resolveAuthToken(explicitToken?: string | null): string {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
@@ -191,23 +198,24 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             ? settingsObj.auto_promote_from_reserve
             : true;
         const loadedUseScoreboard =
-          typeof data.use_scoreboard === "boolean"
-            ? data.use_scoreboard
-            : Boolean(settingsObj.use_scoreboard);
+          typeof settingsObj.use_scoreboard === "boolean"
+            ? settingsObj.use_scoreboard
+            : Boolean(data.use_scoreboard);
         const loadedDeviceId =
           typeof settingsObj.scoreboard_device_id === "string"
-            ? settingsObj.scoreboard_device_id
+            ? settingsObj.scoreboard_device_id.trim()
             : "";
         const loadedEndpoint =
           typeof settingsObj.scoreboard_endpoint === "string"
-            ? settingsObj.scoreboard_endpoint
+            ? settingsObj.scoreboard_endpoint.trim()
             : "";
 
         syncScoreboardLocalStorage(
           communityId,
           loadedUseScoreboard,
           loadedDeviceId,
-          loadedEndpoint
+          loadedEndpoint,
+          false
         );
 
         setForm({
@@ -273,6 +281,16 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!communityId || saving || !isManager) return;
+
+    const rawDeviceId = form.scoreboard_device_id.trim();
+    const normalizedDeviceId = normalizeBoardIdInput(rawDeviceId);
+    if (rawDeviceId && !normalizedDeviceId) {
+      setError(
+        "ID устройства / табло может содержать только латиницу, цифры, '_' и '-' (до 32 символов)."
+      );
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setSavedMessage(null);
@@ -284,7 +302,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
       const effectiveAutoPromote =
         form.auto_reserve && form.auto_promote_from_reserve;
-      const trimmedDeviceId = form.scoreboard_device_id.trim();
       const trimmedEndpoint = form.scoreboard_endpoint.trim();
 
       const mergedSettings = {
@@ -298,7 +315,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         auto_reserve: form.auto_reserve,
         auto_promote_from_reserve: effectiveAutoPromote,
         use_scoreboard: form.use_scoreboard,
-        scoreboard_device_id: trimmedDeviceId,
+        scoreboard_device_id: normalizedDeviceId,
         scoreboard_endpoint: trimmedEndpoint,
         update_score_from_actions: form.update_score_from_actions,
         trueskill_include_substitutes: form.trueskill_include_substitutes,
@@ -345,14 +362,14 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       }
       setForm((prev) => ({
         ...prev,
-        scoreboard_device_id: trimmedDeviceId,
+        scoreboard_device_id: normalizedDeviceId,
         scoreboard_endpoint: trimmedEndpoint,
       }));
       setPresetRaw({ ...presetPayload, ...savedPreset });
       syncScoreboardLocalStorage(
         communityId,
         form.use_scoreboard,
-        trimmedDeviceId,
+        normalizedDeviceId,
         trimmedEndpoint,
         true
       );
@@ -565,7 +582,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-use-scoreboard"
                   className="form-check-label small"
                 >
-                  Использование табло
+                  Использование табло (синк через бэкенд)
                 </label>
               </div>
 
@@ -574,13 +591,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-scoreboard-device-id"
                   className="form-label small"
                 >
-                  ID устройства / табло
+                  ID устройства / доски табло
                 </label>
                 <input
                   id="setting-scoreboard-device-id"
                   type="text"
                   className="form-control form-control-sm bg-dark text-light border-secondary"
-                  placeholder="Например: esp32-court-1"
+                  placeholder="Например: main или court-1"
                   disabled={!isManager || loading}
                   value={form.scoreboard_device_id}
                   onChange={(e) =>
@@ -594,13 +611,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-scoreboard-endpoint"
                   className="form-label small"
                 >
-                  Адрес / URL подключения табло
+                  Устаревший адрес подключения (не используется при серверном синке)
                 </label>
                 <input
                   id="setting-scoreboard-endpoint"
                   type="text"
                   className="form-control form-control-sm bg-dark text-light border-secondary"
-                  placeholder="wss://... или http://..."
+                  placeholder="Опционально для совместимости"
                   disabled={!isManager || loading}
                   value={form.scoreboard_endpoint}
                   onChange={(e) =>

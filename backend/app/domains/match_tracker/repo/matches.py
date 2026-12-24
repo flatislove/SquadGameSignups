@@ -22,6 +22,12 @@ def _normalize_match_status(value: str | None) -> str:
     return "pending"
 
 
+def _resolve_finished_at(clean_status: str, finished_at: Any) -> Any:
+    if clean_status == "finished":
+        return utc_now() if finished_at is None else finished_at
+    return None
+
+
 class MatchesRepoMixin:
     _session: AsyncSession
 
@@ -125,11 +131,7 @@ class MatchesRepoMixin:
         finished_at: Any,
     ) -> dict[str, Any] | None:
         clean_status = _normalize_match_status(match_status)
-        resolved_finished_at = (
-            utc_now()
-            if clean_status == "finished" and finished_at is None
-            else (None if clean_status != "finished" else finished_at)
-        )
+        resolved_finished_at = _resolve_finished_at(clean_status, finished_at)
         row = (
             await self._session.execute(
                 text(
@@ -176,9 +178,7 @@ class MatchesRepoMixin:
         finished_at: Any,
     ) -> dict[str, Any]:
         clean_status = _normalize_match_status(match_status)
-        resolved_finished_at = (
-            utc_now() if clean_status == "finished" and finished_at is None else finished_at
-        )
+        resolved_finished_at = _resolve_finished_at(clean_status, finished_at)
         row = (
             await self._session.execute(
                 text(
@@ -229,43 +229,79 @@ class MatchesRepoMixin:
         game_id: UUID,
         match_id: UUID,
         team_id: UUID,
-    ) -> None:
-        match_row = (
+    ) -> dict[str, Any] | None:
+        row = (
             await self._session.execute(
                 text(
                     """
-                    SELECT team_a_id, team_b_id
-                    FROM public.game_matches
-                    WHERE id = :match_id AND game_id = :game_id
-                    FOR UPDATE
+                    UPDATE public.game_matches
+                    SET
+                        team_a_score = CASE
+                            WHEN team_a_id = CAST(:team_id AS uuid) THEN team_a_score + 1
+                            ELSE team_a_score
+                        END,
+                        team_b_score = CASE
+                            WHEN team_b_id = CAST(:team_id AS uuid) AND team_a_id <> CAST(:team_id AS uuid)
+                                THEN team_b_score + 1
+                            ELSE team_b_score
+                        END
+                    WHERE id = :match_id
+                      AND game_id = :game_id
+                      AND (
+                          team_a_id = CAST(:team_id AS uuid)
+                          OR team_b_id = CAST(:team_id AS uuid)
+                      )
+                    RETURNING
+                        id, game_id, team_a_id, team_b_id, match_order,
+                        team_a_score, team_b_score, match_status::text AS match_status, finished_at
                     """
                 ),
-                {"match_id": str(match_id), "game_id": str(game_id)},
+                {
+                    "match_id": str(match_id),
+                    "game_id": str(game_id),
+                    "team_id": str(team_id),
+                },
             )
         ).mappings().first()
-        if match_row is None:
-            return
+        return dict(row) if row is not None else None
 
-        target_team_id = str(team_id)
-        if str(match_row["team_a_id"]) == target_team_id:
+    async def decrement_match_score_for_team(
+        self,
+        game_id: UUID,
+        match_id: UUID,
+        team_id: UUID,
+    ) -> dict[str, Any] | None:
+        row = (
             await self._session.execute(
                 text(
                     """
                     UPDATE public.game_matches
-                    SET team_a_score = team_a_score + 1
-                    WHERE id = :match_id AND game_id = :game_id
+                    SET
+                        team_a_score = CASE
+                            WHEN team_a_id = CAST(:team_id AS uuid) THEN GREATEST(0, team_a_score - 1)
+                            ELSE team_a_score
+                        END,
+                        team_b_score = CASE
+                            WHEN team_b_id = CAST(:team_id AS uuid) AND team_a_id <> CAST(:team_id AS uuid)
+                                THEN GREATEST(0, team_b_score - 1)
+                            ELSE team_b_score
+                        END
+                    WHERE id = :match_id
+                      AND game_id = :game_id
+                      AND (
+                          team_a_id = CAST(:team_id AS uuid)
+                          OR team_b_id = CAST(:team_id AS uuid)
+                      )
+                    RETURNING
+                        id, game_id, team_a_id, team_b_id, match_order,
+                        team_a_score, team_b_score, match_status::text AS match_status, finished_at
                     """
                 ),
-                {"match_id": str(match_id), "game_id": str(game_id)},
+                {
+                    "match_id": str(match_id),
+                    "game_id": str(game_id),
+                    "team_id": str(team_id),
+                },
             )
-        elif str(match_row["team_b_id"]) == target_team_id:
-            await self._session.execute(
-                text(
-                    """
-                    UPDATE public.game_matches
-                    SET team_b_score = team_b_score + 1
-                    WHERE id = :match_id AND game_id = :game_id
-                    """
-                ),
-                {"match_id": str(match_id), "game_id": str(game_id)},
-            )
+        ).mappings().first()
+        return dict(row) if row is not None else None

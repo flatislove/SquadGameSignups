@@ -95,6 +95,9 @@ export interface ScoreboardInfo {
   scoreboard_id?: string | null;
   name?: string | null;
   version: number;
+  status?: string | null;
+  web_app_url?: string | null;
+  last_seen_at?: string | null;
 }
 
 export interface LiveTablePublishResult {
@@ -184,6 +187,18 @@ function normalizeDetails(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+function normalizeScoreboardInfo(raw?: ScoreboardInfo | null): ScoreboardInfo {
+  return {
+    enabled: Boolean(raw?.enabled),
+    scoreboard_id: raw?.scoreboard_id ?? null,
+    name: raw?.name ?? null,
+    version: Number(raw?.version) || 0,
+    status: raw?.status ?? null,
+    web_app_url: raw?.web_app_url ?? null,
+    last_seen_at: raw?.last_seen_at ?? null,
+  };
+}
+
 function normalizeLiveTableResult(
   raw: LiveTablePublishResult,
 ): LiveTablePublishResult {
@@ -201,7 +216,7 @@ function normalizeLiveTableResult(
 function normalizeWorkspace(ws: MatchWorkspaceResponse): MatchWorkspaceResponse {
   return {
     ...ws,
-    scoreboard: ws.scoreboard ?? { enabled: false, version: 0 },
+    scoreboard: normalizeScoreboardInfo(ws.scoreboard),
     live_table: ws.live_table ? normalizeLiveTableResult(ws.live_table) : null,
     signups: ws.signups ?? [],
     actions: ws.actions ?? [],

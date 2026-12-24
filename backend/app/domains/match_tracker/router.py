@@ -29,6 +29,10 @@ def _get_bot(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
 
 
+def _build_service(request: Request, session: AsyncSession) -> MatchTrackerService:
+    return MatchTrackerService(session, bot=_get_bot(request))
+
+
 @router.get(
     "/communities/{community_id}/games",
     response_model=list[GameSummaryItem],
@@ -39,8 +43,9 @@ async def list_games_for_community(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameSummaryItem]:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.list_community_games(tg_user_id, community_id)
+    return await _build_service(request, session).list_community_games(
+        tg_user_id, community_id
+    )
 
 
 @router.get(
@@ -53,8 +58,7 @@ async def get_match_workspace(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> MatchWorkspaceResponse:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.get_workspace(tg_user_id, game_id)
+    return await _build_service(request, session).get_workspace(tg_user_id, game_id)
 
 
 @router.put(
@@ -68,8 +72,9 @@ async def update_game_rosters(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameTeamItem]:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.update_rosters(tg_user_id, game_id, payload)
+    return await _build_service(request, session).update_rosters(
+        tg_user_id, game_id, payload
+    )
 
 
 @router.post(
@@ -84,8 +89,9 @@ async def upsert_match_result(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> GameMatchItem:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.upsert_match_result(tg_user_id, game_id, payload)
+    return await _build_service(request, session).upsert_match_result(
+        tg_user_id, game_id, payload
+    )
 
 
 @router.post(
@@ -100,8 +106,9 @@ async def create_match_substitution(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> SubstitutionItem:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.create_substitution(tg_user_id, game_id, payload)
+    return await _build_service(request, session).create_substitution(
+        tg_user_id, game_id, payload
+    )
 
 
 @router.post(
@@ -116,8 +123,9 @@ async def record_game_action(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> ActionLogItem:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.record_action(tg_user_id, game_id, payload)
+    return await _build_service(request, session).record_action(
+        tg_user_id, game_id, payload
+    )
 
 
 @router.delete(
@@ -131,8 +139,9 @@ async def undo_game_action(
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    await service.undo_action(tg_user_id, game_id, action_log_id)
+    await _build_service(request, session).undo_action(
+        tg_user_id, game_id, action_log_id
+    )
 
 
 @router.post(
@@ -149,8 +158,9 @@ async def balance_game_lineups(
 
     Returns dict with variants list, each variant having teams with player assignments.
     """
-    service = MatchTrackerService(session, bot=_get_bot(request))
-    return await service.balance_lineups(game_id=game_id, tg_user_id=tg_user_id)
+    return await _build_service(request, session).balance_lineups(
+        game_id=game_id, tg_user_id=tg_user_id
+    )
 
 
 @router.post(
@@ -165,12 +175,12 @@ async def publish_or_update_live_table(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Publish or update the live match table message for a game."""
-    service = MatchTrackerService(session, bot=_get_bot(request))
     explicit_chat_id = (
         payload.get("chat_id")
         if isinstance(payload, dict) and payload.get("chat_id") is not None
         else None
     )
+    service = _build_service(request, session)
     if explicit_chat_id is not None:
         return await service.publish_or_update_live_table(
             game_id=game_id,

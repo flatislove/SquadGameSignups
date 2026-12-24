@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     ocr_space_api_key: str = Field(default="", alias="OCR_SPACE_API_KEY")
     webapp_url: str = Field(default="", alias="WEBAPP_URL")
     allowed_origins: str = Field(default="", alias="ALLOWED_ORIGINS")
+
+    scoreboard_api_base_url: str = Field(
+        default="https://scoreboard-khn8.onrender.com",
+        validation_alias=AliasChoices("SCOREBOARD_API_BASE_URL", "scoreboard_api_base_url"),
+    )
 
     timezone: str = Field(default="Asia/Almaty", alias="TIMEZONE")
     receipt_timezone: str = Field(default="Asia/Almaty", alias="RECEIPT_TIMEZONE")
@@ -107,6 +112,16 @@ class Settings(BaseSettings):
             return ""
         if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
             raise ValueError("WEBAPP_URL must start with http:// or https://")
+        return cleaned
+
+    @field_validator("scoreboard_api_base_url", mode="before")
+    @classmethod
+    def normalize_scoreboard_api_base_url(cls, value: Any) -> str:
+        cleaned = _normalize_url_no_trailing_slash(_clean_text(value))
+        if not cleaned:
+            return "https://scoreboard-khn8.onrender.com"
+        if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("SCOREBOARD_API_BASE_URL must start with http:// or https://")
         return cleaned
 
     @field_validator("timezone", "receipt_timezone")

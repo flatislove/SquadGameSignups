@@ -267,8 +267,10 @@ export function useMatchTrackerController({
   const handleSelectAction = async (action: CommunityActionItem) => {
     if (!activePlayer) return;
     const player = activePlayer;
-    const nextLeft = Math.max(0, wsState.scoreLeft + (action.deltaLeft ?? 0));
-    const nextRight = Math.max(0, wsState.scoreRight + (action.deltaRight ?? 0));
+    const deltaLeft = action.deltaLeft ?? 0;
+    const deltaRight = action.deltaRight ?? 0;
+    const nextLeft = Math.max(0, wsState.scoreLeft + deltaLeft);
+    const nextRight = Math.max(0, wsState.scoreRight + deltaRight);
 
     if (nextLeft !== wsState.scoreLeft) {
       wsState.setScoreLeft(nextLeft);
@@ -311,6 +313,13 @@ export function useMatchTrackerController({
     setActivePlayer(null);
     setSubMode(false);
 
+    const incrementScoreTeamId =
+      deltaLeft > 0 && deltaRight <= 0 && isUuid(wsState.leftTeamId)
+        ? wsState.leftTeamId
+        : deltaRight > 0 && deltaLeft <= 0 && isUuid(wsState.rightTeamId)
+          ? wsState.rightTeamId
+          : undefined;
+
     if (isUuid(action.id)) {
       try {
         const authToken = await resolveAuthToken(token);
@@ -327,6 +336,7 @@ export function useMatchTrackerController({
                 : undefined,
             action_id: action.id,
             player_id: isUuid(player.id) ? player.id : undefined,
+            increment_score_team_id: incrementScoreTeamId,
             details: {
               match_number: wsState.matchNumber,
               team_id: player.teamId,

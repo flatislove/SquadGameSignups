@@ -115,7 +115,8 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
     setRawText(extractInitialText(response));
     setSelectingOther(false);
     setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
-  }, [open, response, filteredUnpaidPlayers]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, response]);
 
   useEffect(() => {
     if (!open) return;
@@ -144,26 +145,30 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
   const displayUserName = (currentUserName || "").trim() || "вам";
   const targetLabel = mode === "deposit" ? "пополнение депозита" : "оплату";
+  const hasAnyManualInput = Boolean(
+    amount.trim() || receiptNumber.trim() || rawText.trim(),
+  );
 
   const handleConfirmForSelf = () => {
     if (isDuplicate) return;
+    if (!isVerifiedSuccess && !hasAnyManualInput) return;
     void onConfirm({
       amount: amount.trim(),
       receiptNumber: receiptNumber.trim(),
-      rawText,
+      rawText: rawText.trim(),
       targetPlayerId: currentPlayerId,
       targetPlayerName: displayUserName,
     });
   };
 
   const handleConfirmForOther = () => {
-    if (isDuplicate) return;
+    if (isDuplicate || mode !== "game") return;
     const chosen = filteredUnpaidPlayers.find((p) => p.id === selectedOtherId);
     if (!chosen) return;
     void onConfirm({
       amount: amount.trim(),
       receiptNumber: receiptNumber.trim(),
-      rawText,
+      rawText: rawText.trim(),
       targetPlayerId: chosen.id,
       targetPlayerName: chosen.name,
     });
@@ -209,7 +214,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
           </div>
 
           {isDuplicate && (
-            <div className="alert alert-info py-2 px-3 small mb-0">
+            <div className="alert alert-info py-2 px-3 small mb-0" role="alert">
               {response.reason ||
                 response.message ||
                 "Внимание: чек отмечен как повторный. Зачисление заблокировано."}
@@ -217,7 +222,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
           )}
 
           {!isDuplicate && isPartialOrIssue && (
-            <div className="alert alert-warning py-2 px-3 small mb-0">
+            <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
               {response.reason ||
                 response.message ||
                 "Не удалось полностью распознать чек. Проверьте или введите данные вручную."}
@@ -225,7 +230,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
           )}
 
           {isVerifiedSuccess && (
-            <div className="alert alert-success py-2 px-3 small mb-0">
+            <div className="alert alert-success py-2 px-3 small mb-0" role="status">
               <div className="fw-semibold">Чек прошёл проверку.</div>
               <div className="mt-1">
                 Зачислить {targetLabel} для <strong>{displayUserName}</strong>?
@@ -235,8 +240,11 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
           <div className="row g-2">
             <div className="col-6">
-              <label className="form-label small mb-1">Сумма</label>
+              <label htmlFor="receipt-amount-input" className="form-label small mb-1">
+                Сумма
+              </label>
               <input
+                id="receipt-amount-input"
                 type="text"
                 inputMode="decimal"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
@@ -247,8 +255,11 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
               />
             </div>
             <div className="col-6">
-              <label className="form-label small mb-1">Номер чека</label>
+              <label htmlFor="receipt-number-input" className="form-label small mb-1">
+                Номер чека
+              </label>
               <input
+                id="receipt-number-input"
                 type="text"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
                 placeholder="Не распознан"
@@ -261,8 +272,11 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
           {!isVerifiedSuccess && (
             <div>
-              <label className="form-label small mb-1">Текст / детали чека</label>
+              <label htmlFor="receipt-raw-text" className="form-label small mb-1">
+                Текст / детали чека
+              </label>
               <textarea
+                id="receipt-raw-text"
                 rows={4}
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle small"
                 placeholder="Распознанный текст отсутствует"
@@ -405,7 +419,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                     ...PRIMARY_BTN_STYLE,
                     color: DARK_INK_COLOR,
                   }}
-                  disabled={submitting || isDuplicate}
+                  disabled={submitting || isDuplicate || !hasAnyManualInput}
                   onClick={handleConfirmForSelf}
                 >
                   {submitting ? "Применяем..." : "Применить"}

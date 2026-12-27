@@ -89,7 +89,6 @@ class GameSignupModel(Base):
         server_default=text("gen_random_uuid()"),
     )
     game_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    community_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     player_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,

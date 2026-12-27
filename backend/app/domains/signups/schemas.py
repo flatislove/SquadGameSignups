@@ -22,6 +22,19 @@ class AdminAddPlayerSignupRequest(BaseModel):
     player_id: UUID
 
 
+class SuggestPlayerSignupRequest(BaseModel):
+    player_id: UUID | None = None
+    player_name: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> SuggestPlayerSignupRequest:
+        cleaned_name = (self.player_name or "").strip()
+        if self.player_id is None and not cleaned_name:
+            raise ValueError("Either player_id or player_name must be provided")
+        self.player_name = cleaned_name or None
+        return self
+
+
 class SignupStatusChangeRequest(BaseModel):
     signup_status: SignupStatus
 
@@ -64,6 +77,7 @@ class SignupParticipant(BaseModel):
     signup_status: SignupStatus | str = SignupStatus.CONFIRMED.value
     payment_status: PaymentStatus | str = PaymentStatus.UNPAID.value
     is_paid: bool = False
+    suggested_by_player_id: UUID | None = None
     created_at: datetime
 
     @field_validator("signup_status", mode="before")
@@ -98,6 +112,16 @@ class SignupParticipant(BaseModel):
         elif self.is_paid and status_val == PaymentStatus.UNPAID.value:
             self.payment_status = PaymentStatus.APPROVED.value
         return self
+
+    @computed_field
+    @property
+    def is_suggested(self) -> bool:
+        status_val = (
+            self.signup_status.value
+            if isinstance(self.signup_status, SignupStatus)
+            else str(self.signup_status).strip().lower()
+        )
+        return status_val == "suggested" or self.suggested_by_player_id is not None
 
 
 class SignupGamePagePayload(BaseModel):

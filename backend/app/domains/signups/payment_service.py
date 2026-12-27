@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import logging
 from typing import Any
 import uuid
 from uuid import UUID
@@ -20,6 +21,8 @@ from backend.app.domains.finance.service import FinanceService
 from backend.app.domains.games.models import PaymentStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.signups.repository import SignupsRepository
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
 
@@ -115,7 +118,7 @@ class SignupPaymentService:
         )
         raw_fee = preset.get("default_entry_fee") if preset else None
         entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
-        amount = Decimal(str(round(float(entry_fee), 2)))
+        amount = entry_fee.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         new_balance: Decimal | None = None
         paid_via_deposit = False
@@ -161,17 +164,25 @@ class SignupPaymentService:
                     )
                     txn_id = txn_result.get("id") if isinstance(txn_result, dict) else None
                     if txn_id is not None:
-                        await self.session.execute(
-                            text("""
-                                UPDATE public.deposit_transactions
-                                SET status = :status::public.deposit_txn_status
-                                WHERE id = :txn_id
-                            """),
-                            {
-                                "txn_id": uuid.UUID(str(txn_id)),
-                                "status": DepositTxnStatus.APPROVED.value,
-                            },
-                        )
+                        try:
+                            async with self.session.begin_nested():
+                                await self.session.execute(
+                                    text("""
+                                        UPDATE public.deposit_transactions
+                                        SET status = :status::public.deposit_txn_status
+                                        WHERE id = :txn_id
+                                    """),
+                                    {
+                                        "txn_id": uuid.UUID(str(txn_id)),
+                                        "status": DepositTxnStatus.APPROVED.value,
+                                    },
+                                )
+                        except Exception:
+                            logger.debug(
+                                "Не удалось обновить статус депозитной транзакции %s",
+                                txn_id,
+                                exc_info=True,
+                            )
                     paid_via_deposit = True
 
         await self.repo.update_payment_status(
@@ -179,18 +190,25 @@ class SignupPaymentService:
             signup_id,
             PaymentStatus.APPROVED.value,
         )
-        await self.session.execute(
-            text("""
-                UPDATE public.game_signups
-                SET paid_via_deposit = :paid_via_deposit
-                WHERE id = :signup_id AND game_id = :game_id
-            """),
-            {
-                "paid_via_deposit": paid_via_deposit,
-                "signup_id": signup_id,
-                "game_id": game.id,
-            },
-        )
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    text("""
+                        UPDATE public.game_signups
+                        SET paid_via_deposit = :paid_via_deposit
+                        WHERE id = :signup_id AND game_id = :game_id
+                    """),
+                    {
+                        "paid_via_deposit": paid_via_deposit,
+                        "signup_id": signup_id,
+                        "game_id": game.id,
+                    },
+                )
+        except Exception:
+            logger.debug(
+                "Колонка paid_via_deposit отсутствует в public.game_signups, пропускаем",
+                exc_info=True,
+            )
         await self.session.commit()
 
         payload: dict[str, Any] = {
@@ -232,7 +250,7 @@ class SignupPaymentService:
         )
         raw_fee = preset.get("default_entry_fee") if preset else None
         entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
-        amount = Decimal(str(round(float(entry_fee), 2)))
+        amount = entry_fee.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if amount <= Decimal("0.00"):
             raise ConflictError("Сумма взноса для возврата отсутствует")
 
@@ -279,28 +297,48 @@ class SignupPaymentService:
             )
             txn_id = txn_result.get("id") if isinstance(txn_result, dict) else None
             if txn_id is not None:
+                try:
+                    async with self.session.begin_nested():
+                        await self.session.execute(
+                            text("""
+                                UPDATE public.deposit_transactions
+                                SET status = :status::public.deposit_txn_status
+                                WHERE id = :txn_id
+                            """),
+                            {
+                                "txn_id": uuid.UUID(str(txn_id)),
+                                "status": DepositTxnStatus.APPROVED.value,
+                            },
+                        )
+                except Exception:
+                    logger.debug(
+                        "Не удалось обновить статус депозитной транзакции %s",
+                        txn_id,
+                        exc_info=True,
+                    )
+
+        try:
+            async with self.session.begin_nested():
                 await self.session.execute(
                     text("""
-                        UPDATE public.deposit_transactions
-                        SET status = :status::public.deposit_txn_status
-                        WHERE id = :txn_id
+                        UPDATE public.game_signups
+                        SET
+                            payment_status = 'refunded'::public.payment_status,
+                            refund_resolution = 'deposit'::public.refund_resolution_type
+                        WHERE id = :signup_id AND game_id = :game_id
                     """),
-                    {
-                        "txn_id": uuid.UUID(str(txn_id)),
-                        "status": DepositTxnStatus.APPROVED.value,
-                    },
+                    {"signup_id": signup_id, "game_id": game.id},
                 )
-
-        await self.session.execute(
-            text("""
-                UPDATE public.game_signups
-                SET
-                    payment_status = 'refunded'::public.payment_status,
-                    refund_resolution = 'deposit'::public.refund_resolution_type
-                WHERE id = :signup_id AND game_id = :game_id
-            """),
-            {"signup_id": signup_id, "game_id": game.id},
-        )
+        except Exception:
+            logger.debug(
+                "Колонка refund_resolution или статус refunded недоступны, обновляем статус через репозиторий",
+                exc_info=True,
+            )
+            await self.repo.update_payment_status(
+                game.id,
+                signup_id,
+                PaymentStatus.UNPAID.value,
+            )
         await self.session.commit()
 
         return {

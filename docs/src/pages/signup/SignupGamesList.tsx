@@ -63,6 +63,23 @@ function formatShortTime(value?: string | null): string {
   return value.trim().slice(0, 5) || "--:--";
 }
 
+function formatQueryErrorMessage(error: unknown): string {
+  if (!error) return "Не удалось загрузить список игр";
+  if (error instanceof Error) {
+    const raw = error.message.trim();
+    if (!raw) return "Не удалось загрузить список игр";
+    try {
+      const parsed = JSON.parse(raw) as { detail?: unknown; message?: unknown };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail.trim();
+      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      // plain text
+    }
+    return raw;
+  }
+  return "Не удалось загрузить список игр";
+}
+
 export const SignupGamesList: React.FC<SignupGamesListProps> = ({
   apiBaseUrl,
   communityId,
@@ -83,6 +100,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
     queryKey: ["signup-group-games", effectiveCommunityId, cacheTokenKey],
     queryFn: () => getAvailableSignupGames(apiBaseUrl, communityId, resolvedToken),
     refetchOnMount: "always",
+    refetchOnWindowFocus: false,
   });
 
   const rawGames = (gamesQuery.data ?? []) as SignupGameItem[];
@@ -99,7 +117,9 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
       )}
 
       {gamesQuery.isError && (
-        <div className="alert alert-danger">{(gamesQuery.error as Error).message}</div>
+        <div className="alert alert-danger" role="alert">
+          {formatQueryErrorMessage(gamesQuery.error)}
+        </div>
       )}
 
       {!gamesQuery.isLoading && !gamesQuery.isError && games.length === 0 && (
@@ -112,15 +132,17 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
 
       <div className="d-flex flex-column gap-3">
         {games.map((game) => {
+          const limit = Math.max(0, Number(game.player_limit) || 0);
+          const signupsCount = Math.max(0, Number(game.signups_count) || 0);
           const confirmedCount =
             typeof game.confirmed_count === "number"
               ? game.confirmed_count
-              : Math.min(game.signups_count, game.player_limit);
+              : Math.min(signupsCount, limit);
           const reserveCount =
             typeof game.reserve_count === "number"
               ? game.reserve_count
-              : Math.max(0, game.signups_count - game.player_limit);
-          const isMainFull = confirmedCount >= game.player_limit;
+              : Math.max(0, signupsCount - limit);
+          const isMainFull = limit > 0 && confirmedCount >= limit;
           const normalizedStatus = String(game.status ?? "").trim().toLowerCase();
           const hasDistinctTitle =
             Boolean(game.title?.trim()) &&
@@ -164,7 +186,7 @@ export const SignupGamesList: React.FC<SignupGamesListProps> = ({
                         color: isMainFull ? DARK_INK_COLOR : ACCENT_COLOR,
                       }}
                     >
-                      {confirmedCount}/{game.player_limit}
+                      {confirmedCount}/{limit}
                     </span>
                     {reserveCount > 0 && (
                       <span

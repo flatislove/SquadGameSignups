@@ -154,6 +154,14 @@ class SignupsRepository:
             existing = (await self.session.execute(stmt)).scalar_one_or_none()
             if existing is not None:
                 return existing
+            if telegram_id:
+                by_tg_stmt = select(PlayerReadModel).where(
+                    PlayerReadModel.community_id == community_id,
+                    PlayerReadModel.telegram_id == telegram_id,
+                )
+                existing_by_tg = (await self.session.execute(by_tg_stmt)).scalar_one_or_none()
+                if existing_by_tg is not None:
+                    return existing_by_tg
             raise
 
     async def list_available_games(self, community_ids: list[UUID]) -> list[SignupGroupGame]:

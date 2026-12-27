@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +12,8 @@ from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
 from backend.app.domains.games.models import SignupStatus
 from backend.app.domains.signups.repository import SignupsRepository
+
+logger = logging.getLogger(__name__)
 
 
 class SignupAdminService:
@@ -83,30 +86,38 @@ class SignupAdminService:
             "confirmed_count": confirmed_count,
             "reserve_count": reserve_count,
         }
-        await self.session.execute(
-            text("""
-                INSERT INTO public.outbox_events (
-                    event_type,
-                    aggregate_type,
-                    aggregate_id,
-                    payload,
-                    status,
-                    next_retry_at
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    text("""
+                        INSERT INTO public.outbox_events (
+                            event_type,
+                            aggregate_type,
+                            aggregate_id,
+                            payload,
+                            status,
+                            next_retry_at
+                        )
+                        VALUES (
+                            'announcement.refresh',
+                            'game',
+                            :game_id,
+                            CAST(:payload AS jsonb),
+                            'pending',
+                            timezone('utc'::text, now())
+                        )
+                    """),
+                    {
+                        "game_id": str(game_id),
+                        "payload": json.dumps(payload),
+                    },
                 )
-                VALUES (
-                    'announcement.refresh',
-                    'game',
-                    :game_id,
-                    CAST(:payload AS jsonb),
-                    'pending',
-                    timezone('utc'::text, now())
-                )
-            """),
-            {
-                "game_id": str(game_id),
-                "payload": json.dumps(payload),
-            },
-        )
+        except Exception:
+            logger.warning(
+                "Не удалось записать announcement.refresh в outbox_events для игры %s",
+                game_id,
+                exc_info=True,
+            )
 
     async def add_player_to_game(
         self,

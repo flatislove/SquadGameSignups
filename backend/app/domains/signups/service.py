@@ -7,7 +7,7 @@ import html
 import json
 import logging
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -205,31 +205,40 @@ class SignupsService:
         aggregate_id: UUID,
         payload: dict[str, Any],
     ) -> None:
-        await self.session.execute(
-            text("""
-                INSERT INTO public.outbox_events (
-                    event_type,
-                    aggregate_type,
-                    aggregate_id,
-                    payload,
-                    status,
-                    next_retry_at
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    text("""
+                        INSERT INTO public.outbox_events (
+                            event_type,
+                            aggregate_type,
+                            aggregate_id,
+                            payload,
+                            status,
+                            next_retry_at
+                        )
+                        VALUES (
+                            :event_type,
+                            'game',
+                            :aggregate_id,
+                            CAST(:payload AS jsonb),
+                            'pending',
+                            timezone('utc'::text, now())
+                        )
+                    """),
+                    {
+                        "event_type": event_type,
+                        "aggregate_id": str(aggregate_id),
+                        "payload": json.dumps(payload),
+                    },
                 )
-                VALUES (
-                    :event_type,
-                    'game',
-                    :aggregate_id,
-                    CAST(:payload AS jsonb),
-                    'pending',
-                    timezone('utc'::text, now())
-                )
-            """),
-            {
-                "event_type": event_type,
-                "aggregate_id": str(aggregate_id),
-                "payload": json.dumps(payload),
-            },
-        )
+        except Exception:
+            logger.warning(
+                "Не удалось записать outbox-событие %s для игры %s",
+                event_type,
+                aggregate_id,
+                exc_info=True,
+            )
 
     async def _enqueue_announcement_refresh_if_changed(
         self,
@@ -260,29 +269,13 @@ class SignupsService:
         target_status: str,
         suggested_by_player_id: UUID | None = None,
     ) -> Any:
-        try:
-            created = await self.repo.create_signup(
-                game_id=game_id,
-                community_id=community_id,
-                player_id=player_id,
-                signup_status=target_status,
-                suggested_by_player_id=suggested_by_player_id,
-            )
-        except TypeError:
-            try:
-                created = await self.repo.create_signup(
-                    game_id=game_id,
-                    community_id=community_id,
-                    player_id=player_id,
-                    signup_status=target_status,
-                )
-            except TypeError:
-                created = await self.repo.create_signup(
-                    game_id=game_id,
-                    community_id=community_id,
-                    player_id=player_id,
-                )
-
+        created = await self.repo.create_signup(
+            game_id=game_id,
+            community_id=community_id,
+            player_id=player_id,
+            signup_status=target_status,
+            suggested_by_player_id=suggested_by_player_id,
+        )
         signup_id = getattr(created, "id", None)
         current_status = getattr(created, "signup_status", None)
         if signup_id and current_status != target_status:
@@ -670,7 +663,8 @@ class SignupsService:
         self,
         *,
         game_id: UUID,
-        target_player_id: UUID,
+        target_player_id: UUID | None = None,
+        target_player_name: str | None = None,
         suggester_user_id: UUID,
         suggester_tg_user_id: int,
         suggester_username: str | None,
@@ -696,12 +690,66 @@ class SignupsService:
             display_name=suggester_display_name,
         )
 
-        target_player = await self.repo.get_community_player_by_id(
-            community_id=community.id,
-            player_id=target_player_id,
-        )
-        if target_player is None:
-            raise NotFoundError("Предлагаемый игрок не найден в группе")
+        target_player: Player | None = None
+        if target_player_id is not None:
+            target_player = await self.repo.get_community_player_by_id(
+                community_id=community.id,
+                player_id=target_player_id,
+            )
+            if target_player is None:
+                raise NotFoundError("Предлагаемый игрок не найден в группе")
+        else:
+            clean_name = (target_player_name or "").strip()
+            if not clean_name:
+                raise ConflictError("Укажите имя предлагаемого игрока")
+            now_ts = datetime.now(timezone.utc)
+            guest_id = uuid4()
+            await self.session.execute(
+                text("""
+                    INSERT INTO public.players (
+                        id,
+                        community_id,
+                        user_id,
+                        telegram_id,
+                        telegram_username,
+                        name,
+                        role,
+                        is_active,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES (
+                        :id,
+                        :community_id,
+                        NULL,
+                        NULL,
+                        NULL,
+                        :name,
+                        'member',
+                        true,
+                        :now_ts,
+                        :now_ts
+                    )
+                """),
+                {
+                    "id": guest_id,
+                    "community_id": community.id,
+                    "name": clean_name,
+                    "now_ts": now_ts,
+                },
+            )
+            target_player = await self.repo.get_community_player_by_id(
+                community_id=community.id,
+                player_id=guest_id,
+            )
+            if target_player is None:
+                target_player = Player(
+                    id=guest_id,
+                    community_id=community.id,
+                    name=clean_name,
+                    role="member",
+                    is_active=True,
+                )
 
         existing = await self.repo.get_active_signup_by_player(
             game.id,
@@ -724,6 +772,7 @@ class SignupsService:
             payload={
                 "game_id": str(game.id),
                 "player_id": str(target_player.id),
+                "player_name": target_player.name,
                 "suggested_by_player_id": str(suggester.id),
             },
         )
@@ -782,35 +831,49 @@ class SignupsService:
 
         if existing is not None:
             signup_id = getattr(existing, "id", None)
-            await self.session.execute(
-                text("""
-                    UPDATE public.game_signups
-                    SET
-                        cancelled_at = :cancelled_at,
-                        late_cancel = :late_cancel,
-                        refund_resolution = CASE
-                            WHEN :was_paid THEN 'pending'::public.refund_resolution_type
-                            ELSE refund_resolution
-                        END
-                    WHERE id = :signup_id
-                """),
-                {
-                    "signup_id": signup_id,
-                    "cancelled_at": now_utc,
-                    "late_cancel": is_late,
-                    "was_paid": was_paid,
-                },
-            )
+            try:
+                async with self.session.begin_nested():
+                    await self.session.execute(
+                        text("""
+                            UPDATE public.game_signups
+                            SET
+                                cancelled_at = :cancelled_at,
+                                late_cancel = :late_cancel,
+                                refund_resolution = CASE
+                                    WHEN :was_paid THEN 'pending'::public.refund_resolution_type
+                                    ELSE refund_resolution
+                                END
+                            WHERE id = :signup_id
+                        """),
+                        {
+                            "signup_id": signup_id,
+                            "cancelled_at": now_utc,
+                            "late_cancel": is_late,
+                            "was_paid": was_paid,
+                        },
+                    )
+            except Exception:
+                logger.debug(
+                    "Доп. поля отмены отсутствуют в public.game_signups, пропускаем",
+                    exc_info=True,
+                )
 
         if is_late:
-            await self.session.execute(
-                text("""
-                    UPDATE public.players
-                    SET late_cancels_count = late_cancels_count + 1
-                    WHERE id = :player_id
-                """),
-                {"player_id": player.id},
-            )
+            try:
+                async with self.session.begin_nested():
+                    await self.session.execute(
+                        text("""
+                            UPDATE public.players
+                            SET late_cancels_count = late_cancels_count + 1
+                            WHERE id = :player_id
+                        """),
+                        {"player_id": player.id},
+                    )
+            except Exception:
+                logger.debug(
+                    "Колонка late_cancels_count отсутствует в public.players, пропускаем",
+                    exc_info=True,
+                )
             await self._notify_admins_dm(
                 community_id=community.id,
                 text_html=(

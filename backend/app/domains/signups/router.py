@@ -16,14 +16,11 @@ from backend.app.domains.signups.schemas import (
     SignupGamePagePayload,
     SignupGroupGame,
     SignupStatusChangeRequest,
+    SuggestPlayerSignupRequest,
 )
 from backend.app.domains.signups.service import SignupsService
 
 router = APIRouter(prefix="/signups", tags=["signups"])
-
-
-class SuggestPlayerSignupRequest(BaseModel):
-    player_id: UUID
 
 
 class SignupEntryPatchRequest(BaseModel):
@@ -140,6 +137,7 @@ async def suggest_player_signup(
     await service.suggest_player_for_game(
         game_id=game_id,
         target_player_id=payload.player_id,
+        target_player_name=payload.player_name,
         suggester_user_id=current_user.id,
         suggester_tg_user_id=current_user.telegram_id,
         suggester_username=current_user.username,

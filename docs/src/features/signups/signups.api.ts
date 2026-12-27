@@ -44,6 +44,8 @@ export interface SignupParticipant {
   signup_status: SignupStatus;
   payment_status: PaymentStatus;
   is_paid: boolean;
+  suggested_by_player_id?: string | null;
+  is_suggested?: boolean;
   created_at: string;
 }
 
@@ -107,6 +109,11 @@ export interface CheckDepositResponse {
   raw_text?: string | null;
   transaction?: PlayerTransaction | null;
   existing_transaction?: Partial<PlayerTransaction> | null;
+}
+
+export interface SuggestSignupPlayerRequest {
+  player_id?: string | null;
+  player_name?: string | null;
 }
 
 function encodeSegment(value: string): string {
@@ -224,6 +231,31 @@ export async function postGameSignup(
     method: "POST",
     apiBaseUrl,
     token: await resolveToken(token),
+  });
+}
+
+export async function postSuggestSignupPlayer(
+  gameId: string,
+  params: { playerId?: string | null; playerName?: string | null },
+  apiBaseUrl?: string,
+  token?: string
+): Promise<void> {
+  const body: SuggestSignupPlayerRequest = {};
+  const trimmedId = params.playerId?.trim();
+  const trimmedName = params.playerName?.trim();
+
+  if (trimmedId) {
+    body.player_id = trimmedId;
+  }
+  if (trimmedName) {
+    body.player_name = trimmedName;
+  }
+
+  return apiRequest<void>(`/signups/${encodeSegment(gameId)}/suggestions`, {
+    method: "POST",
+    apiBaseUrl,
+    token: await resolveToken(token),
+    body,
   });
 }
 

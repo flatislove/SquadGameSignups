@@ -32,9 +32,24 @@ export interface ReceiptRecipientOption {
   payment_status?: PaymentStatus | string | null;
 }
 
+function normalizePaymentStatus(status?: PaymentStatus | string | null): PaymentStatus {
+  switch (status) {
+    case "approved":
+    case "pending":
+    case "rejected":
+    case "unpaid":
+      return status;
+    default:
+      return "unpaid";
+  }
+}
+
 function resolveParticipantPaid(participant: SignupParticipant): boolean {
+  if (participant.signup_status === "suggested" || participant.signup_status === "cancelled") {
+    return false;
+  }
   if (participant.payment_status) {
-    return participant.payment_status === "approved";
+    return normalizePaymentStatus(participant.payment_status) === "approved";
   }
   return Boolean(participant.is_paid);
 }
@@ -59,7 +74,7 @@ export function extractUnpaidReceiptRecipients(
     result.push({
       id: targetId,
       name: displayName,
-      payment_status: participant.payment_status,
+      payment_status: normalizePaymentStatus(participant.payment_status),
     });
   }
 
@@ -245,7 +260,7 @@ const paymentIconButtonStyle = (status: PaymentStatus): React.CSSProperties => {
   }
 };
 
-function getSuggestedByLabel(participant: SignupParticipant): string | null {
+function getSuggestedByLabel(participant: SignupParticipant): string {
   const raw = participant as SignupParticipant & {
     suggested_by_name?: string | null;
     suggested_by_player_name?: string | null;
@@ -293,17 +308,19 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
         setOpenPaymentMenuId(null);
       }
     };
-    const handleDocumentClick = (event: MouseEvent) => {
+    const handleDocumentPointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target?.closest(`[data-payment-menu-id="${openPaymentMenuId}"]`)) {
         setOpenPaymentMenuId(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("click", handleDocumentClick);
+    document.addEventListener("mousedown", handleDocumentPointerDown);
+    document.addEventListener("touchstart", handleDocumentPointerDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("click", handleDocumentClick);
+      document.removeEventListener("mousedown", handleDocumentPointerDown);
+      document.removeEventListener("touchstart", handleDocumentPointerDown);
     };
   }, [openPaymentMenuId]);
 
@@ -313,6 +330,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     section: "confirmed" | "reserve" | "suggested",
   ) => {
     const isSuggested = section === "suggested";
+    const paymentStatus = normalizePaymentStatus(participant.payment_status);
     const isPaid = !isSuggested && resolveParticipantPaid(participant);
     const rowClasses = isPaid
       ? "text-dark fw-semibold"
@@ -329,8 +347,9 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     const isAnyRowBusy = isRowBusy || isPaymentBusy;
     const isConfirmed = participant.signup_status === "confirmed";
     const isMenuOpen = openPaymentMenuId === participant.id;
-    const paymentLabel = formatPaymentLabel(participant.payment_status);
-    const approveHandler = onApproveSuggested ?? onToggleStatus;
+    const paymentLabel = formatPaymentLabel(paymentStatus);
+    const displayName =
+      String(participant.player_name ?? "").trim() || `Игрок ${index + 1}`;
 
     return (
       <div
@@ -348,7 +367,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
           >
             {index + 1}.
           </span>
-          <span className="text-truncate">{participant.player_name}</span>
+          <span className="text-truncate">{displayName}</span>
           {section === "reserve" && (
             <span
               className="badge border text-uppercase"
@@ -386,8 +405,8 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                   className="btn btn-sm btn-success py-0 px-2 d-inline-flex align-items-center"
                   title="Одобрить предложенного игрока"
                   aria-label="Одобрить предложенного игрока"
-                  disabled={isAnyRowBusy || isStatusPending || !approveHandler}
-                  onClick={() => approveHandler?.(participant)}
+                  disabled={isAnyRowBusy || isStatusPending || !onApproveSuggested}
+                  onClick={() => onApproveSuggested?.(participant)}
                 >
                   <ApproveIcon />
                 </button>
@@ -421,7 +440,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                     <button
                       type="button"
                       className="btn btn-sm border py-0 px-2 d-inline-flex align-items-center"
-                      style={paymentIconButtonStyle(participant.payment_status)}
+                      style={paymentIconButtonStyle(paymentStatus)}
                       title={paymentLabel}
                       aria-expanded={isMenuOpen}
                       aria-label={paymentLabel}
@@ -434,7 +453,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                         )
                       }
                     >
-                      <PaymentActionIcon status={participant.payment_status} />
+                      <PaymentActionIcon status={paymentStatus} />
                     </button>
 
                     {isMenuOpen && (
@@ -453,7 +472,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                               title={statusTitle}
                               aria-label={statusTitle}
                               disabled={
-                                status === participant.payment_status ||
+                                status === paymentStatus ||
                                 isPaymentBusy
                               }
                               onClick={() => {
@@ -493,11 +512,11 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             !isSuggested && (
               <span
                 className="d-inline-flex align-items-center justify-content-center rounded-2 border px-2 py-1"
-                style={paymentIconButtonStyle(participant.payment_status)}
+                style={paymentIconButtonStyle(paymentStatus)}
                 title={paymentLabel}
                 aria-label={paymentLabel}
               >
-                <PaymentActionIcon status={participant.payment_status} />
+                <PaymentActionIcon status={paymentStatus} />
               </span>
             )
           )}
@@ -546,11 +565,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
           ) : (
             <div className="d-flex flex-column gap-1">
               {reserveList.map((participant, idx) =>
-                renderParticipantRow(
-                  participant,
-                  confirmedList.length + idx,
-                  "reserve",
-                ),
+                renderParticipantRow(participant, idx, "reserve"),
               )}
             </div>
           )}

@@ -10,6 +10,7 @@ import {
   deleteGameSignup,
   getSignupGameDetails,
   postGameSignup,
+  postSuggestSignupPlayer,
   type PaymentStatus,
   type SignupStatus,
 } from "../../features/signups/signups.api";
@@ -59,6 +60,16 @@ const BackChevronIcon: React.FC = () => (
   </svg>
 );
 
+const PlusOneIcon: React.FC = () => (
+  <span
+    className="d-inline-flex align-items-center justify-content-center fw-bold"
+    style={{ fontSize: "0.875rem", lineHeight: 1 }}
+    aria-hidden="true"
+  >
+    +1
+  </span>
+);
+
 function formatTimeSlice(value?: string | null): string {
   if (!value || typeof value !== "string") return "--:--";
   return value.trim().slice(0, 5) || "--:--";
@@ -77,6 +88,24 @@ function isWithinThreeHours(gameDate?: string, startTime?: string): boolean {
   return diffMs <= 3 * 60 * 60 * 1000;
 }
 
+function formatApiErrorMessage(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  if (typeof err === "string") return err.trim() || fallback;
+  if (err instanceof Error) {
+    const raw = err.message.trim();
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: unknown; message?: unknown };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail.trim();
+      if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      // plain text message
+    }
+    return raw;
+  }
+  return fallback;
+}
+
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
   communityId,
@@ -89,7 +118,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
-  const [suggestPlayerId, setSuggestPlayerId] = useState("");
+  const [suggestPlayerName, setSuggestPlayerName] = useState("");
   const [suggestMessage, setSuggestMessage] = useState<string | null>(null);
   const [suggestError, setSuggestError] = useState<string | null>(null);
 
@@ -100,6 +129,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   useEffect(() => {
     setConfirmCancel(false);
     setSuggestOpen(false);
+    setSuggestPlayerName("");
     setSuggestMessage(null);
     setSuggestError(null);
   }, [gameId]);
@@ -149,42 +179,22 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   });
 
   const suggestMutation = useMutation({
-    mutationFn: async (playerId: string) => {
-      const base = (effectiveApiBaseUrl || "").replace(/\/+$/, "");
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (effectiveToken) {
-        headers.Authorization = `Bearer ${effectiveToken}`;
-      }
-      if (effectiveInitData) {
-        headers["X-Telegram-Init-Data"] = effectiveInitData;
-      }
-      const res = await fetch(`${base}/api/signups/${gameId}/suggestions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ player_id: playerId }),
-      });
-      if (!res.ok) {
-        let message = "Не удалось предложить игрока";
-        try {
-          const err = (await res.json()) as { detail?: string };
-          if (err?.detail) message = err.detail;
-        } catch {
-          // ignore parse error
-        }
-        throw new Error(message);
-      }
-    },
+    mutationFn: (playerName: string) =>
+      postSuggestSignupPlayer(
+        gameId,
+        { playerName },
+        effectiveApiBaseUrl,
+        effectiveToken
+      ),
     onSuccess: async () => {
       setSuggestError(null);
       setSuggestMessage("Игрок отправлен на одобрение администратору.");
-      setSuggestPlayerId("");
+      setSuggestPlayerName("");
       setSuggestOpen(false);
       await refreshState();
     },
-    onError: (err: Error) => {
-      setSuggestError(err.message || "Не удалось предложить игрока");
+    onError: (err: unknown) => {
+      setSuggestError(formatApiErrorMessage(err, "Не удалось предложить игрока"));
     },
   });
 
@@ -280,6 +290,27 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
   const canSignupToGame = !isGameStarted && !isGameClosed;
 
+  const openSuggestModal = () => {
+    setSuggestError(null);
+    setSuggestOpen(true);
+  };
+
+  const closeSuggestModal = () => {
+    if (suggestMutation.isPending) return;
+    setSuggestOpen(false);
+  };
+
+  const handleSuggestSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = suggestPlayerName.trim();
+    if (!trimmed) {
+      setSuggestError("Введите имя игрока");
+      return;
+    }
+    setSuggestError(null);
+    suggestMutation.mutate(trimmed);
+  };
+
   if (detailQuery.isLoading) {
     return (
       <div
@@ -317,8 +348,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
           <BackChevronIcon />
           <span>К списку игр</span>
         </button>
-        <div className="alert alert-danger py-2 small">
-          {(detailQuery.error as Error)?.message || "Игра не найдена"}
+        <div className="alert alert-danger py-2 small" role="alert">
+          {formatApiErrorMessage(detailQuery.error, "Игра не найдена")}
         </div>
       </div>
     );
@@ -329,9 +360,11 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const lateCancelWarning =
     userSignupStatus === "confirmed" && isWithinThreeHours(game.game_date, game.start_time);
 
-  const actionError =
-    (signupMutation.error as Error | null)?.message ||
-    (cancelMutation.error as Error | null)?.message;
+  const actionError = signupMutation.error
+    ? formatApiErrorMessage(signupMutation.error, "Не удалось записаться на игру")
+    : cancelMutation.error
+      ? formatApiErrorMessage(cancelMutation.error, "Не удалось отменить запись")
+      : null;
 
   const blockTitle =
     game.community_name?.trim() ||
@@ -458,37 +491,52 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         </div>
       )}
 
-      {/* Кнопка Записаться / Отменить запись + +1 + загрузка чека */}
+      {/* Кнопка Записаться / Отменить запись + компактная +1 + загрузка чека */}
       <div className="mb-3">
-        {actionError && <div className="alert alert-danger py-1 px-2 small mb-2">{actionError}</div>}
-        {suggestError && <div className="alert alert-danger py-1 px-2 small mb-2">{suggestError}</div>}
+        {actionError && (
+          <div className="alert alert-danger py-1 px-2 small mb-2" role="alert">
+            {actionError}
+          </div>
+        )}
+        {suggestError && !suggestOpen && (
+          <div className="alert alert-danger py-1 px-2 small mb-2" role="alert">
+            {suggestError}
+          </div>
+        )}
         {suggestMessage && (
-          <div className="alert alert-success py-1 px-2 small mb-2">{suggestMessage}</div>
+          <div className="alert alert-success py-1 px-2 small mb-2" role="status">
+            {suggestMessage}
+          </div>
         )}
 
         {!isUserSignedUp ? (
           canSignupToGame ? (
             <div className="d-flex flex-column gap-2">
-              <button
-                type="button"
-                className="btn w-100 py-2 text-uppercase"
-                style={PRIMARY_BTN_STYLE}
-                disabled={signupMutation.isPending}
-                onClick={() => signupMutation.mutate()}
-              >
-                {signupMutation.isPending
-                  ? "Записываем..."
-                  : isMainFull
-                    ? "Записаться в резерв"
-                    : "Записаться"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline-secondary btn-sm align-self-start"
-                onClick={() => setSuggestOpen((v) => !v)}
-              >
-                +1 предложить игрока
-              </button>
+              <div className="d-flex align-items-stretch gap-2">
+                <button
+                  type="button"
+                  className="btn flex-grow-1 py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
+                  disabled={signupMutation.isPending}
+                  onClick={() => signupMutation.mutate()}
+                >
+                  {signupMutation.isPending
+                    ? "Записываем..."
+                    : isMainFull
+                      ? "Записаться в резерв"
+                      : "Записаться"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center px-3"
+                  aria-label="+1"
+                  title="+1"
+                  disabled={isGameClosed || suggestMutation.isPending}
+                  onClick={openSuggestModal}
+                >
+                  <PlusOneIcon />
+                </button>
+              </div>
             </div>
           ) : (
             <div className="alert alert-secondary py-2 px-3 small mb-0">
@@ -500,10 +548,10 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         ) : !confirmCancel ? (
           <div className="d-flex flex-column gap-2">
             {!isGameClosed && (
-              <div className="d-flex gap-2">
+              <div className="d-flex align-items-stretch gap-2">
                 <button
                   type="button"
-                  className="btn flex-fill py-2 text-uppercase"
+                  className="btn flex-grow-1 py-2 text-uppercase"
                   style={PRIMARY_BTN_STYLE}
                   disabled={cancelMutation.isPending}
                   onClick={() => setConfirmCancel(true)}
@@ -512,10 +560,13 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-outline-secondary py-2 px-3"
-                  onClick={() => setSuggestOpen((v) => !v)}
+                  className="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center px-3"
+                  aria-label="+1"
+                  title="+1"
+                  disabled={suggestMutation.isPending}
+                  onClick={openSuggestModal}
                 >
-                  +1
+                  <PlusOneIcon />
                 </button>
               </div>
             )}
@@ -569,38 +620,6 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             </div>
           </div>
         )}
-
-        {suggestOpen && !isGameClosed && (
-          <div className="card bg-body-tertiary text-light border-secondary-subtle rounded-3 mt-2">
-            <div className="card-body p-2 d-flex flex-column gap-2">
-              <div className="small fw-semibold">Предложить игрока (+1)</div>
-              <input
-                type="text"
-                className="form-control form-control-sm"
-                placeholder="UUID игрока из группы"
-                value={suggestPlayerId}
-                onChange={(e) => setSuggestPlayerId(e.target.value)}
-              />
-              <div className="d-flex gap-2">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-warning text-dark fw-semibold"
-                  disabled={!suggestPlayerId.trim() || suggestMutation.isPending}
-                  onClick={() => suggestMutation.mutate(suggestPlayerId.trim())}
-                >
-                  {suggestMutation.isPending ? "Отправка..." : "Отправить на одобрение"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary"
-                  onClick={() => setSuggestOpen(false)}
-                >
-                  Отмена
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Второй блок: список записанных и резерв */}
@@ -611,24 +630,102 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         canManage={false}
       />
 
-      {/* Предложенные игроки видны всем участникам группы */}
-      {suggestedList.length > 0 && (
-        <div className="card bg-body-tertiary text-light border-secondary-subtle rounded-3 mt-3">
-          <div className="card-body p-3">
-            <div className="small text-uppercase fw-semibold mb-2 text-warning">
-              Предложенные игроки ({suggestedList.length})
-            </div>
-            <ul className="list-group list-group-flush small">
+      {/* Блок предложенных участников строго ниже резерва, в порядке предложения */}
+      <div className="card bg-body-tertiary text-light border-secondary-subtle rounded-3 mt-3">
+        <div className="card-body p-3">
+          <div className="small text-uppercase fw-semibold mb-2 text-warning">
+            Предложенные участники ({suggestedList.length})
+          </div>
+          {suggestedList.length === 0 ? (
+            <div className="small text-body-secondary">Пока никого не предложили.</div>
+          ) : (
+            <ol className="list-group list-group-numbered list-group-flush small">
               {suggestedList.map((entry) => (
                 <li
                   key={entry.id}
                   className="list-group-item bg-transparent text-light px-0 py-1 d-flex justify-content-between align-items-center"
                 >
-                  <span>{entry.player_name}</span>
+                  <span className="ms-2 flex-grow-1 text-truncate">{entry.player_name}</span>
                   <span className="badge text-bg-warning text-dark">На одобрении</span>
                 </li>
               ))}
-            </ul>
+            </ol>
+          )}
+        </div>
+      </div>
+
+      {/* Попап предложения игрока (+1) */}
+      {suggestOpen && !isGameClosed && (
+        <div
+          className="modal d-block"
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.65)" }}
+          onClick={closeSuggestModal}
+        >
+          <div
+            className="modal-dialog modal-dialog-centered"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <form
+              className="modal-content bg-body-tertiary text-light border-secondary-subtle"
+              onSubmit={handleSuggestSubmit}
+            >
+              <div className="modal-header border-secondary-subtle py-2 px-3">
+                <h5 className="modal-title fs-6 text-uppercase" style={RUSSO_ONE_STYLE}>
+                  Предложить игрока (+1)
+                </h5>
+                <button
+                  type="button"
+                  className="btn-close btn-close-white"
+                  aria-label="Закрыть"
+                  disabled={suggestMutation.isPending}
+                  onClick={closeSuggestModal}
+                />
+              </div>
+              <div className="modal-body p-3">
+                {suggestError && (
+                  <div className="alert alert-danger py-1 px-2 small mb-2" role="alert">
+                    {suggestError}
+                  </div>
+                )}
+                <label htmlFor="suggest-player-name" className="form-label small mb-1">
+                  Имя
+                </label>
+                <input
+                  id="suggest-player-name"
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="Введите имя игрока"
+                  required
+                  autoFocus
+                  value={suggestPlayerName}
+                  onChange={(e) => {
+                    setSuggestPlayerName(e.target.value);
+                    if (suggestError) setSuggestError(null);
+                  }}
+                />
+              </div>
+              <div className="modal-footer border-secondary-subtle py-2 px-3">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary"
+                  disabled={suggestMutation.isPending}
+                  onClick={closeSuggestModal}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm fw-semibold"
+                  style={PRIMARY_BTN_STYLE}
+                  disabled={!suggestPlayerName.trim() || suggestMutation.isPending}
+                >
+                  {suggestMutation.isPending ? "Отправка..." : "Отправить"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

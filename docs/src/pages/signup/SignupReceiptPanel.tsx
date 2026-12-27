@@ -57,7 +57,12 @@ const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
 function parseAmount(value: number | string | null | undefined): number {
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   if (typeof value === "string") {
-    const parsed = Number(value.trim().replace(",", "."));
+    const cleaned = value
+      .replace(/\s+/g, "")
+      .replace(",", ".")
+      .match(/-?\d+(?:\.\d+)?/);
+    if (!cleaned) return 0;
+    const parsed = Number(cleaned[0]);
     return Number.isFinite(parsed) ? parsed : 0;
   }
   return 0;
@@ -231,11 +236,9 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     const nextPaymentStatus: PaymentStatus =
       serverStatus === "approved"
         ? "approved"
-        : serverStatus === "rejected"
-          ? "rejected"
-          : override && hasManualDetails
-            ? "pending"
-            : serverStatus;
+        : override && hasManualDetails
+          ? "pending"
+          : serverStatus;
 
     const resolvedPlayerId =
       override?.targetPlayerId && override.targetPlayerId.trim()
@@ -426,8 +429,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         uploadMode === "game" &&
         checkFile &&
         chosenPlayerId &&
-        chosenPlayerId !== playerId &&
-        resolveServerPaymentStatus(ocrResponse) === "approved"
+        chosenPlayerId !== playerId
       ) {
         effectiveResp = await postCheckDeposit(
           {
@@ -564,13 +566,13 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       )}
 
       {checkUploadStatus === "error" && checkUploadError && (
-        <div className="alert alert-danger py-1 px-2 small mb-0">
+        <div className="alert alert-danger py-1 px-2 small mb-0" role="alert">
           {checkUploadError}
         </div>
       )}
 
       {checkUploadStatus === "success" && checkUploadInfo && (
-        <div className="alert alert-success py-1 px-2 small mb-0">
+        <div className="alert alert-success py-1 px-2 small mb-0" role="status">
           {checkUploadInfo}
         </div>
       )}
@@ -584,7 +586,11 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         currentUserName={currentUserName}
         currentPlayerId={playerId}
         unpaidPlayers={unpaidPlayers}
-        onClose={() => setOcrModalOpen(false)}
+        onClose={() => {
+          if (!confirmingReceipt) {
+            setOcrModalOpen(false);
+          }
+        }}
         onChangeFile={() => {
           setOcrModalOpen(false);
           if (uploadMode === "deposit") {

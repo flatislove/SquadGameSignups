@@ -4,7 +4,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import cast, func, null, select, update
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -266,7 +267,7 @@ class SignupsRepository:
         suggester_col = (
             GameSignupModel.suggested_by_player_id
             if has_suggester
-            else func.cast(None, UUID).label("suggested_by_player_id")
+            else cast(null(), PG_UUID(as_uuid=True)).label("suggested_by_player_id")
         )
 
         stmt = (

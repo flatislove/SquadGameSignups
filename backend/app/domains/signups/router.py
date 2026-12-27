@@ -4,12 +4,26 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
+from backend.app.core.errors import AppError, NotFoundError
 from backend.app.db.session import get_db_session
+from backend.app.domains.finance.service import MAX_RECEIPT_FILE_BYTES, FinanceService
 from backend.app.domains.signups.schemas import (
     AdminAddPlayerSignupRequest,
     PaymentStatusChangeRequest,
@@ -30,6 +44,21 @@ class SignupEntryPatchRequest(BaseModel):
 
 class RefundSignupRequest(BaseModel):
     resolution: Literal["deposit", "cash"] = "deposit"
+
+
+class PayFromDepositRequest(BaseModel):
+    signup_id: UUID | None = None
+    target_player_id: UUID | None = None
+    community_id: UUID | None = None
+
+
+class ReceiptConfirmRequest(BaseModel):
+    mode: Literal["game", "deposit"] = "game"
+    signup_id: UUID | None = None
+    target_player_id: UUID | None = None
+    amount: float | None = None
+    receipt_number: str | None = None
+    raw_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +85,101 @@ def _format_display_name(
 
 def _get_bot_from_request(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
+
+
+async def _read_receipt_upload(file: UploadFile) -> tuple[str, bytes]:
+    raw_filename = (file.filename or "").strip() or "receipt"
+    raw_bytes = await file.read(MAX_RECEIPT_FILE_BYTES + 1)
+    if len(raw_bytes) > MAX_RECEIPT_FILE_BYTES:
+        max_mb = max(1, MAX_RECEIPT_FILE_BYTES // (1024 * 1024))
+        raise AppError(
+            "FILE_TOO_LARGE",
+            f"Receipt file exceeds maximum size of {max_mb} MB",
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    if not raw_bytes:
+        raise AppError(
+            "EMPTY_FILE",
+            "Receipt file is empty",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    return raw_filename, raw_bytes
+
+
+async def _resolve_signup_target(
+    session: AsyncSession,
+    *,
+    game_id: UUID,
+    tg_user_id: int,
+    signup_id: UUID | None,
+    target_player_id: UUID | None,
+    community_id: UUID | None,
+) -> tuple[UUID, UUID, UUID | None]:
+    games_tbl = sa.table(
+        "games",
+        sa.column("id"),
+        sa.column("community_id"),
+        sa.column("entry_fee"),
+    )
+    game_row = (
+        await session.execute(
+            sa.select(games_tbl.c.id, games_tbl.c.community_id, games_tbl.c.entry_fee)
+            .where(games_tbl.c.id == game_id)
+            .limit(1)
+        )
+    ).mappings().first()
+    if game_row is None:
+        raise NotFoundError("Game not found")
+
+    resolved_community_id = community_id or game_row["community_id"]
+
+    players_tbl = sa.table(
+        "players",
+        sa.column("id"),
+        sa.column("community_id"),
+        sa.column("telegram_id"),
+    )
+    resolved_player_id = target_player_id
+    if resolved_player_id is None:
+        player_row = (
+            await session.execute(
+                sa.select(players_tbl.c.id)
+                .where(
+                    players_tbl.c.community_id == resolved_community_id,
+                    players_tbl.c.telegram_id == tg_user_id,
+                )
+                .limit(1)
+            )
+        ).mappings().first()
+        if player_row is None:
+            raise NotFoundError("Player not found in community")
+        resolved_player_id = UUID(str(player_row["id"]))
+
+    signups_tbl = sa.table(
+        "game_signups",
+        sa.column("id"),
+        sa.column("game_id"),
+        sa.column("player_id"),
+        sa.column("signup_status"),
+    )
+    resolved_signup_id = signup_id
+    if resolved_signup_id is None:
+        signup_row = (
+            await session.execute(
+                sa.select(signups_tbl.c.id)
+                .where(
+                    signups_tbl.c.game_id == game_id,
+                    signups_tbl.c.player_id == resolved_player_id,
+                    sa.cast(signups_tbl.c.signup_status, sa.String) != "cancelled",
+                )
+                .limit(1)
+            )
+        ).mappings().first()
+        if signup_row is not None:
+            resolved_signup_id = UUID(str(signup_row["id"]))
+
+    entry_fee = float(game_row["entry_fee"] or 0.0)
+    return UUID(str(resolved_community_id)), resolved_player_id, resolved_signup_id
 
 
 async def get_current_user(
@@ -89,6 +213,131 @@ async def list_signup_games(
         community_id=community_id,
         tg_user_id=current_user.telegram_id,
     )
+
+
+@router.post("/games/{game_id}/pay-deposit", response_model=dict[str, Any])
+async def pay_game_from_deposit(
+    game_id: UUID,
+    payload: PayFromDepositRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    community_id, player_id, signup_id = await _resolve_signup_target(
+        session,
+        game_id=game_id,
+        tg_user_id=current_user.telegram_id,
+        signup_id=payload.signup_id,
+        target_player_id=payload.target_player_id,
+        community_id=payload.community_id,
+    )
+    games_tbl = sa.table("games", sa.column("id"), sa.column("entry_fee"))
+    game_row = (
+        await session.execute(
+            sa.select(games_tbl.c.entry_fee).where(games_tbl.c.id == game_id).limit(1)
+        )
+    ).mappings().first()
+    amount = float((game_row or {}).get("entry_fee") or 0.0)
+    if amount <= 0:
+        raise AppError(
+            "INVALID_ENTRY_FEE",
+            "Game entry fee is not configured",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    finance = FinanceService(session, bot=_get_bot_from_request(request))
+    await finance.communities_service.ensure_member(community_id, current_user.telegram_id)
+    charge = await finance.game_charge(
+        community_id=community_id,
+        player_id=player_id,
+        amount=amount,
+        game_id=game_id,
+        signup_id=signup_id,
+        actor_tg_user_id=current_user.telegram_id,
+    )
+    await finance._mark_game_signup_approved(
+        game_id=game_id,
+        player_id=player_id,
+        game_signup_id=signup_id,
+        paid_via_deposit=True,
+    )
+    return {"payment_status": "approved", **charge}
+
+
+@router.post("/games/{game_id}/receipt-check", response_model=dict[str, Any])
+async def check_game_receipt(
+    game_id: UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    signup_id: UUID | None = Form(default=None),
+    target_player_id: UUID | None = Form(default=None),
+    amount: float | None = Form(default=None),
+    community_id: UUID | None = Form(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    raw_filename, raw_bytes = await _read_receipt_upload(file)
+    finance = FinanceService(session, bot=_get_bot_from_request(request))
+    receipt = await finance.upload_receipt(
+        game_id=game_id,
+        tg_user_id=current_user.telegram_id,
+        file_name=raw_filename,
+        content_type=(file.content_type or "").strip().lower(),
+        raw_bytes=raw_bytes,
+    )
+    await _resolve_signup_target(
+        session,
+        game_id=game_id,
+        tg_user_id=current_user.telegram_id,
+        signup_id=signup_id,
+        target_player_id=target_player_id,
+        community_id=community_id,
+    )
+    status_value = (
+        receipt.status.value if hasattr(receipt.status, "value") else str(receipt.status)
+    )
+    approved = status_value == "verified"
+    return {
+        "success": approved,
+        "payment_status": "approved" if approved else "pending",
+        "receipt_id": str(receipt.id),
+        "amount": float(receipt.amount) if receipt.amount is not None else amount,
+        "recipient": receipt.detected_recipient or receipt.expected_recipient,
+        "raw_text": receipt.extracted_text,
+        "rejection_reason": receipt.rejection_reason,
+    }
+
+
+@router.post("/games/{game_id}/receipt-confirm", response_model=dict[str, Any])
+async def confirm_game_receipt(
+    game_id: UUID,
+    payload: ReceiptConfirmRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    community_id, player_id, signup_id = await _resolve_signup_target(
+        session,
+        game_id=game_id,
+        tg_user_id=current_user.telegram_id,
+        signup_id=payload.signup_id,
+        target_player_id=payload.target_player_id,
+        community_id=None,
+    )
+    finance = FinanceService(session, bot=_get_bot_from_request(request))
+    await finance.communities_service.ensure_member(community_id, current_user.telegram_id)
+    await finance._mark_game_signup_approved(
+        game_id=game_id,
+        player_id=player_id,
+        game_signup_id=signup_id,
+        paid_via_deposit=False,
+    )
+    return {
+        "status": "ok",
+        "payment_status": "approved",
+        "signup_id": str(signup_id) if signup_id else None,
+        "player_id": str(player_id),
+    }
 
 
 @router.get("/{game_id}", response_model=SignupGamePagePayload)

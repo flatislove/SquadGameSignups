@@ -29,6 +29,10 @@ class DepositReviewRequest(BaseModel):
     approve: bool
 
 
+class DepositBalanceResponse(BaseModel):
+    balance: float
+
+
 def _get_bot(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
 
@@ -100,6 +104,40 @@ async def _get_community_player_or_404(
     return dict(row)
 
 
+async def _resolve_current_player_for_deposit(
+    session: AsyncSession,
+    *,
+    tg_user_id: int,
+    community_id: uuid.UUID | None,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    players_tbl = sa.table(
+        "players",
+        sa.column("id"),
+        sa.column("community_id"),
+        sa.column("telegram_id"),
+    )
+    conditions = [players_tbl.c.telegram_id == tg_user_id]
+    if community_id is not None:
+        conditions.append(players_tbl.c.community_id == community_id)
+
+    stmt = (
+        sa.select(players_tbl.c.id, players_tbl.c.community_id)
+        .select_from(players_tbl)
+        .where(*conditions)
+        .limit(1)
+    )
+    res = await session.execute(stmt)
+    row = res.mappings().first()
+    if row is None:
+        return None, community_id
+
+    resolved_community = row.get("community_id") or community_id
+    return (
+        uuid.UUID(str(row["id"])),
+        uuid.UUID(str(resolved_community)) if resolved_community is not None else None,
+    )
+
+
 async def _ensure_game_in_community_or_404(
     session: AsyncSession,
     *,
@@ -131,6 +169,27 @@ async def _ensure_player_access(
     is_self = player_tg_id is not None and int(player_tg_id) == int(tg_user_id)
     if require_manager_for_others and not is_self:
         await service.communities_service.ensure_manager(community_id, tg_user_id)
+
+
+@router.get("/deposit", response_model=DepositBalanceResponse)
+async def get_current_user_deposit(
+    request: Request,
+    community_id: uuid.UUID | None = Query(default=None),
+    tg_user_id: int = Depends(get_current_tg_user_id),
+    session: AsyncSession = Depends(get_db_session),
+) -> DepositBalanceResponse:
+    player_id, resolved_community_id = await _resolve_current_player_for_deposit(
+        session,
+        tg_user_id=tg_user_id,
+        community_id=community_id,
+    )
+    if player_id is None or resolved_community_id is None:
+        return DepositBalanceResponse(balance=0.0)
+
+    service = _build_finance_service(session, bot=_get_bot(request))
+    await service.communities_service.ensure_member(resolved_community_id, tg_user_id)
+    balance = await service.get_player_balance(resolved_community_id, player_id)
+    return DepositBalanceResponse(balance=float(balance))
 
 
 @router.post(

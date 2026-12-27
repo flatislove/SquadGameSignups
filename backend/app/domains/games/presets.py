@@ -11,6 +11,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import NotFoundError
 
+_PRESET_RETURNING_COLUMNS = """
+    id,
+    community_id,
+    name,
+    default_player_limit,
+    default_entry_fee,
+    default_start_time,
+    default_end_time,
+    default_venue_id,
+    game_day_weekday,
+    organizer_name,
+    payment_details,
+    is_default
+"""
+
 _PRESET_COLUMNS = """
     p.id,
     p.community_id,

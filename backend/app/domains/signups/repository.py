@@ -94,7 +94,8 @@ class SignupsRepository:
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
     async def get_or_create_player(
-        self, *,
+        self,
+        *,
         community_id: UUID,
         user_id: UUID,
         telegram_id: int,
@@ -164,7 +165,11 @@ class SignupsRepository:
                 GameSignupModel.game_id,
                 func.count(GameSignupModel.id).label("signups_count"),
             )
-            .where(GameSignupModel.signup_status != SignupStatus.CANCELLED.value)
+            .where(
+                GameSignupModel.signup_status.in_(
+                    (SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value)
+                )
+            )
             .group_by(GameSignupModel.game_id)
             .subquery()
         )
@@ -257,6 +262,13 @@ class SignupsRepository:
         return row[0], row[1], row[2]
 
     async def list_game_signups(self, game_id: UUID) -> list[SignupParticipant]:
+        has_suggester = hasattr(GameSignupModel, "suggested_by_player_id")
+        suggester_col = (
+            GameSignupModel.suggested_by_player_id
+            if has_suggester
+            else func.cast(None, UUID).label("suggested_by_player_id")
+        )
+
         stmt = (
             select(
                 GameSignupModel.id,
@@ -267,6 +279,7 @@ class SignupsRepository:
                 PlayerReadModel.name.label("player_name"),
                 GameSignupModel.signup_status,
                 GameSignupModel.payment_status,
+                suggester_col,
                 GameSignupModel.created_at,
             )
             .select_from(GameSignupModel)
@@ -280,24 +293,29 @@ class SignupsRepository:
         )
 
         rows = (await self.session.execute(stmt)).mappings().all()
-        return [
-            SignupParticipant(
-                id=row["id"],
-                player_id=row["player_id"],
-                tg_user_id=int(row["tg_user_id"] or 0),
-                player_name=row["player_name"],
-                signup_status=row["signup_status"],
-                payment_status=row["payment_status"],
-                is_paid=row["payment_status"] == PaymentStatus.APPROVED.value,
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
+        participants: list[SignupParticipant] = []
+        for row in rows:
+            payload: dict[str, Any] = {
+                "id": row["id"],
+                "player_id": row["player_id"],
+                "tg_user_id": int(row["tg_user_id"] or 0),
+                "player_name": row["player_name"],
+                "signup_status": row["signup_status"],
+                "payment_status": row["payment_status"],
+                "is_paid": row["payment_status"] == PaymentStatus.APPROVED.value,
+                "created_at": row["created_at"],
+            }
+            if has_suggester and "suggested_by_player_id" in SignupParticipant.model_fields:
+                payload["suggested_by_player_id"] = row["suggested_by_player_id"]
+            participants.append(SignupParticipant.model_validate(payload))
+        return participants
 
     async def count_active_signups(self, game_id: UUID) -> int:
         stmt = select(func.count(GameSignupModel.id)).where(
             GameSignupModel.game_id == game_id,
-            GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
+            GameSignupModel.signup_status.in_(
+                (SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value)
+            ),
         )
         return int((await self.session.execute(stmt)).scalar_one() or 0)
 
@@ -359,12 +377,16 @@ class SignupsRepository:
         self,
         game_id: UUID,
         player_id: UUID,
+        *,
+        for_update: bool = False,
     ) -> GameSignupModel | None:
         stmt = select(GameSignupModel).where(
             GameSignupModel.game_id == game_id,
             GameSignupModel.player_id == player_id,
             GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
     async def get_signup_by_id(
@@ -385,18 +407,24 @@ class SignupsRepository:
         community_id: UUID,
         player_id: UUID,
         signup_status: str = SignupStatus.CONFIRMED.value,
+        suggested_by_player_id: UUID | None = None,
     ) -> GameSignupModel:
         now = utc_now()
-        signup = GameSignupModel(
-            id=uuid4(),
-            game_id=game_id,
-            community_id=community_id,
-            player_id=player_id,
-            signup_status=signup_status,
-            payment_status=PaymentStatus.UNPAID.value,
-            created_at=now,
-            updated_at=now,
-        )
+        kwargs: dict[str, Any] = {
+            "id": uuid4(),
+            "game_id": game_id,
+            "player_id": player_id,
+            "signup_status": signup_status,
+            "payment_status": PaymentStatus.UNPAID.value,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if hasattr(GameSignupModel, "community_id"):
+            kwargs["community_id"] = community_id
+        if suggested_by_player_id is not None and hasattr(GameSignupModel, "suggested_by_player_id"):
+            kwargs["suggested_by_player_id"] = suggested_by_player_id
+
+        signup = GameSignupModel(**kwargs)
         self.session.add(signup)
         await self.session.flush()
         return signup
@@ -441,7 +469,23 @@ class SignupsRepository:
         result = await self.session.execute(stmt)
         return result.rowcount or 0
 
-    async def cancel_signup(self, game_id: UUID, player_id: UUID) -> int:
+    async def cancel_signup(
+        self,
+        game_id: UUID,
+        player_id: UUID,
+        *,
+        late_cancel_penalty: bool = False,
+    ) -> int:
+        values: dict[str, Any] = {
+            "signup_status": SignupStatus.CANCELLED.value,
+            "updated_at": utc_now(),
+        }
+        if late_cancel_penalty:
+            if hasattr(GameSignupModel, "late_cancel_penalty"):
+                values["late_cancel_penalty"] = True
+            elif hasattr(GameSignupModel, "cancelled_late"):
+                values["cancelled_late"] = True
+
         stmt = (
             update(GameSignupModel)
             .where(
@@ -449,10 +493,7 @@ class SignupsRepository:
                 GameSignupModel.player_id == player_id,
                 GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
-            .values(
-                signup_status=SignupStatus.CANCELLED.value,
-                updated_at=utc_now(),
-            )
+            .values(**values)
         )
         result = await self.session.execute(stmt)
         return result.rowcount or 0

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -19,6 +20,19 @@ from backend.app.domains.signups.schemas import (
 from backend.app.domains.signups.service import SignupsService
 
 router = APIRouter(prefix="/signups", tags=["signups"])
+
+
+class SuggestPlayerSignupRequest(BaseModel):
+    player_id: UUID
+
+
+class SignupEntryPatchRequest(BaseModel):
+    signup_status: str | None = None
+    payment_status: str | None = None
+
+
+class RefundSignupRequest(BaseModel):
+    resolution: Literal["deposit", "cash"] = "deposit"
 
 
 @dataclass(frozen=True)
@@ -48,10 +62,12 @@ def _get_bot_from_request(request: Request) -> Any | None:
 
 
 async def get_current_user(
+    request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
 ) -> CurrentUser:
-    user = await SignupsService(session).get_or_create_current_user(tg_user_id)
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    user = await service.get_or_create_current_user(tg_user_id)
     return CurrentUser(
         id=user.id,
         telegram_id=user.tg_user_id,
@@ -109,6 +125,25 @@ async def create_game_signup(
         tg_user_id=current_user.telegram_id,
         telegram_username=current_user.username,
         display_name=current_user.display_name,
+    )
+
+
+@router.post("/{game_id}/suggestions", status_code=status.HTTP_204_NO_CONTENT)
+async def suggest_player_signup(
+    game_id: UUID,
+    payload: SuggestPlayerSignupRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    await service.suggest_player_for_game(
+        game_id=game_id,
+        target_player_id=payload.player_id,
+        suggester_user_id=current_user.id,
+        suggester_tg_user_id=current_user.telegram_id,
+        suggester_username=current_user.username,
+        suggester_display_name=current_user.display_name,
     )
 
 
@@ -188,14 +223,16 @@ async def update_signup_entry_payment(
 async def update_signup_entry_status(
     game_id: UUID,
     entry_id: UUID,
-    payload: dict[str, Any],
+    payload: SignupEntryPatchRequest,
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
     service = SignupsService(session, bot=_get_bot_from_request(request))
-    if "payment_status" in payload and payload["payment_status"] is not None:
-        payment_req = PaymentStatusChangeRequest.model_validate(payload)
+    if payload.payment_status is not None:
+        payment_req = PaymentStatusChangeRequest.model_validate(
+            {"payment_status": payload.payment_status}
+        )
         payment_val = (
             payment_req.payment_status.value
             if hasattr(payment_req.payment_status, "value")
@@ -209,8 +246,10 @@ async def update_signup_entry_status(
         )
         return
 
-    if "signup_status" in payload and payload["signup_status"] is not None:
-        status_req = SignupStatusChangeRequest.model_validate(payload)
+    if payload.signup_status is not None:
+        status_req = SignupStatusChangeRequest.model_validate(
+            {"signup_status": payload.signup_status}
+        )
         status_val = (
             status_req.signup_status.value
             if hasattr(status_req.signup_status, "value")
@@ -268,13 +307,22 @@ async def refund_signup(
     game_id: UUID,
     signup_id: UUID,
     request: Request,
+    payload: RefundSignupRequest | None = Body(default=None),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     service = SignupsService(session, bot=_get_bot_from_request(request))
-    result = await service.refund_to_balance(
-        game_id=game_id,
-        signup_id=signup_id,
-        actor_tg_user_id=current_user.telegram_id,
-    )
+    resolution = payload.resolution if payload is not None else "deposit"
+    if resolution == "cash" and hasattr(service.payment_service, "refund_cash"):
+        result = await service.payment_service.refund_cash(
+            game_id=game_id,
+            signup_id=signup_id,
+            actor_tg_user_id=current_user.telegram_id,
+        )
+    else:
+        result = await service.refund_to_balance(
+            game_id=game_id,
+            signup_id=signup_id,
+            actor_tg_user_id=current_user.telegram_id,
+        )
     return result if isinstance(result, dict) else {"status": "ok"}

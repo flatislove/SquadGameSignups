@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import html
 import os
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from backend.app.core.config import get_settings
 from backend.app.core.time import utc_now
@@ -45,6 +45,14 @@ def parse_optional_decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _format_decimal_plain(value: Decimal) -> str:
+    normalized = value.normalize()
+    text = format(normalized, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
 def to_utc_aware(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -75,7 +83,8 @@ def safe_http_url(url: str | None) -> str | None:
     cleaned = (url or "").strip()
     if not cleaned:
         return None
-    if cleaned.startswith(("https://", "http://")):
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
         return cleaned
     return None
 
@@ -104,7 +113,8 @@ def resolve_signup_url(game: Game) -> str | None:
 def build_signup_keyboard(game: Game) -> Any:
     button_text = "Записаться"
     signup_url = resolve_signup_url(game)
-    fallback_callback = f"signup:{getattr(game, 'id', '')}"
+    raw_id = str(getattr(game, "id", "") or "").strip()
+    fallback_callback = f"signup:{raw_id or 'unknown'}"[:64]
 
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -176,7 +186,7 @@ def build_announcement_text(
             lines.append(f"📍 Площадка: {safe_venue}")
 
     if entry_fee is not None:
-        lines.append(f"💰 Стоимость: {entry_fee:g}")
+        lines.append(f"💰 Стоимость: {_format_decimal_plain(entry_fee)}")
 
     clean_organizer = (organizer_name or "").strip()
     if clean_organizer:
@@ -189,7 +199,8 @@ def build_announcement_text(
     active_signups = max(0, int(signups_count))
     if player_limit is not None and int(player_limit) > 0:
         limit = int(player_limit)
-        lines.append(f"👥 Слотов: {active_signups}/{limit}")
+        confirmed_slots = min(active_signups, limit)
+        lines.append(f"👥 Слотов: {confirmed_slots}/{limit}")
         reserve_count = max(0, active_signups - limit)
         if reserve_count > 0:
             lines.append(f"⏳ Резерв: {reserve_count}")

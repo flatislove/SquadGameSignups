@@ -40,8 +40,10 @@ class PaymentReceiptResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
 
     id: uuid.UUID
-    game_id: uuid.UUID
+    community_id: uuid.UUID | None = None
+    game_id: uuid.UUID | None = None
     user_id: uuid.UUID
+    receipt_number: str | None = Field(default=None, max_length=64)
     file_name: str = Field(..., min_length=1, max_length=255)
     content_type: str = Field(..., min_length=1, max_length=128)
     file_size_bytes: int = Field(..., ge=0)
@@ -85,6 +87,7 @@ class PaymentReceiptResponse(BaseModel):
         return value
 
     @field_validator(
+        "receipt_number",
         "file_name",
         "expected_recipient",
         "detected_recipient",
@@ -111,9 +114,11 @@ class CheckDepositResultResponse(BaseModel):
     duplicate: bool = False
     extracted_amount: float | None = Field(default=None, ge=0.0)
     expected_amount: float | None = Field(default=None, ge=0.0)
+    receipt_id: uuid.UUID | None = None
     receipt_number: str | None = None
     raw_text: str | None = None
     ocr_warning: str | None = None
+    warning: str | None = None
     new_balance: float | None = Field(default=None, ge=0.0)
     transaction: dict[str, Any] | None = None
     existing_transaction: dict[str, Any] | None = None
@@ -124,6 +129,13 @@ class CheckDepositResultResponse(BaseModel):
     @classmethod
     def _normalize_numeric_fields(cls, value: Any) -> Any:
         return _clean_finite_amount(value, non_negative=True)
+
+    @field_validator("receipt_id", mode="before")
+    @classmethod
+    def _normalize_receipt_id(cls, value: Any) -> Any:
+        if value is None or value == "":
+            return None
+        return value
 
     @field_validator("receipt_number", mode="before")
     @classmethod

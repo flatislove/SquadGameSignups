@@ -69,6 +69,7 @@ export function extractUnpaidReceiptRecipients(
 interface SignupParticipantsListProps {
   confirmedList: SignupParticipant[];
   reserveList: SignupParticipant[];
+  suggestedList?: SignupParticipant[];
   playerLimit: number;
   canManage: boolean;
   busyEntryId?: string | null;
@@ -77,6 +78,7 @@ interface SignupParticipantsListProps {
   isPaymentPending?: boolean;
   isRemovePending?: boolean;
   onToggleStatus?: (participant: SignupParticipant) => void;
+  onApproveSuggested?: (participant: SignupParticipant) => void;
   onChangePayment?: (
     participant: SignupParticipant,
     nextStatus: PaymentStatus,
@@ -128,6 +130,22 @@ const MoveRosterIcon: React.FC<{ toReserve: boolean }> = ({ toReserve }) => (
         <polyline points="5 12 12 5 19 12" />
       </>
     )}
+  </svg>
+);
+
+const ApproveIcon: React.FC = () => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="20 6 9 17 4 12" />
   </svg>
 );
 
@@ -227,9 +245,21 @@ const paymentIconButtonStyle = (status: PaymentStatus): React.CSSProperties => {
   }
 };
 
+function getSuggestedByLabel(participant: SignupParticipant): string | null {
+  const raw = participant as SignupParticipant & {
+    suggested_by_name?: string | null;
+    suggested_by_player_name?: string | null;
+  };
+  const name = String(
+    raw.suggested_by_name ?? raw.suggested_by_player_name ?? "",
+  ).trim();
+  return name ? `+1 от ${name}` : "+1";
+}
+
 export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   confirmedList,
   reserveList,
+  suggestedList = [],
   playerLimit,
   canManage,
   busyEntryId = null,
@@ -238,6 +268,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   isPaymentPending = false,
   isRemovePending = false,
   onToggleStatus,
+  onApproveSuggested,
   onChangePayment,
   onRemoveParticipant,
 }) => {
@@ -279,9 +310,10 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   const renderParticipantRow = (
     participant: SignupParticipant,
     index: number,
-    inReserve: boolean,
+    section: "confirmed" | "reserve" | "suggested",
   ) => {
-    const isPaid = resolveParticipantPaid(participant);
+    const isSuggested = section === "suggested";
+    const isPaid = !isSuggested && resolveParticipantPaid(participant);
     const rowClasses = isPaid
       ? "text-dark fw-semibold"
       : "bg-dark border border-secondary-subtle text-light";
@@ -298,6 +330,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
     const isConfirmed = participant.signup_status === "confirmed";
     const isMenuOpen = openPaymentMenuId === participant.id;
     const paymentLabel = formatPaymentLabel(participant.payment_status);
+    const approveHandler = onApproveSuggested ?? onToggleStatus;
 
     return (
       <div
@@ -316,7 +349,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
             {index + 1}.
           </span>
           <span className="text-truncate">{participant.player_name}</span>
-          {inReserve && (
+          {section === "reserve" && (
             <span
               className="badge border text-uppercase"
               style={{
@@ -329,85 +362,123 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               Резерв
             </span>
           )}
+          {isSuggested && (
+            <span
+              className="badge border"
+              style={{
+                ...RUSSO_ONE_STYLE,
+                backgroundColor: DARK_INK_COLOR,
+                borderColor: ACCENT_COLOR,
+                color: ACCENT_COLOR,
+              }}
+            >
+              {getSuggestedByLabel(participant)}
+            </span>
+          )}
         </div>
 
         <div className="d-flex align-items-center gap-1 flex-shrink-0">
           {canManage ? (
             <>
-              <button
-                type="button"
-                className="btn btn-sm bg-dark text-light border border-secondary-subtle py-0 px-2 d-inline-flex align-items-center"
-                title={
-                  isConfirmed ? "Переместить в резерв" : "Переместить в основу"
-                }
-                aria-label={
-                  isConfirmed ? "Переместить в резерв" : "Переместить в основу"
-                }
-                disabled={isAnyRowBusy || isStatusPending || !onToggleStatus}
-                onClick={() => onToggleStatus?.(participant)}
-              >
-                <MoveRosterIcon toReserve={isConfirmed} />
-              </button>
-
-              <div
-                className="position-relative d-inline-block"
-                data-payment-menu-id={participant.id}
-              >
+              {isSuggested ? (
                 <button
                   type="button"
-                  className="btn btn-sm border py-0 px-2 d-inline-flex align-items-center"
-                  style={paymentIconButtonStyle(participant.payment_status)}
-                  title={paymentLabel}
-                  aria-expanded={isMenuOpen}
-                  aria-label={paymentLabel}
-                  disabled={isAnyRowBusy || isPaymentPending || !onChangePayment}
-                  onClick={() =>
-                    setOpenPaymentMenuId((prev) =>
-                      prev === participant.id ? null : participant.id,
-                    )
-                  }
+                  className="btn btn-sm btn-success py-0 px-2 d-inline-flex align-items-center"
+                  title="Одобрить предложенного игрока"
+                  aria-label="Одобрить предложенного игрока"
+                  disabled={isAnyRowBusy || isStatusPending || !approveHandler}
+                  onClick={() => approveHandler?.(participant)}
                 >
-                  <PaymentActionIcon status={participant.payment_status} />
+                  <ApproveIcon />
                 </button>
-
-                {isMenuOpen && (
-                  <div
-                    className="position-absolute end-0 mt-1 rounded-2 bg-dark border border-secondary-subtle shadow p-1 d-flex flex-column gap-1"
-                    style={{ zIndex: 20 }}
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm bg-dark text-light border border-secondary-subtle py-0 px-2 d-inline-flex align-items-center"
+                    title={
+                      isConfirmed
+                        ? "Переместить в резерв"
+                        : "Переместить в основу"
+                    }
+                    aria-label={
+                      isConfirmed
+                        ? "Переместить в резерв"
+                        : "Переместить в основу"
+                    }
+                    disabled={
+                      isAnyRowBusy || isStatusPending || !onToggleStatus
+                    }
+                    onClick={() => onToggleStatus?.(participant)}
                   >
-                    {PAYMENT_STATUSES.map((status) => {
-                      const statusTitle = formatPaymentLabel(status);
-                      return (
-                        <button
-                          key={status}
-                          type="button"
-                          className="btn btn-sm border d-inline-flex align-items-center justify-content-center py-1 px-2"
-                          style={paymentIconButtonStyle(status)}
-                          title={statusTitle}
-                          aria-label={statusTitle}
-                          disabled={
-                            status === participant.payment_status ||
-                            isPaymentBusy
-                          }
-                          onClick={() => {
-                            setOpenPaymentMenuId(null);
-                            onChangePayment?.(participant, status);
-                          }}
-                        >
-                          <PaymentOptionIcon status={status} />
-                        </button>
-                      );
-                    })}
+                    <MoveRosterIcon toReserve={isConfirmed} />
+                  </button>
+
+                  <div
+                    className="position-relative d-inline-block"
+                    data-payment-menu-id={participant.id}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-sm border py-0 px-2 d-inline-flex align-items-center"
+                      style={paymentIconButtonStyle(participant.payment_status)}
+                      title={paymentLabel}
+                      aria-expanded={isMenuOpen}
+                      aria-label={paymentLabel}
+                      disabled={
+                        isAnyRowBusy || isPaymentPending || !onChangePayment
+                      }
+                      onClick={() =>
+                        setOpenPaymentMenuId((prev) =>
+                          prev === participant.id ? null : participant.id,
+                        )
+                      }
+                    >
+                      <PaymentActionIcon status={participant.payment_status} />
+                    </button>
+
+                    {isMenuOpen && (
+                      <div
+                        className="position-absolute end-0 mt-1 rounded-2 bg-dark border border-secondary-subtle shadow p-1 d-flex flex-column gap-1"
+                        style={{ zIndex: 20 }}
+                      >
+                        {PAYMENT_STATUSES.map((status) => {
+                          const statusTitle = formatPaymentLabel(status);
+                          return (
+                            <button
+                              key={status}
+                              type="button"
+                              className="btn btn-sm border d-inline-flex align-items-center justify-content-center py-1 px-2"
+                              style={paymentIconButtonStyle(status)}
+                              title={statusTitle}
+                              aria-label={statusTitle}
+                              disabled={
+                                status === participant.payment_status ||
+                                isPaymentBusy
+                              }
+                              onClick={() => {
+                                setOpenPaymentMenuId(null);
+                                onChangePayment?.(participant, status);
+                              }}
+                            >
+                              <PaymentOptionIcon status={status} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </>
+              )}
 
               <button
                 type="button"
                 className="btn btn-sm btn-danger py-0 px-2 d-inline-flex align-items-center"
                 title="Удалить игрока из списка"
                 aria-label="Удалить игрока из списка"
-                disabled={isAnyRowBusy || isRemovePending || !onRemoveParticipant}
+                disabled={
+                  isAnyRowBusy || isRemovePending || !onRemoveParticipant
+                }
                 onClick={() => {
                   if (openPaymentMenuId === participant.id) {
                     setOpenPaymentMenuId(null);
@@ -419,14 +490,16 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               </button>
             </>
           ) : (
-            <span
-              className="d-inline-flex align-items-center justify-content-center rounded-2 border px-2 py-1"
-              style={paymentIconButtonStyle(participant.payment_status)}
-              title={paymentLabel}
-              aria-label={paymentLabel}
-            >
-              <PaymentActionIcon status={participant.payment_status} />
-            </span>
+            !isSuggested && (
+              <span
+                className="d-inline-flex align-items-center justify-content-center rounded-2 border px-2 py-1"
+                style={paymentIconButtonStyle(participant.payment_status)}
+                title={paymentLabel}
+                aria-label={paymentLabel}
+              >
+                <PaymentActionIcon status={participant.payment_status} />
+              </span>
+            )
           )}
         </div>
       </div>
@@ -456,7 +529,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
         ) : (
           <div className="d-flex flex-column gap-1">
             {confirmedList.map((participant, idx) =>
-              renderParticipantRow(participant, idx, false),
+              renderParticipantRow(participant, idx, "confirmed"),
             )}
           </div>
         )}
@@ -476,12 +549,28 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
                 renderParticipantRow(
                   participant,
                   confirmedList.length + idx,
-                  true,
+                  "reserve",
                 ),
               )}
             </div>
           )}
         </div>
+
+        {suggestedList.length > 0 && (
+          <div className="mt-3 pt-2 border-top border-secondary-subtle">
+            <div
+              className="small text-uppercase mb-2"
+              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+            >
+              Предложенные ({suggestedList.length})
+            </div>
+            <div className="d-flex flex-column gap-1">
+              {suggestedList.map((participant, idx) =>
+                renderParticipantRow(participant, idx, "suggested"),
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

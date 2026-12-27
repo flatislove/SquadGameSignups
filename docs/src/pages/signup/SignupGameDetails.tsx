@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSignupSession } from "../../app/providers";
-import { getSelectedCommunityId, getSessionToken } from "../../features/auth/session-store";
+import {
+  getSelectedCommunityId,
+  getSessionToken,
+  getTelegramUserId,
+} from "../../features/auth/session-store";
 import {
   deleteGameSignup,
   getSignupGameDetails,
   postGameSignup,
   type PaymentStatus,
+  type SignupStatus,
 } from "../../features/signups/signups.api";
 import { SignupParticipantsList } from "./SignupParticipantsList";
 import { SignupReceiptPanel } from "./SignupReceiptPanel";
@@ -59,6 +64,19 @@ function formatTimeSlice(value?: string | null): string {
   return value.trim().slice(0, 5) || "--:--";
 }
 
+function isWithinThreeHours(gameDate?: string, startTime?: string): boolean {
+  if (!gameDate || !startTime) return false;
+  const cleanTime = startTime.trim().slice(0, 8);
+  const parts = cleanTime.split(":").map((n) => Number(n));
+  if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return false;
+  const [hours, minutes, seconds = 0] = parts;
+  const candidate = new Date(`${gameDate}T00:00:00`);
+  if (Number.isNaN(candidate.getTime())) return false;
+  candidate.setHours(hours, minutes, seconds, 0);
+  const diffMs = candidate.getTime() - Date.now();
+  return diffMs <= 3 * 60 * 60 * 1000;
+}
+
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   apiBaseUrl,
   communityId,
@@ -70,6 +88,10 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const session = useSignupSession();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestPlayerId, setSuggestPlayerId] = useState("");
+  const [suggestMessage, setSuggestMessage] = useState<string | null>(null);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -77,6 +99,9 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   useEffect(() => {
     setConfirmCancel(false);
+    setSuggestOpen(false);
+    setSuggestMessage(null);
+    setSuggestError(null);
   }, [gameId]);
 
   const effectiveApiBaseUrl = apiBaseUrl ?? session.apiBaseUrl;
@@ -123,6 +148,46 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
     },
   });
 
+  const suggestMutation = useMutation({
+    mutationFn: async (playerId: string) => {
+      const base = (effectiveApiBaseUrl || "").replace(/\/+$/, "");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (effectiveToken) {
+        headers.Authorization = `Bearer ${effectiveToken}`;
+      }
+      if (effectiveInitData) {
+        headers["X-Telegram-Init-Data"] = effectiveInitData;
+      }
+      const res = await fetch(`${base}/api/signups/${gameId}/suggestions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ player_id: playerId }),
+      });
+      if (!res.ok) {
+        let message = "Не удалось предложить игрока";
+        try {
+          const err = (await res.json()) as { detail?: string };
+          if (err?.detail) message = err.detail;
+        } catch {
+          // ignore parse error
+        }
+        throw new Error(message);
+      }
+    },
+    onSuccess: async () => {
+      setSuggestError(null);
+      setSuggestMessage("Игрок отправлен на одобрение администратору.");
+      setSuggestPlayerId("");
+      setSuggestOpen(false);
+      await refreshState();
+    },
+    onError: (err: Error) => {
+      setSuggestError(err.message || "Не удалось предложить игрока");
+    },
+  });
+
   const handlePaymentStatusUpdated = async (
     targetId: string,
     paymentStatus: PaymentStatus,
@@ -164,13 +229,16 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   };
 
   const allSignups = detailQuery.data?.signups ?? [];
-  const currentTgUserId = detailQuery.data?.current_tg_user_id ?? null;
+  const currentTgUserId = detailQuery.data?.current_tg_user_id ?? getTelegramUserId() ?? null;
 
   const userSignup = useMemo(
     () =>
       currentTgUserId !== null
         ? allSignups.find(
-            (item) => item.tg_user_id === currentTgUserId && item.signup_status !== "cancelled"
+            (item) =>
+              item.tg_user_id === currentTgUserId &&
+              item.signup_status !== "cancelled" &&
+              item.signup_status !== "suggested"
           ) ?? null
         : null,
     [allSignups, currentTgUserId]
@@ -190,10 +258,18 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         .sort((a, b) => a.created_at.localeCompare(b.created_at)),
     [allSignups]
   );
+  const suggestedList = useMemo(
+    () =>
+      [...allSignups]
+        .filter((s) => s.signup_status === "suggested")
+        .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    [allSignups]
+  );
 
   const isUserSignedUp = Boolean(userSignup);
-  const userSignupStatus = userSignup?.signup_status ?? null;
+  const userSignupStatus: SignupStatus | null = userSignup?.signup_status ?? null;
   const userPaymentStatus = (userSignup?.payment_status ?? "unpaid") as PaymentStatus;
+  const isUserInReserve = userSignupStatus === "reserve";
 
   const rawGameStatus = String(
     (detailQuery.data?.game as { status?: string } | undefined)?.status ?? ""
@@ -250,6 +326,9 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
 
   const { game } = detailQuery.data;
   const isMainFull = confirmedList.length >= game.player_limit;
+  const lateCancelWarning =
+    userSignupStatus === "confirmed" && isWithinThreeHours(game.game_date, game.start_time);
+
   const actionError =
     (signupMutation.error as Error | null)?.message ||
     (cancelMutation.error as Error | null)?.message;
@@ -355,7 +434,9 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
                 ? "В основе"
                 : userSignupStatus === "reserve"
                   ? "В резерве"
-                  : userSignupStatus}
+                  : userSignupStatus === "suggested"
+                    ? "Предложено"
+                    : userSignupStatus}
             </span>
           </span>
           <span>
@@ -377,25 +458,38 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         </div>
       )}
 
-      {/* Кнопка Записаться / Отменить запись + загрузка чека */}
+      {/* Кнопка Записаться / Отменить запись + +1 + загрузка чека */}
       <div className="mb-3">
         {actionError && <div className="alert alert-danger py-1 px-2 small mb-2">{actionError}</div>}
+        {suggestError && <div className="alert alert-danger py-1 px-2 small mb-2">{suggestError}</div>}
+        {suggestMessage && (
+          <div className="alert alert-success py-1 px-2 small mb-2">{suggestMessage}</div>
+        )}
 
         {!isUserSignedUp ? (
           canSignupToGame ? (
-            <button
-              type="button"
-              className="btn w-100 py-2 text-uppercase"
-              style={PRIMARY_BTN_STYLE}
-              disabled={signupMutation.isPending}
-              onClick={() => signupMutation.mutate()}
-            >
-              {signupMutation.isPending
-                ? "Записываем..."
-                : isMainFull
-                  ? "Записаться в резерв"
-                  : "Записаться"}
-            </button>
+            <div className="d-flex flex-column gap-2">
+              <button
+                type="button"
+                className="btn w-100 py-2 text-uppercase"
+                style={PRIMARY_BTN_STYLE}
+                disabled={signupMutation.isPending}
+                onClick={() => signupMutation.mutate()}
+              >
+                {signupMutation.isPending
+                  ? "Записываем..."
+                  : isMainFull
+                    ? "Записаться в резерв"
+                    : "Записаться"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary btn-sm align-self-start"
+                onClick={() => setSuggestOpen((v) => !v)}
+              >
+                +1 предложить игрока
+              </button>
+            </div>
           ) : (
             <div className="alert alert-secondary py-2 px-3 small mb-0">
               {isGameStarted
@@ -406,34 +500,51 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         ) : !confirmCancel ? (
           <div className="d-flex flex-column gap-2">
             {!isGameClosed && (
-              <button
-                type="button"
-                className="btn w-100 py-2 text-uppercase"
-                style={PRIMARY_BTN_STYLE}
-                disabled={cancelMutation.isPending}
-                onClick={() => setConfirmCancel(true)}
-              >
-                Отменить запись
-              </button>
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  className="btn flex-fill py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
+                  disabled={cancelMutation.isPending}
+                  onClick={() => setConfirmCancel(true)}
+                >
+                  Отменить запись
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary py-2 px-3"
+                  onClick={() => setSuggestOpen((v) => !v)}
+                >
+                  +1
+                </button>
+              </div>
             )}
 
-            <SignupReceiptPanel
-              apiBaseUrl={effectiveApiBaseUrl}
-              communityId={effectiveCommunityId}
-              gameId={gameId}
-              token={effectiveToken}
-              initData={effectiveInitData}
-              userSignup={userSignup}
-              confirmedList={confirmedList}
-              reserveList={reserveList}
-              onPaymentStatusUpdated={handlePaymentStatusUpdated}
-            />
+            {isUserInReserve ? (
+              <div className="alert alert-info py-2 px-3 small mb-0">
+                Вы в резерве — загрузка чека откроется после перевода в основной список.
+              </div>
+            ) : (
+              <SignupReceiptPanel
+                apiBaseUrl={effectiveApiBaseUrl}
+                communityId={effectiveCommunityId}
+                gameId={gameId}
+                token={effectiveToken}
+                initData={effectiveInitData}
+                userSignup={userSignup}
+                confirmedList={confirmedList}
+                reserveList={reserveList}
+                onPaymentStatusUpdated={handlePaymentStatusUpdated}
+              />
+            )}
           </div>
         ) : (
           <div className="card bg-body-tertiary text-light border-danger rounded-3">
             <div className="card-body p-2">
               <div className="small fw-semibold mb-2">
-                Подтвердить отмену записи? Запись будет удалена из базы, а первый из резерва перейдёт в основной список.
+                {lateCancelWarning
+                  ? "До начала игры осталось 3 часа или меньше — отмена будет отмечена как поздняя (возможен штраф/решение админа). Подтвердить?"
+                  : "Подтвердить отмену записи? Запись будет удалена из базы, а первый из резерва перейдёт в основной список."}
               </div>
               <div className="d-flex gap-2">
                 <button
@@ -458,6 +569,38 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             </div>
           </div>
         )}
+
+        {suggestOpen && !isGameClosed && (
+          <div className="card bg-body-tertiary text-light border-secondary-subtle rounded-3 mt-2">
+            <div className="card-body p-2 d-flex flex-column gap-2">
+              <div className="small fw-semibold">Предложить игрока (+1)</div>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="UUID игрока из группы"
+                value={suggestPlayerId}
+                onChange={(e) => setSuggestPlayerId(e.target.value)}
+              />
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-warning text-dark fw-semibold"
+                  disabled={!suggestPlayerId.trim() || suggestMutation.isPending}
+                  onClick={() => suggestMutation.mutate(suggestPlayerId.trim())}
+                >
+                  {suggestMutation.isPending ? "Отправка..." : "Отправить на одобрение"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={() => setSuggestOpen(false)}
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Второй блок: список записанных и резерв */}
@@ -467,6 +610,28 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         playerLimit={game.player_limit}
         canManage={false}
       />
+
+      {/* Предложенные игроки видны всем участникам группы */}
+      {suggestedList.length > 0 && (
+        <div className="card bg-body-tertiary text-light border-secondary-subtle rounded-3 mt-3">
+          <div className="card-body p-3">
+            <div className="small text-uppercase fw-semibold mb-2 text-warning">
+              Предложенные игроки ({suggestedList.length})
+            </div>
+            <ul className="list-group list-group-flush small">
+              {suggestedList.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="list-group-item bg-transparent text-light px-0 py-1 d-flex justify-content-between align-items-center"
+                >
+                  <span>{entry.player_name}</span>
+                  <span className="badge text-bg-warning text-dark">На одобрении</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -23,6 +23,14 @@ def _clean_optional_str(value: object) -> object:
     return value
 
 
+def _normalize_publish_mode_value(value: object) -> object:
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in ("immediate", "now", "scheduled"):
+            return cleaned
+    return value
+
+
 class PaymentReminderInput(BaseModel):
     remind_at: datetime
 
@@ -72,14 +80,12 @@ class AnnouncementCreateRequest(BaseModel):
     @field_validator("publish_mode", mode="before")
     @classmethod
     def _normalize_publish_mode_input(cls, value: object) -> object:
-        if isinstance(value, str):
-            cleaned = value.strip().lower()
-            if cleaned in ("immediate", "now", "scheduled"):
-                return cleaned
-        return value
+        return _normalize_publish_mode_value(value)
 
     @model_validator(mode="after")
     def validate_schedule_and_time(self) -> AnnouncementCreateRequest:
+        if self.target_chat_id == 0:
+            raise ValueError("target_chat_id must be a non-zero Telegram chat ID")
         if self.target_chat_id is None and self.target_chat_ids:
             for chat_id in self.target_chat_ids:
                 if chat_id:
@@ -134,8 +140,15 @@ class AnnouncementUpdateRequest(BaseModel):
     def _clean_text_fields(cls, value: object) -> object:
         return _clean_optional_str(value)
 
+    @field_validator("publish_mode", mode="before")
+    @classmethod
+    def _normalize_publish_mode_input(cls, value: object) -> object:
+        return _normalize_publish_mode_value(value)
+
     @model_validator(mode="after")
     def validate_schedule(self) -> AnnouncementUpdateRequest:
+        if self.target_chat_id == 0:
+            raise ValueError("target_chat_id must be a non-zero Telegram chat ID")
         if self.publish_mode == "scheduled" and self.publish_at is None:
             raise ValueError("publish_at is required when publish_mode is 'scheduled'")
         if self.publish_at is not None and self.publish_at.tzinfo is not None:
@@ -190,11 +203,12 @@ class AnnouncementResponse(BaseModel):
     @classmethod
     def sync_author_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            if data.get("author_user_id") is None and data.get("created_by_user_id") is not None:
-                data["author_user_id"] = data["created_by_user_id"]
-            elif data.get("created_by_user_id") is None and data.get("author_user_id") is not None:
-                data["created_by_user_id"] = data["author_user_id"]
-            return data
+            copied = dict(data)
+            if copied.get("author_user_id") is None and copied.get("created_by_user_id") is not None:
+                copied["author_user_id"] = copied["created_by_user_id"]
+            elif copied.get("created_by_user_id") is None and copied.get("author_user_id") is not None:
+                copied["created_by_user_id"] = copied["author_user_id"]
+            return copied
 
         author_id = getattr(data, "author_user_id", None)
         created_by_id = getattr(data, "created_by_user_id", None)

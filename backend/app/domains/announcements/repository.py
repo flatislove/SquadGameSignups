@@ -78,7 +78,7 @@ class AnnouncementsRepository:
         community_id: UUID | None = None,
         target_chat_id: int | None = None,
     ) -> int:
-        if target_chat_id is not None:
+        if target_chat_id is not None and int(target_chat_id) != 0:
             return int(target_chat_id)
 
         if community_id is not None:
@@ -92,7 +92,7 @@ class AnnouncementsRepository:
             )
         result = await self.session.execute(stmt)
         chat_id = result.scalar_one_or_none()
-        if chat_id is None:
+        if chat_id is None or int(chat_id) == 0:
             raise ValueError("target_chat_id is required to create an announcement")
         return int(chat_id)
 
@@ -109,7 +109,7 @@ class AnnouncementsRepository:
         title: str = "",
         body: str = "",
         publish_at: object | None = None,
-        published_messages: list[Any] | dict[str, Any] | None = None,
+        published_messages: list[dict[str, Any]] | None = None,
     ) -> Announcement:
         if game_id is None:
             raise ValueError("game_id is required to create an announcement")

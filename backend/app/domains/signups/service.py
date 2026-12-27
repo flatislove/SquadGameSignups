@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+_LATE_CANCEL_WINDOW_SECONDS = 3 * 3600
 _CLOSED_GAME_STATUSES = frozenset({
     GameStatus.CLOSED.value,
     GameStatus.CANCELLED.value,
@@ -180,21 +181,30 @@ class SignupsService:
         confirmed, _ = await self._get_signup_counts(game_id)
         return confirmed
 
-    async def _enqueue_announcement_refresh_if_changed(
+    @staticmethod
+    def _game_start_utc(game: Any) -> datetime | None:
+        game_date = getattr(game, "game_date", None)
+        start_time = getattr(game, "start_time", None)
+        if game_date is None or start_time is None:
+            return None
+        dt = datetime.combine(game_date, start_time)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    async def _is_late_cancel(self, game: Any, now_utc: datetime) -> bool:
+        start_utc = self._game_start_utc(game)
+        if start_utc is None:
+            return False
+        return (start_utc - now_utc).total_seconds() <= _LATE_CANCEL_WINDOW_SECONDS
+
+    async def _enqueue_outbox_event(
         self,
         *,
-        game_id: UUID,
-        before_counts: tuple[int, int],
-        after_counts: tuple[int, int],
+        event_type: str,
+        aggregate_id: UUID,
+        payload: dict[str, Any],
     ) -> None:
-        if before_counts == after_counts:
-            return
-        confirmed_count, reserve_count = after_counts
-        payload = {
-            "game_id": str(game_id),
-            "confirmed_count": confirmed_count,
-            "reserve_count": reserve_count,
-        }
         await self.session.execute(
             text("""
                 INSERT INTO public.outbox_events (
@@ -206,17 +216,38 @@ class SignupsService:
                     next_retry_at
                 )
                 VALUES (
-                    'announcement.refresh',
+                    :event_type,
                     'game',
-                    :game_id,
+                    :aggregate_id,
                     CAST(:payload AS jsonb),
                     'pending',
                     timezone('utc'::text, now())
                 )
             """),
             {
-                "game_id": str(game_id),
+                "event_type": event_type,
+                "aggregate_id": str(aggregate_id),
                 "payload": json.dumps(payload),
+            },
+        )
+
+    async def _enqueue_announcement_refresh_if_changed(
+        self,
+        *,
+        game_id: UUID,
+        before_counts: tuple[int, int],
+        after_counts: tuple[int, int],
+    ) -> None:
+        if before_counts == after_counts:
+            return
+        confirmed_count, reserve_count = after_counts
+        await self._enqueue_outbox_event(
+            event_type="announcement.refresh",
+            aggregate_id=game_id,
+            payload={
+                "game_id": str(game_id),
+                "confirmed_count": confirmed_count,
+                "reserve_count": reserve_count,
             },
         )
 
@@ -227,6 +258,7 @@ class SignupsService:
         community_id: UUID,
         player_id: UUID,
         target_status: str,
+        suggested_by_player_id: UUID | None = None,
     ) -> Any:
         try:
             created = await self.repo.create_signup(
@@ -234,19 +266,68 @@ class SignupsService:
                 community_id=community_id,
                 player_id=player_id,
                 signup_status=target_status,
+                suggested_by_player_id=suggested_by_player_id,
             )
         except TypeError:
-            created = await self.repo.create_signup(
-                game_id=game_id,
-                community_id=community_id,
-                player_id=player_id,
-            )
+            try:
+                created = await self.repo.create_signup(
+                    game_id=game_id,
+                    community_id=community_id,
+                    player_id=player_id,
+                    signup_status=target_status,
+                )
+            except TypeError:
+                created = await self.repo.create_signup(
+                    game_id=game_id,
+                    community_id=community_id,
+                    player_id=player_id,
+                )
 
         signup_id = getattr(created, "id", None)
         current_status = getattr(created, "signup_status", None)
         if signup_id and current_status != target_status:
             await self.repo.update_signup_status(game_id, signup_id, target_status)
         return created
+
+    async def _notify_admins_dm(
+        self,
+        *,
+        community_id: UUID,
+        text_html: str,
+    ) -> None:
+        if self.bot is None:
+            return
+        admin_rows = (
+            await self.session.execute(
+                text("""
+                    SELECT DISTINCT COALESCE(p.telegram_id, u.telegram_id) AS tg_id
+                    FROM public.players p
+                    LEFT JOIN public.users u ON u.id = p.user_id
+                    WHERE p.community_id = :community_id
+                      AND p.is_active = true
+                      AND p.role IN ('creator', 'administrator')
+                      AND COALESCE(p.telegram_id, u.telegram_id) IS NOT NULL
+                """),
+                {"community_id": community_id},
+            )
+        ).mappings().all()
+
+        for row in admin_rows:
+            tg_id = row.get("tg_id")
+            if not tg_id:
+                continue
+            try:
+                await self.bot.send_message(
+                    chat_id=int(tg_id),
+                    text=text_html,
+                    parse_mode="HTML",
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось отправить ЛС админу %s в сообществе %s",
+                    tg_id,
+                    community_id,
+                )
 
     async def _promote_first_reserve_and_notify(
         self,
@@ -286,7 +367,11 @@ class SignupsService:
         if not promoted_signup:
             return
 
-        promoted_signup_id = getattr(promoted_signup, "id", None)
+        promoted_signup_id = (
+            promoted_signup.get("id")
+            if isinstance(promoted_signup, dict)
+            else getattr(promoted_signup, "id", None)
+        )
         if not promoted_signup_id:
             return
 
@@ -296,13 +381,19 @@ class SignupsService:
             SignupStatus.CONFIRMED.value,
         )
 
-        promoted_player_id = getattr(promoted_signup, "player_id", None)
-        tg_user_id = getattr(promoted_signup, "tg_user_id", None)
-        username = getattr(promoted_signup, "telegram_username", None)
-        display_name = (
-            getattr(promoted_signup, "player_name", None)
-            or getattr(promoted_signup, "name", None)
-        )
+        if isinstance(promoted_signup, dict):
+            promoted_player_id = promoted_signup.get("player_id")
+            tg_user_id = promoted_signup.get("tg_user_id")
+            username = promoted_signup.get("telegram_username")
+            display_name = promoted_signup.get("player_name") or promoted_signup.get("name")
+        else:
+            promoted_player_id = getattr(promoted_signup, "player_id", None)
+            tg_user_id = getattr(promoted_signup, "tg_user_id", None)
+            username = getattr(promoted_signup, "telegram_username", None)
+            display_name = (
+                getattr(promoted_signup, "player_name", None)
+                or getattr(promoted_signup, "name", None)
+            )
 
         if (tg_user_id is None or not display_name) and promoted_player_id:
             player_obj = await self.repo.get_community_player_by_id(
@@ -312,9 +403,10 @@ class SignupsService:
             if player_obj:
                 tg_user_id = tg_user_id or getattr(player_obj, "telegram_id", None)
                 username = username or getattr(player_obj, "telegram_username", None)
-                display_name = display_name or getattr(player_obj, "display_name", None)
+                display_name = display_name or getattr(player_obj, "name", None)
 
         await self._send_reserve_promotion_message(
+            community_id=community.id,
             chat_id=community.chat_id,
             game=game,
             tg_user_id=tg_user_id,
@@ -325,40 +417,62 @@ class SignupsService:
     async def _send_reserve_promotion_message(
         self,
         *,
+        community_id: UUID,
         chat_id: int | None,
         game: Any,
         tg_user_id: int | None,
         username: str | None,
         display_name: str | None,
     ) -> None:
-        if self.bot is None or not chat_id:
-            return
-
+        title = html.escape(str(getattr(game, "title", "") or "игру"))
+        game_date = html.escape(str(getattr(game, "game_date", "") or ""))
+        date_part = f" ({game_date})" if game_date else ""
         mention = _format_user_mention(
             tg_user_id=tg_user_id,
             username=username,
             display_name=display_name,
         )
-        title = html.escape(str(getattr(game, "title", "") or "игру"))
-        game_date = html.escape(str(getattr(game, "game_date", "") or ""))
-        date_part = f" ({game_date})" if game_date else ""
 
-        text = (
-            f"⚡ Освободилось место на игру «{title}»{date_part}!\n"
-            f"{mention}, ты переведён из резерва в основной список."
+        if self.bot is not None and tg_user_id:
+            try:
+                await self.bot.send_message(
+                    chat_id=int(tg_user_id),
+                    text=(
+                        f"⚡ Освободилось место на игру «{title}»{date_part}!\n"
+                        f"Вы переведены из резерва в основной список."
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось отправить ЛС о переводе из резерва игроку %s",
+                    tg_user_id,
+                )
+
+        await self._notify_admins_dm(
+            community_id=community_id,
+            text_html=(
+                f"🔄 Изменение основного списка на игру «{title}»{date_part}:\n"
+                f"Из резерва поднят {mention}."
+            ),
         )
 
-        try:
-            await self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                parse_mode="HTML",
+        if self.bot is not None and chat_id:
+            text_msg = (
+                f"⚡ Освободилось место на игру «{title}»{date_part}!\n"
+                f"{mention}, ты переведён из резерва в основной список."
             )
-        except Exception:
-            logger.exception(
-                "Не удалось отправить уведомление о переводе из резерва в чат %s",
-                chat_id,
-            )
+            try:
+                await self.bot.send_message(
+                    chat_id=chat_id,
+                    text=text_msg,
+                    parse_mode="HTML",
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось отправить уведомление о переводе из резерва в чат %s",
+                    chat_id,
+                )
 
     async def get_or_create_current_user(self, tg_user_id: int) -> User:
         user = await self.auth_repo.get_by_tg_user_id(tg_user_id)
@@ -379,16 +493,14 @@ class SignupsService:
         tg_user_id: int | None = None,
     ) -> list[SignupGroupGame]:
         if community_id is not None:
-            if tg_user_id is not None:
-                await self.communities_service.ensure_member(community_id, tg_user_id)
+            if tg_user_id is None:
+                raise ForbiddenError("Требуется авторизация через Telegram")
+            await self.communities_service.ensure_member(community_id, tg_user_id)
             return await self.repo.list_available_games([community_id])
 
         active_ids = await self.repo.get_active_community_ids()
-        if not active_ids:
+        if not active_ids or tg_user_id is None:
             return []
-
-        if tg_user_id is None:
-            return await self.repo.list_available_games(active_ids)
 
         async def _is_member(cid: UUID) -> UUID | None:
             try:
@@ -413,8 +525,9 @@ class SignupsService:
         if not loaded:
             raise NotFoundError("Игра не найдена")
         game, _, _ = loaded
-        if tg_user_id is not None:
-            await self.communities_service.ensure_member(game.community_id, tg_user_id)
+        if tg_user_id is None:
+            raise ForbiddenError("Требуется авторизация через Telegram")
+        await self.communities_service.ensure_member(game.community_id, tg_user_id)
         return await self.repo.list_game_signups(game.id)
 
     async def get_game_details(
@@ -491,7 +604,8 @@ class SignupsService:
         )
 
     async def signup_for_game(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -520,7 +634,11 @@ class SignupsService:
             display_name=display_name,
         )
 
-        existing = await self.repo.get_active_signup_by_player(game.id, player.id)
+        existing = await self.repo.get_active_signup_by_player(
+            game.id,
+            player.id,
+            for_update=True,
+        )
         if existing:
             await self.session.commit()
             return
@@ -548,8 +666,72 @@ class SignupsService:
         )
         await self.session.commit()
 
+    async def suggest_player_for_game(
+        self,
+        *,
+        game_id: UUID,
+        target_player_id: UUID,
+        suggester_user_id: UUID,
+        suggester_tg_user_id: int,
+        suggester_username: str | None,
+        suggester_display_name: str,
+    ) -> None:
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
+        if not loaded:
+            raise NotFoundError("Игра не найдена")
+
+        game, community, _ = loaded
+        await self.communities_service.ensure_member(community.id, suggester_tg_user_id)
+
+        game_status = str(getattr(game, "status", "") or "").strip().lower()
+        if game_status in _CLOSED_GAME_STATUSES:
+            raise ConflictError("Предложение игроков для закрытой игры недоступно")
+
+        suggester = await self._resolve_and_sync_player(
+            community_id=community.id,
+            chat_id=community.chat_id,
+            user_id=suggester_user_id,
+            tg_user_id=suggester_tg_user_id,
+            telegram_username=suggester_username,
+            display_name=suggester_display_name,
+        )
+
+        target_player = await self.repo.get_community_player_by_id(
+            community_id=community.id,
+            player_id=target_player_id,
+        )
+        if target_player is None:
+            raise NotFoundError("Предлагаемый игрок не найден в группе")
+
+        existing = await self.repo.get_active_signup_by_player(
+            game.id,
+            target_player.id,
+            for_update=True,
+        )
+        if existing:
+            raise ConflictError("Игрок уже присутствует в списке этой игры")
+
+        await self._create_signup_with_status(
+            game_id=game.id,
+            community_id=community.id,
+            player_id=target_player.id,
+            target_status="suggested",
+            suggested_by_player_id=suggester.id,
+        )
+        await self._enqueue_outbox_event(
+            event_type="signup.suggested",
+            aggregate_id=game.id,
+            payload={
+                "game_id": str(game.id),
+                "player_id": str(target_player.id),
+                "suggested_by_player_id": str(suggester.id),
+            },
+        )
+        await self.session.commit()
+
     async def cancel_signup(
-        self, *,
+        self,
+        *,
         game_id: UUID,
         user_id: UUID,
         tg_user_id: int,
@@ -563,7 +745,8 @@ class SignupsService:
         game, community, _ = loaded
         await self.communities_service.ensure_member(community.id, tg_user_id)
 
-        if game.status in _CLOSED_GAME_STATUSES:
+        game_status = str(getattr(game, "status", "") or "").strip().lower()
+        if game_status in _CLOSED_GAME_STATUSES:
             raise ConflictError(
                 "Изменение записи для завершённой или отменённой игры недоступно"
             )
@@ -578,12 +761,76 @@ class SignupsService:
         )
 
         before_counts = await self._get_signup_counts(game.id)
-        existing = await self.repo.get_active_signup_by_player(game.id, player.id)
-        was_confirmed = (
-            getattr(existing, "signup_status", None) == SignupStatus.CONFIRMED.value
+        existing = await self.repo.get_active_signup_by_player(
+            game.id,
+            player.id,
+            for_update=True,
+        )
+        existing_status = getattr(existing, "signup_status", None)
+        was_confirmed = existing_status == SignupStatus.CONFIRMED.value
+        payment_status = str(getattr(existing, "payment_status", "") or "").lower()
+        was_paid = payment_status in {"approved", "paid"}
+
+        now_utc = datetime.now(timezone.utc)
+        is_late = was_confirmed and await self._is_late_cancel(game, now_utc)
+
+        await self.repo.cancel_signup(
+            game.id,
+            player.id,
+            late_cancel_penalty=is_late,
         )
 
-        await self.repo.cancel_signup(game.id, player.id)
+        if existing is not None:
+            signup_id = getattr(existing, "id", None)
+            await self.session.execute(
+                text("""
+                    UPDATE public.game_signups
+                    SET
+                        cancelled_at = :cancelled_at,
+                        late_cancel = :late_cancel,
+                        refund_resolution = CASE
+                            WHEN :was_paid THEN 'pending'::public.refund_resolution_type
+                            ELSE refund_resolution
+                        END
+                    WHERE id = :signup_id
+                """),
+                {
+                    "signup_id": signup_id,
+                    "cancelled_at": now_utc,
+                    "late_cancel": is_late,
+                    "was_paid": was_paid,
+                },
+            )
+
+        if is_late:
+            await self.session.execute(
+                text("""
+                    UPDATE public.players
+                    SET late_cancels_count = late_cancels_count + 1
+                    WHERE id = :player_id
+                """),
+                {"player_id": player.id},
+            )
+            await self._notify_admins_dm(
+                community_id=community.id,
+                text_html=(
+                    f"⚠️ Поздняя отмена (менее 3 часов до старта) на игру «{html.escape(game.title or community.title)}»:\n"
+                    f"{_format_user_mention(tg_user_id=tg_user_id, username=telegram_username, display_name=display_name)}."
+                ),
+            )
+
+        if was_paid:
+            await self._enqueue_outbox_event(
+                event_type="signup.refund_requested",
+                aggregate_id=game.id,
+                payload={
+                    "game_id": str(game.id),
+                    "player_id": str(player.id),
+                    "signup_id": str(getattr(existing, "id", "")),
+                    "late_cancel": is_late,
+                },
+            )
+
         await self._promote_first_reserve_and_notify(
             game=game,
             community=community,

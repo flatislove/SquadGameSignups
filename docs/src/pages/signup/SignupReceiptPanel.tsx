@@ -25,6 +25,9 @@ interface SignupReceiptPanelProps {
   userSignup: SignupParticipant | null;
   confirmedList?: SignupParticipant[];
   reserveList?: SignupParticipant[];
+  entryFee?: number | string | null;
+  depositBalance?: number | string | null;
+  onPayWithDeposit?: () => Promise<unknown>;
   onPaymentStatusUpdated: (
     targetId: string,
     paymentStatus: PaymentStatus,
@@ -50,6 +53,15 @@ const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
   "approved",
   "rejected",
 ];
+
+function parseAmount(value: number | string | null | undefined): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "string") {
+    const parsed = Number(value.trim().replace(",", "."));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
 
 function formatRecognizedAmount(resp?: CheckDepositResponse): string | null {
   const rawAmount = resp?.extracted_amount ?? resp?.recognized_amount;
@@ -101,17 +113,23 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   userSignup,
   confirmedList = [],
   reserveList = [],
+  entryFee = null,
+  depositBalance = null,
+  onPayWithDeposit,
   onPaymentStatusUpdated,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const depositFileInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
 
+  const [uploadMode, setUploadMode] = useState<"game" | "deposit">("game");
   const [checkFile, setCheckFile] = useState<File | null>(null);
   const [checkUploadError, setCheckUploadError] = useState<string | null>(null);
   const [checkUploadInfo, setCheckUploadInfo] = useState<string | null>(null);
   const [checkUploadStatus, setCheckUploadStatus] = useState<
     "idle" | "uploading" | "success" | "error"
   >("idle");
+  const [payingDeposit, setPayingDeposit] = useState(false);
 
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [ocrResponse, setOcrResponse] = useState<CheckDepositResponse | null>(
@@ -123,8 +141,19 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
 
   const signupId = userSignup?.id ?? null;
   const playerId = userSignup?.player_id ?? null;
+  const signupStatus = String(userSignup?.signup_status ?? "").toLowerCase();
+  const isReserve = signupStatus === "reserve";
   const currentPaymentStatus = userSignup?.payment_status ?? null;
   const currentUserName = userSignup?.player_name ?? "вам";
+
+  const feeAmount = parseAmount(entryFee);
+  const balanceAmount = parseAmount(depositBalance);
+  const hasEnoughDeposit = feeAmount > 0 && balanceAmount >= feeAmount;
+  const canPayWithDeposit =
+    !isReserve &&
+    Boolean(onPayWithDeposit) &&
+    currentPaymentStatus !== "approved" &&
+    hasEnoughDeposit;
 
   const unpaidPlayers = useMemo(
     () => extractUnpaidReceiptRecipients(confirmedList, reserveList),
@@ -140,10 +169,12 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
   }, []);
 
   useEffect(() => {
+    setUploadMode("game");
     setCheckFile(null);
     setCheckUploadError(null);
     setCheckUploadInfo(null);
     setCheckUploadStatus("idle");
+    setPayingDeposit(false);
     setOcrModalOpen(false);
     setOcrResponse(null);
     setPendingPaymentStatus("pending");
@@ -165,10 +196,34 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     setConfirmingReceipt(false);
   };
 
+  const handleDepositPayClick = async () => {
+    if (!onPayWithDeposit) return;
+    setPayingDeposit(true);
+    setCheckUploadError(null);
+    setCheckUploadInfo(null);
+    try {
+      await onPayWithDeposit();
+      if (!mountedRef.current) return;
+      setCheckUploadStatus("success");
+      setCheckUploadInfo("Игра оплачена с депозита.");
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setCheckUploadStatus("error");
+      setCheckUploadError(
+        err instanceof Error ? err.message : "Не удалось оплатить с депозита",
+      );
+    } finally {
+      if (mountedRef.current) {
+        setPayingDeposit(false);
+      }
+    }
+  };
+
   const applyCheckResult = async (
     resp: CheckDepositResponse,
     override?: ConfirmedReceiptPayload,
   ) => {
+    const isDepositReceipt = uploadMode === "deposit";
     const serverStatus = resolveServerPaymentStatus(resp);
     const hasManualDetails = Boolean(
       override?.amount.trim() || override?.receiptNumber.trim(),
@@ -198,15 +253,17 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         ? override.targetPlayerName.trim()
         : currentUserName;
 
-    try {
-      await onPaymentStatusUpdated(targetId, nextPaymentStatus, {
-        signupId: resolvedSignupId,
-        playerId: resolvedPlayerId,
-        amount: override?.amount?.trim(),
-        receiptNumber: override?.receiptNumber?.trim(),
-      });
-    } catch {
-      // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
+    if (!isDepositReceipt) {
+      try {
+        await onPaymentStatusUpdated(targetId, nextPaymentStatus, {
+          signupId: resolvedSignupId,
+          playerId: resolvedPlayerId,
+          amount: override?.amount?.trim(),
+          receiptNumber: override?.receiptNumber?.trim(),
+        });
+      } catch {
+        // Не срываем уведомление о результате проверки чека при сбое фонового обновления кэша
+      }
     }
 
     if (!mountedRef.current) return;
@@ -240,6 +297,15 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       setCheckUploadError(
         `${resp?.reason || resp?.message || "Чек не прошёл проверку. Загрузите корректный чек."}${duplicateSuffix}`,
       );
+    } else if (isDepositReceipt) {
+      setCheckUploadStatus("success");
+      setCheckUploadInfo(
+        `${
+          metaLabel
+            ? `Чек депозита отправлен (${metaLabel}). Ожидает подтверждения администратором группы.`
+            : "Чек депозита отправлен. Ожидает подтверждения администратором группы."
+        }${duplicateSuffix}`,
+      );
     } else if (nextPaymentStatus === "approved") {
       setCheckUploadStatus("success");
       setCheckUploadInfo(
@@ -259,7 +325,10 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
     }
   };
 
-  const handleCheckFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCheckFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    mode: "game" | "deposit",
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -295,6 +364,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
       return;
     }
 
+    setUploadMode(mode);
     setCheckFile(file);
     setCheckUploadError(null);
     setCheckUploadInfo(null);
@@ -305,8 +375,8 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         {
           communityId,
           playerId,
-          gameId,
-          gameSignupId: signupId,
+          gameId: mode === "game" ? gameId : undefined,
+          gameSignupId: mode === "game" ? signupId : undefined,
           file,
         },
         apiBaseUrl,
@@ -353,6 +423,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
 
       let effectiveResp = ocrResponse;
       if (
+        uploadMode === "game" &&
         checkFile &&
         chosenPlayerId &&
         chosenPlayerId !== playerId &&
@@ -398,27 +469,69 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         type="file"
         accept="image/jpeg,image/png,image/webp,application/pdf"
         className="d-none"
-        onChange={handleCheckFileChange}
+        onChange={(e) => handleCheckFileChange(e, "game")}
+      />
+      <input
+        ref={depositFileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,application/pdf"
+        className="d-none"
+        onChange={(e) => handleCheckFileChange(e, "deposit")}
       />
 
-      {currentPaymentStatus === "rejected" && (
-        <div className="alert alert-danger py-1 px-2 small mb-0">
-          Чек отклонён. Загрузите новый чек для повторной проверки.
+      {depositBalance !== null && depositBalance !== undefined && (
+        <div className="d-flex align-items-center justify-content-between small text-body-secondary px-1">
+          <span>Депозит группы: {balanceAmount}</span>
+          {canPayWithDeposit && (
+            <button
+              type="button"
+              className="btn btn-sm btn-warning text-dark fw-semibold py-0 px-2"
+              disabled={payingDeposit}
+              onClick={handleDepositPayClick}
+            >
+              {payingDeposit ? "Списание..." : `Оплатить с депозита (${feeAmount})`}
+            </button>
+          )}
         </div>
+      )}
+
+      {isReserve ? (
+        <div className="alert alert-secondary py-1 px-2 small mb-0">
+          Вы в резерве. Оплата и загрузка чека игры откроются после перевода в основной список.
+        </div>
+      ) : (
+        <>
+          {currentPaymentStatus === "rejected" && (
+            <div className="alert alert-danger py-1 px-2 small mb-0">
+              Чек отклонён. Загрузите новый чек для повторной проверки.
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="btn w-100 py-2 text-uppercase"
+            style={PRIMARY_BTN_STYLE}
+            disabled={checkUploadStatus === "uploading"}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {checkUploadStatus === "uploading" && uploadMode === "game"
+              ? "Загрузка чека..."
+              : currentPaymentStatus === "rejected"
+                ? "Загрузить новый чек (PDF)"
+                : "Загрузить чек (PDF)"}
+          </button>
+        </>
       )}
 
       <button
         type="button"
-        className="btn w-100 py-2 text-uppercase"
-        style={PRIMARY_BTN_STYLE}
+        className="btn btn-outline-warning btn-sm w-100 text-uppercase"
         disabled={checkUploadStatus === "uploading"}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={() => depositFileInputRef.current?.click()}
       >
-        {checkUploadStatus === "uploading"
-          ? "Загрузка чека..."
-          : currentPaymentStatus === "rejected"
-            ? "Загрузить новый чек (PDF)"
-            : "Загрузить чек (PDF)"}
+        {checkUploadStatus === "uploading" && uploadMode === "deposit"
+          ? "Загрузка чека депозита..."
+          : "Пополнить депозит (чек)"}
       </button>
 
       {(checkFile || ocrResponse) && (
@@ -466,6 +579,7 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         open={ocrModalOpen}
         response={ocrResponse}
         paymentStatus={pendingPaymentStatus}
+        mode={uploadMode}
         submitting={confirmingReceipt}
         currentUserName={currentUserName}
         currentPlayerId={playerId}
@@ -473,7 +587,11 @@ export const SignupReceiptPanel: React.FC<SignupReceiptPanelProps> = ({
         onClose={() => setOcrModalOpen(false)}
         onChangeFile={() => {
           setOcrModalOpen(false);
-          fileInputRef.current?.click();
+          if (uploadMode === "deposit") {
+            depositFileInputRef.current?.click();
+          } else {
+            fileInputRef.current?.click();
+          }
         }}
         onConfirm={handleConfirmOcrModal}
       />

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
@@ -39,7 +39,9 @@ async def create_announcement(
     request: Request,
     tg_user_id: int = Depends(get_current_tg_user_id),
     session: AsyncSession = Depends(get_db_session),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AnnouncementResponse:
+    _ = idempotency_key  # Подключите хранилище ключей в service/middleware при необходимости
     service = AnnouncementsService(session, bot=_get_bot(request))
     return await service.create_announcement(tg_user_id, payload)
 

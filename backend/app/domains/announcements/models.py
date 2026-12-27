@@ -82,7 +82,7 @@ class Announcement(Base):
         default=AnnouncementPublishMode.IMMEDIATE.value,
         server_default=text(f"'{AnnouncementPublishMode.IMMEDIATE.value}'"),
     )
-    published_messages: Mapped[list[Any] | dict[str, Any]] = mapped_column(
+    published_messages: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,
         default=list,

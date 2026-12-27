@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import type { UserCommunity } from "../features/communities/communities.api";
 import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
-import { getSessionToken } from "../features/auth/session-store";
+import {
+  ensureSessionToken,
+  getSessionToken,
+} from "../features/auth/session-store";
 import { ManagementGamesPage } from "./management/ManagementGamesPage";
 import { ManagementGameDetailsPage } from "./management/ManagementGameDetailsPage";
 import { ManagementAnnouncementsPage } from "./management/ManagementAnnouncementsPage";
@@ -19,6 +22,7 @@ type ManagementSection =
   | "games"
   | "announcements"
   | "signup"
+  | "deposits"
   | "settings"
   | "gameDetails";
 
@@ -29,7 +33,12 @@ interface ManagementPageProps {
   onBack: () => void;
 }
 
-type ManagementIconName = "games" | "announcements" | "signup" | "settings";
+type ManagementIconName =
+  | "games"
+  | "announcements"
+  | "signup"
+  | "deposits"
+  | "settings";
 
 interface ManagementMenuItem {
   section: Exclude<ManagementSection, "gameDetails">;
@@ -37,10 +46,23 @@ interface ManagementMenuItem {
   icon: ManagementIconName;
 }
 
+interface PendingDepositItem {
+  id: string;
+  player_id: string;
+  player_name?: string | null;
+  amount: number | string;
+  txn_type: string;
+  status: string;
+  receipt_number?: string | null;
+  notes?: string | null;
+  created_at?: string;
+}
+
 const MANAGEMENT_MENU_ITEMS: ManagementMenuItem[] = [
   { section: "games", label: "Игры", icon: "games" },
   { section: "announcements", label: "Анонсы", icon: "announcements" },
   { section: "signup", label: "Запись", icon: "signup" },
+  { section: "deposits", label: "Депозиты", icon: "deposits" },
   { section: "settings", label: "Настройки", icon: "settings" },
 ];
 
@@ -103,6 +125,13 @@ const ManagementIcon: React.FC<{ name: ManagementIconName }> = ({ name }) => {
           <line x1="8" y1="17" x2="13" y2="17" />
         </svg>
       );
+    case "deposits":
+      return (
+        <svg {...iconProps}>
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <line x1="2" y1="10" x2="22" y2="10" />
+        </svg>
+      );
     case "settings":
       return (
         <svg {...iconProps}>
@@ -154,6 +183,167 @@ function resolveAuthToken(explicitToken?: string | null): string {
 
   return "";
 }
+
+function buildAuthHeaders(token: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (!token) {
+    return headers;
+  }
+  if (token.includes("hash=") && token.includes("auth_date=")) {
+    headers["X-Telegram-Init-Data"] = token;
+  } else {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+const ManagementDepositsPanel: React.FC<{
+  communityId: string;
+  token: string;
+  apiBaseUrl?: string;
+}> = ({ communityId, token, apiBaseUrl }) => {
+  const [items, setItems] = useState<PendingDepositItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const baseUrl = (apiBaseUrl || "").replace(/\/+$/, "");
+
+  const getEffectiveToken = async (): Promise<string> => {
+    const ensured = await ensureSessionToken(token || null);
+    if (ensured && ensured.trim()) {
+      return ensured.trim();
+    }
+    return resolveAuthToken(token);
+  };
+
+  const loadPending = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const effectiveToken = await getEffectiveToken();
+      const res = await fetch(
+        `${baseUrl}/api/finance/communities/${communityId}/deposits/pending`,
+        { headers: buildAuthHeaders(effectiveToken) },
+      );
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { detail?: string } | null;
+        throw new Error(data?.detail || "Не удалось загрузить заявки на депозит");
+      }
+      const data = (await res.json()) as PendingDepositItem[];
+      setItems(Array.isArray(data) ? data : []);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadPending();
+  }, [communityId, token, baseUrl]);
+
+  const handleReview = async (txnId: string, approve: boolean) => {
+    if (busyId) return;
+    setBusyId(txnId);
+    setError(null);
+    try {
+      const effectiveToken = await getEffectiveToken();
+      const res = await fetch(
+        `${baseUrl}/api/finance/communities/${communityId}/deposits/${txnId}/review`,
+        {
+          method: "POST",
+          headers: buildAuthHeaders(effectiveToken),
+          body: JSON.stringify({ approve }),
+        },
+      );
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { detail?: string } | null;
+        throw new Error(data?.detail || "Не удалось обработать заявку");
+      }
+      setItems((prev) => prev.filter((row) => row.id !== txnId));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Ошибка обработки");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div
+      data-bs-theme="dark"
+      className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"
+    >
+      <div className="card-body p-3 d-flex flex-column gap-2">
+        <div className="d-flex align-items-center justify-content-between">
+          <div className="small text-uppercase fw-semibold">
+            Заявки на пополнение депозита
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary"
+            disabled={loading || busyId !== null}
+            onClick={() => void loadPending()}
+          >
+            Обновить
+          </button>
+        </div>
+
+        {error && <div className="alert alert-danger py-1 px-2 small mb-0">{error}</div>}
+
+        {loading ? (
+          <div className="text-body-secondary small py-2">Загрузка...</div>
+        ) : items.length === 0 ? (
+          <div className="text-body-secondary small py-2">
+            Нет заявок, ожидающих проверки.
+          </div>
+        ) : (
+          <div className="d-flex flex-column gap-2">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="border border-secondary rounded-3 p-2 bg-dark d-flex flex-column gap-2"
+              >
+                <div className="d-flex justify-content-between align-items-start gap-2 small">
+                  <div>
+                    <div className="fw-semibold">
+                      {item.player_name || item.player_id}
+                    </div>
+                    <div className="text-body-secondary">
+                      Сумма: <span className="text-light fw-semibold">{item.amount}</span>
+                      {item.receipt_number ? ` · № ${item.receipt_number}` : ""}
+                    </div>
+                  </div>
+                  <span className="badge text-bg-warning text-dark">На проверке</span>
+                </div>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-success btn-sm flex-fill"
+                    disabled={busyId !== null}
+                    onClick={() => void handleReview(item.id, true)}
+                  >
+                    Одобрить
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-danger btn-sm flex-fill"
+                    disabled={busyId !== null}
+                    onClick={() => void handleReview(item.id, false)}
+                  >
+                    Отклонить
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export const ManagementPage: React.FC<ManagementPageProps> = ({
   community,
@@ -268,6 +458,17 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
             onSelectGame={(gameId) => setSelectedGameId(gameId)}
           />
         </div>
+      </SubScreen>
+    );
+  }
+  if (section === "deposits") {
+    return (
+      <SubScreen title="Депозиты" onBack={() => setSection(null)}>
+        <ManagementDepositsPanel
+          communityId={communityId}
+          token={resolvedToken}
+          apiBaseUrl={apiBaseUrl}
+        />
       </SubScreen>
     );
   }

@@ -6,12 +6,16 @@ from typing import Any
 import uuid
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from backend.app.domains.communities.service import CommunitiesService
-from backend.app.domains.finance.models import PlayerGroupDeposits
+from backend.app.domains.finance.models import (
+    DepositTxnStatus,
+    DepositTxnType,
+    PlayerGroupDeposits,
+)
 from backend.app.domains.finance.service import FinanceService
 from backend.app.domains.games.models import PaymentStatus
 from backend.app.domains.games.presets import resolve_community_preset
@@ -81,16 +85,122 @@ class SignupPaymentService:
         signup_id: UUID,
         actor_tg_user_id: int | None = None,
     ) -> dict[str, Any]:
-        await self.change_payment_status(
-            game_id=game_id,
-            signup_id=signup_id,
-            payment_status=PaymentStatus.APPROVED.value,
+        loaded = await self.repo.get_game_context(game_id, for_update=True)
+        if not loaded:
+            raise NotFoundError("Игра не найдена")
+        game, community, _ = loaded
+
+        signup = await self.repo.get_signup_by_id(game.id, signup_id)
+        if not signup:
+            raise NotFoundError("Запись участника не найдена")
+
+        is_own = await self._is_own_signup(
+            community_id=community.id,
+            signup=signup,
             actor_tg_user_id=actor_tg_user_id,
         )
-        return {
+        if not is_own:
+            await self._require_community_admin(
+                community_id=community.id,
+                actor_tg_user_id=actor_tg_user_id,
+            )
+        else:
+            await self.communities_service.ensure_member(community.id, actor_tg_user_id)
+
+        preset = await resolve_community_preset(
+            self.session,
+            community.id,
+            game.preset_id,
+            raise_if_missing=False,
+        )
+        raw_fee = preset.get("default_entry_fee") if preset else None
+        entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
+        amount = Decimal(str(round(float(entry_fee), 2)))
+
+        new_balance: Decimal | None = None
+        paid_via_deposit = False
+
+        if amount > Decimal("0.00"):
+            finance_service = FinanceService(self.session, bot=self.bot)
+            async with self.session.begin_nested():
+                stmt = (
+                    select(PlayerGroupDeposits)
+                    .where(
+                        PlayerGroupDeposits.community_id == community.id,
+                        PlayerGroupDeposits.player_id == signup.player_id,
+                    )
+                    .with_for_update()
+                )
+                deposit = (await self.session.execute(stmt)).scalar_one_or_none()
+                current_balance = (
+                    Decimal(str(deposit.balance))
+                    if deposit is not None and deposit.balance is not None
+                    else Decimal("0.00")
+                )
+                if current_balance >= amount:
+                    new_balance = (current_balance - amount).quantize(Decimal("0.01"))
+                    if deposit:
+                        deposit.balance = new_balance
+                        deposit.updated_at = datetime.now(timezone.utc)
+                    else:
+                        self.session.add(
+                            PlayerGroupDeposits(
+                                id=uuid.uuid4(),
+                                community_id=community.id,
+                                player_id=signup.player_id,
+                                balance=new_balance,
+                            )
+                        )
+                    txn_result = await finance_service.repo.create_deposit_transaction(
+                        community_id=community.id,
+                        player_id=signup.player_id,
+                        amount=float(amount),
+                        txn_type=DepositTxnType.GAME_CHARGE.value,
+                        game_id=game.id,
+                        game_signup_id=signup_id,
+                    )
+                    txn_id = txn_result.get("id") if isinstance(txn_result, dict) else None
+                    if txn_id is not None:
+                        await self.session.execute(
+                            text("""
+                                UPDATE public.deposit_transactions
+                                SET status = :status::public.deposit_txn_status
+                                WHERE id = :txn_id
+                            """),
+                            {
+                                "txn_id": uuid.UUID(str(txn_id)),
+                                "status": DepositTxnStatus.APPROVED.value,
+                            },
+                        )
+                    paid_via_deposit = True
+
+        await self.repo.update_payment_status(
+            game.id,
+            signup_id,
+            PaymentStatus.APPROVED.value,
+        )
+        await self.session.execute(
+            text("""
+                UPDATE public.game_signups
+                SET paid_via_deposit = :paid_via_deposit
+                WHERE id = :signup_id AND game_id = :game_id
+            """),
+            {
+                "paid_via_deposit": paid_via_deposit,
+                "signup_id": signup_id,
+                "game_id": game.id,
+            },
+        )
+        await self.session.commit()
+
+        payload: dict[str, Any] = {
             "signup_id": str(signup_id),
             "payment_status": PaymentStatus.APPROVED.value,
+            "paid_via_deposit": paid_via_deposit,
         }
+        if new_balance is not None:
+            payload["new_balance"] = float(new_balance)
+        return payload
 
     async def refund_to_balance(
         self,
@@ -122,8 +232,8 @@ class SignupPaymentService:
         )
         raw_fee = preset.get("default_entry_fee") if preset else None
         entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
-        amount = float(entry_fee)
-        if amount <= 0:
+        amount = Decimal(str(round(float(entry_fee), 2)))
+        if amount <= Decimal("0.00"):
             raise ConflictError("Сумма взноса для возврата отсутствует")
 
         finance_service = FinanceService(self.session, bot=self.bot)
@@ -139,8 +249,12 @@ class SignupPaymentService:
             )
             result = await self.session.execute(stmt)
             deposit = result.scalar_one_or_none()
-            current_balance = float(deposit.balance or 0.0) if deposit else 0.0
-            new_balance = round(current_balance + amount, 2)
+            current_balance = (
+                Decimal(str(deposit.balance))
+                if deposit is not None and deposit.balance is not None
+                else Decimal("0.00")
+            )
+            new_balance = (current_balance + amount).quantize(Decimal("0.01"))
 
             if deposit:
                 deposit.balance = new_balance
@@ -158,18 +272,41 @@ class SignupPaymentService:
             txn_result = await finance_service.repo.create_deposit_transaction(
                 community_id=community.id,
                 player_id=signup.player_id,
-                amount=amount,
-                txn_type="refund",
+                amount=float(amount),
+                txn_type=DepositTxnType.REFUND_DEPOSIT.value,
                 game_id=game.id,
                 game_signup_id=signup_id,
             )
+            txn_id = txn_result.get("id") if isinstance(txn_result, dict) else None
+            if txn_id is not None:
+                await self.session.execute(
+                    text("""
+                        UPDATE public.deposit_transactions
+                        SET status = :status::public.deposit_txn_status
+                        WHERE id = :txn_id
+                    """),
+                    {
+                        "txn_id": uuid.UUID(str(txn_id)),
+                        "status": DepositTxnStatus.APPROVED.value,
+                    },
+                )
 
+        await self.session.execute(
+            text("""
+                UPDATE public.game_signups
+                SET
+                    payment_status = 'refunded'::public.payment_status,
+                    refund_resolution = 'deposit'::public.refund_resolution_type
+                WHERE id = :signup_id AND game_id = :game_id
+            """),
+            {"signup_id": signup_id, "game_id": game.id},
+        )
         await self.session.commit()
 
         return {
-            "new_balance": new_balance,
+            "new_balance": float(new_balance),
             "transaction": txn_result,
-            "refunded_amount": amount,
+            "refunded_amount": float(amount),
         }
 
     async def change_payment_status(

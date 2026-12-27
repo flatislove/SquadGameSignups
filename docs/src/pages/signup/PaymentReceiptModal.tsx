@@ -28,6 +28,7 @@ interface PaymentReceiptModalProps {
   open: boolean;
   response: ReceiptCheckResponse | null;
   paymentStatus: PaymentStatus;
+  mode?: "game" | "deposit";
   submitting?: boolean;
   currentUserName?: string;
   currentPlayerId?: string | null;
@@ -58,6 +59,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   open,
   response,
   paymentStatus,
+  mode = "game",
   submitting = false,
   currentUserName = "вам",
   currentPlayerId = null,
@@ -77,6 +79,17 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  useEffect(() => {
+    if (!open || submitting) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, submitting, onClose]);
 
   const filteredUnpaidPlayers = useMemo(() => {
     return unpaidPlayers.filter((p) => {
@@ -118,18 +131,22 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
   if (!open || !response) return null;
 
+  const isDuplicate = Boolean(response.duplicate);
   const isPartialOrIssue =
     paymentStatus === "rejected" ||
     Boolean(response.reason) ||
     response.success === false;
 
   const isVerifiedSuccess =
+    !isDuplicate &&
     !isPartialOrIssue &&
     (paymentStatus === "approved" || response.success === true);
 
   const displayUserName = (currentUserName || "").trim() || "вам";
+  const targetLabel = mode === "deposit" ? "пополнение депозита" : "оплату";
 
   const handleConfirmForSelf = () => {
+    if (isDuplicate) return;
     void onConfirm({
       amount: amount.trim(),
       receiptNumber: receiptNumber.trim(),
@@ -140,6 +157,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   };
 
   const handleConfirmForOther = () => {
+    if (isDuplicate) return;
     const chosen = filteredUnpaidPlayers.find((p) => p.id === selectedOtherId);
     if (!chosen) return;
     void onConfirm({
@@ -163,6 +181,11 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Результат распознавания чека"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) {
+          onClose();
+        }
+      }}
     >
       <div
         className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 w-100"
@@ -185,15 +208,15 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             />
           </div>
 
-          {response.duplicate && (
+          {isDuplicate && (
             <div className="alert alert-info py-2 px-3 small mb-0">
               {response.reason ||
                 response.message ||
-                "Внимание: чек отмечен как повторный."}
+                "Внимание: чек отмечен как повторный. Зачисление заблокировано."}
             </div>
           )}
 
-          {!response.duplicate && isPartialOrIssue && (
+          {!isDuplicate && isPartialOrIssue && (
             <div className="alert alert-warning py-2 px-3 small mb-0">
               {response.reason ||
                 response.message ||
@@ -205,7 +228,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             <div className="alert alert-success py-2 px-3 small mb-0">
               <div className="fw-semibold">Чек прошёл проверку.</div>
               <div className="mt-1">
-                Зачислить оплату для <strong>{displayUserName}</strong>?
+                Зачислить {targetLabel} для <strong>{displayUserName}</strong>?
               </div>
             </div>
           )}
@@ -250,7 +273,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             </div>
           )}
 
-          {isVerifiedSuccess && selectingOther && (
+          {isVerifiedSuccess && selectingOther && mode === "game" && (
             <div className="border border-secondary-subtle rounded-2 p-2 bg-dark d-grid gap-2">
               <div className="d-flex justify-content-between align-items-center">
                 <span className="small fw-semibold">
@@ -311,7 +334,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                   ...PRIMARY_BTN_STYLE,
                   color: DARK_INK_COLOR,
                 }}
-                disabled={submitting || !selectedOtherId}
+                disabled={submitting || !selectedOtherId || isDuplicate}
                 onClick={handleConfirmForOther}
               >
                 {submitting ? "Зачисляем..." : "Зачислить выбранному"}
@@ -338,24 +361,30 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                     ...PRIMARY_BTN_STYLE,
                     color: DARK_INK_COLOR,
                   }}
-                  disabled={submitting}
+                  disabled={submitting || isDuplicate}
                   onClick={handleConfirmForSelf}
                 >
-                  {submitting ? "Зачисляем..." : "Зачислить оплату"}
+                  {submitting
+                    ? "Зачисляем..."
+                    : mode === "deposit"
+                      ? "Зачислить депозит"
+                      : "Зачислить оплату"}
                 </button>
               </div>
 
-              <div className="d-flex justify-content-center">
-                <button
-                  type="button"
-                  className="btn btn-link btn-sm text-secondary text-decoration-underline py-0"
-                  style={{ fontSize: "0.78rem" }}
-                  disabled={submitting}
-                  onClick={() => setSelectingOther(true)}
-                >
-                  Зачислить оплату другому человеку
-                </button>
-              </div>
+              {mode === "game" && (
+                <div className="d-flex justify-content-center">
+                  <button
+                    type="button"
+                    className="btn btn-link btn-sm text-secondary text-decoration-underline py-0"
+                    style={{ fontSize: "0.78rem" }}
+                    disabled={submitting}
+                    onClick={() => setSelectingOther(true)}
+                  >
+                    Зачислить оплату другому человеку
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             !selectingOther && (
@@ -376,7 +405,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                     ...PRIMARY_BTN_STYLE,
                     color: DARK_INK_COLOR,
                   }}
-                  disabled={submitting}
+                  disabled={submitting || isDuplicate}
                   onClick={handleConfirmForSelf}
                 >
                   {submitting ? "Применяем..." : "Применить"}

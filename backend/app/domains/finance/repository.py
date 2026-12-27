@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+from typing import Any
 import uuid
 
 from sqlalchemy import select
@@ -20,13 +21,16 @@ from backend.app.domains.finance.models import (
 logger = logging.getLogger(__name__)
 
 _VALID_TXN_TYPES = {item.value for item in DepositTxnType}
+_VALID_RECEIPT_STATUSES = {item.value for item in ReceiptStatus}
 
 
-def _normalize_status_value(status: str | ReceiptStatus) -> str:
+def _normalize_status_value(status: str | ReceiptStatus | None) -> str:
     if isinstance(status, ReceiptStatus):
         return status.value
-    cleaned = str(status).strip().lower()
-    return cleaned or ReceiptStatus.PENDING.value
+    cleaned = str(status or "").strip().lower()
+    if cleaned in _VALID_RECEIPT_STATUSES:
+        return cleaned
+    return ReceiptStatus.PENDING.value
 
 
 def _normalize_txn_type_value(txn_type: str | DepositTxnType) -> str:
@@ -38,11 +42,27 @@ def _normalize_txn_type_value(txn_type: str | DepositTxnType) -> str:
     return DepositTxnType.DEPOSIT.value
 
 
-def _serialize_transaction(row: DepositTransactions) -> dict:
-    txn_val = row.txn_type.value if isinstance(row.txn_type, DepositTxnType) else str(row.txn_type)
+def _serialize_transaction(row: DepositTransactions) -> dict[str, Any]:
+    txn_val = (
+        row.txn_type.value
+        if isinstance(row.txn_type, DepositTxnType)
+        else str(row.txn_type)
+    )
+    raw_status = getattr(row, "status", None)
+    status_val = (
+        raw_status.value
+        if isinstance(raw_status, ReceiptStatus)
+        else (str(raw_status).strip().lower() if raw_status else None)
+    )
+    raw_receipt_id = getattr(row, "receipt_id", None)
+
     return {
         "id": str(row.id),
+        "community_id": str(row.community_id) if row.community_id else None,
+        "player_id": str(row.player_id) if row.player_id else None,
         "txn_type": txn_val,
+        "status": status_val,
+        "receipt_id": str(raw_receipt_id) if raw_receipt_id else None,
         "amount": float(row.amount),
         "game_id": str(row.game_id) if row.game_id else None,
         "game_signup_id": str(row.game_signup_id) if row.game_signup_id else None,
@@ -64,15 +84,24 @@ class FinanceRepository:
 
     async def get_by_game_and_sha256(
         self,
-        game_id: uuid.UUID,
+        game_id: uuid.UUID | None,
         file_sha256: str,
+        *,
+        community_id: uuid.UUID | None = None,
     ) -> PaymentReceipt | None:
         clean_hash = (file_sha256 or "").strip().lower()
         if not clean_hash:
             return None
-        stmt = select(PaymentReceipt).where(
-            PaymentReceipt.game_id == game_id,
-            PaymentReceipt.file_sha256 == clean_hash,
+        conditions = [PaymentReceipt.file_sha256 == clean_hash]
+        if game_id is not None:
+            conditions.append(PaymentReceipt.game_id == game_id)
+        elif community_id is not None and hasattr(PaymentReceipt, "community_id"):
+            conditions.append(PaymentReceipt.community_id == community_id)
+        stmt = (
+            select(PaymentReceipt)
+            .where(*conditions)
+            .order_by(PaymentReceipt.created_at.desc(), PaymentReceipt.id.desc())
+            .limit(1)
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -89,7 +118,7 @@ class FinanceRepository:
     async def create_receipt(
         self,
         *,
-        game_id: uuid.UUID,
+        game_id: uuid.UUID | None,
         user_id: uuid.UUID,
         file_name: str,
         content_type: str,
@@ -101,28 +130,41 @@ class FinanceRepository:
         extracted_text: str | None,
         status: ReceiptStatus | str,
         rejection_reason: str | None,
-        receipt_local_time,
+        receipt_local_time: datetime | None,
+        community_id: uuid.UUID | None = None,
+        receipt_number: str | None = None,
     ) -> PaymentReceipt:
         clean_hash = file_sha256.strip().lower()
-        existing = await self.get_by_game_and_sha256(game_id, clean_hash)
+        existing = await self.get_by_game_and_sha256(
+            game_id,
+            clean_hash,
+            community_id=community_id,
+        )
         if existing is not None:
             return existing
 
-        receipt = PaymentReceipt(
-            game_id=game_id,
-            user_id=user_id,
-            file_name=file_name,
-            content_type=content_type,
-            file_size_bytes=int(file_size_bytes),
-            file_sha256=clean_hash,
-            expected_recipient=expected_recipient,
-            detected_recipient=detected_recipient,
-            amount=amount,
-            extracted_text=extracted_text,
-            status=_normalize_status_value(status),
-            rejection_reason=rejection_reason,
-            receipt_local_time=receipt_local_time,
-        )
+        kwargs: dict[str, Any] = {
+            "game_id": game_id,
+            "user_id": user_id,
+            "file_name": file_name,
+            "content_type": content_type,
+            "file_size_bytes": int(file_size_bytes),
+            "file_sha256": clean_hash,
+            "expected_recipient": expected_recipient,
+            "detected_recipient": detected_recipient,
+            "amount": amount,
+            "extracted_text": extracted_text,
+            "status": _normalize_status_value(status),
+            "rejection_reason": rejection_reason,
+            "receipt_local_time": receipt_local_time,
+        }
+        if community_id is not None and hasattr(PaymentReceipt, "community_id"):
+            kwargs["community_id"] = community_id
+        clean_receipt_number = (receipt_number or "").strip() or None
+        if clean_receipt_number is not None and hasattr(PaymentReceipt, "receipt_number"):
+            kwargs["receipt_number"] = clean_receipt_number
+
+        receipt = PaymentReceipt(**kwargs)
         try:
             async with self.session.begin_nested():
                 self.session.add(receipt)
@@ -134,7 +176,11 @@ class FinanceRepository:
                 clean_hash,
                 game_id,
             )
-            existing_after_race = await self.get_by_game_and_sha256(game_id, clean_hash)
+            existing_after_race = await self.get_by_game_and_sha256(
+                game_id,
+                clean_hash,
+                community_id=community_id,
+            )
             if existing_after_race is not None:
                 return existing_after_race
             raise
@@ -164,12 +210,12 @@ class FinanceRepository:
         rounded_balance = round(float(balance), 2)
         now_utc = datetime.now(timezone.utc)
 
-        values: dict = {
+        values: dict[str, Any] = {
             "community_id": community_id,
             "player_id": player_id,
             "balance": rounded_balance,
         }
-        update_set: dict = {"balance": rounded_balance}
+        update_set: dict[str, Any] = {"balance": rounded_balance}
         if hasattr(PlayerGroupDeposits, "updated_at"):
             values["updated_at"] = now_utc
             update_set["updated_at"] = now_utc
@@ -192,7 +238,7 @@ class FinanceRepository:
         self,
         community_id: uuid.UUID | None,
         receipt_number: str,
-    ) -> dict | None:
+    ) -> dict[str, Any] | None:
         clean_number = (receipt_number or "").strip()
         if not clean_number:
             return None
@@ -213,7 +259,7 @@ class FinanceRepository:
         self,
         community_id: uuid.UUID,
         player_id: uuid.UUID,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """List deposit transactions for a player in a community."""
         stmt = (
             select(DepositTransactions)
@@ -234,26 +280,34 @@ class FinanceRepository:
         player_id: uuid.UUID,
         amount: float,
         txn_type: str | DepositTxnType,
+        status: str | ReceiptStatus | None = None,
+        receipt_id: uuid.UUID | None = None,
         game_id: uuid.UUID | None = None,
         game_signup_id: uuid.UUID | None = None,
         receipt_number: str | None = None,
         paid_at: datetime | None = None,
         notes: str | None = "",
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Create a new deposit transaction record."""
         clean_receipt_number = (receipt_number or "").strip() or None
         clean_notes = (notes or "").strip()
-        txn = DepositTransactions(
-            community_id=community_id,
-            player_id=player_id,
-            amount=round(float(amount), 2),
-            txn_type=_normalize_txn_type_value(txn_type),
-            game_id=game_id,
-            game_signup_id=game_signup_id,
-            receipt_number=clean_receipt_number,
-            paid_at=paid_at,
-            notes=clean_notes,
-        )
+        kwargs: dict[str, Any] = {
+            "community_id": community_id,
+            "player_id": player_id,
+            "amount": round(float(amount), 2),
+            "txn_type": _normalize_txn_type_value(txn_type),
+            "game_id": game_id,
+            "game_signup_id": game_signup_id,
+            "receipt_number": clean_receipt_number,
+            "paid_at": paid_at,
+            "notes": clean_notes,
+        }
+        if status is not None and hasattr(DepositTransactions, "status"):
+            kwargs["status"] = _normalize_status_value(status)
+        if receipt_id is not None and hasattr(DepositTransactions, "receipt_id"):
+            kwargs["receipt_id"] = receipt_id
+
+        txn = DepositTransactions(**kwargs)
         async with self.session.begin_nested():
             self.session.add(txn)
             await self.session.flush()

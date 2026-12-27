@@ -26,14 +26,14 @@ BEGIN
         SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
         WHERE n.nspname = 'public' AND t.typname = 'signup_status'
     ) THEN
-        CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'cancelled');
+        CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'suggested', 'cancelled');
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
         WHERE n.nspname = 'public' AND t.typname = 'payment_status'
     ) THEN
-        CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected');
+        CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected', 'refund_pending', 'refunded');
     END IF;
 
     IF NOT EXISTS (
@@ -66,9 +66,23 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'deposit_txn_status'
+    ) THEN
+        CREATE TYPE public.deposit_txn_status AS ENUM ('pending', 'approved', 'rejected');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
         WHERE n.nspname = 'public' AND t.typname = 'deposit_txn_type'
     ) THEN
-        CREATE TYPE public.deposit_txn_type AS ENUM ('deposit', 'game_charge', 'refund', 'adjustment');
+        CREATE TYPE public.deposit_txn_type AS ENUM ('deposit', 'game_charge', 'refund_deposit', 'refund_cash', 'adjustment');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typname = 'refund_resolution_type'
+    ) THEN
+        CREATE TYPE public.refund_resolution_type AS ENUM ('pending', 'deposit', 'cash');
     END IF;
 
     IF NOT EXISTS (
@@ -119,34 +133,24 @@ CREATE TABLE IF NOT EXISTS public.users (
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-DROP TRIGGER IF EXISTS trg_users_updated_at ON public.users;
-CREATE TRIGGER trg_users_updated_at
-    BEFORE UPDATE ON public.users
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
-
 CREATE TABLE IF NOT EXISTS public.communities (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     chat_id bigint NOT NULL UNIQUE,
     chat_type text NOT NULL DEFAULT 'group',
     title text NOT NULL,
+    use_scoreboard boolean NOT NULL DEFAULT false,
     is_active boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
 ALTER TABLE public.communities
+    ADD COLUMN IF NOT EXISTS use_scoreboard boolean NOT NULL DEFAULT false,
     DROP COLUMN IF EXISTS default_player_limit,
     DROP COLUMN IF EXISTS default_start_time,
     DROP COLUMN IF EXISTS default_venue_id,
     DROP COLUMN IF EXISTS game_day_weekday,
     DROP COLUMN IF EXISTS settings;
-
-DROP TRIGGER IF EXISTS trg_communities_updated_at ON public.communities;
-CREATE TRIGGER trg_communities_updated_at
-    BEFORE UPDATE ON public.communities
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE IF NOT EXISTS public.venues (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -172,7 +176,6 @@ CREATE TABLE IF NOT EXISTS public.community_game_presets (
     game_day_weekday smallint CHECK (game_day_weekday BETWEEN 0 AND 6),
     organizer_name text NOT NULL DEFAULT '',
     payment_details text NOT NULL DEFAULT '',
-    settings jsonb NOT NULL DEFAULT '{"use_scoreboard": false}'::jsonb,
     is_default boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -182,15 +185,10 @@ CREATE TABLE IF NOT EXISTS public.community_game_presets (
 );
 
 ALTER TABLE public.community_game_presets
+    DROP COLUMN IF EXISTS settings,
     ADD COLUMN IF NOT EXISTS default_entry_fee numeric(12, 2) NOT NULL DEFAULT 0.00,
     ADD COLUMN IF NOT EXISTS organizer_name text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS payment_details text NOT NULL DEFAULT '';
-
-DROP TRIGGER IF EXISTS trg_community_game_presets_updated_at ON public.community_game_presets;
-CREATE TRIGGER trg_community_game_presets_updated_at
-    BEFORE UPDATE ON public.community_game_presets
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
 
 CREATE INDEX IF NOT EXISTS ix_community_game_presets_community_id
     ON public.community_game_presets (community_id);
@@ -208,34 +206,16 @@ CREATE TABLE IF NOT EXISTS public.players (
     name text NOT NULL,
     role public.community_role NOT NULL DEFAULT 'member',
     gender text NOT NULL DEFAULT 'unknown' CHECK (gender IN ('male', 'female', 'unknown')),
+    late_cancels_count integer NOT NULL DEFAULT 0 CHECK (late_cancels_count >= 0),
     is_active boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
 ALTER TABLE public.players
-    ADD COLUMN IF NOT EXISTS gender text NOT NULL DEFAULT 'unknown';
-
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname = 'chk_players_gender'
-          AND conrelid = 'public.players'::regclass
-    ) THEN
-        ALTER TABLE public.players
-            ADD CONSTRAINT chk_players_gender
-            CHECK (gender IN ('male', 'female', 'unknown'));
-    END IF;
-END
-$$;
-
-DROP TRIGGER IF EXISTS trg_players_updated_at ON public.players;
-CREATE TRIGGER trg_players_updated_at
-    BEFORE UPDATE ON public.players
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
+    ADD COLUMN IF NOT EXISTS telegram_id bigint,
+    ADD COLUMN IF NOT EXISTS gender text NOT NULL DEFAULT 'unknown',
+    ADD COLUMN IF NOT EXISTS late_cancels_count integer NOT NULL DEFAULT 0;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_players_community_user
     ON public.players (community_id, user_id)
@@ -248,10 +228,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_players_community_telegram
 CREATE INDEX IF NOT EXISTS ix_players_community_id
     ON public.players (community_id);
 
-CREATE INDEX IF NOT EXISTS ix_players_user_id
-    ON public.players (user_id)
-    WHERE user_id IS NOT NULL;
-
 CREATE TABLE IF NOT EXISTS public.player_group_deposits (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
@@ -261,12 +237,6 @@ CREATE TABLE IF NOT EXISTS public.player_group_deposits (
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT uq_player_group_deposits_community_player UNIQUE (community_id, player_id)
 );
-
-DROP TRIGGER IF EXISTS trg_player_group_deposits_updated_at ON public.player_group_deposits;
-CREATE TRIGGER trg_player_group_deposits_updated_at
-    BEFORE UPDATE ON public.player_group_deposits
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -289,12 +259,6 @@ CREATE TABLE IF NOT EXISTS public.player_signup_bans (
     )
 );
 
-DROP TRIGGER IF EXISTS trg_player_signup_bans_updated_at ON public.player_signup_bans;
-CREATE TRIGGER trg_player_signup_bans_updated_at
-    BEFORE UPDATE ON public.player_signup_bans
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
-
 CREATE INDEX IF NOT EXISTS ix_player_signup_bans_player_active
     ON public.player_signup_bans (player_id)
     WHERE is_active = true;
@@ -312,17 +276,8 @@ CREATE TABLE IF NOT EXISTS public.player_ratings (
     CONSTRAINT uq_player_ratings_community_player UNIQUE (community_id, player_id)
 );
 
-DROP TRIGGER IF EXISTS trg_player_ratings_updated_at ON public.player_ratings;
-CREATE TRIGGER trg_player_ratings_updated_at
-    BEFORE UPDATE ON public.player_ratings
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
-
 CREATE INDEX IF NOT EXISTS ix_player_ratings_community_id
     ON public.player_ratings (community_id);
-
-CREATE INDEX IF NOT EXISTS ix_player_ratings_player_id
-    ON public.player_ratings (player_id);
 
 -- ============================================================================
 -- 5. GAMES, ANNOUNCEMENTS & SIGNUPS
@@ -380,38 +335,39 @@ UPDATE public.announcements
 SET published_at = COALESCE(published_at, updated_at, created_at)
 WHERE status = 'published' AND published_at IS NULL;
 
-DROP TRIGGER IF EXISTS trg_announcements_updated_at ON public.announcements;
-CREATE TRIGGER trg_announcements_updated_at
-    BEFORE UPDATE ON public.announcements
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
-
-DROP TRIGGER IF EXISTS trg_announcements_published_at ON public.announcements;
-CREATE TRIGGER trg_announcements_published_at
-    BEFORE INSERT OR UPDATE ON public.announcements
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_announcement_published_at();
-
 CREATE TABLE IF NOT EXISTS public.game_signups (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
-    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
     player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
+    suggested_by_player_id uuid REFERENCES public.players(id) ON DELETE SET NULL,
     signup_status public.signup_status NOT NULL DEFAULT 'confirmed',
     payment_status public.payment_status NOT NULL DEFAULT 'unpaid',
+    paid_via_deposit boolean NOT NULL DEFAULT false,
+    cancelled_at timestamptz,
+    late_cancel boolean NOT NULL DEFAULT false,
+    refund_resolution public.refund_resolution_type NOT NULL DEFAULT 'pending',
+    refund_resolved_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    refund_resolved_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-DROP TRIGGER IF EXISTS trg_game_signups_updated_at ON public.game_signups;
-CREATE TRIGGER trg_game_signups_updated_at
-    BEFORE UPDATE ON public.game_signups
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
+ALTER TABLE public.game_signups
+    DROP COLUMN IF EXISTS community_id,
+    ADD COLUMN IF NOT EXISTS suggested_by_player_id uuid REFERENCES public.players(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS paid_via_deposit boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS cancelled_at timestamptz,
+    ADD COLUMN IF NOT EXISTS late_cancel boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS refund_resolution public.refund_resolution_type NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS refund_resolved_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS refund_resolved_at timestamptz;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_game_signups_active_game_player
     ON public.game_signups (game_id, player_id)
     WHERE signup_status <> 'cancelled';
+
+CREATE INDEX IF NOT EXISTS ix_game_signups_game_status
+    ON public.game_signups (game_id, signup_status);
 
 CREATE INDEX IF NOT EXISTS ix_game_signups_player_id
     ON public.game_signups (player_id);
@@ -529,12 +485,6 @@ CREATE TABLE IF NOT EXISTS public.scoreboards (
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-DROP TRIGGER IF EXISTS trg_scoreboards_updated_at ON public.scoreboards;
-CREATE TRIGGER trg_scoreboards_updated_at
-    BEFORE UPDATE ON public.scoreboards
-    FOR EACH ROW
-    EXECUTE FUNCTION public.set_updated_at();
-
 CREATE INDEX IF NOT EXISTS ix_scoreboards_community_id
     ON public.scoreboards (community_id)
     WHERE community_id IS NOT NULL;
@@ -547,8 +497,10 @@ DROP TABLE IF EXISTS public.receipt_verifications CASCADE;
 
 CREATE TABLE IF NOT EXISTS public.payment_receipts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+    community_id uuid NOT NULL REFERENCES public.communities(id) ON DELETE CASCADE,
+    game_id uuid REFERENCES public.games(id) ON DELETE CASCADE,
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    receipt_number varchar(64),
     file_name varchar(255) NOT NULL,
     content_type varchar(128) NOT NULL,
     file_size_bytes integer NOT NULL CHECK (file_size_bytes > 0),
@@ -561,14 +513,28 @@ CREATE TABLE IF NOT EXISTS public.payment_receipts (
     rejection_reason varchar(256),
     receipt_local_time timestamptz,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
-    CONSTRAINT uq_payment_receipts_game_sha256 UNIQUE (game_id, file_sha256)
+    CONSTRAINT chk_receipt_scope CHECK (game_id IS NOT NULL OR receipt_number IS NOT NULL)
 );
 
-CREATE INDEX IF NOT EXISTS ix_payment_receipts_game_id
-    ON public.payment_receipts (game_id);
+ALTER TABLE public.payment_receipts
+    ADD COLUMN IF NOT EXISTS community_id uuid REFERENCES public.communities(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS receipt_number varchar(64);
 
-CREATE INDEX IF NOT EXISTS ix_payment_receipts_game_status_created
-    ON public.payment_receipts (game_id, status, created_at);
+ALTER TABLE public.payment_receipts
+    ALTER COLUMN game_id DROP NOT NULL;
+
+DROP INDEX IF EXISTS public.uq_payment_receipts_game_sha256;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_number
+    ON public.payment_receipts (receipt_number)
+    WHERE receipt_number IS NOT NULL AND btrim(receipt_number) <> '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_receipts_game_sha256
+    ON public.payment_receipts (game_id, file_sha256)
+    WHERE game_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_payment_receipts_community_status
+    ON public.payment_receipts (community_id, status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -576,9 +542,13 @@ CREATE TABLE IF NOT EXISTS public.deposit_transactions (
     player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
     amount numeric(12, 2) NOT NULL,
     txn_type public.deposit_txn_type NOT NULL DEFAULT 'deposit',
+    status public.deposit_txn_status NOT NULL DEFAULT 'pending',
     game_id uuid REFERENCES public.games(id) ON DELETE SET NULL,
     game_signup_id uuid REFERENCES public.game_signups(id) ON DELETE SET NULL,
+    receipt_id uuid REFERENCES public.payment_receipts(id) ON DELETE SET NULL,
     receipt_number varchar(64),
+    reviewed_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    reviewed_at timestamptz,
     paid_at timestamptz,
     notes text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
@@ -586,26 +556,26 @@ CREATE TABLE IF NOT EXISTS public.deposit_transactions (
 
 ALTER TABLE public.deposit_transactions
     DROP COLUMN IF EXISTS receipt_verification_id,
+    ADD COLUMN IF NOT EXISTS status public.deposit_txn_status NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS receipt_id uuid REFERENCES public.payment_receipts(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS receipt_number varchar(64),
+    ADD COLUMN IF NOT EXISTS reviewed_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS reviewed_at timestamptz,
     ADD COLUMN IF NOT EXISTS paid_at timestamptz,
     ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
 
-ALTER TABLE public.deposit_transactions
-    ALTER COLUMN receipt_number TYPE varchar(64),
-    ALTER COLUMN notes SET DEFAULT '',
-    ALTER COLUMN notes SET NOT NULL;
-
 DROP INDEX IF EXISTS public.uq_deposit_transactions_community_receipt;
+DROP INDEX IF EXISTS public.uq_deposit_transactions_receipt_number_global;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_receipt_number_global
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deposit_transactions_receipt_number
     ON public.deposit_transactions (receipt_number)
     WHERE receipt_number IS NOT NULL AND btrim(receipt_number) <> '';
 
+CREATE INDEX IF NOT EXISTS ix_deposit_transactions_community_status
+    ON public.deposit_transactions (community_id, status, created_at DESC);
+
 CREATE INDEX IF NOT EXISTS ix_deposit_transactions_player_id
     ON public.deposit_transactions (player_id);
-
-CREATE INDEX IF NOT EXISTS ix_deposit_transactions_community_player
-    ON public.deposit_transactions (community_id, player_id);
 
 -- ============================================================================
 -- 9. IDEMPOTENCY KEYS & TRANSACTIONAL OUTBOX
@@ -645,7 +615,44 @@ CREATE INDEX IF NOT EXISTS ix_outbox_events_queue
     WHERE status IN ('pending', 'failed');
 
 -- ============================================================================
--- 10. PRIVILEGES & ROW LEVEL SECURITY
+-- 10. TRIGGERS
+-- ============================================================================
+
+DROP TRIGGER IF EXISTS trg_users_updated_at ON public.users;
+CREATE TRIGGER trg_users_updated_at BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_communities_updated_at ON public.communities;
+CREATE TRIGGER trg_communities_updated_at BEFORE UPDATE ON public.communities FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_community_game_presets_updated_at ON public.community_game_presets;
+CREATE TRIGGER trg_community_game_presets_updated_at BEFORE UPDATE ON public.community_game_presets FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_players_updated_at ON public.players;
+CREATE TRIGGER trg_players_updated_at BEFORE UPDATE ON public.players FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_player_group_deposits_updated_at ON public.player_group_deposits;
+CREATE TRIGGER trg_player_group_deposits_updated_at BEFORE UPDATE ON public.player_group_deposits FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_player_signup_bans_updated_at ON public.player_signup_bans;
+CREATE TRIGGER trg_player_signup_bans_updated_at BEFORE UPDATE ON public.player_signup_bans FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_player_ratings_updated_at ON public.player_ratings;
+CREATE TRIGGER trg_player_ratings_updated_at BEFORE UPDATE ON public.player_ratings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_announcements_updated_at ON public.announcements;
+CREATE TRIGGER trg_announcements_updated_at BEFORE UPDATE ON public.announcements FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_announcements_published_at ON public.announcements;
+CREATE TRIGGER trg_announcements_published_at BEFORE INSERT OR UPDATE ON public.announcements FOR EACH ROW EXECUTE FUNCTION public.set_announcement_published_at();
+
+DROP TRIGGER IF EXISTS trg_game_signups_updated_at ON public.game_signups;
+CREATE TRIGGER trg_game_signups_updated_at BEFORE UPDATE ON public.game_signups FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_scoreboards_updated_at ON public.scoreboards;
+CREATE TRIGGER trg_scoreboards_updated_at BEFORE UPDATE ON public.scoreboards FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- ============================================================================
+-- 11. PRIVILEGES & ROW LEVEL SECURITY
 -- ============================================================================
 
 DO $$

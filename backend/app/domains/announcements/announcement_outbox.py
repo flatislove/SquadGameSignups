@@ -85,7 +85,7 @@ class AnnouncementOutboxService:
                 "event_type": event_type,
                 "aggregate_type": aggregate_type,
                 "aggregate_id": str(aggregate_id),
-                "payload": json.dumps(payload),
+                "payload": json.dumps(payload, default=str),
                 "run_at": utc_run_at,
             },
         )
@@ -305,17 +305,25 @@ class AnnouncementOutboxService:
         logger.info("Scheduled %s payment reminders for game_id=%s", scheduled_count, game_id)
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:
-        logger.info("Checking due payment reminders hours_before=%s", hours_before)
+        hours = max(1, int(hours_before))
+        logger.info("Checking due payment reminders hours_before=%s", hours)
         rows = (
             await self.session.execute(
                 text("""
-                    SELECT id, game_date, start_time
-                    FROM public.games
-                    WHERE status IN ('scheduled', 'open', 'live')
-                      AND (game_date + start_time) <= timezone('utc'::text, now()) + make_interval(hours => :hours)
-                      AND (game_date + start_time) > timezone('utc'::text, now())
+                    SELECT g.id, g.game_date, g.start_time
+                    FROM public.games g
+                    WHERE g.status IN ('scheduled', 'open', 'live')
+                      AND (g.game_date + g.start_time) <= timezone('utc'::text, now()) + make_interval(hours => :hours)
+                      AND (g.game_date + g.start_time) > timezone('utc'::text, now())
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM public.outbox_events oe
+                          WHERE oe.event_type = 'payment.reminder'
+                            AND oe.aggregate_id = CAST(g.id AS text)
+                            AND oe.status IN ('pending', 'failed', 'sent')
+                      )
                 """),
-                {"hours": max(1, int(hours_before))},
+                {"hours": hours},
             )
         ).mappings().all()
         for row in rows:
@@ -323,7 +331,7 @@ class AnnouncementOutboxService:
                 event_type="payment.reminder",
                 aggregate_type="game",
                 aggregate_id=row["id"],
-                payload={"game_id": str(row["id"]), "hours_before": max(1, int(hours_before))},
+                payload={"game_id": str(row["id"]), "hours_before": hours},
             )
         await self.session.commit()
         logger.info("Enqueued %s due payment reminders", len(rows))
@@ -349,106 +357,117 @@ class AnnouncementOutboxService:
         processed = 0
         for row in rows:
             try:
-                payload = (
-                    row["payload"]
-                    if isinstance(row["payload"], dict)
-                    else json.loads(row["payload"] or "{}")
-                )
-                logger.info(
-                    "Processing outbox event id=%s type=%s attempt=%s",
-                    row["id"],
-                    row["event_type"],
-                    int(row["attempts"]) + 1,
-                )
-                if row["event_type"] == "announcement.publish":
-                    announcement = await self.repo.get_by_id(UUID(str(payload["announcement_id"])))
-                    if announcement is None or announcement.status == "cancelled":
-                        raise NotFoundError("Announcement not found")
-                    game = await self.games_repo.get_by_id(announcement.game_id)
-                    if game is None:
-                        raise NotFoundError("Game not found")
-                    venue = (
-                        await self.venues_repo.get_by_id_in_community(game.community_id, game.venue_id)
-                        if game.venue_id is not None
-                        else None
+                async with self.session.begin_nested():
+                    payload = (
+                        row["payload"]
+                        if isinstance(row["payload"], dict)
+                        else json.loads(row["payload"] or "{}")
                     )
-                    venue_name = (getattr(venue, "name", None) or "").strip() or None if venue else None
-                    venue_map_link = (getattr(venue, "map_link", None) or "").strip() or None if venue else None
+                    logger.info(
+                        "Processing outbox event id=%s type=%s attempt=%s",
+                        row["id"],
+                        row["event_type"],
+                        int(row["attempts"]) + 1,
+                    )
+                    if row["event_type"] == "announcement.publish":
+                        announcement = await self.repo.get_by_id(UUID(str(payload["announcement_id"])))
+                        if announcement is None:
+                            raise NotFoundError("Announcement not found")
+                        if announcement.status == "cancelled":
+                            await self.session.execute(
+                                text(
+                                    "UPDATE public.outbox_events SET status = 'cancelled', processed_at = timezone('utc'::text, now()), attempts = attempts + 1, last_error = NULL WHERE id = :id"
+                                ),
+                                {"id": row["id"]},
+                            )
+                            processed += 1
+                            continue
+                        game = await self.games_repo.get_by_id(announcement.game_id)
+                        if game is None:
+                            raise NotFoundError("Game not found")
+                        venue = (
+                            await self.venues_repo.get_by_id_in_community(game.community_id, game.venue_id)
+                            if game.venue_id is not None
+                            else None
+                        )
+                        venue_name = (getattr(venue, "name", None) or "").strip() or None if venue else None
+                        venue_map_link = (getattr(venue, "map_link", None) or "").strip() or None if venue else None
 
-                    confirmed_count, reserve_count, signups_count = await self._get_signup_counts(game.id)
-                    await self._publish_single_announcement(
-                        announcement,
-                        game=game,
-                        venue_name=venue_name,
-                        venue_map_link=venue_map_link,
-                        confirmed_count=confirmed_count,
-                        reserve_count=reserve_count,
-                        signups_count=signups_count,
-                        override_payload=payload,
-                    )
-                elif row["event_type"] in _REFRESH_EVENT_TYPES:
-                    raw_game_id = payload.get("game_id") or row["aggregate_id"]
-                    game_id = UUID(str(raw_game_id))
-                    await self._refresh_game_announcements(game_id, override_payload=payload)
-                elif row["event_type"] == "payment.reminder":
-                    game_id = UUID(str(payload["game_id"]))
-                    recipients = (
+                        confirmed_count, reserve_count, signups_count = await self._get_signup_counts(game.id)
+                        await self._publish_single_announcement(
+                            announcement,
+                            game=game,
+                            venue_name=venue_name,
+                            venue_map_link=venue_map_link,
+                            confirmed_count=confirmed_count,
+                            reserve_count=reserve_count,
+                            signups_count=signups_count,
+                            override_payload=payload,
+                        )
+                    elif row["event_type"] in _REFRESH_EVENT_TYPES:
+                        raw_game_id = payload.get("game_id") or row["aggregate_id"]
+                        game_id = UUID(str(raw_game_id))
+                        await self._refresh_game_announcements(game_id, override_payload=payload)
+                    elif row["event_type"] == "payment.reminder":
+                        game_id = UUID(str(payload["game_id"]))
+                        recipients = (
+                            await self.session.execute(
+                                text("""
+                                    SELECT p.telegram_id
+                                    FROM public.game_signups gs
+                                    JOIN public.players p ON p.id = gs.player_id
+                                    WHERE gs.game_id = :game_id
+                                      AND gs.signup_status = 'confirmed'
+                                      AND gs.payment_status IN ('unpaid', 'pending', 'rejected')
+                                      AND p.telegram_id IS NOT NULL
+                                """),
+                                {"game_id": game_id},
+                            )
+                        ).scalars().all()
+                        unique_recipients = list(dict.fromkeys(int(value) for value in recipients))
+                        logger.info(
+                            "Sending payment reminders for game_id=%s to %s recipients",
+                            game_id,
+                            len(unique_recipients),
+                        )
+                        for recipient in unique_recipients:
+                            await self.bot.send_message(
+                                chat_id=recipient,
+                                text="Напоминание: подтвердите оплату за ближайшую игру.",
+                            )
                         await self.session.execute(
                             text("""
-                                SELECT p.telegram_id
-                                FROM public.game_signups gs
-                                JOIN public.players p ON p.id = gs.player_id
-                                WHERE gs.game_id = :game_id
-                                  AND gs.signup_status = 'confirmed'
-                                  AND gs.payment_status IN ('unpaid', 'pending', 'rejected')
-                                  AND p.telegram_id IS NOT NULL
+                                UPDATE public.games
+                                SET payment_reminders = COALESCE(payment_reminders, '[]'::jsonb) || CAST(:record AS jsonb)
+                                WHERE id = :game_id
                             """),
-                            {"game_id": game_id},
+                            {
+                                "game_id": game_id,
+                                "record": json.dumps(
+                                    [
+                                        {
+                                            "sent_at": utc_now().isoformat(),
+                                            "hours_before": payload.get("hours_before"),
+                                        }
+                                    ]
+                                ),
+                            },
                         )
-                    ).scalars().all()
-                    unique_recipients = list(dict.fromkeys(int(value) for value in recipients))
-                    logger.info(
-                        "Sending payment reminders for game_id=%s to %s recipients",
-                        game_id,
-                        len(unique_recipients),
-                    )
-                    for recipient in unique_recipients:
+                    elif row["event_type"] == "report.publish":
                         await self.bot.send_message(
-                            chat_id=recipient,
-                            text="Напоминание: подтвердите оплату за ближайшую игру.",
+                            chat_id=int(payload["chat_id"]),
+                            text=str(payload["message"]),
+                            parse_mode="HTML",
                         )
+                    else:
+                        raise AppError("UNSUPPORTED_OUTBOX_EVENT", "Unsupported outbox event", status_code=400)
+
                     await self.session.execute(
-                        text("""
-                            UPDATE public.games
-                            SET payment_reminders = COALESCE(payment_reminders, '[]'::jsonb) || CAST(:record AS jsonb)
-                            WHERE id = :game_id
-                        """),
-                        {
-                            "game_id": game_id,
-                            "record": json.dumps(
-                                [
-                                    {
-                                        "sent_at": utc_now().isoformat(),
-                                        "hours_before": payload.get("hours_before"),
-                                    }
-                                ]
-                            ),
-                        },
+                        text(
+                            "UPDATE public.outbox_events SET status = 'sent', processed_at = timezone('utc'::text, now()), attempts = attempts + 1, last_error = NULL WHERE id = :id"
+                        ),
+                        {"id": row["id"]},
                     )
-                elif row["event_type"] == "report.publish":
-                    await self.bot.send_message(
-                        chat_id=int(payload["chat_id"]),
-                        text=str(payload["message"]),
-                        parse_mode="HTML",
-                    )
-                else:
-                    raise AppError("UNSUPPORTED_OUTBOX_EVENT", "Unsupported outbox event", status_code=400)
-                await self.session.execute(
-                    text(
-                        "UPDATE public.outbox_events SET status = 'sent', processed_at = timezone('utc'::text, now()), attempts = attempts + 1, last_error = NULL WHERE id = :id"
-                    ),
-                    {"id": row["id"]},
-                )
                 logger.info("Outbox event id=%s marked as sent", row["id"])
                 processed += 1
             except Exception as exc:

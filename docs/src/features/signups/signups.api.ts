@@ -23,8 +23,17 @@ export interface SignupGroupGame {
   signups_count: number;
 }
 
-export type SignupStatus = "confirmed" | "reserve" | "cancelled";
+export type SignupStatus = "confirmed" | "reserve" | "suggested" | "cancelled";
 export type PaymentStatus = "unpaid" | "pending" | "approved" | "rejected";
+
+export interface PaymentStatusUpdateResult {
+  signup_id?: string;
+  payment_status?: PaymentStatus | string;
+  paid_via_deposit?: boolean;
+  new_balance?: number;
+  refunded_amount?: number;
+  transaction?: PlayerTransaction | null;
+}
 
 export interface SignupParticipant {
   id: string;
@@ -64,20 +73,32 @@ export interface PlayerTransaction {
   amount: number;
   game_id?: string | null;
   game_signup_id?: string | null;
+  receipt_id?: string | null;
   receipt_number?: string | null;
   paid_at?: string | null;
   notes?: string | null;
   created_at?: string | null;
 }
 
+export interface PlayerDepositResponse {
+  status?: "pending" | "approved" | "rejected" | string;
+  balance_unchanged?: boolean;
+  new_balance: number;
+  transaction: PlayerTransaction;
+}
+
 export interface CheckDepositResponse {
   success?: boolean;
   duplicate?: boolean;
+  balance_updated?: boolean;
   status?: PaymentStatus | string;
   payment_status?: PaymentStatus | string;
   auto_approved?: boolean;
   reason?: string;
   message?: string;
+  warning?: string | null;
+  ocr_warning?: string | null;
+  receipt_id?: string | null;
   receipt_number?: string | null;
   extracted_amount?: number | string | null;
   recognized_amount?: number | string | null;
@@ -253,8 +274,8 @@ export async function postMarkSignupPaid(
   signupId: string,
   apiBaseUrl?: string,
   token?: string
-): Promise<void> {
-  return apiRequest<void>(
+): Promise<PaymentStatusUpdateResult> {
+  return apiRequest<PaymentStatusUpdateResult>(
     `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/pay`,
     {
       method: "POST",
@@ -288,8 +309,8 @@ export async function patchPaymentStatus(
   paymentStatus: PaymentStatus,
   apiBaseUrl?: string,
   token?: string
-): Promise<void> {
-  return apiRequest<void>(
+): Promise<PaymentStatusUpdateResult> {
+  return apiRequest<PaymentStatusUpdateResult>(
     `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/payment`,
     {
       method: "PATCH",
@@ -336,23 +357,23 @@ export async function postPlayerDeposit(
   playerId: string,
   amount: number,
   apiBaseUrl?: string,
-  token?: string
-): Promise<{ new_balance: number; transaction: PlayerTransaction }> {
+  token?: string,
+  receipt?: { receiptNumber?: string | null; receiptId?: string | null }
+): Promise<PlayerDepositResponse> {
   const path = buildQueryPath(
     `/finance/player/${encodeSegment(playerId)}/deposit`,
     {
       community_id: communityId,
       amount: String(amount),
+      receipt_number: receipt?.receiptNumber ?? null,
+      receipt_id: receipt?.receiptId ?? null,
     }
   );
-  return apiRequest<{ new_balance: number; transaction: PlayerTransaction }>(
-    path,
-    {
-      method: "POST",
-      apiBaseUrl,
-      token: await resolveToken(token),
-    }
-  );
+  return apiRequest<PlayerDepositResponse>(path, {
+    method: "POST",
+    apiBaseUrl,
+    token: await resolveToken(token),
+  });
 }
 
 export async function fetchPlayerBalance(

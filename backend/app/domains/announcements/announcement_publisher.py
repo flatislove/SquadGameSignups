@@ -68,26 +68,36 @@ def inject_signup_summary(
         updated = text_value
         total_active = confirmed + reserve
         if player_limit is not None and int(player_limit) > 0:
-            slots_line = f"👥 Слотов: {total_active}/{int(player_limit)}"
+            limit = int(player_limit)
+            slots_shown = min(total_active, limit)
+            status_line = f"👥 Слотов: {slots_shown}/{limit}"
             if _SLOTS_LINE_RE.search(updated):
-                updated = _SLOTS_LINE_RE.sub(slots_line, updated, count=1)
+                updated = _SLOTS_LINE_RE.sub(status_line, updated, count=1)
             elif _SIGNUPS_COUNT_LINE_RE.search(updated):
-                updated = _SIGNUPS_COUNT_LINE_RE.sub(slots_line, updated, count=1)
+                updated = _SIGNUPS_COUNT_LINE_RE.sub(status_line, updated, count=1)
         else:
-            count_line = f"👥 Записалось: {total_active}"
+            status_line = f"👥 Записалось: {total_active}"
             if _SIGNUPS_COUNT_LINE_RE.search(updated):
-                updated = _SIGNUPS_COUNT_LINE_RE.sub(count_line, updated, count=1)
+                updated = _SIGNUPS_COUNT_LINE_RE.sub(status_line, updated, count=1)
             elif _SLOTS_LINE_RE.search(updated):
-                updated = _SLOTS_LINE_RE.sub(count_line, updated, count=1)
+                updated = _SLOTS_LINE_RE.sub(status_line, updated, count=1)
 
         if reserve > 0:
             reserve_line = f"⏳ Резерв: {reserve}"
             if _RESERVE_LINE_RE.search(updated):
                 updated = _RESERVE_LINE_RE.sub(reserve_line, updated, count=1)
             elif _SLOTS_LINE_RE.search(updated):
-                updated = _SLOTS_LINE_RE.sub(f"{slots_line}\n{reserve_line}", updated, count=1)
+                updated = _SLOTS_LINE_RE.sub(f"{status_line}\n{reserve_line}", updated, count=1)
+            elif _SIGNUPS_COUNT_LINE_RE.search(updated):
+                updated = _SIGNUPS_COUNT_LINE_RE.sub(f"{status_line}\n{reserve_line}", updated, count=1)
         elif _RESERVE_LINE_RE.search(updated):
-            updated = re.sub(r"\n?^⏳\s*Резерв:\s*\d+\s*$", "", updated, count=1, flags=re.MULTILINE)
+            updated = re.sub(
+                r"\n?^⏳\s*Резерв:\s*\d+\s*$",
+                "",
+                updated,
+                count=1,
+                flags=re.MULTILINE,
+            )
         return updated
 
     if player_limit is None:
@@ -154,7 +164,7 @@ class AnnouncementPublisher:
             msg_id = int(item["message_id"])
             messages.append({"chat_id": msg_chat_id, "message_id": msg_id})
 
-        if messages:
+        if messages and messages[0]["chat_id"] == target_chat_id:
             first = messages[0]
             try:
                 logger.info(
@@ -203,11 +213,6 @@ class AnnouncementPublisher:
                 target_chat_id,
                 len(rendered_text),
                 reply_markup is not None,
-            )
-            logger.debug(
-                "Announcement HTML text for announcement_id=%s: %s",
-                announcement.id,
-                rendered_text,
             )
             sent = await self.bot.send_message(
                 chat_id=target_chat_id,

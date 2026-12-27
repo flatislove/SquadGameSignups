@@ -55,6 +55,7 @@ export const ManagementSignupDetailsPage: React.FC<
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [playerSearch, setPlayerSearch] = useState("");
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
 
@@ -67,6 +68,7 @@ export const ManagementSignupDetailsPage: React.FC<
     setSelectedPlayerIds([]);
     setPlayerSearch("");
     setAdminError(null);
+    setPaymentNotice(null);
   }, [gameId]);
 
   const effectiveApiBaseUrl =
@@ -216,7 +218,7 @@ export const ManagementSignupDetailsPage: React.FC<
       signupId: string;
       paymentStatus: PaymentStatus;
     }) => {
-      await patchPaymentStatus(
+      return patchPaymentStatus(
         gameId,
         signupId,
         paymentStatus,
@@ -224,11 +226,40 @@ export const ManagementSignupDetailsPage: React.FC<
         effectiveToken
       );
     },
-    onSuccess: async () => {
+    onSuccess: async (result: unknown) => {
       setAdminError(null);
+      const resObj =
+        result && typeof result === "object"
+          ? (result as {
+              paid_via_deposit?: boolean;
+              new_balance?: number;
+              refunded_amount?: number;
+              payment_status?: string;
+            })
+          : null;
+
+      if (typeof resObj?.refunded_amount === "number") {
+        const balanceSuffix =
+          typeof resObj.new_balance === "number"
+            ? `, баланс: ${resObj.new_balance}`
+            : "";
+        setPaymentNotice(
+          `Возврат ${resObj.refunded_amount} зачислен на депозит${balanceSuffix}.`
+        );
+      } else if (resObj?.paid_via_deposit) {
+        const balanceSuffix =
+          typeof resObj.new_balance === "number"
+            ? `, остаток: ${resObj.new_balance}`
+            : "";
+        setPaymentNotice(`Оплата списана с депозита${balanceSuffix}.`);
+      } else {
+        setPaymentNotice(null);
+      }
+
       await refreshState();
     },
     onError: (err: unknown) => {
+      setPaymentNotice(null);
       setAdminError(
         err instanceof Error ? err.message : "Ошибка изменения статуса оплаты"
       );
@@ -346,6 +377,7 @@ export const ManagementSignupDetailsPage: React.FC<
   ) => {
     if (!canManage) return;
     setAdminError(null);
+    setPaymentNotice(null);
     setBusyPaymentId(participant.id);
     try {
       await paymentMutation.mutateAsync({
@@ -374,6 +406,7 @@ export const ManagementSignupDetailsPage: React.FC<
     setConfirmCancel(false);
     setSelectedPlayerIds([]);
     setPlayerSearch("");
+    setPaymentNotice(null);
     onBack();
   };
 
@@ -474,6 +507,12 @@ export const ManagementSignupDetailsPage: React.FC<
             </div>
           </div>
         </div>
+
+        {paymentNotice && (
+          <div className="alert alert-success py-1 px-2 small mb-2">
+            {paymentNotice}
+          </div>
+        )}
 
         {actionError && (
           <div className="alert alert-danger py-1 px-2 small mb-2">

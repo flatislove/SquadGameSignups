@@ -3,7 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import ChatMemberUpdated, Message
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -15,7 +16,7 @@ logger = logging.getLogger("squad.bot.chat_member")
 
 router = Router(name="bot_chat_member")
 
-ACTIVE_STATUSES: frozenset[str] = frozenset({"member", "administrator"})
+ACTIVE_STATUSES: frozenset[str] = frozenset({"member", "administrator", "creator"})
 GROUP_CHAT_TYPES: frozenset[str] = frozenset({"group", "supergroup"})
 
 
@@ -30,11 +31,41 @@ def _get_bot_from_event(event: ChatMemberUpdated | Message) -> Any:
     return getattr(event, "bot", None)
 
 
-async def _sync_group_title(
+def _is_member_status(status: str | None, *, is_member_flag: bool | None = None) -> bool:
+    normalized = (status or "").strip().lower()
+    if normalized in ACTIVE_STATUSES:
+        return True
+    if normalized == "restricted":
+        return bool(is_member_flag)
+    return False
+
+
+async def is_chat_member(bot: Bot | None, chat_id: int, tg_user_id: int) -> bool:
+    """Проверяет, состоит ли пользователь в целевой группе/супергруппе Telegram."""
+    if bot is None or tg_user_id <= 0:
+        return False
+    try:
+        member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(tg_user_id))
+    except TelegramAPIError as exc:
+        logger.warning(
+            "CHAT_MEMBER_CHECK_FAILED | chat_id=%s user_id=%s error=%s",
+            chat_id,
+            tg_user_id,
+            exc,
+        )
+        return False
+
+    status = getattr(member, "status", None)
+    is_member_flag = getattr(member, "is_member", None)
+    return _is_member_status(status, is_member_flag=is_member_flag)
+
+
+async def _set_community_active(
     *,
     chat_id: int,
     raw_title: str | None,
     chat_type: str,
+    is_active: bool,
     bot: Any,
     reason: str,
 ) -> None:
@@ -44,9 +75,10 @@ async def _sync_group_title(
         chat_type=chat_type,
     )
     logger.info(
-        "BOT_SYNC_GROUP_TITLE (%s) | chat_id=%s title=%r type=%s",
+        "BOT_SYNC_COMMUNITY (%s) | chat_id=%s active=%s title=%r type=%s",
         reason,
         chat_id,
+        is_active,
         payload.title,
         payload.chat_type,
     )
@@ -54,10 +86,12 @@ async def _sync_group_title(
         async with AsyncSessionLocal() as session:
             async with session.begin():
                 service = CommunitiesService(session, bot=bot)
-                await service.upsert_from_telegram_chat(payload)
+                community = await service.upsert_from_telegram_chat(payload)
+                if community is not None and hasattr(community, "is_active"):
+                    community.is_active = is_active
     except SQLAlchemyError as exc:
         logger.error(
-            "Failed to sync community title for chat_id=%s (%s): %s",
+            "Failed to sync community state for chat_id=%s (%s): %s",
             chat_id,
             reason,
             exc,
@@ -74,8 +108,18 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
     old_status = (event.old_chat_member.status or "").strip().lower()
     new_status = (event.new_chat_member.status or "").strip().lower()
     chat_id = int(event.chat.id)
+    bot = _get_bot_from_event(event)
 
-    if old_status not in ACTIVE_STATUSES and new_status in ACTIVE_STATUSES:
+    was_active = _is_member_status(
+        old_status,
+        is_member_flag=getattr(event.old_chat_member, "is_member", None),
+    )
+    now_active = _is_member_status(
+        new_status,
+        is_member_flag=getattr(event.new_chat_member, "is_member", None),
+    )
+
+    if not was_active and now_active:
         actor_tg_id = event.from_user.id if event.from_user else None
         logger.info(
             "BOT_JOINED_GROUP | chat_id=%s title=%r type=%s actor_tg_id=%s %s->%s",
@@ -86,21 +130,42 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
             old_status,
             new_status,
         )
-        await _sync_group_title(
+        await _set_community_active(
             chat_id=chat_id,
             raw_title=event.chat.title,
             chat_type=event.chat.type,
-            bot=_get_bot_from_event(event),
+            is_active=True,
+            bot=bot,
             reason="joined",
         )
         return
 
-    if new_status in ACTIVE_STATUSES and event.chat.title:
-        await _sync_group_title(
+    if was_active and not now_active:
+        logger.info(
+            "BOT_LEFT_GROUP | chat_id=%s title=%r type=%s %s->%s",
+            chat_id,
+            event.chat.title,
+            event.chat.type,
+            old_status,
+            new_status,
+        )
+        await _set_community_active(
             chat_id=chat_id,
             raw_title=event.chat.title,
             chat_type=event.chat.type,
-            bot=_get_bot_from_event(event),
+            is_active=False,
+            bot=bot,
+            reason="left_or_kicked",
+        )
+        return
+
+    if now_active and event.chat.title:
+        await _set_community_active(
+            chat_id=chat_id,
+            raw_title=event.chat.title,
+            chat_type=event.chat.type,
+            is_active=True,
+            bot=bot,
             reason="my_chat_member_update",
         )
 
@@ -109,10 +174,11 @@ async def on_my_chat_member(event: ChatMemberUpdated) -> None:
 async def on_new_chat_title(message: Message) -> None:
     chat_id = int(message.chat.id)
     new_title = message.new_chat_title or message.chat.title
-    await _sync_group_title(
+    await _set_community_active(
         chat_id=chat_id,
         raw_title=new_title,
         chat_type=message.chat.type,
+        is_active=True,
         bot=_get_bot_from_event(message),
         reason="new_chat_title_message",
     )

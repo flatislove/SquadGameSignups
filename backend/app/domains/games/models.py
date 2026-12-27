@@ -57,6 +57,7 @@ def can_signup_for_game_status(status_value: str | GameStatus | None) -> bool:
 class SignupStatus(str, enum.Enum):
     CONFIRMED = "confirmed"
     RESERVE = "reserve"
+    SUGGESTED = "suggested"
     CANCELLED = "cancelled"
 
 
@@ -65,6 +66,8 @@ class PaymentStatus(str, enum.Enum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    REFUND_PENDING = "refund_pending"
+    REFUNDED = "refunded"
 
 
 game_status_enum = PG_ENUM(
@@ -82,6 +85,7 @@ game_status_enum = PG_ENUM(
 signup_status_enum = PG_ENUM(
     SignupStatus.CONFIRMED.value,
     SignupStatus.RESERVE.value,
+    SignupStatus.SUGGESTED.value,
     SignupStatus.CANCELLED.value,
     name="signup_status",
     schema="public",
@@ -93,6 +97,8 @@ payment_status_enum = PG_ENUM(
     PaymentStatus.PENDING.value,
     PaymentStatus.APPROVED.value,
     PaymentStatus.REJECTED.value,
+    PaymentStatus.REFUND_PENDING.value,
+    PaymentStatus.REFUNDED.value,
     name="payment_status",
     schema="public",
     create_type=False,

@@ -302,6 +302,7 @@ class AnnouncementsService:
         publish_now = normalized_mode != "scheduled" or is_due_now(publish_at, now_dt)
         description_text = extract_description(payload)
         clean_title = (getattr(payload, "title", None) or "").strip()
+        slots_override = getattr(payload, "slots_count", None)
 
         try:
             async with self.session.begin_nested():
@@ -315,6 +316,8 @@ class AnnouncementsService:
                     game.title = clean_title
                 if publish_at is not None and hasattr(game, "publish_at"):
                     game.publish_at = publish_at
+                if slots_override is not None and hasattr(game, "player_limit"):
+                    game.player_limit = int(slots_override)
 
                 if preset is None and getattr(game, "preset_id", None) is not None:
                     preset = await resolve_community_preset(
@@ -341,7 +344,7 @@ class AnnouncementsService:
                     title=clean_title,
                     body=description_text,
                     preset=preset,
-                    slots_override=getattr(payload, "slots_count", None),
+                    slots_override=slots_override,
                     price_override=getattr(payload, "price", None),
                     organizer_override=getattr(payload, "organizer", None),
                     payment_details_override=getattr(payload, "payment_details", None),
@@ -441,6 +444,8 @@ class AnnouncementsService:
             if venue is None:
                 raise NotFoundError("Venue not found in community")
 
+        slots_override = getattr(payload, "slots_count", None)
+
         try:
             async with self.session.begin_nested():
                 values: dict[str, Any] = {
@@ -464,6 +469,8 @@ class AnnouncementsService:
                     game.venue_id = new_venue_id
                 if publish_at is not None and hasattr(game, "publish_at"):
                     game.publish_at = publish_at
+                if slots_override is not None and hasattr(game, "player_limit"):
+                    game.player_limit = int(slots_override)
 
                 await self.repo.update_announcement(announcement, **values)
                 await self.outbox.schedule_payment_reminders(
@@ -483,7 +490,7 @@ class AnnouncementsService:
                     title=announcement_title,
                     body=description_text,
                     preset=preset,
-                    slots_override=getattr(payload, "slots_count", None),
+                    slots_override=slots_override,
                     price_override=getattr(payload, "price", None),
                     organizer_override=getattr(payload, "organizer", None),
                     payment_details_override=getattr(payload, "payment_details", None),
@@ -536,12 +543,39 @@ class AnnouncementsService:
         setattr(announcement, "publish_at", publish_at)
         return announcement
 
-    async def refresh_announcement_signups(self, game_id: UUID) -> None:
-        if self.bot is None:
-            return
+    async def enqueue_announcement_refresh(self, game_id: UUID) -> bool:
         announcement = await self.repo.get_by_game_id(game_id)
-        if announcement is None or announcement.status != "published":
+        if announcement is None:
+            return False
+        status_val = str(getattr(announcement, "status", "") or "").strip().lower()
+        if status_val != "published":
+            return False
+
+        await self.outbox.enqueue_event(
+            event_type="announcement.refresh",
+            aggregate_type="announcement",
+            aggregate_id=announcement.id,
+            payload={
+                "announcement_id": str(announcement.id),
+                "game_id": str(game_id),
+            },
+            run_at=utc_now(),
+        )
+        return True
+
+    async def refresh_announcement_signups(self, game_id: UUID) -> None:
+        announcement = await self.repo.get_by_game_id(game_id)
+        if announcement is None:
             return
+        status_val = str(getattr(announcement, "status", "") or "").strip().lower()
+        if status_val != "published":
+            return
+
+        if self.bot is None:
+            await self.enqueue_announcement_refresh(game_id)
+            await self.session.commit()
+            return
+
         game = await self.games_repo.get_by_id(game_id)
         if game is None:
             return
@@ -561,19 +595,29 @@ class AnnouncementsService:
             body=saved_body,
             preset=preset,
         )
-        updated_messages = await self.publisher.send_or_edit(
-            announcement,
-            ctx.text,
-            reply_markup=build_signup_keyboard(game),
-            confirmed_count=ctx.confirmed_count,
-            player_limit=ctx.player_limit,
-            reserve_count=ctx.reserve_count,
-        )
-        await self.repo.update_announcement(
-            announcement,
-            published_messages=updated_messages,
-            status="published",
-        )
+        try:
+            updated_messages = await self.publisher.send_or_edit(
+                announcement,
+                ctx.text,
+                reply_markup=build_signup_keyboard(game),
+                confirmed_count=ctx.confirmed_count,
+                player_limit=ctx.player_limit,
+                reserve_count=ctx.reserve_count,
+            )
+            await self.repo.update_announcement(
+                announcement,
+                published_messages=updated_messages,
+                status="published",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Direct announcement refresh failed for game_id=%s, enqueuing fallback: %s",
+                game_id,
+                exc,
+                exc_info=True,
+            )
+            await self.enqueue_announcement_refresh(game_id)
+
         await self.session.commit()
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:

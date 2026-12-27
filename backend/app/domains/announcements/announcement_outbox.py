@@ -99,11 +99,6 @@ class AnnouncementOutboxService:
         run_at: datetime | None = None,
     ) -> None:
         payload: dict[str, Any] = {"game_id": str(game_id)}
-        if confirmed_count is not None:
-            payload["confirmed_count"] = max(0, int(confirmed_count))
-        if reserve_count is not None:
-            payload["reserve_count"] = max(0, int(reserve_count))
-
         await self.enqueue_event(
             event_type="announcement.refresh",
             aggregate_type="game",
@@ -142,6 +137,18 @@ class AnnouncementOutboxService:
             if callable(method):
                 await method(announcement)
                 return
+
+    @staticmethod
+    def _parse_published_messages(raw_messages: Any) -> list[dict[str, int]]:
+        parsed = raw_messages
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except Exception:
+                return []
+        if not isinstance(parsed, list):
+            return []
+        return [item for item in parsed if isinstance(item, dict)]
 
     async def _publish_single_announcement(
         self,
@@ -239,13 +246,17 @@ class AnnouncementOutboxService:
             raise NotFoundError("Game not found")
 
         announcements = await self._load_announcements_for_game(game_id)
-        published = [
-            item
-            for item in announcements
-            if getattr(item, "status", None) == "published"
-            and isinstance(getattr(item, "published_messages", None), list)
-            and len(item.published_messages) > 0
-        ]
+        published: list[Any] = []
+        for item in announcements:
+            status_val = str(getattr(item, "status", "") or "").strip().lower()
+            if status_val != "published":
+                continue
+            messages = self._parse_published_messages(
+                getattr(item, "published_messages", None)
+            )
+            if messages:
+                published.append(item)
+
         if not published:
             logger.info("No published announcements to refresh for game_id=%s", game_id)
             return 0
@@ -375,7 +386,7 @@ class AnnouncementOutboxService:
                         announcement = await self.repo.get_by_id(UUID(str(payload["announcement_id"])))
                         if announcement is None:
                             raise NotFoundError("Announcement not found")
-                        if announcement.status == "cancelled":
+                        if str(getattr(announcement, "status", "") or "").strip().lower() == "cancelled":
                             await self.session.execute(
                                 text(
                                     "UPDATE public.outbox_events SET status = 'cancelled', processed_at = timezone('utc'::text, now()), attempts = attempts + 1, last_error = NULL WHERE id = :id"
@@ -409,7 +420,7 @@ class AnnouncementOutboxService:
                     elif row["event_type"] in _REFRESH_EVENT_TYPES:
                         raw_game_id = payload.get("game_id") or row["aggregate_id"]
                         game_id = UUID(str(raw_game_id))
-                        await self._refresh_game_announcements(game_id, override_payload=payload)
+                        await self._refresh_game_announcements(game_id)
                     elif row["event_type"] == "payment.reminder":
                         game_id = UUID(str(payload["game_id"]))
                         recipients = (

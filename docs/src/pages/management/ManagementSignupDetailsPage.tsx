@@ -7,6 +7,11 @@ import {
   getSessionToken,
 } from "../../features/auth/session-store";
 import { SignupParticipantsList } from "../signup/SignupParticipantsList";
+import type {
+  PaymentStatus,
+  SignupParticipant,
+  SignupStatus,
+} from "../../features/signups/signups.api";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -20,8 +25,8 @@ import {
   type ManagementSignupDetailsPageProps,
 } from "./ManagementSignupDetailsPage.types";
 import { useManagementSignupActions } from "./useManagementSignupActions";
-import { SuggestedPlayersCard } from "./SuggestedPlayersCard";
-import { AddPlayersFromDbCard } from "./AddPlayersFromDbCard";
+import { AddPlayersModal } from "./AddPlayersModal";
+import { ParticipantManageModal } from "./ParticipantManageModal";
 
 export const ManagementSignupDetailsPage: React.FC<
   ManagementSignupDetailsPageProps
@@ -29,9 +34,9 @@ export const ManagementSignupDetailsPage: React.FC<
   const session = useSignupSession();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
-  const [addPlacement, setAddPlacement] = useState<AdminPlacementMode>("auto");
-  const [playerSearch, setPlayerSearch] = useState("");
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [managedParticipant, setManagedParticipant] =
+    useState<SignupParticipant | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
@@ -55,19 +60,15 @@ export const ManagementSignupDetailsPage: React.FC<
     effectiveInitData,
     canManage,
     onResetCancel: () => setConfirmCancel(false),
-    onAfterAddSuccess: (addedIds) => {
-      setSelectedPlayerIds((prev) =>
-        prev.filter((id) => !addedIds.includes(id))
-      );
-      setPlayerSearch("");
+    onAfterAddSuccess: () => {
+      setAddModalOpen(false);
     },
   });
 
   useEffect(() => {
     setConfirmCancel(false);
-    setSelectedPlayerIds([]);
-    setAddPlacement("auto");
-    setPlayerSearch("");
+    setAddModalOpen(false);
+    setManagedParticipant(null);
     actions.clearNotices();
   }, [gameId]);
 
@@ -121,17 +122,8 @@ export const ManagementSignupDetailsPage: React.FC<
         .filter((entry) => entry.signup_status !== "cancelled")
         .map((entry) => String(entry.player_id))
     );
-    const q = playerSearch.trim().toLowerCase();
-    return communityPlayers.filter((player) => {
-      if (signedUpPlayerIds.has(player.id)) return false;
-      if (!q) return true;
-      const nameMatch = player.name.toLowerCase().includes(q);
-      const userMatch = player.username
-        ? player.username.toLowerCase().includes(q)
-        : false;
-      return nameMatch || userMatch;
-    });
-  }, [communityPlayers, allSignups, playerSearch]);
+    return communityPlayers.filter((player) => !signedUpPlayerIds.has(player.id));
+  }, [communityPlayers, allSignups]);
 
   const rawGameStatus = String(
     (actions.detailQuery.data?.game as { status?: string } | undefined)
@@ -143,21 +135,52 @@ export const ManagementSignupDetailsPage: React.FC<
   const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
   const canSignupToGame = !isGameStarted && !isGameClosed;
 
-  const togglePlayerSelection = (playerId: string) => {
-    setSelectedPlayerIds((prev) =>
-      prev.includes(playerId)
-        ? prev.filter((id) => id !== playerId)
-        : [...prev, playerId]
+  const handleBackClick = () => {
+    setConfirmCancel(false);
+    setAddModalOpen(false);
+    setManagedParticipant(null);
+    actions.clearNotices();
+    onBack();
+  };
+
+  const handleApproveSuggested = async (
+    participant: SignupParticipant,
+    placement: AdminPlacementMode
+  ) => {
+    const targetStatus: SignupStatus =
+      placement === "reserve"
+        ? ("reserve" as SignupStatus)
+        : ("confirmed" as SignupStatus);
+    await actions.handleAdminSetStatus(participant, targetStatus);
+  };
+
+  const handleModalMoveTo = async (
+    participant: SignupParticipant,
+    target: SignupStatus | "confirmed_tail"
+  ) => {
+    const nextStatus: SignupStatus =
+      target === "confirmed_tail"
+        ? ("confirmed" as SignupStatus)
+        : target;
+    await actions.handleAdminSetStatus(participant, nextStatus);
+    setManagedParticipant(null);
+  };
+
+  const handleModalChangePayment = async (
+    participant: SignupParticipant,
+    nextStatus: PaymentStatus
+  ) => {
+    await actions.handleAdminChangePayment(participant, nextStatus);
+    setManagedParticipant((prev) =>
+      prev && prev.id === participant.id
+        ? { ...prev, payment_status: nextStatus }
+        : prev
     );
   };
 
-  const handleBackClick = () => {
-    setConfirmCancel(false);
-    setSelectedPlayerIds([]);
-    setAddPlacement("auto");
-    setPlayerSearch("");
-    actions.clearNotices();
-    onBack();
+  const handleModalRemove = async (participant: SignupParticipant) => {
+    await actions.handleAdminRemoveParticipant(participant);
+    setManagedParticipant(null);
   };
 
   if (!canManage) {
@@ -270,7 +293,7 @@ export const ManagementSignupDetailsPage: React.FC<
           </div>
         )}
 
-        <div className="mb-3">
+        <div className="d-grid gap-2 mb-3">
           {!userSignup ? (
             canSignupToGame && (
               <button
@@ -331,36 +354,21 @@ export const ManagementSignupDetailsPage: React.FC<
               </div>
             </div>
           )}
+
+          <button
+            type="button"
+            className="btn btn-outline-light py-2 text-uppercase small d-flex align-items-center justify-content-center gap-2"
+            style={RUSSO_ONE_STYLE}
+            onClick={() => setAddModalOpen(true)}
+          >
+            <span>Добавить игроков</span>
+            {suggestedList.length > 0 && (
+              <span className="badge text-bg-warning">
+                {suggestedList.length} предл.
+              </span>
+            )}
+          </button>
         </div>
-
-        <SuggestedPlayersCard
-          suggestedList={suggestedList}
-          busyEntryId={actions.busyEntryId}
-          isStatusPending={actions.statusMutation.isPending}
-          isRemovePending={actions.removeEntryMutation.isPending}
-          onSetStatus={(participant, nextStatus) =>
-            void actions.handleAdminSetStatus(participant, nextStatus)
-          }
-          onRemove={(participant) =>
-            void actions.handleAdminRemoveParticipant(participant)
-          }
-        />
-
-        <AddPlayersFromDbCard
-          availablePlayers={availablePlayers}
-          selectedPlayerIds={selectedPlayerIds}
-          addPlacement={addPlacement}
-          playerSearch={playerSearch}
-          isLoading={actions.playersQuery.isLoading}
-          isSubmitting={actions.addPlayersMutation.isPending}
-          onPlacementChange={setAddPlacement}
-          onSearchChange={setPlayerSearch}
-          onTogglePlayer={togglePlayerSelection}
-          onClearSelection={() => setSelectedPlayerIds([])}
-          onSubmit={() =>
-            void actions.handleAddPlayersManual(selectedPlayerIds, addPlacement)
-          }
-        />
 
         <SignupParticipantsList
           confirmedList={confirmedList}
@@ -373,12 +381,57 @@ export const ManagementSignupDetailsPage: React.FC<
           isPaymentPending={actions.paymentMutation.isPending}
           isRemovePending={actions.removeEntryMutation.isPending}
           onToggleStatus={(p) => void actions.handleAdminToggleStatus(p)}
-          onChangePayment={(p, nextStatus) =>
-            void actions.handleAdminChangePayment(p, nextStatus)
+          onChangePayment={(p, nextStatus) => {
+            setManagedParticipant(p);
+            void handleModalChangePayment(p, nextStatus);
+          }}
+          onRemoveParticipant={(p) => {
+            setManagedParticipant(p);
+          }}
+        />
+
+        <AddPlayersModal
+          open={addModalOpen}
+          playerLimit={game.player_limit}
+          suggestedList={suggestedList}
+          availablePlayers={availablePlayers}
+          busyEntryId={actions.busyEntryId}
+          isLoadingPlayers={actions.playersQuery.isLoading}
+          isSubmitting={actions.addPlayersMutation.isPending}
+          onClose={() => setAddModalOpen(false)}
+          onApproveSuggested={(participant, placement) =>
+            void handleApproveSuggested(participant, placement)
           }
-          onRemoveParticipant={(p) =>
-            void actions.handleAdminRemoveParticipant(p)
+          onRejectSuggested={(participant) =>
+            void actions.handleAdminRemoveParticipant(participant)
           }
+          onAddFromDb={(playerIds, placement) =>
+            void actions.handleAddPlayersManual(playerIds, placement)
+          }
+        />
+
+        <ParticipantManageModal
+          participant={managedParticipant}
+          playerLimit={game.player_limit}
+          isBusy={
+            managedParticipant !== null &&
+            (actions.busyEntryId === managedParticipant.id ||
+              actions.busyPaymentId === managedParticipant.id ||
+              actions.statusMutation.isPending ||
+              actions.paymentMutation.isPending ||
+              actions.removeEntryMutation.isPending)
+          }
+          onClose={() => setManagedParticipant(null)}
+          onChangePayment={(participant, status) =>
+            void handleModalChangePayment(participant, status)
+          }
+          onMoveTo={(participant, target) =>
+            void handleModalMoveTo(participant, target)
+          }
+          onShiftOrder={() => {
+            // Подключите API перестановки позиции (roster_order), когда бэкенд будет готов
+          }}
+          onRemove={(participant) => void handleModalRemove(participant)}
         />
       </div>
     </SubScreen>

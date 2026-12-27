@@ -52,6 +52,11 @@ function formatApiError(errorPrefix: string, cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(errorPrefix);
 }
 
+function isNotFoundProblem(cause: unknown): boolean {
+  const problem = cause as Partial<ProblemDetails> | undefined;
+  return problem?.status === 404 || problem?.code === "NOT_FOUND";
+}
+
 export const ManagementGameDetailsPage: React.FC<Props> = ({
   community,
   gameId,
@@ -183,15 +188,15 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
 
   const request = async (
     label: string,
-    job: () => Promise<void>,
-    message: string,
+    job: () => Promise<string | void>,
+    fallbackMessage: string,
     options?: { resetDrafts?: boolean; refreshReport?: boolean }
   ) => {
     setBusy(label);
     setError(null);
     setNotice(null);
     try {
-      await job();
+      const customMessage = await job();
       await query.refetch();
       await queryClient.invalidateQueries({
         queryKey: ["management-games", String(community.id)],
@@ -211,7 +216,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
         });
         await reportQuery.refetch();
       }
-      setNotice(message);
+      setNotice(customMessage || fallbackMessage);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -456,11 +461,20 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           onDeleteLog={(logId) =>
             void request(
               `delete:${logId}`,
-              () =>
-                deleteGameActionLog(gameId, logId, {
-                  ...(baseApi ? { apiBaseUrl: baseApi } : {}),
-                  ...(effectiveToken ? { token: effectiveToken } : {}),
-                }),
+              async () => {
+                try {
+                  await deleteGameActionLog(gameId, logId, {
+                    ...(baseApi ? { apiBaseUrl: baseApi } : {}),
+                    ...(effectiveToken ? { token: effectiveToken } : {}),
+                  });
+                  return "Запись активности удалена";
+                } catch (cause) {
+                  if (isNotFoundProblem(cause)) {
+                    return "Запись уже была удалена, список обновлён";
+                  }
+                  throw formatApiError("Ошибка удаления записи активности", cause);
+                }
+              },
               "Запись активности удалена",
               { refreshReport: true }
             )

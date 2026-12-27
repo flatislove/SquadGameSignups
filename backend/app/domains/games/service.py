@@ -42,6 +42,10 @@ from backend.app.domains.trueskill.service import (
 )
 from backend.app.domains.venues.repository import VenuesRepository
 
+_RATING_AFFECTING_UPDATE_KEYS = frozenset(
+    {"game_date", "start_time", "end_time", "status"}
+)
+
 
 def _normalize_time_window(
     game_date: date,
@@ -54,7 +58,9 @@ def _normalize_time_window(
     resolved_end = end_time or fallback_end
     if resolved_end is None or resolved_end <= resolved_start:
         end_dt = datetime.combine(game_date, resolved_start) + timedelta(hours=2)
-        resolved_end = time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
+        resolved_end = (
+            time(23, 59, 59) if end_dt.date() != game_date else end_dt.time()
+        )
     return resolved_start, resolved_end
 
 
@@ -116,14 +122,21 @@ class GamesService:
         score_b: int,
     ) -> list[UUID]:
         if not team_a_user_ids or not team_b_user_ids:
-            raise AppError("INVALID_LINEUP", "Both teams must have at least one player")
+            raise AppError(
+                "INVALID_LINEUP", "Both teams must have at least one player"
+            )
         if set(team_a_user_ids) & set(team_b_user_ids):
-            raise AppError("INVALID_LINEUP", "Player cannot belong to both teams in the same set")
+            raise AppError(
+                "INVALID_LINEUP",
+                "Player cannot belong to both teams in the same set",
+            )
         if score_a == score_b:
             raise AppError("INVALID_SCORE", "Set cannot end in a tie")
 
         all_uids = list(dict.fromkeys(team_a_user_ids + team_b_user_ids))
-        players_in_community = await self.repo.get_players_by_ids(community_id, all_uids)
+        players_in_community = await self.repo.get_players_by_ids(
+            community_id, all_uids
+        )
         if len(players_in_community) != len(all_uids):
             raise AppError(
                 "INVALID_LINEUP",
@@ -179,14 +192,15 @@ class GamesService:
                     FROM public.game_matches gm
                     JOIN public.games g ON g.id = gm.game_id
                     WHERE g.community_id = :community_id
-                      AND gm.status = 'finished'
+                      AND gm.match_status::text = 'finished'
                       AND gm.team_a_score <> gm.team_b_score
                     ORDER BY
                         g.game_date ASC NULLS LAST,
                         g.start_time ASC NULLS LAST,
                         g.created_at ASC,
                         gm.match_order ASC,
-                        gm.created_at ASC
+                        gm.created_at ASC,
+                        gm.id ASC
                     """
                 ),
                 {"community_id": community_id},
@@ -210,19 +224,21 @@ class GamesService:
 
             roster_by_game_team: dict[tuple[UUID, UUID], list[UUID]] = {}
             for lr in lineup_rows:
-                roster_by_game_team.setdefault((lr["game_id"], lr["team_id"]), []).append(
-                    lr["player_id"]
-                )
+                roster_by_game_team.setdefault(
+                    (lr["game_id"], lr["team_id"]), []
+                ).append(lr["player_id"])
 
             outcomes: list[SetMatchOutcome] = []
             for mr in match_rows:
                 gid: UUID = mr["game_id"]
                 team_a = [
-                    pid for pid in roster_by_game_team.get((gid, mr["team_a_id"]), [])
+                    pid
+                    for pid in roster_by_game_team.get((gid, mr["team_a_id"]), [])
                     if pid in players_by_id
                 ]
                 team_b = [
-                    pid for pid in roster_by_game_team.get((gid, mr["team_b_id"]), [])
+                    pid
+                    for pid in roster_by_game_team.get((gid, mr["team_b_id"]), [])
                     if pid in players_by_id
                 ]
                 if not team_a or not team_b or (set(team_a) & set(team_b)):
@@ -249,7 +265,9 @@ class GamesService:
                     losses_map[pid] += 1
 
             if outcomes:
-                replayed = self.balancer.recalculate_outcomes(players_by_id, outcomes)
+                replayed = self.balancer.recalculate_outcomes(
+                    players_by_id, outcomes
+                )
                 for pid, upd in replayed.items():
                     players_by_id[pid] = RatingPlayer(
                         user_id=pid,
@@ -299,7 +317,9 @@ class GamesService:
                 },
             )
 
-    async def get_game_or_404(self, game_id: uuid.UUID, *, for_update: bool = False) -> Game:
+    async def get_game_or_404(
+        self, game_id: uuid.UUID, *, for_update: bool = False
+    ) -> Game:
         game = (
             await self.repo.get_by_id_for_update(game_id)
             if for_update
@@ -322,7 +342,9 @@ class GamesService:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_member(game.community_id, tg_user_id)
         signups_service = SignupsService(self.session, bot=self.bot)
-        return await signups_service.list_game_signups(game_id, tg_user_id=tg_user_id)
+        return await signups_service.list_game_signups(
+            game_id, tg_user_id=tg_user_id
+        )
 
     async def to_game_response(
         self,
@@ -348,18 +370,29 @@ class GamesService:
         data = GameResponse.model_validate(game)
         data.signups_count = resolved_count
         if resolved_preset is not None:
-            if getattr(game, "player_limit", None) is None and resolved_preset.get("default_player_limit") is not None:
+            if (
+                getattr(game, "player_limit", None) is None
+                and resolved_preset.get("default_player_limit") is not None
+            ):
                 data.player_limit = int(resolved_preset["default_player_limit"])
-            parsed_fee = _parse_optional_decimal(resolved_preset.get("default_entry_fee"))
+            parsed_fee = _parse_optional_decimal(
+                resolved_preset.get("default_entry_fee")
+            )
             if getattr(game, "entry_fee", None) is None and parsed_fee is not None:
                 data.entry_fee = parsed_fee
             data.organizer_name = str(resolved_preset.get("organizer_name") or "")
-            data.payment_details = str(resolved_preset.get("payment_details") or "")
+            data.payment_details = str(
+                resolved_preset.get("payment_details") or ""
+            )
         return data
 
-    async def create_game(self, tg_user_id: int, payload: GameCreateRequest) -> GameResponse:
+    async def create_game(
+        self, tg_user_id: int, payload: GameCreateRequest
+    ) -> GameResponse:
         await self.communities_service.get_community_or_404(payload.community_id)
-        await self.communities_service.ensure_manager(payload.community_id, tg_user_id)
+        await self.communities_service.ensure_manager(
+            payload.community_id, tg_user_id
+        )
 
         requested_preset_id = getattr(payload, "preset_id", None)
         preset = await resolve_community_preset(
@@ -458,16 +491,22 @@ class GamesService:
         if payload.title is not None:
             updates["title"] = payload.title.strip()
         if getattr(payload, "venue_id", None) is not None:
-            await self._validate_venue_in_community(game.community_id, payload.venue_id)
+            await self._validate_venue_in_community(
+                game.community_id, payload.venue_id
+            )
             updates["venue_id"] = payload.venue_id
         if getattr(payload, "game_date", None) is not None:
             updates["game_date"] = payload.game_date
 
-        new_start = payload.start_time if payload.start_time is not None else game.start_time
+        new_start = (
+            payload.start_time if payload.start_time is not None else game.start_time
+        )
         new_end = payload.end_time if payload.end_time is not None else game.end_time
         if payload.start_time is not None or payload.end_time is not None:
             if new_end <= new_start:
-                raise AppError("INVALID_TIME_RANGE", "end_time must be after start_time")
+                raise AppError(
+                    "INVALID_TIME_RANGE", "end_time must be after start_time"
+                )
             updates["start_time"] = new_start
             updates["end_time"] = new_end
 
@@ -496,7 +535,8 @@ class GamesService:
             await self.repo.update_game(game, **updates)
 
         editing_closed_game_day = (
-            previous_status == GameStatus.CLOSED.value and bool(updates)
+            previous_status == GameStatus.CLOSED.value
+            and bool(updates.keys() & _RATING_AFFECTING_UPDATE_KEYS)
         )
         if closing_game_day or editing_closed_game_day:
             await self.recalculate_community_trueskill(game.community_id)
@@ -505,16 +545,22 @@ class GamesService:
         await self.session.refresh(game)
         return await self.to_game_response(game)
 
-    async def balance_teams(self, game_id: uuid.UUID, tg_user_id: int) -> TeamBalanceResult:
+    async def balance_teams(
+        self, game_id: uuid.UUID, tg_user_id: int
+    ) -> TeamBalanceResult:
         game = await self.get_game_or_404(game_id)
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         signups = await self.repo.list_signups(game_id)
         player_ids = list(dict.fromkeys(s.player_id for s in signups))
         if len(player_ids) < 3:
-            raise AppError("INVALID_STATE", "At least 3 players are required to form 3 teams")
+            raise AppError(
+                "INVALID_STATE", "At least 3 players are required to form 3 teams"
+            )
 
-        defaults = await self.ratings_repo.ensure_defaults(game.community_id, player_ids)
+        defaults = await self.ratings_repo.ensure_defaults(
+            game.community_id, player_ids
+        )
         rating_players = [
             RatingPlayer(
                 user_id=pid,
@@ -535,7 +581,9 @@ class GamesService:
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         if game.status == GameStatus.CLOSED.value:
-            raise ConflictError("Game is already closed and results have been recorded")
+            raise ConflictError(
+                "Game is already closed and results have been recorded"
+            )
 
         all_uids = await self._validate_lineup_and_score(
             community_id=game.community_id,
@@ -545,7 +593,9 @@ class GamesService:
             score_b=payload.score_b,
         )
 
-        defaults = await self.ratings_repo.ensure_defaults(game.community_id, all_uids)
+        defaults = await self.ratings_repo.ensure_defaults(
+            game.community_id, all_uids
+        )
         players_by_id = {
             uid: RatingPlayer(
                 user_id=uid,
@@ -601,7 +651,9 @@ class GamesService:
         await self.communities_service.ensure_manager(game.community_id, tg_user_id)
 
         outcomes = payload.outcomes if payload is not None else []
-        reset_before_replay = bool(payload.reset_before_replay) if payload is not None else False
+        reset_before_replay = (
+            bool(payload.reset_before_replay) if payload is not None else False
+        )
         matched_at = (
             payload.matched_at
             if (payload is not None and payload.matched_at is not None)
@@ -630,7 +682,9 @@ class GamesService:
                 game.community_id,
                 unique_pids,
             )
-            defaults = await self.ratings_repo.ensure_defaults(game.community_id, unique_pids)
+            defaults = await self.ratings_repo.ensure_defaults(
+                game.community_id, unique_pids
+            )
 
             players_by_id = {
                 pid: (

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -16,6 +16,10 @@ from backend.app.domains.communities.telegram_roles import (
 )
 from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.games.presets import load_presets_by_community
+from backend.app.domains.signups.formatters import (
+    parse_decimal_or_default,
+    parse_int_or_default,
+)
 from backend.app.domains.signups.models import (
     CommunityReadModel,
     GameReadModel,
@@ -28,28 +32,6 @@ from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipa
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
-
-
-def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
-    if value is None:
-        return default
-    if isinstance(value, Decimal):
-        return value if value.is_finite() else default
-    try:
-        parsed = Decimal(str(value).strip().replace(",", "."))
-    except (InvalidOperation, ValueError):
-        return default
-    return parsed if parsed.is_finite() else default
-
-
-def _parse_int_or_default(value: Any, default: int) -> int:
-    if value is None:
-        return default
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return parsed if parsed > 0 else default
 
 
 class SignupsRepository:
@@ -226,8 +208,8 @@ class SignupsRepository:
             organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
             payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
-            entry_fee = _parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
-            player_limit = _parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
+            entry_fee = parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
+            player_limit = parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
 
             items.append(
                 SignupGroupGame.model_validate(
@@ -418,6 +400,7 @@ class SignupsRepository:
         signup_status: str = SignupStatus.CONFIRMED.value,
         suggested_by_player_id: UUID | None = None,
     ) -> GameSignupModel:
+        _ = community_id
         now = utc_now()
         kwargs: dict[str, Any] = {
             "id": uuid4(),
@@ -428,8 +411,6 @@ class SignupsRepository:
             "created_at": now,
             "updated_at": now,
         }
-        if hasattr(GameSignupModel, "community_id"):
-            kwargs["community_id"] = community_id
         if suggested_by_player_id is not None and hasattr(GameSignupModel, "suggested_by_player_id"):
             kwargs["suggested_by_player_id"] = suggested_by_player_id
 
@@ -485,16 +466,7 @@ class SignupsRepository:
         *,
         late_cancel_penalty: bool = False,
     ) -> int:
-        values: dict[str, Any] = {
-            "signup_status": SignupStatus.CANCELLED.value,
-            "updated_at": utc_now(),
-        }
-        if late_cancel_penalty:
-            if hasattr(GameSignupModel, "late_cancel_penalty"):
-                values["late_cancel_penalty"] = True
-            elif hasattr(GameSignupModel, "cancelled_late"):
-                values["cancelled_late"] = True
-
+        _ = late_cancel_penalty
         stmt = (
             update(GameSignupModel)
             .where(
@@ -502,7 +474,10 @@ class SignupsRepository:
                 GameSignupModel.player_id == player_id,
                 GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
-            .values(**values)
+            .values(
+                signup_status=SignupStatus.CANCELLED.value,
+                updated_at=utc_now(),
+            )
         )
         result = await self.session.execute(stmt)
         return result.rowcount or 0

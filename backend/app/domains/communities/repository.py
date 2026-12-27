@@ -20,11 +20,6 @@ from backend.app.domains.players.models import Player
 logger = logging.getLogger(__name__)
 
 
-def _apply_preset_scoreboard(preset: CommunityGamePreset, use_scoreboard: bool) -> None:
-    if hasattr(preset, "use_scoreboard"):
-        setattr(preset, "use_scoreboard", bool(use_scoreboard))
-
-
 class CommunitiesRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -55,6 +50,7 @@ class CommunitiesRepository:
         chat_id: int,
         title: str,
         chat_type: str = "group",
+        use_scoreboard: bool = False,
         is_active: bool = True,
     ) -> Community:
         now = utc_now()
@@ -65,6 +61,7 @@ class CommunitiesRepository:
             chat_id=chat_id,
             chat_type=clean_chat_type,
             title=clean_title,
+            use_scoreboard=bool(use_scoreboard),
             is_active=is_active,
             created_at=now,
             updated_at=now,
@@ -78,6 +75,7 @@ class CommunitiesRepository:
         community: Community,
         *,
         title: str | None = None,
+        use_scoreboard: bool | None = None,
         is_active: bool | None = None,
     ) -> Community:
         changed = False
@@ -86,6 +84,9 @@ class CommunitiesRepository:
             if clean_title and community.title != clean_title:
                 community.title = clean_title
                 changed = True
+        if use_scoreboard is not None and community.use_scoreboard != bool(use_scoreboard):
+            community.use_scoreboard = bool(use_scoreboard)
+            changed = True
         if is_active is not None and community.is_active != is_active:
             community.is_active = is_active
             changed = True
@@ -148,12 +149,9 @@ class CommunitiesRepository:
         *,
         exclude_preset_id: UUID | None = None,
     ) -> None:
-        stmt = (
-            update(CommunityGamePreset)
-            .where(
-                CommunityGamePreset.community_id == community_id,
-                CommunityGamePreset.is_default.is_(True),
-            )
+        stmt = update(CommunityGamePreset).where(
+            CommunityGamePreset.community_id == community_id,
+            CommunityGamePreset.is_default.is_(True),
         )
         if exclude_preset_id is not None:
             stmt = stmt.where(CommunityGamePreset.id != exclude_preset_id)
@@ -201,12 +199,11 @@ class CommunitiesRepository:
         settings: dict[str, Any] | None = None,
         is_default: bool = False,
     ) -> CommunityGamePreset:
+        del use_scoreboard, settings
         now = utc_now()
         clean_name = name.strip() if isinstance(name, str) and name.strip() else "Основной пресет"
         clean_organizer = organizer_name.strip()
         clean_payment = payment_details.strip()
-        merged_settings: dict[str, Any] = dict(settings or {})
-        merged_settings["use_scoreboard"] = bool(use_scoreboard)
 
         if is_default:
             await self._clear_other_defaults(community_id)
@@ -223,12 +220,10 @@ class CommunitiesRepository:
             game_day_weekday=game_day_weekday,
             organizer_name=clean_organizer,
             payment_details=clean_payment,
-            settings=merged_settings,
             is_default=bool(is_default),
             created_at=now,
             updated_at=now,
         )
-        _apply_preset_scoreboard(preset, bool(use_scoreboard))
         self.session.add(preset)
         await self.session.flush()
         return preset
@@ -250,12 +245,11 @@ class CommunitiesRepository:
         settings: dict[str, Any] | None = None,
         is_default: bool = False,
     ) -> CommunityGamePreset:
+        del use_scoreboard, settings
         now = utc_now()
         clean_name = name.strip() if isinstance(name, str) and name.strip() else None
         clean_organizer = organizer_name.strip()
         clean_payment = payment_details.strip()
-        merged_settings: dict[str, Any] = dict(settings or {})
-        merged_settings["use_scoreboard"] = bool(use_scoreboard)
 
         if is_default:
             await self._clear_other_defaults(preset.community_id, exclude_preset_id=preset.id)
@@ -270,10 +264,8 @@ class CommunitiesRepository:
         preset.game_day_weekday = game_day_weekday
         preset.organizer_name = clean_organizer
         preset.payment_details = clean_payment
-        preset.settings = merged_settings
         preset.is_default = bool(is_default)
         preset.updated_at = now
-        _apply_preset_scoreboard(preset, bool(use_scoreboard))
 
         await self.session.flush()
         return preset
@@ -320,12 +312,11 @@ class CommunitiesRepository:
         settings: dict[str, Any] | None = None,
         is_default: bool = True,
     ) -> CommunityGamePreset:
+        del use_scoreboard, settings
         now = utc_now()
         clean_name = name.strip() if isinstance(name, str) and name.strip() else None
         clean_organizer = organizer_name.strip()
         clean_payment = payment_details.strip()
-        merged_settings: dict[str, Any] = dict(settings or {})
-        merged_settings["use_scoreboard"] = bool(use_scoreboard)
 
         preset = await self.get_default_preset(community_id, for_update=True)
         if is_default:
@@ -347,12 +338,10 @@ class CommunitiesRepository:
                 game_day_weekday=game_day_weekday,
                 organizer_name=clean_organizer,
                 payment_details=clean_payment,
-                settings=merged_settings,
                 is_default=bool(is_default),
                 created_at=now,
                 updated_at=now,
             )
-            _apply_preset_scoreboard(preset, bool(use_scoreboard))
             self.session.add(preset)
         else:
             if clean_name is not None:
@@ -365,10 +354,8 @@ class CommunitiesRepository:
             preset.game_day_weekday = game_day_weekday
             preset.organizer_name = clean_organizer
             preset.payment_details = clean_payment
-            preset.settings = merged_settings
             preset.is_default = bool(is_default)
             preset.updated_at = now
-            _apply_preset_scoreboard(preset, bool(use_scoreboard))
 
         await self.session.flush()
         return preset

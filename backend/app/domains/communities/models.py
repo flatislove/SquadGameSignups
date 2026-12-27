@@ -3,7 +3,6 @@ from __future__ import annotations
 import enum
 from datetime import datetime, time
 from decimal import Decimal
-from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -18,7 +17,6 @@ from sqlalchemy import (
     Time,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB as PG_JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,6 +51,12 @@ class Community(Base):
         nullable=False,
     )
     title: Mapped[str] = mapped_column(String(128), nullable=False)
+    use_scoreboard: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
@@ -137,16 +141,10 @@ class CommunityGamePreset(Base):
         server_default=text("''"),
         nullable=False,
     )
-    settings: Mapped[dict[str, Any]] = mapped_column(
-        PG_JSONB,
-        default=dict,
-        server_default=text("'{\"use_scoreboard\": false}'::jsonb"),
-        nullable=False,
-    )
     is_default: Mapped[bool] = mapped_column(
         Boolean,
-        default=True,
-        server_default=text("true"),
+        default=False,
+        server_default=text("false"),
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -160,17 +158,6 @@ class CommunityGamePreset(Base):
         onupdate=_utc_now_expr(),
         nullable=False,
     )
-
-    @property
-    def use_scoreboard(self) -> bool:
-        raw = self.settings if isinstance(self.settings, dict) else {}
-        return bool(raw.get("use_scoreboard", False))
-
-    @use_scoreboard.setter
-    def use_scoreboard(self, value: bool) -> None:
-        updated = dict(self.settings) if isinstance(self.settings, dict) else {}
-        updated["use_scoreboard"] = bool(value)
-        self.settings = updated
 
 
 CommunityPreset = CommunityGamePreset

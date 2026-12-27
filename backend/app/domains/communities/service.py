@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, time
@@ -131,6 +130,7 @@ class CommunitiesService:
             chat_id=community.chat_id,
             chat_type=community.chat_type,
             title=community.title,
+            use_scoreboard=bool(getattr(community, "use_scoreboard", False)),
             is_active=community.is_active,
             created_at=community.created_at,
             updated_at=community.updated_at,
@@ -188,6 +188,7 @@ class CommunitiesService:
                     chat_id=comm.chat_id,
                     chat_type=comm.chat_type,
                     title=comm.title,
+                    use_scoreboard=bool(getattr(comm, "use_scoreboard", False)),
                     is_active=comm.is_active,
                     created_at=comm.created_at,
                     updated_at=comm.updated_at,
@@ -225,6 +226,7 @@ class CommunitiesService:
                 chat_id=data.chat_id,
                 title=cleaned_title,
                 chat_type=cleaned_chat_type,
+                use_scoreboard=bool(data.use_scoreboard),
             )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
@@ -251,6 +253,7 @@ class CommunitiesService:
             community = await self.repo.update_community(
                 community,
                 title=cleaned_title,
+                use_scoreboard=data.use_scoreboard,
                 is_active=data.is_active,
             )
             return await self._flush_or_commit_and_refresh(community)
@@ -316,8 +319,6 @@ class CommunitiesService:
         payload: CommunityPresetUpsertRequest,
         preset_id: UUID | None = None,
     ) -> dict[str, Any]:
-        merged_settings = dict(payload.settings or {})
-        merged_settings["use_scoreboard"] = bool(payload.use_scoreboard)
         params: dict[str, Any] = {
             "community_id": community_id,
             "name": (payload.name or "Основной пресет").strip() or "Основной пресет",
@@ -329,8 +330,6 @@ class CommunitiesService:
             "game_day_weekday": payload.game_day_weekday,
             "organizer_name": (payload.organizer_name or "").strip(),
             "payment_details": (payload.payment_details or "").strip(),
-            "use_scoreboard": bool(payload.use_scoreboard),
-            "settings": json.dumps(merged_settings),
             "is_default": bool(payload.is_default),
         }
         if preset_id is not None:
@@ -355,7 +354,9 @@ class CommunitiesService:
         community_id: UUID,
         tg_user_id: int,
         payload: CommunityPresetUpsertRequest,
+        idempotency_key: str | None = None,
     ) -> CommunityPresetResponse:
+        _ = idempotency_key
         await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
@@ -384,7 +385,6 @@ class CommunitiesService:
                             game_day_weekday,
                             organizer_name,
                             payment_details,
-                            settings,
                             is_default
                         )
                         VALUES (
@@ -398,7 +398,6 @@ class CommunitiesService:
                             :game_day_weekday,
                             :organizer_name,
                             :payment_details,
-                            CAST(:settings AS jsonb),
                             :is_default
                         )
                         RETURNING {_PRESET_COLUMNS}
@@ -424,7 +423,9 @@ class CommunitiesService:
         preset_id: UUID,
         tg_user_id: int,
         payload: CommunityPresetUpsertRequest,
+        idempotency_key: str | None = None,
     ) -> CommunityPresetResponse:
+        _ = idempotency_key
         await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
@@ -453,7 +454,6 @@ class CommunitiesService:
                             game_day_weekday = :game_day_weekday,
                             organizer_name = :organizer_name,
                             payment_details = :payment_details,
-                            settings = CAST(:settings AS jsonb),
                             is_default = :is_default,
                             updated_at = timezone('utc'::text, now())
                         WHERE id = :preset_id AND community_id = :community_id
@@ -519,12 +519,11 @@ class CommunitiesService:
         community_id: UUID,
         tg_user_id: int,
         payload: CommunityPresetUpsertRequest,
+        idempotency_key: str | None = None,
     ) -> CommunityPresetResponse:
+        _ = idempotency_key
         await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
-
-        merged_settings = dict(payload.settings or {})
-        merged_settings["use_scoreboard"] = bool(payload.use_scoreboard)
 
         try:
             preset = await self.repo.upsert_default_preset(
@@ -539,7 +538,6 @@ class CommunitiesService:
                 organizer_name=payload.organizer_name,
                 payment_details=payload.payment_details,
                 use_scoreboard=bool(payload.use_scoreboard),
-                settings=merged_settings,
                 is_default=bool(payload.is_default),
             )
             persisted = await self._flush_or_commit_and_refresh(preset)

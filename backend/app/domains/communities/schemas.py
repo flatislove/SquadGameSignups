@@ -85,6 +85,7 @@ class CommunityCreateRequest(BaseModel):
     chat_id: int = Field(..., ne=0)
     chat_type: str = Field(default="group", min_length=1, max_length=32)
     title: str = Field(..., min_length=1, max_length=128)
+    use_scoreboard: bool = False
 
     @field_validator("chat_type", mode="before")
     @classmethod
@@ -96,6 +97,7 @@ class CommunityUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     title: str | None = Field(default=None, min_length=1, max_length=128)
+    use_scoreboard: bool | None = None
     is_active: bool | None = None
 
 
@@ -119,6 +121,7 @@ class CommunityResponse(BaseModel):
     chat_id: int
     chat_type: str
     title: str
+    use_scoreboard: bool = False
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -143,8 +146,7 @@ class CommunityPresetUpsertRequest(BaseModel):
     organizer_name: str = Field(default="", max_length=128)
     payment_details: str = Field(default="", max_length=512)
     use_scoreboard: bool = False
-    settings: dict[str, Any] = Field(default_factory=dict)
-    is_default: bool = True
+    is_default: bool = False
 
     @field_validator("name", mode="before")
     @classmethod
@@ -163,25 +165,14 @@ class CommunityPresetUpsertRequest(BaseModel):
     def _validate_entry_fee(cls, v: object) -> Decimal:
         return _parse_decimal_fee(v)
 
-    @field_validator("settings", mode="before")
-    @classmethod
-    def _validate_settings(cls, v: object) -> dict[str, Any]:
-        return dict(v) if isinstance(v, dict) else {}
-
     @model_validator(mode="after")
-    def _validate_time_range_and_settings(self) -> CommunityPresetUpsertRequest:
+    def _validate_time_range(self) -> CommunityPresetUpsertRequest:
         if (
             self.default_start_time is not None
             and self.default_end_time is not None
             and self.default_end_time <= self.default_start_time
         ):
             raise ValueError("default_end_time must be greater than default_start_time")
-
-        merged = dict(self.settings)
-        if "use_scoreboard" in merged:
-            self.use_scoreboard = bool(merged["use_scoreboard"])
-        merged["use_scoreboard"] = bool(self.use_scoreboard)
-        self.settings = merged
         return self
 
 
@@ -200,8 +191,7 @@ class CommunityPresetResponse(BaseModel):
     organizer_name: str = ""
     payment_details: str = ""
     use_scoreboard: bool = False
-    settings: dict[str, Any] = Field(default_factory=dict)
-    is_default: bool = True
+    is_default: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -221,28 +211,13 @@ class CommunityPresetResponse(BaseModel):
                 "game_day_weekday": getattr(obj, "game_day_weekday", None),
                 "organizer_name": getattr(obj, "organizer_name", "") or "",
                 "payment_details": getattr(obj, "payment_details", "") or "",
-                "use_scoreboard": getattr(obj, "use_scoreboard", False),
-                "settings": getattr(obj, "settings", None) or {},
-                "is_default": bool(getattr(obj, "is_default", True)),
+                "use_scoreboard": bool(getattr(obj, "use_scoreboard", False)),
+                "is_default": bool(getattr(obj, "is_default", False)),
             }
-
-        settings_dict = dict(raw.get("settings") or {})
-        raw_use_scoreboard = raw.get("use_scoreboard")
-        if isinstance(raw_use_scoreboard, bool):
-            use_scoreboard = raw_use_scoreboard
-        elif isinstance(settings_dict.get("use_scoreboard"), bool):
-            use_scoreboard = settings_dict["use_scoreboard"]
-        else:
-            use_scoreboard = bool(
-                raw_use_scoreboard
-                if raw_use_scoreboard is not None
-                else settings_dict.get("use_scoreboard", False)
-            )
-        settings_dict["use_scoreboard"] = use_scoreboard
 
         raw["default_entry_fee"] = _normalize_decimal_number(raw.get("default_entry_fee"))
         raw["default_start_time"] = _format_time_hhmm(raw.get("default_start_time"))
         raw["default_end_time"] = _format_time_hhmm(raw.get("default_end_time"))
-        raw["use_scoreboard"] = use_scoreboard
-        raw["settings"] = settings_dict
+        raw["use_scoreboard"] = bool(raw.get("use_scoreboard", False))
+        raw["is_default"] = bool(raw.get("is_default", False))
         return raw

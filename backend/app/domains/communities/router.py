@@ -28,7 +28,9 @@ def _get_bot(request: Request) -> Any | None:
     return getattr(request.app.state, "bot", None)
 
 
-def _to_time(value: Any, fallback: time, field_name: str) -> time:
+def _parse_time_value(value: Any, field_name: str) -> time | None:
+    if value is None:
+        return None
     if isinstance(value, time):
         return value
     if isinstance(value, datetime):
@@ -36,7 +38,7 @@ def _to_time(value: Any, fallback: time, field_name: str) -> time:
     if isinstance(value, str):
         cleaned = value.strip()
         if not cleaned:
-            return fallback
+            return None
         parts = cleaned.split(":")
         if len(parts) == 2:
             cleaned = f"{cleaned}:00"
@@ -47,24 +49,33 @@ def _to_time(value: Any, fallback: time, field_name: str) -> time:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Invalid time format for {field_name}",
             ) from exc
-    return fallback
-
-
-def _normalize_payload_times(payload: CommunityPresetUpsertRequest) -> CommunityPresetUpsertRequest:
-    return payload.model_copy(
-        update={
-            "default_start_time": _to_time(
-                payload.default_start_time,
-                time(19, 0),
-                "default_start_time",
-            ),
-            "default_end_time": _to_time(
-                payload.default_end_time,
-                time(22, 0),
-                "default_end_time",
-            ),
-        }
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=f"Invalid time format for {field_name}",
     )
+
+
+def _normalize_payload_times(
+    payload: CommunityPresetUpsertRequest,
+    *,
+    apply_defaults: bool,
+) -> CommunityPresetUpsertRequest:
+    start_parsed = _parse_time_value(payload.default_start_time, "default_start_time")
+    end_parsed = _parse_time_value(payload.default_end_time, "default_end_time")
+
+    updates: dict[str, Any] = {}
+    if apply_defaults:
+        updates["default_start_time"] = start_parsed if start_parsed is not None else time(19, 0)
+        updates["default_end_time"] = end_parsed if end_parsed is not None else time(22, 0)
+    else:
+        if "default_start_time" in payload.model_fields_set:
+            updates["default_start_time"] = start_parsed
+        if "default_end_time" in payload.model_fields_set:
+            updates["default_end_time"] = end_parsed
+
+    if not updates:
+        return payload
+    return payload.model_copy(update=updates)
 
 
 @router.get("", response_model=list[AccessibleCommunityResponse])
@@ -147,12 +158,13 @@ async def upsert_default_community_preset(
     session: AsyncSession = Depends(get_db_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> CommunityPresetResponse:
-    _ = idempotency_key
     service = CommunitiesService(session, bot=_get_bot(request))
+    normalized = _normalize_payload_times(payload, apply_defaults=True)
     return await service.upsert_default_preset(
         community_id,
         tg_user_id,
-        _normalize_payload_times(payload),
+        normalized,
+        idempotency_key=idempotency_key,
     )
 
 
@@ -180,9 +192,14 @@ async def create_community_preset(
     session: AsyncSession = Depends(get_db_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> CommunityPresetResponse:
-    _ = idempotency_key
     service = CommunitiesService(session, bot=_get_bot(request))
-    return await service.create_preset(community_id, tg_user_id, _normalize_payload_times(payload))
+    normalized = _normalize_payload_times(payload, apply_defaults=True)
+    return await service.create_preset(
+        community_id,
+        tg_user_id,
+        normalized,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.patch("/{community_id}/presets/{preset_id}", response_model=CommunityPresetResponse)
@@ -195,13 +212,14 @@ async def update_community_preset(
     session: AsyncSession = Depends(get_db_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> CommunityPresetResponse:
-    _ = idempotency_key
     service = CommunitiesService(session, bot=_get_bot(request))
+    normalized = _normalize_payload_times(payload, apply_defaults=False)
     return await service.update_preset(
         community_id,
         preset_id,
         tg_user_id,
-        _normalize_payload_times(payload),
+        normalized,
+        idempotency_key=idempotency_key,
     )
 
 

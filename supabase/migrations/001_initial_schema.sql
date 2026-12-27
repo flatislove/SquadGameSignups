@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS public.community_game_presets (
     game_day_weekday smallint CHECK (game_day_weekday BETWEEN 0 AND 6),
     organizer_name text NOT NULL DEFAULT '',
     payment_details text NOT NULL DEFAULT '',
-    is_default boolean NOT NULL DEFAULT true,
+    is_default boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT chk_community_presets_time_range CHECK (
@@ -188,10 +188,38 @@ ALTER TABLE public.community_game_presets
     DROP COLUMN IF EXISTS settings,
     ADD COLUMN IF NOT EXISTS default_entry_fee numeric(12, 2) NOT NULL DEFAULT 0.00,
     ADD COLUMN IF NOT EXISTS organizer_name text NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS payment_details text NOT NULL DEFAULT '';
+    ADD COLUMN IF NOT EXISTS payment_details text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS is_default boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.community_game_presets
+    ALTER COLUMN is_default SET DEFAULT false;
+
+WITH ranked_defaults AS (
+    SELECT
+        id,
+        row_number() OVER (
+            PARTITION BY community_id
+            ORDER BY updated_at DESC, created_at DESC, id DESC
+        ) AS rn
+    FROM public.community_game_presets
+    WHERE is_default = true
+)
+UPDATE public.community_game_presets p
+SET is_default = false
+FROM ranked_defaults r
+WHERE p.id = r.id
+  AND r.rn > 1;
 
 CREATE INDEX IF NOT EXISTS ix_community_game_presets_community_id
     ON public.community_game_presets (community_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_community_game_presets_one_default
+    ON public.community_game_presets (community_id)
+    WHERE is_default = true;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_community_game_presets_community_name
+    ON public.community_game_presets (community_id, lower(btrim(name)))
+    WHERE btrim(name) <> '';
 
 -- ============================================================================
 -- 4. PLAYERS, GROUP DEPOSITS, SIGNUP BANS & TRUESKILL RATINGS
@@ -319,6 +347,7 @@ CREATE TABLE IF NOT EXISTS public.announcements (
     target_chat_id bigint NOT NULL,
     status public.announcement_status NOT NULL DEFAULT 'draft',
     publish_mode public.announcement_publish_mode NOT NULL DEFAULT 'immediate',
+    publish_at timestamptz,
     published_messages jsonb NOT NULL DEFAULT '[]'::jsonb,
     published_at timestamptz,
     created_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
@@ -328,8 +357,16 @@ CREATE TABLE IF NOT EXISTS public.announcements (
 
 ALTER TABLE public.announcements
     ADD COLUMN IF NOT EXISTS target_chat_id bigint,
+    ADD COLUMN IF NOT EXISTS publish_at timestamptz,
     ADD COLUMN IF NOT EXISTS published_at timestamptz,
     DROP COLUMN IF EXISTS target_chat_ids;
+
+UPDATE public.announcements a
+SET publish_at = g.publish_at
+FROM public.games g
+WHERE a.game_id = g.id
+  AND a.publish_at IS NULL
+  AND g.publish_at IS NOT NULL;
 
 UPDATE public.announcements
 SET published_at = COALESCE(published_at, updated_at, created_at)
@@ -714,5 +751,3 @@ END
 $$;
 
 COMMIT;
-
-NOTIFY pgrst, 'reload schema';

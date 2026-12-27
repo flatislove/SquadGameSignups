@@ -49,18 +49,15 @@ def map_member_to_community_role(member: object) -> CommunityRole | None:
 
 def normalize_telegram_role(status: str | CommunityRole | None) -> TelegramGroupRole | None:
     if isinstance(status, CommunityRole):
-        value = status.value
-    elif isinstance(status, str):
-        value = status.strip().lower()
-    else:
-        value = None
-
-    if value == CommunityRole.CREATOR.value:
-        return "creator"
-    if value == CommunityRole.ADMINISTRATOR.value:
-        return "administrator"
-    if value in {CommunityRole.MEMBER.value, "restricted"}:
-        return "member"
+        return status.value
+    if isinstance(status, str):
+        cleaned = status.strip().lower()
+        if cleaned == CommunityRole.CREATOR.value:
+            return "creator"
+        if cleaned == CommunityRole.ADMINISTRATOR.value:
+            return "administrator"
+        if cleaned == CommunityRole.MEMBER.value:
+            return "member"
     return None
 
 
@@ -70,29 +67,68 @@ def is_admin_telegram_role(role: TelegramGroupRole | CommunityRole | str | None)
     return normalize_telegram_role(role) in {"creator", "administrator"}
 
 
+def _is_non_member_telegram_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "user not found",
+            "member not found",
+            "chat not found",
+            "bot is not a member",
+            "kicked",
+            "forbidden",
+        )
+    )
+
+
 async def resolve_community_role(
     bot: Any | None,
     *,
     chat_id: int,
     tg_user_id: int,
 ) -> CommunityRole | None:
-    if bot is None or not int(chat_id) or int(tg_user_id) <= 0:
+    if bot is None:
         return None
     try:
-        member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(tg_user_id))
-    except (TelegramForbiddenError, TelegramBadRequest) as exc:
+        parsed_chat_id = int(chat_id)
+        parsed_user_id = int(tg_user_id)
+    except (TypeError, ValueError):
+        return None
+    if parsed_chat_id == 0 or parsed_user_id <= 0:
+        return None
+
+    try:
+        member = await bot.get_chat_member(chat_id=parsed_chat_id, user_id=parsed_user_id)
+    except TelegramForbiddenError as exc:
         logger.debug(
-            "Telegram rejected get_chat_member for chat_id=%s tg_user_id=%s: %s",
-            chat_id,
-            tg_user_id,
+            "Telegram forbidden get_chat_member for chat_id=%s tg_user_id=%s: %s",
+            parsed_chat_id,
+            parsed_user_id,
             exc,
         )
         return None
+    except TelegramBadRequest as exc:
+        if _is_non_member_telegram_error(exc):
+            logger.debug(
+                "Telegram non-member get_chat_member for chat_id=%s tg_user_id=%s: %s",
+                parsed_chat_id,
+                parsed_user_id,
+                exc,
+            )
+            return None
+        logger.warning(
+            "Telegram BadRequest in get_chat_member for chat_id=%s tg_user_id=%s: %s",
+            parsed_chat_id,
+            parsed_user_id,
+            exc,
+        )
+        raise
     except Exception:
         logger.warning(
             "Unexpected error while resolving role for chat_id=%s tg_user_id=%s",
-            chat_id,
-            tg_user_id,
+            parsed_chat_id,
+            parsed_user_id,
             exc_info=True,
         )
         return None

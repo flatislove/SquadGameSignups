@@ -11,7 +11,6 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
-    ForeignKeyConstraint,
     Text,
     Time,
     UniqueConstraint,
@@ -213,18 +212,6 @@ class GameSignup(Base):
     __tablename__ = "game_signups"
     __table_args__ = (
         UniqueConstraint("id", "game_id", name="uq_game_signups_id_game"),
-        ForeignKeyConstraint(
-            ["game_id", "community_id"],
-            ["games.id", "games.community_id"],
-            name="fk_game_signups_game_community",
-            ondelete="CASCADE",
-        ),
-        ForeignKeyConstraint(
-            ["player_id", "community_id"],
-            ["players.id", "players.community_id"],
-            name="fk_game_signups_player_community",
-            ondelete="CASCADE",
-        ),
         {"extend_existing": True},
     )
 
@@ -236,16 +223,13 @@ class GameSignup(Base):
     )
     game_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        index=True,
-        nullable=False,
-    )
-    community_id: Mapped[uuid.UUID] = mapped_column(
-        PG_UUID(as_uuid=True),
+        ForeignKey("games.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
     player_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
+        ForeignKey("players.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )

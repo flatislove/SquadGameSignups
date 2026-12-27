@@ -466,7 +466,15 @@ class SignupsRepository:
         *,
         late_cancel_penalty: bool = False,
     ) -> int:
-        _ = late_cancel_penalty
+        now = utc_now()
+        values: dict[str, Any] = {
+            "signup_status": SignupStatus.CANCELLED.value,
+            "cancelled_at": now,
+            "updated_at": now,
+        }
+        if hasattr(GameSignupModel, "late_cancel"):
+            values["late_cancel"] = bool(late_cancel_penalty)
+
         stmt = (
             update(GameSignupModel)
             .where(
@@ -474,10 +482,7 @@ class SignupsRepository:
                 GameSignupModel.player_id == player_id,
                 GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
-            .values(
-                signup_status=SignupStatus.CANCELLED.value,
-                updated_at=utc_now(),
-            )
+            .values(**values)
         )
         result = await self.session.execute(stmt)
         return result.rowcount or 0

@@ -125,10 +125,10 @@ class GameSignupResponse(BaseModel):
 
     id: uuid.UUID
     game_id: uuid.UUID
-    community_id: uuid.UUID
+    community_id: uuid.UUID | None = None
     player_id: uuid.UUID
-    signup_status: SignupStatus | str = SignupStatus.CONFIRMED.value
-    payment_status: PaymentStatus | str = PaymentStatus.UNPAID.value
+    signup_status: SignupStatus = SignupStatus.CONFIRMED
+    payment_status: PaymentStatus = PaymentStatus.UNPAID
     receipt_link: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
@@ -149,7 +149,7 @@ class GameResponse(BaseModel):
     player_limit: int = 18
     organizer_name: str = ""
     payment_details: str = ""
-    status: GameStatus | str = GameStatus.OPEN.value
+    status: GameStatus = GameStatus.OPEN
     publish_at: datetime | None = None
     is_editing_closed: bool = False
     rating_recalculated: bool = False

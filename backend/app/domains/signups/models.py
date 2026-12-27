@@ -17,7 +17,16 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.session import Base
-from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
+from backend.app.domains.games.models import (
+    GameStatus,
+    PaymentStatus,
+    RefundResolutionType,
+    SignupStatus,
+    game_status_enum,
+    payment_status_enum,
+    refund_resolution_enum,
+    signup_status_enum,
+)
 from backend.app.domains.venues.models import Venue as VenueReadModel
 
 NOT_STARTED_GAME_STATUSES: frozenset[str] = frozenset({
@@ -36,40 +45,6 @@ NON_SIGNUP_GAME_STATUSES: frozenset[str] = frozenset({
 def _utc_now_expr():
     return text("timezone('utc'::text, now())")
 
-
-signup_status_enum = PG_ENUM(
-    SignupStatus.CONFIRMED.value,
-    SignupStatus.RESERVE.value,
-    SignupStatus.SUGGESTED.value,
-    SignupStatus.CANCELLED.value,
-    name="signup_status",
-    schema="public",
-    create_type=False,
-)
-
-payment_status_enum = PG_ENUM(
-    PaymentStatus.UNPAID.value,
-    PaymentStatus.PENDING.value,
-    PaymentStatus.APPROVED.value,
-    PaymentStatus.REJECTED.value,
-    PaymentStatus.REFUND_PENDING.value,
-    PaymentStatus.REFUNDED.value,
-    name="payment_status",
-    schema="public",
-    create_type=False,
-)
-
-game_status_enum = PG_ENUM(
-    GameStatus.DRAFT.value,
-    GameStatus.SCHEDULED.value,
-    GameStatus.OPEN.value,
-    GameStatus.LIVE.value,
-    GameStatus.CLOSED.value,
-    GameStatus.CANCELLED.value,
-    name="game_status",
-    schema="public",
-    create_type=False,
-)
 
 community_role_enum = PG_ENUM(
     "creator",
@@ -93,6 +68,10 @@ class GameSignupModel(Base):
     )
     game_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     player_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    suggested_by_player_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+    )
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,
         nullable=False,
@@ -104,6 +83,36 @@ class GameSignupModel(Base):
         nullable=False,
         default=PaymentStatus.UNPAID.value,
         server_default=text("'unpaid'"),
+    )
+    paid_via_deposit: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    late_cancel: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    refund_resolution: Mapped[str] = mapped_column(
+        refund_resolution_enum,
+        nullable=False,
+        default=RefundResolutionType.PENDING.value,
+        server_default=text("'pending'"),
+    )
+    refund_resolved_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+    )
+    refund_resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -200,6 +209,12 @@ class CommunityReadModel(Base):
     )
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    use_scoreboard: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

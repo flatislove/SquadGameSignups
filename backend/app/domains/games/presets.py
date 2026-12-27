@@ -1,27 +1,15 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import NotFoundError
-
-_PRESET_RETURNING_COLUMNS = """
-    id,
-    community_id,
-    name,
-    default_player_limit,
-    default_entry_fee,
-    default_start_time,
-    default_end_time,
-    default_venue_id,
-    game_day_weekday,
-    organizer_name,
-    payment_details,
-    is_default
-"""
 
 _PRESET_COLUMNS = """
     p.id,
@@ -52,6 +40,18 @@ def _as_optional_int(value: Any) -> int | None:
         return None
 
 
+def _as_optional_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value if value.is_finite() else None
+    try:
+        parsed = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
+
+
 def _normalize_preset_row(
     row: Any,
     *,
@@ -66,6 +66,7 @@ def _normalize_preset_row(
         item["default_venue_id"] = _as_uuid(item["default_venue_id"])
 
     item["default_player_limit"] = _as_optional_int(item.get("default_player_limit"))
+    item["default_entry_fee"] = _as_optional_decimal(item.get("default_entry_fee"))
     weekday = _as_optional_int(item.get("game_day_weekday"))
     item["game_day_weekday"] = weekday if weekday is not None and 0 <= weekday <= 6 else None
 
@@ -86,24 +87,24 @@ def _normalize_preset_row(
     return item
 
 
+def _uuid_array_param(name: str, values: list[UUID]):
+    return bindparam(name, value=values, type_=PG_ARRAY(PG_UUID(as_uuid=True)))
+
+
 async def _load_scoreboard_flags(
     session: AsyncSession,
     community_ids: list[UUID],
 ) -> dict[UUID, bool]:
     if not community_ids:
         return {}
-    rows = (
-        await session.execute(
-            text(
-                """
-                SELECT id, use_scoreboard
-                FROM public.communities
-                WHERE id = ANY(:community_ids)
-                """
-            ),
-            {"community_ids": community_ids},
-        )
-    ).mappings().all()
+    stmt = text(
+        """
+        SELECT id, use_scoreboard
+        FROM public.communities
+        WHERE id = ANY(:community_ids)
+        """
+    ).bindparams(_uuid_array_param("community_ids", community_ids))
+    rows = (await session.execute(stmt)).mappings().all()
     return {
         _as_uuid(row["id"]): bool(row.get("use_scoreboard", False))
         for row in rows
@@ -197,19 +198,15 @@ async def load_presets_by_community(
     unique_community_ids = list(dict.fromkeys(_as_uuid(cid) for cid in community_ids))
     scoreboard_by_community = await _load_scoreboard_flags(session, unique_community_ids)
 
-    rows = (
-        await session.execute(
-            text(
-                f"""
-                SELECT {_PRESET_COLUMNS}
-                FROM public.community_game_presets p
-                WHERE p.community_id = ANY(:community_ids)
-                ORDER BY p.is_default DESC, p.name ASC, p.id ASC
-                """
-            ),
-            {"community_ids": unique_community_ids},
-        )
-    ).mappings().all()
+    stmt = text(
+        f"""
+        SELECT {_PRESET_COLUMNS}
+        FROM public.community_game_presets p
+        WHERE p.community_id = ANY(:community_ids)
+        ORDER BY p.is_default DESC, p.name ASC, p.id ASC
+        """
+    ).bindparams(_uuid_array_param("community_ids", unique_community_ids))
+    rows = (await session.execute(stmt)).mappings().all()
 
     by_id: dict[UUID, dict[str, Any]] = {}
     default_by_community: dict[UUID, dict[str, Any]] = {}

@@ -19,7 +19,7 @@ from backend.app.domains.communities.telegram_roles import (
     normalize_telegram_role,
     resolve_telegram_group_role,
 )
-from backend.app.domains.games.models import GameStatus, SignupStatus
+from backend.app.domains.games.models import GameStatus, PaymentStatus, SignupStatus
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.admin_service import SignupAdminService
@@ -470,7 +470,7 @@ class SignupsService:
             game_id=game.id,
             community_id=community.id,
             player_id=target_player.id,
-            target_status="suggested",
+            target_status=SignupStatus.SUGGESTED.value,
             suggested_by_player_id=suggester.id,
         )
         await self.notifier.enqueue_outbox_event(
@@ -549,6 +549,10 @@ class SignupsService:
                                 refund_resolution = CASE
                                     WHEN :was_paid THEN 'pending'::public.refund_resolution_type
                                     ELSE refund_resolution
+                                END,
+                                payment_status = CASE
+                                    WHEN :was_paid THEN :refund_pending::public.payment_status
+                                    ELSE payment_status
                                 END
                             WHERE id = :signup_id
                         """),
@@ -557,6 +561,7 @@ class SignupsService:
                             "cancelled_at": now_utc,
                             "late_cancel": is_late,
                             "was_paid": was_paid,
+                            "refund_pending": PaymentStatus.REFUND_PENDING.value,
                         },
                     )
             except Exception:

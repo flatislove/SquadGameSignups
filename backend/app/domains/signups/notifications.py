@@ -54,7 +54,7 @@ class SignupNotifier:
                         VALUES (
                             :event_type,
                             'game',
-                            :aggregate_id,
+                            CAST(:aggregate_id AS uuid),
                             CAST(:payload AS jsonb),
                             'pending',
                             timezone('utc'::text, now())
@@ -108,12 +108,12 @@ class SignupNotifier:
                     SELECT DISTINCT COALESCE(p.telegram_id, u.telegram_id) AS tg_id
                     FROM public.players p
                     LEFT JOIN public.users u ON u.id = p.user_id
-                    WHERE p.community_id = :community_id
+                    WHERE p.community_id = CAST(:community_id AS uuid)
                       AND p.is_active = true
                       AND p.role IN ('creator', 'administrator')
                       AND COALESCE(p.telegram_id, u.telegram_id) IS NOT NULL
                 """),
-                {"community_id": community_id},
+                {"community_id": str(community_id)},
             )
         ).mappings().all()
 

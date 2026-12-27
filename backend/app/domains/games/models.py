@@ -70,6 +70,12 @@ class PaymentStatus(str, enum.Enum):
     REFUNDED = "refunded"
 
 
+class RefundResolutionType(str, enum.Enum):
+    PENDING = "pending"
+    DEPOSIT = "deposit"
+    CASH = "cash"
+
+
 game_status_enum = PG_ENUM(
     GameStatus.DRAFT.value,
     GameStatus.SCHEDULED.value,
@@ -100,6 +106,15 @@ payment_status_enum = PG_ENUM(
     PaymentStatus.REFUND_PENDING.value,
     PaymentStatus.REFUNDED.value,
     name="payment_status",
+    schema="public",
+    create_type=False,
+)
+
+refund_resolution_enum = PG_ENUM(
+    RefundResolutionType.PENDING.value,
+    RefundResolutionType.DEPOSIT.value,
+    RefundResolutionType.CASH.value,
+    name="refund_resolution_type",
     schema="public",
     create_type=False,
 )
@@ -239,6 +254,11 @@ class GameSignup(Base):
         index=True,
         nullable=False,
     )
+    suggested_by_player_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("players.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,
         default=SignupStatus.CONFIRMED.value,
@@ -250,6 +270,37 @@ class GameSignup(Base):
         default=PaymentStatus.UNPAID.value,
         server_default=text("'unpaid'"),
         nullable=False,
+    )
+    paid_via_deposit: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    late_cancel: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
+    refund_resolution: Mapped[str] = mapped_column(
+        refund_resolution_enum,
+        default=RefundResolutionType.PENDING.value,
+        server_default=text("'pending'"),
+        nullable=False,
+    )
+    refund_resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    refund_resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

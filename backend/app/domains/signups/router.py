@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
+import sqlalchemy as sa
 from fastapi import (
     APIRouter,
     Body,
@@ -17,13 +19,14 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth_deps import get_current_tg_user_id
 from backend.app.core.errors import AppError, NotFoundError
 from backend.app.db.session import get_db_session
 from backend.app.domains.finance.service import MAX_RECEIPT_FILE_BYTES, FinanceService
+from backend.app.domains.games.presets import load_presets_by_community
+from backend.app.domains.signups.formatters import parse_decimal_or_default
 from backend.app.domains.signups.schemas import (
     AdminAddPlayerSignupRequest,
     PaymentStatusChangeRequest,
@@ -35,6 +38,8 @@ from backend.app.domains.signups.schemas import (
 from backend.app.domains.signups.service import SignupsService
 
 router = APIRouter(prefix="/signups", tags=["signups"])
+
+_DEFAULT_ENTRY_FEE = Decimal("0.00")
 
 
 class SignupEntryPatchRequest(BaseModel):
@@ -56,6 +61,7 @@ class ReceiptConfirmRequest(BaseModel):
     mode: Literal["game", "deposit"] = "game"
     signup_id: UUID | None = None
     target_player_id: UUID | None = None
+    community_id: UUID | None = None
     amount: float | None = None
     receipt_number: str | None = None
     raw_text: str | None = None
@@ -106,6 +112,23 @@ async def _read_receipt_upload(file: UploadFile) -> tuple[str, bytes]:
     return raw_filename, raw_bytes
 
 
+async def _resolve_game_entry_fee(
+    session: AsyncSession,
+    *,
+    community_id: UUID,
+    preset_id: UUID | None,
+) -> Decimal:
+    presets_by_id, default_presets_by_community = await load_presets_by_community(
+        session,
+        [community_id],
+    )
+    preset = presets_by_id.get(preset_id) if preset_id is not None else None
+    if preset is None:
+        preset = default_presets_by_community.get(community_id)
+    raw_fee = preset.get("default_entry_fee") if preset else None
+    return parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
+
+
 async def _resolve_signup_target(
     session: AsyncSession,
     *,
@@ -114,16 +137,16 @@ async def _resolve_signup_target(
     signup_id: UUID | None,
     target_player_id: UUID | None,
     community_id: UUID | None,
-) -> tuple[UUID, UUID, UUID | None]:
+) -> tuple[UUID, UUID, UUID | None, UUID | None]:
     games_tbl = sa.table(
         "games",
         sa.column("id"),
         sa.column("community_id"),
-        sa.column("entry_fee"),
+        sa.column("preset_id"),
     )
     game_row = (
         await session.execute(
-            sa.select(games_tbl.c.id, games_tbl.c.community_id, games_tbl.c.entry_fee)
+            sa.select(games_tbl.c.id, games_tbl.c.community_id, games_tbl.c.preset_id)
             .where(games_tbl.c.id == game_id)
             .limit(1)
         )
@@ -131,7 +154,8 @@ async def _resolve_signup_target(
     if game_row is None:
         raise NotFoundError("Game not found")
 
-    resolved_community_id = community_id or game_row["community_id"]
+    resolved_community_id = UUID(str(community_id or game_row["community_id"]))
+    preset_id = UUID(str(game_row["preset_id"])) if game_row["preset_id"] is not None else None
 
     players_tbl = sa.table(
         "players",
@@ -178,8 +202,7 @@ async def _resolve_signup_target(
         if signup_row is not None:
             resolved_signup_id = UUID(str(signup_row["id"]))
 
-    entry_fee = float(game_row["entry_fee"] or 0.0)
-    return UUID(str(resolved_community_id)), resolved_player_id, resolved_signup_id
+    return resolved_community_id, resolved_player_id, resolved_signup_id, preset_id
 
 
 async def get_current_user(
@@ -223,7 +246,7 @@ async def pay_game_from_deposit(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    community_id, player_id, signup_id = await _resolve_signup_target(
+    community_id, player_id, signup_id, preset_id = await _resolve_signup_target(
         session,
         game_id=game_id,
         tg_user_id=current_user.telegram_id,
@@ -231,13 +254,12 @@ async def pay_game_from_deposit(
         target_player_id=payload.target_player_id,
         community_id=payload.community_id,
     )
-    games_tbl = sa.table("games", sa.column("id"), sa.column("entry_fee"))
-    game_row = (
-        await session.execute(
-            sa.select(games_tbl.c.entry_fee).where(games_tbl.c.id == game_id).limit(1)
-        )
-    ).mappings().first()
-    amount = float((game_row or {}).get("entry_fee") or 0.0)
+    entry_fee = await _resolve_game_entry_fee(
+        session,
+        community_id=community_id,
+        preset_id=preset_id,
+    )
+    amount = float(entry_fee)
     if amount <= 0:
         raise AppError(
             "INVALID_ENTRY_FEE",
@@ -316,13 +338,13 @@ async def confirm_game_receipt(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    community_id, player_id, signup_id = await _resolve_signup_target(
+    community_id, player_id, signup_id, _ = await _resolve_signup_target(
         session,
         game_id=game_id,
         tg_user_id=current_user.telegram_id,
         signup_id=payload.signup_id,
         target_player_id=payload.target_player_id,
-        community_id=None,
+        community_id=payload.community_id,
     )
     finance = FinanceService(session, bot=_get_bot_from_request(request))
     await finance.communities_service.ensure_member(community_id, current_user.telegram_id)

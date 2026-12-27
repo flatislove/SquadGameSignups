@@ -101,7 +101,7 @@ class SignupAdminService:
                         VALUES (
                             'announcement.refresh',
                             'game',
-                            :game_id,
+                            CAST(:game_id AS uuid),
                             CAST(:payload AS jsonb),
                             'pending',
                             timezone('utc'::text, now())
@@ -251,13 +251,29 @@ class SignupAdminService:
         if signup.signup_status == SignupStatus.CANCELLED.value:
             raise ConflictError("Нельзя изменить статус отменённой записи")
 
-        if signup_status not in {SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value}:
-            raise ConflictError("Статус записи может быть только 'confirmed' или 'reserve'")
+        normalized_status = str(signup_status or "").strip().lower()
+        allowed_statuses = {
+            SignupStatus.CONFIRMED.value,
+            SignupStatus.RESERVE.value,
+            SignupStatus.SUGGESTED.value,
+            SignupStatus.CANCELLED.value,
+        }
+        if normalized_status not in allowed_statuses:
+            raise ConflictError("Недопустимый статус записи")
 
         before_counts = await self._get_signup_counts(game.id)
         was_confirmed = signup.signup_status == SignupStatus.CONFIRMED.value
-        await self.repo.update_signup_status(game.id, signup_id, signup_status)
-        if was_confirmed and signup_status == SignupStatus.RESERVE.value and self._on_promote_reserve:
+
+        if normalized_status == SignupStatus.CANCELLED.value:
+            await self.repo.cancel_signup(game.id, signup.player_id)
+        else:
+            await self.repo.update_signup_status(game.id, signup_id, normalized_status)
+
+        if was_confirmed and normalized_status in {
+            SignupStatus.RESERVE.value,
+            SignupStatus.SUGGESTED.value,
+            SignupStatus.CANCELLED.value,
+        } and self._on_promote_reserve:
             await self._on_promote_reserve(
                 game=game,
                 community=community,

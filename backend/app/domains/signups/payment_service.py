@@ -18,13 +18,14 @@ from backend.app.domains.finance.models import (
     PlayerGroupDeposits,
 )
 from backend.app.domains.finance.service import FinanceService
-from backend.app.domains.games.models import PaymentStatus
+from backend.app.domains.games.models import PaymentStatus, RefundResolutionType
 from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.signups.repository import SignupsRepository
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+_ALLOWED_PAYMENT_STATUSES = frozenset(item.value for item in PaymentStatus)
 
 
 def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
@@ -255,6 +256,7 @@ class SignupPaymentService:
             raise ConflictError("Сумма взноса для возврата отсутствует")
 
         finance_service = FinanceService(self.session, bot=self.bot)
+        now_utc = datetime.now(timezone.utc)
 
         async with self.session.begin_nested():
             stmt = (
@@ -276,7 +278,7 @@ class SignupPaymentService:
 
             if deposit:
                 deposit.balance = new_balance
-                deposit.updated_at = datetime.now(timezone.utc)
+                deposit.updated_at = now_utc
             else:
                 self.session.add(
                     PlayerGroupDeposits(
@@ -323,11 +325,18 @@ class SignupPaymentService:
                     text("""
                         UPDATE public.game_signups
                         SET
-                            payment_status = 'refunded'::public.payment_status,
-                            refund_resolution = 'deposit'::public.refund_resolution_type
+                            payment_status = :refunded::public.payment_status,
+                            refund_resolution = :resolution::public.refund_resolution_type,
+                            refund_resolved_at = :resolved_at
                         WHERE id = :signup_id AND game_id = :game_id
                     """),
-                    {"signup_id": signup_id, "game_id": game.id},
+                    {
+                        "signup_id": signup_id,
+                        "game_id": game.id,
+                        "refunded": PaymentStatus.REFUNDED.value,
+                        "resolution": RefundResolutionType.DEPOSIT.value,
+                        "resolved_at": now_utc,
+                    },
                 )
         except Exception:
             logger.debug(
@@ -364,12 +373,8 @@ class SignupPaymentService:
         if not signup:
             raise NotFoundError("Запись участника не найдена")
 
-        if payment_status not in {
-            PaymentStatus.UNPAID.value,
-            PaymentStatus.PENDING.value,
-            PaymentStatus.APPROVED.value,
-            PaymentStatus.REJECTED.value,
-        }:
+        normalized_status = str(payment_status or "").strip().lower()
+        if normalized_status not in _ALLOWED_PAYMENT_STATUSES:
             raise ConflictError("Неизвестный статус оплаты")
 
         is_own = await self._is_own_signup(
@@ -377,7 +382,7 @@ class SignupPaymentService:
             signup=signup,
             actor_tg_user_id=actor_tg_user_id,
         )
-        if is_own and payment_status in {
+        if is_own and normalized_status in {
             PaymentStatus.PENDING.value,
             PaymentStatus.APPROVED.value,
             PaymentStatus.REJECTED.value,
@@ -389,5 +394,5 @@ class SignupPaymentService:
                 actor_tg_user_id=actor_tg_user_id,
             )
 
-        await self.repo.update_payment_status(game.id, signup_id, payment_status)
+        await self.repo.update_payment_status(game.id, signup_id, normalized_status)
         await self.session.commit()

@@ -88,10 +88,11 @@ class GamesRepository:
     async def count_signups_by_games(self, game_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
         if not game_ids:
             return {}
+        unique_ids = list(dict.fromkeys(game_ids))
         stmt = (
             select(GameSignup.game_id, func.count(GameSignup.id))
             .where(
-                GameSignup.game_id.in_(game_ids),
+                GameSignup.game_id.in_(unique_ids),
                 GameSignup.signup_status != SignupStatus.CANCELLED.value,
             )
             .group_by(GameSignup.game_id)
@@ -138,12 +139,12 @@ class GamesRepository:
                                 team_b_score,
                                 match_order
                             FROM public.game_matches
-                            WHERE game_id = :game_id
+                            WHERE game_id = CAST(:game_id AS uuid)
                               AND COALESCE(match_status, 'finished') = 'finished'
                             ORDER BY match_order ASC NULLS LAST, created_at ASC, id ASC
                             """
                         ),
-                        {"game_id": game_id},
+                        {"game_id": str(game_id)},
                     )
                 ).mappings().all()
                 return [dict(r) for r in rows]

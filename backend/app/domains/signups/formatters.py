@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
 import html
 from typing import Any
@@ -37,18 +37,20 @@ def format_user_mention(
     clean_username = (username or "").strip().lstrip("@")
     if clean_username:
         return f"@{clean_username}"
-    safe_name = html.escape((display_name or "").strip() or f"tg_{tg_user_id or ''}")
+    fallback = f"tg_{tg_user_id}" if tg_user_id else "Игрок"
+    safe_name = html.escape((display_name or "").strip() or fallback)
     if tg_user_id:
         return f'<a href="tg://user?id={tg_user_id}">{safe_name}</a>'
     return safe_name
 
 
-def game_start_utc(game: Any) -> datetime | None:
+def game_start_utc(game: Any, *, source_tz: tzinfo | None = None) -> datetime | None:
     game_date = getattr(game, "game_date", None)
     start_time = getattr(game, "start_time", None)
     if game_date is None or start_time is None:
         return None
     dt = datetime.combine(game_date, start_time)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
+        tz = source_tz or getattr(game, "tzinfo", None) or timezone.utc
+        return dt.replace(tzinfo=tz).astimezone(timezone.utc)
     return dt.astimezone(timezone.utc)

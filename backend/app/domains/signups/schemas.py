@@ -74,8 +74,8 @@ class SignupParticipant(BaseModel):
     player_id: UUID
     tg_user_id: int = Field(..., ge=0)
     player_name: str = Field(..., min_length=1, max_length=255)
-    signup_status: SignupStatus | str = SignupStatus.CONFIRMED.value
-    payment_status: PaymentStatus | str = PaymentStatus.UNPAID.value
+    signup_status: SignupStatus = SignupStatus.CONFIRMED
+    payment_status: PaymentStatus = PaymentStatus.UNPAID
     is_paid: bool = False
     suggested_by_player_id: UUID | None = None
     created_at: datetime
@@ -84,44 +84,38 @@ class SignupParticipant(BaseModel):
     @classmethod
     def _coerce_signup_status(cls, value: object) -> object:
         if value is None:
-            return SignupStatus.CONFIRMED.value
+            return SignupStatus.CONFIRMED
         if isinstance(value, SignupStatus):
             return value
         cleaned = str(value).strip().lower()
-        return SignupStatus(cleaned) if cleaned in _SIGNUP_STATUS_VALUES else cleaned
+        if cleaned in _SIGNUP_STATUS_VALUES:
+            return SignupStatus(cleaned)
+        raise ValueError(f"Unsupported signup_status: {value!r}")
 
     @field_validator("payment_status", mode="before")
     @classmethod
     def _coerce_payment_status(cls, value: object) -> object:
         if value is None:
-            return PaymentStatus.UNPAID.value
+            return PaymentStatus.UNPAID
         if isinstance(value, PaymentStatus):
             return value
         cleaned = str(value).strip().lower()
-        return PaymentStatus(cleaned) if cleaned in _PAYMENT_STATUS_VALUES else cleaned
+        if cleaned in _PAYMENT_STATUS_VALUES:
+            return PaymentStatus(cleaned)
+        raise ValueError(f"Unsupported payment_status: {value!r}")
 
     @model_validator(mode="after")
     def _sync_paid_flag(self) -> SignupParticipant:
-        status_val = (
-            self.payment_status.value
-            if isinstance(self.payment_status, PaymentStatus)
-            else str(self.payment_status).strip().lower()
-        )
-        if status_val == PaymentStatus.APPROVED.value:
+        if self.payment_status == PaymentStatus.APPROVED:
             self.is_paid = True
-        elif self.is_paid and status_val == PaymentStatus.UNPAID.value:
-            self.payment_status = PaymentStatus.APPROVED.value
+        elif self.is_paid and self.payment_status == PaymentStatus.UNPAID:
+            self.payment_status = PaymentStatus.APPROVED
         return self
 
     @computed_field
     @property
     def is_suggested(self) -> bool:
-        status_val = (
-            self.signup_status.value
-            if isinstance(self.signup_status, SignupStatus)
-            else str(self.signup_status).strip().lower()
-        )
-        return status_val == "suggested" or self.suggested_by_player_id is not None
+        return self.signup_status == SignupStatus.SUGGESTED
 
 
 class SignupGamePagePayload(BaseModel):

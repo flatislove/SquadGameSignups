@@ -6,7 +6,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.errors import AppError, ConflictError, NotFoundError
@@ -157,11 +159,11 @@ class GamesService:
                     """
                     SELECT id
                     FROM public.players
-                    WHERE community_id = :community_id
+                    WHERE community_id = CAST(:community_id AS uuid)
                     ORDER BY created_at ASC, id ASC
                     """
                 ),
-                {"community_id": community_id},
+                {"community_id": str(community_id)},
             )
         ).mappings().all()
 
@@ -191,7 +193,7 @@ class GamesService:
                         gm.match_order
                     FROM public.game_matches gm
                     JOIN public.games g ON g.id = gm.game_id
-                    WHERE g.community_id = :community_id
+                    WHERE g.community_id = CAST(:community_id AS uuid)
                       AND gm.match_status::text = 'finished'
                       AND gm.team_a_score <> gm.team_b_score
                     ORDER BY
@@ -203,24 +205,22 @@ class GamesService:
                         gm.id ASC
                     """
                 ),
-                {"community_id": community_id},
+                {"community_id": str(community_id)},
             )
         ).mappings().all()
 
         if match_rows:
             game_ids = list({r["game_id"] for r in match_rows})
-            lineup_rows = (
-                await self.session.execute(
-                    text(
-                        """
-                        SELECT game_id, team_id, player_id
-                        FROM public.game_lineups
-                        WHERE game_id = ANY(:game_ids)
-                        """
-                    ),
-                    {"game_ids": game_ids},
-                )
-            ).mappings().all()
+            lineup_stmt = text(
+                """
+                SELECT game_id, team_id, player_id
+                FROM public.game_lineups
+                WHERE game_id = ANY(:game_ids)
+                """
+            ).bindparams(
+                bindparam("game_ids", value=game_ids, type_=PG_ARRAY(PG_UUID(as_uuid=True)))
+            )
+            lineup_rows = (await self.session.execute(lineup_stmt)).mappings().all()
 
             roster_by_game_team: dict[tuple[UUID, UUID], list[UUID]] = {}
             for lr in lineup_rows:
@@ -303,12 +303,13 @@ class GamesService:
                         wins = :wins,
                         losses = :losses,
                         updated_at = timezone('utc'::text, now())
-                    WHERE id = :player_id AND community_id = :community_id
+                    WHERE id = CAST(:player_id AS uuid)
+                      AND community_id = CAST(:community_id AS uuid)
                     """
                 ),
                 {
-                    "player_id": pid,
-                    "community_id": community_id,
+                    "player_id": str(pid),
+                    "community_id": str(community_id),
                     "mu": float(rp.mu),
                     "sigma": float(rp.sigma),
                     "games_played": int(games_played_map[pid]),
@@ -359,7 +360,7 @@ class GamesService:
             else await self.repo.count_signups(game.id)
         )
         resolved_preset = preset
-        if resolved_preset is None and game.preset_id is not None:
+        if resolved_preset is None:
             resolved_preset = await resolve_community_preset(
                 self.session,
                 game.community_id,
@@ -370,15 +371,12 @@ class GamesService:
         data = GameResponse.model_validate(game)
         data.signups_count = resolved_count
         if resolved_preset is not None:
-            if (
-                getattr(game, "player_limit", None) is None
-                and resolved_preset.get("default_player_limit") is not None
-            ):
+            if resolved_preset.get("default_player_limit") is not None:
                 data.player_limit = int(resolved_preset["default_player_limit"])
             parsed_fee = _parse_optional_decimal(
                 resolved_preset.get("default_entry_fee")
             )
-            if getattr(game, "entry_fee", None) is None and parsed_fee is not None:
+            if parsed_fee is not None:
                 data.entry_fee = parsed_fee
             data.organizer_name = str(resolved_preset.get("organizer_name") or "")
             data.payment_details = str(

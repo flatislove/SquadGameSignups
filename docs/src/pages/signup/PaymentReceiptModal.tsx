@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PaymentStatus } from "../../features/signups/signups.api";
-import type { ReceiptCheckResponse } from "./SignupParticipantsList";
 import {
   ACCENT_COLOR,
   DARK_INK_COLOR,
@@ -9,6 +8,22 @@ import {
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
+
+export interface ReceiptCheckResponse {
+  success?: boolean;
+  duplicate?: boolean;
+  status?: PaymentStatus | string;
+  payment_status?: PaymentStatus | string;
+  auto_approved?: boolean;
+  reason?: string;
+  message?: string;
+  receipt_number?: string | null;
+  extracted_amount?: number | string | null;
+  recognized_amount?: number | string | null;
+  expected_amount?: number | string | null;
+  new_balance?: number | null;
+  raw_text?: string | null;
+}
 
 export interface ReceiptRecipientOption {
   id: string;
@@ -19,49 +34,42 @@ export interface ReceiptRecipientOption {
 export interface ConfirmedReceiptPayload {
   amount: string;
   receiptNumber: string;
-  rawText: string;
+  rawText?: string;
   targetPlayerId?: string | null;
   targetPlayerName?: string | null;
 }
 
-interface PaymentReceiptModalProps {
+export interface PaymentReceiptModalProps {
   open: boolean;
   response: ReceiptCheckResponse | null;
   paymentStatus: PaymentStatus;
-  mode?: "game" | "deposit";
+  mode: "game" | "deposit";
   submitting?: boolean;
-  currentUserName?: string;
+  currentUserName: string;
   currentPlayerId?: string | null;
   unpaidPlayers?: ReceiptRecipientOption[];
   onClose: () => void;
   onChangeFile: () => void;
-  onConfirm: (payload: ConfirmedReceiptPayload) => void | Promise<void>;
+  onConfirm: (payload: ConfirmedReceiptPayload) => Promise<void> | void;
 }
 
-function extractInitialAmount(resp: ReceiptCheckResponse | null): string {
-  const val = resp?.extracted_amount ?? resp?.recognized_amount;
-  if (val === null || val === undefined) return "";
-  return String(val);
-}
-
-function extractInitialText(resp: ReceiptCheckResponse | null): string {
-  if (!resp) return "";
-  const candidates = [resp.raw_text, resp.message, resp.reason];
-  for (const c of candidates) {
-    if (typeof c === "string" && c.trim()) {
-      return c.trim();
-    }
-  }
-  return "";
+function pickInitialAmount(response: ReceiptCheckResponse | null): string {
+  const raw =
+    response?.extracted_amount ??
+    response?.recognized_amount ??
+    response?.expected_amount ??
+    "";
+  if (raw === null || raw === undefined) return "";
+  return String(raw).trim();
 }
 
 export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   open,
   response,
   paymentStatus,
-  mode = "game",
+  mode,
   submitting = false,
-  currentUserName = "вам",
+  currentUserName,
   currentPlayerId = null,
   unpaidPlayers = [],
   onClose,
@@ -70,140 +78,116 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 }) => {
   const [amount, setAmount] = useState("");
   const [receiptNumber, setReceiptNumber] = useState("");
-  const [rawText, setRawText] = useState("");
-  const [selectingOther, setSelectingOther] = useState(false);
-  const [selectedOtherId, setSelectedOtherId] = useState<string>("");
-  const prevOpenRef = useRef(false);
-  const prevResponseRef = useRef<ReceiptCheckResponse | null>(null);
+  const [targetPlayerId, setTargetPlayerId] = useState<string>("");
+  const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
   useEffect(() => {
-    if (!open || submitting) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, onClose]);
+    if (!open) return;
+    setLocalError(null);
+    setAmount(pickInitialAmount(response));
+    setReceiptNumber(String(response?.receipt_number ?? "").trim());
 
-  const filteredUnpaidPlayers = useMemo(() => {
-    return unpaidPlayers.filter((p) => {
-      const st = String(p.payment_status ?? "unpaid").toLowerCase();
-      return st !== "approved";
-    });
-  }, [unpaidPlayers]);
-
-  useEffect(() => {
-    const justOpened = open && !prevOpenRef.current;
-    const responseChanged = open && response !== prevResponseRef.current;
-
-    prevOpenRef.current = open;
-    prevResponseRef.current = response;
-
-    if (!open || !response) return;
-    if (!justOpened && !responseChanged) return;
-
-    setAmount(extractInitialAmount(response));
-    setReceiptNumber(
-      response.receipt_number ? String(response.receipt_number) : "",
-    );
-    setRawText(extractInitialText(response));
-    setSelectingOther(false);
-    setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, response]);
+    const preferredId =
+      currentPlayerId && unpaidPlayers.some((p) => p.id === currentPlayerId)
+        ? currentPlayerId
+        : unpaidPlayers[0]?.id ?? "";
+    setTargetPlayerId(preferredId);
+  }, [open, response, currentPlayerId, unpaidPlayers]);
 
   useEffect(() => {
     if (!open) return;
-    if (!selectedOtherId && filteredUnpaidPlayers.length > 0) {
-      setSelectedOtherId(filteredUnpaidPlayers[0].id);
-    } else if (
-      selectedOtherId &&
-      !filteredUnpaidPlayers.some((p) => p.id === selectedOtherId)
-    ) {
-      setSelectedOtherId(filteredUnpaidPlayers[0]?.id ?? "");
-    }
-  }, [open, filteredUnpaidPlayers, selectedOtherId]);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
 
-  if (!open || !response) return null;
+  useEffect(() => {
+    if (!open || submitting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
 
-  const isDuplicate = Boolean(response.duplicate);
-  const isPartialOrIssue =
-    paymentStatus === "rejected" ||
-    Boolean(response.reason) ||
-    response.success === false;
-
-  const isVerifiedSuccess =
-    !isDuplicate &&
-    !isPartialOrIssue &&
-    (paymentStatus === "approved" || response.success === true);
-
-  const displayUserName = (currentUserName || "").trim() || "вам";
-  const targetLabel = mode === "deposit" ? "пополнение депозита" : "оплату";
-  const hasAnyManualInput = Boolean(
-    amount.trim() || receiptNumber.trim() || rawText.trim(),
+  const selectedRecipient = useMemo(
+    () => unpaidPlayers.find((p) => p.id === targetPlayerId) ?? null,
+    [unpaidPlayers, targetPlayerId],
   );
 
-  const handleConfirmForSelf = () => {
-    if (isDuplicate) return;
-    if (!isVerifiedSuccess && !hasAnyManualInput) return;
-    void onConfirm({
-      amount: amount.trim(),
-      receiptNumber: receiptNumber.trim(),
-      rawText: rawText.trim(),
-      targetPlayerId: currentPlayerId,
-      targetPlayerName: displayUserName,
-    });
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setLocalError(null);
+
+    const normalizedAmount = amount.replace(",", ".").trim();
+    const numericAmount = Number(normalizedAmount);
+    if (!normalizedAmount || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setLocalError("Укажите корректную сумму чека");
+      return;
+    }
+
+    try {
+      await onConfirm({
+        amount: normalizedAmount,
+        receiptNumber: receiptNumber.trim(),
+        rawText: response?.raw_text ?? undefined,
+        targetPlayerId: mode === "game" ? selectedRecipient?.id ?? currentPlayerId ?? null : null,
+        targetPlayerName:
+          mode === "game" ? selectedRecipient?.name ?? currentUserName : null,
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Не удалось подтвердить чек");
+    }
   };
 
-  const handleConfirmForOther = () => {
-    if (isDuplicate || mode !== "game") return;
-    const chosen = filteredUnpaidPlayers.find((p) => p.id === selectedOtherId);
-    if (!chosen) return;
-    void onConfirm({
-      amount: amount.trim(),
-      receiptNumber: receiptNumber.trim(),
-      rawText: rawText.trim(),
-      targetPlayerId: chosen.id,
-      targetPlayerName: chosen.name,
-    });
-  };
+  const statusText =
+    response?.message ||
+    (response?.duplicate
+      ? "Этот чек уже был загружен ранее."
+      : paymentStatus === "approved"
+        ? "Чек распознан и подтверждён."
+        : "Проверьте данные чека перед подтверждением.");
 
-  const modalContent = (
+  const content = (
     <div
       data-bs-theme="dark"
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
       style={{
         backgroundColor: "rgba(0, 0, 0, 0.78)",
-        zIndex: 2000,
+        zIndex: 1960,
         fontVariantNumeric: "tabular-nums",
       }}
       role="dialog"
       aria-modal="true"
-      aria-label="Результат распознавания чека"
+      aria-label="Проверка чека"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) {
-          onClose();
-        }
+        if (e.target === e.currentTarget && !submitting) onClose();
       }}
     >
       <div
         className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 w-100"
         style={{ maxWidth: "460px" }}
       >
-        <div className="card-body p-3 d-grid gap-2">
-          <div className="d-flex justify-content-between align-items-center gap-2">
-            <span
-              className="small text-uppercase"
-              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-            >
-              Распознанные данные чека
-            </span>
+        <form className="card-body p-3 d-grid gap-3" onSubmit={handleSubmit}>
+          <div className="d-flex justify-content-between align-items-start gap-2">
+            <div>
+              <div
+                className="small text-uppercase"
+                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+              >
+                {mode === "deposit" ? "Чек пополнения депозита" : "Чек за игру"}
+              </div>
+              <div className="small text-body-secondary mt-1">{statusText}</div>
+            </div>
             <button
               type="button"
               className="btn-close btn-close-white"
@@ -213,228 +197,102 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             />
           </div>
 
-          {isDuplicate && (
-            <div className="alert alert-info py-2 px-3 small mb-0" role="alert">
-              {response.reason ||
-                response.message ||
-                "Внимание: чек отмечен как повторный. Зачисление заблокировано."}
+          {localError && (
+            <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
+              {localError}
             </div>
           )}
 
-          {!isDuplicate && isPartialOrIssue && (
-            <div className="alert alert-warning py-2 px-3 small mb-0" role="alert">
-              {response.reason ||
-                response.message ||
-                "Не удалось полностью распознать чек. Проверьте или введите данные вручную."}
-            </div>
-          )}
-
-          {isVerifiedSuccess && (
-            <div className="alert alert-success py-2 px-3 small mb-0" role="status">
-              <div className="fw-semibold">Чек прошёл проверку.</div>
-              <div className="mt-1">
-                Зачислить {targetLabel} для <strong>{displayUserName}</strong>?
-              </div>
-            </div>
-          )}
-
-          <div className="row g-2">
-            <div className="col-6">
-              <label htmlFor="receipt-amount-input" className="form-label small mb-1">
-                Сумма
-              </label>
-              <input
-                id="receipt-amount-input"
-                type="text"
-                inputMode="decimal"
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                placeholder="Не распознана"
-                value={amount}
+          {mode === "game" && unpaidPlayers.length > 0 && (
+            <div>
+              <label className="form-label small mb-1">За кого засчитать оплату</label>
+              <select
+                className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
+                value={targetPlayerId}
                 disabled={submitting}
-                onChange={(e) => setAmount(e.target.value)}
-              />
+                onChange={(e) => setTargetPlayerId(e.target.value)}
+              >
+                {unpaidPlayers.map((player) => (
+                  <option key={player.id} value={player.id}>
+                    {player.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="col-6">
-              <label htmlFor="receipt-number-input" className="form-label small mb-1">
-                Номер чека
-              </label>
-              <input
-                id="receipt-number-input"
-                type="text"
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                placeholder="Не распознан"
-                value={receiptNumber}
-                disabled={submitting}
-                onChange={(e) => setReceiptNumber(e.target.value)}
-              />
-            </div>
+          )}
+
+          <div>
+            <label className="form-label small mb-1">Сумма</label>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+              value={amount}
+              disabled={submitting}
+              onChange={(e) => setAmount(e.target.value)}
+            />
           </div>
 
-          {!isVerifiedSuccess && (
+          <div>
+            <label className="form-label small mb-1">Номер чека / операции</label>
+            <input
+              type="text"
+              className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+              value={receiptNumber}
+              disabled={submitting}
+              onChange={(e) => setReceiptNumber(e.target.value)}
+            />
+          </div>
+
+          {response?.raw_text && (
             <div>
-              <label htmlFor="receipt-raw-text" className="form-label small mb-1">
-                Текст / детали чека
-              </label>
-              <textarea
-                id="receipt-raw-text"
-                rows={4}
-                className="form-control form-control-sm bg-dark text-light border-secondary-subtle small"
-                placeholder="Распознанный текст отсутствует"
-                value={rawText}
-                disabled={submitting}
-                onChange={(e) => setRawText(e.target.value)}
-              />
+              <div className="form-label small mb-1">Распознанный текст</div>
+              <pre
+                className="small bg-dark border border-secondary-subtle rounded-2 p-2 mb-0 text-body-secondary"
+                style={{ maxHeight: "140px", overflowY: "auto", whiteSpace: "pre-wrap" }}
+              >
+                {response.raw_text}
+              </pre>
             </div>
           )}
 
-          {isVerifiedSuccess && selectingOther && mode === "game" && (
-            <div className="border border-secondary-subtle rounded-2 p-2 bg-dark d-grid gap-2">
-              <div className="d-flex justify-content-between align-items-center">
-                <span className="small fw-semibold">
-                  Выберите участника без проставленной оплаты:
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-link btn-sm text-decoration-none p-0 text-secondary"
-                  disabled={submitting}
-                  onClick={() => setSelectingOther(false)}
-                >
-                  Назад
-                </button>
-              </div>
-
-              {filteredUnpaidPlayers.length === 0 ? (
-                <div className="small text-secondary py-1">
-                  У всех участников уже проставлена оплата.
-                </div>
-              ) : (
-                <div
-                  className="d-grid gap-1"
-                  style={{ maxHeight: "170px", overflowY: "auto" }}
-                >
-                  {filteredUnpaidPlayers.map((player) => {
-                    const checked = player.id === selectedOtherId;
-                    return (
-                      <label
-                        key={player.id}
-                        className={`d-flex align-items-center justify-content-between px-2 py-1 rounded-2 border small ${
-                          checked
-                            ? "border-warning bg-body-tertiary text-light"
-                            : "border-secondary-subtle text-light"
-                        }`}
-                        style={{ cursor: "pointer" }}
-                      >
-                        <span className="d-flex align-items-center gap-2 text-truncate">
-                          <input
-                            type="radio"
-                            name="receiptTargetPlayer"
-                            className="form-check-input mt-0"
-                            checked={checked}
-                            disabled={submitting}
-                            onChange={() => setSelectedOtherId(player.id)}
-                          />
-                          <span className="text-truncate">{player.name}</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-
+          <div className="d-flex flex-wrap justify-content-between gap-2 pt-1">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={submitting}
+              onClick={onChangeFile}
+            >
+              Заменить файл
+            </button>
+            <div className="d-flex gap-2">
               <button
                 type="button"
-                className="btn btn-sm text-uppercase"
-                style={{
-                  ...PRIMARY_BTN_STYLE,
-                  color: DARK_INK_COLOR,
-                }}
-                disabled={submitting || !selectedOtherId || isDuplicate}
-                onClick={handleConfirmForOther}
+                className="btn btn-sm btn-outline-secondary"
+                disabled={submitting}
+                onClick={onClose}
               >
-                {submitting ? "Зачисляем..." : "Зачислить выбранному"}
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="btn btn-sm text-uppercase"
+                style={{ ...PRIMARY_BTN_STYLE, color: DARK_INK_COLOR }}
+                disabled={submitting}
+              >
+                {submitting ? "Сохранение..." : "Подтвердить"}
               </button>
             </div>
-          )}
-
-          {isVerifiedSuccess && !selectingOther ? (
-            <div className="d-grid gap-2 mt-1">
-              <div className="d-flex gap-2">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary text-uppercase"
-                  style={RUSSO_ONE_STYLE}
-                  disabled={submitting}
-                  onClick={onChangeFile}
-                >
-                  Другой файл
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm flex-fill text-uppercase"
-                  style={{
-                    ...PRIMARY_BTN_STYLE,
-                    color: DARK_INK_COLOR,
-                  }}
-                  disabled={submitting || isDuplicate}
-                  onClick={handleConfirmForSelf}
-                >
-                  {submitting
-                    ? "Зачисляем..."
-                    : mode === "deposit"
-                      ? "Зачислить депозит"
-                      : "Зачислить оплату"}
-                </button>
-              </div>
-
-              {mode === "game" && (
-                <div className="d-flex justify-content-center">
-                  <button
-                    type="button"
-                    className="btn btn-link btn-sm text-secondary text-decoration-underline py-0"
-                    style={{ fontSize: "0.78rem" }}
-                    disabled={submitting}
-                    onClick={() => setSelectingOther(true)}
-                  >
-                    Зачислить оплату другому человеку
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            !selectingOther && (
-              <div className="d-flex gap-2 mt-1">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary flex-fill text-uppercase"
-                  style={RUSSO_ONE_STYLE}
-                  disabled={submitting}
-                  onClick={onChangeFile}
-                >
-                  Другой файл
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm flex-fill text-uppercase"
-                  style={{
-                    ...PRIMARY_BTN_STYLE,
-                    color: DARK_INK_COLOR,
-                  }}
-                  disabled={submitting || isDuplicate || !hasAnyManualInput}
-                  onClick={handleConfirmForSelf}
-                >
-                  {submitting ? "Применяем..." : "Применить"}
-                </button>
-              </div>
-            )
-          )}
-        </div>
+          </div>
+        </form>
       </div>
     </div>
   );
 
   if (typeof document !== "undefined" && document.body) {
-    return createPortal(modalContent, document.body);
+    return createPortal(content, document.body);
   }
-
-  return modalContent;
+  return content;
 };
+
+export default PaymentReceiptModal;

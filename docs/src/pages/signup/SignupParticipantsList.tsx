@@ -9,28 +9,9 @@ import {
   RUSSO_ONE_STYLE,
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
+import type { ReceiptRecipientOption } from "./PaymentReceiptModal";
 
-export interface ReceiptCheckResponse {
-  success?: boolean;
-  duplicate?: boolean;
-  status?: PaymentStatus | string;
-  payment_status?: PaymentStatus | string;
-  auto_approved?: boolean;
-  reason?: string;
-  message?: string;
-  receipt_number?: string | null;
-  extracted_amount?: number | string | null;
-  recognized_amount?: number | string | null;
-  expected_amount?: number | string | null;
-  new_balance?: number | null;
-  raw_text?: string | null;
-}
-
-export interface ReceiptRecipientOption {
-  id: string;
-  name: string;
-  payment_status?: PaymentStatus | string | null;
-}
+export type { ReceiptCheckResponse, ReceiptRecipientOption } from "./PaymentReceiptModal";
 
 function normalizePaymentStatus(status?: PaymentStatus | string | null): PaymentStatus {
   switch (status) {
@@ -81,7 +62,7 @@ export function extractUnpaidReceiptRecipients(
   return result;
 }
 
-interface SignupParticipantsListProps {
+export interface SignupParticipantsListProps {
   confirmedList: SignupParticipant[];
   reserveList: SignupParticipant[];
   suggestedList?: SignupParticipant[];
@@ -98,6 +79,7 @@ interface SignupParticipantsListProps {
     participant: SignupParticipant,
     nextStatus: PaymentStatus,
   ) => void;
+  onOpenPaymentModal?: (participant: SignupParticipant) => void;
   onRemoveParticipant?: (participant: SignupParticipant) => void;
 }
 
@@ -285,6 +267,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
   onToggleStatus,
   onApproveSuggested,
   onChangePayment,
+  onOpenPaymentModal,
   onRemoveParticipant,
 }) => {
   const [openPaymentMenuId, setOpenPaymentMenuId] = useState<string | null>(
@@ -509,7 +492,20 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               </button>
             </>
           ) : (
-            !isSuggested && (
+            !isSuggested &&
+            (onOpenPaymentModal ? (
+              <button
+                type="button"
+                className="btn btn-sm border py-0 px-2 d-inline-flex align-items-center"
+                style={paymentIconButtonStyle(paymentStatus)}
+                title={`Оплата: ${paymentLabel}`}
+                aria-label={`Оплата: ${paymentLabel}`}
+                disabled={isAnyRowBusy || isPaymentPending}
+                onClick={() => onOpenPaymentModal(participant)}
+              >
+                <PaymentActionIcon status={paymentStatus} />
+              </button>
+            ) : (
               <span
                 className="d-inline-flex align-items-center justify-content-center rounded-2 border px-2 py-1"
                 style={paymentIconButtonStyle(paymentStatus)}
@@ -518,7 +514,7 @@ export const SignupParticipantsList: React.FC<SignupParticipantsListProps> = ({
               >
                 <PaymentActionIcon status={paymentStatus} />
               </span>
-            )
+            ))
           )}
         </div>
       </div>

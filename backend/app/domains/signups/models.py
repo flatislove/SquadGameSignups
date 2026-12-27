@@ -40,6 +40,7 @@ def _utc_now_expr():
 signup_status_enum = PG_ENUM(
     SignupStatus.CONFIRMED.value,
     SignupStatus.RESERVE.value,
+    SignupStatus.SUGGESTED.value,
     SignupStatus.CANCELLED.value,
     name="signup_status",
     schema="public",
@@ -51,6 +52,8 @@ payment_status_enum = PG_ENUM(
     PaymentStatus.PENDING.value,
     PaymentStatus.APPROVED.value,
     PaymentStatus.REJECTED.value,
+    PaymentStatus.REFUND_PENDING.value,
+    PaymentStatus.REFUNDED.value,
     name="payment_status",
     schema="public",
     create_type=False,

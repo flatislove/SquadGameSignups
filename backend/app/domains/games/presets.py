@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 from uuid import UUID
 
@@ -10,19 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.errors import NotFoundError
 
 _PRESET_COLUMNS = """
-    id,
-    community_id,
-    name,
-    default_player_limit,
-    default_entry_fee,
-    default_start_time,
-    default_end_time,
-    default_venue_id,
-    game_day_weekday,
-    organizer_name,
-    payment_details,
-    settings,
-    is_default
+    p.id,
+    p.community_id,
+    p.name,
+    p.default_player_limit,
+    p.default_entry_fee,
+    p.default_start_time,
+    p.default_end_time,
+    p.default_venue_id,
+    p.game_day_weekday,
+    p.organizer_name,
+    p.payment_details,
+    p.is_default
 """
 
 
@@ -39,20 +37,11 @@ def _as_optional_int(value: Any) -> int | None:
         return None
 
 
-def _parse_settings(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return dict(raw)
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-        except (ValueError, TypeError):
-            return {}
-    return {}
-
-
-def _normalize_preset_row(row: Any) -> dict[str, Any]:
+def _normalize_preset_row(
+    row: Any,
+    *,
+    use_scoreboard: bool | None = None,
+) -> dict[str, Any]:
     item = dict(row)
     if item.get("id") is not None:
         item["id"] = _as_uuid(item["id"])
@@ -66,15 +55,44 @@ def _normalize_preset_row(row: Any) -> dict[str, Any]:
     item["game_day_weekday"] = weekday if weekday is not None and 0 <= weekday <= 6 else None
 
     raw_name = item.get("name")
-    item["name"] = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "Основной пресет"
+    item["name"] = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else "Основной пресет"
+    )
     item["organizer_name"] = str(item.get("organizer_name") or "").strip()
     item["payment_details"] = str(item.get("payment_details") or "").strip()
     item["is_default"] = bool(item.get("is_default", False))
 
-    settings = _parse_settings(item.get("settings"))
-    item["settings"] = settings
-    item["use_scoreboard"] = bool(settings.get("use_scoreboard", False))
+    if use_scoreboard is not None:
+        item["use_scoreboard"] = bool(use_scoreboard)
+    else:
+        item["use_scoreboard"] = bool(item.get("use_scoreboard", False))
     return item
+
+
+async def _load_scoreboard_flags(
+    session: AsyncSession,
+    community_ids: list[UUID],
+) -> dict[UUID, bool]:
+    if not community_ids:
+        return {}
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT id, use_scoreboard
+                FROM public.communities
+                WHERE id = ANY(:community_ids)
+                """
+            ),
+            {"community_ids": community_ids},
+        )
+    ).mappings().all()
+    return {
+        _as_uuid(row["id"]): bool(row.get("use_scoreboard", False))
+        for row in rows
+    }
 
 
 async def list_community_presets(
@@ -85,10 +103,13 @@ async def list_community_presets(
         await session.execute(
             text(
                 f"""
-                SELECT {_PRESET_COLUMNS}
-                FROM public.community_game_presets
-                WHERE community_id = :community_id
-                ORDER BY is_default DESC, name ASC, id ASC
+                SELECT
+                    {_PRESET_COLUMNS},
+                    COALESCE(c.use_scoreboard, false) AS use_scoreboard
+                FROM public.community_game_presets p
+                LEFT JOIN public.communities c ON c.id = p.community_id
+                WHERE p.community_id = :community_id
+                ORDER BY p.is_default DESC, p.name ASC, p.id ASC
                 """
             ),
             {"community_id": community_id},
@@ -109,9 +130,12 @@ async def resolve_community_preset(
             await session.execute(
                 text(
                     f"""
-                    SELECT {_PRESET_COLUMNS}
-                    FROM public.community_game_presets
-                    WHERE id = :preset_id AND community_id = :community_id
+                    SELECT
+                        {_PRESET_COLUMNS},
+                        COALESCE(c.use_scoreboard, false) AS use_scoreboard
+                    FROM public.community_game_presets p
+                    LEFT JOIN public.communities c ON c.id = p.community_id
+                    WHERE p.id = :preset_id AND p.community_id = :community_id
                     LIMIT 1
                     """
                 ),
@@ -128,10 +152,13 @@ async def resolve_community_preset(
         await session.execute(
             text(
                 f"""
-                SELECT {_PRESET_COLUMNS}
-                FROM public.community_game_presets
-                WHERE community_id = :community_id
-                ORDER BY is_default DESC, name ASC, id ASC
+                SELECT
+                    {_PRESET_COLUMNS},
+                    COALESCE(c.use_scoreboard, false) AS use_scoreboard
+                FROM public.community_game_presets p
+                LEFT JOIN public.communities c ON c.id = p.community_id
+                WHERE p.community_id = :community_id
+                ORDER BY p.is_default DESC, p.name ASC, p.id ASC
                 LIMIT 1
                 """
             ),
@@ -152,15 +179,17 @@ async def load_presets_by_community(
     if not community_ids:
         return {}, {}
 
-    unique_community_ids = list(dict.fromkeys(community_ids))
+    unique_community_ids = list(dict.fromkeys(_as_uuid(cid) for cid in community_ids))
+    scoreboard_by_community = await _load_scoreboard_flags(session, unique_community_ids)
+
     rows = (
         await session.execute(
             text(
                 f"""
                 SELECT {_PRESET_COLUMNS}
-                FROM public.community_game_presets
-                WHERE community_id = ANY(:community_ids)
-                ORDER BY is_default DESC, name ASC, id ASC
+                FROM public.community_game_presets p
+                WHERE p.community_id = ANY(:community_ids)
+                ORDER BY p.is_default DESC, p.name ASC, p.id ASC
                 """
             ),
             {"community_ids": unique_community_ids},
@@ -170,9 +199,12 @@ async def load_presets_by_community(
     by_id: dict[UUID, dict[str, Any]] = {}
     default_by_community: dict[UUID, dict[str, Any]] = {}
     for row in rows:
-        item = _normalize_preset_row(row)
+        comm_uuid = _as_uuid(row["community_id"])
+        item = _normalize_preset_row(
+            row,
+            use_scoreboard=scoreboard_by_community.get(comm_uuid, False),
+        )
         preset_uuid: UUID = item["id"]
-        comm_uuid: UUID = item["community_id"]
         by_id[preset_uuid] = item
         if comm_uuid not in default_by_community:
             default_by_community[comm_uuid] = item

@@ -17,14 +17,11 @@ export interface PresetFormState {
   default_player_limit: string;
   organizer_name: string;
   payment_details: string;
-  use_scoreboard?: boolean;
   is_default: boolean;
 }
 
 export interface PreservedPresetMeta {
   game_day_weekday: number | null;
-  use_scoreboard: boolean;
-  extraSettings: Record<string, unknown>;
 }
 
 type VenueWithAliases = Venue & {
@@ -34,8 +31,6 @@ type VenueWithAliases = Venue & {
 
 type PresetWithExtras = CommunityPreset & {
   game_day_weekday?: number | null;
-  use_scoreboard?: boolean;
-  settings?: Record<string, unknown> | null;
 };
 
 export const INITIAL_FORM: PresetFormState = {
@@ -48,14 +43,11 @@ export const INITIAL_FORM: PresetFormState = {
   default_player_limit: "18",
   organizer_name: "",
   payment_details: "",
-  use_scoreboard: false,
-  is_default: true,
+  is_default: false,
 };
 
 export const INITIAL_META: PreservedPresetMeta = {
   game_day_weekday: null,
-  use_scoreboard: false,
-  extraSettings: {},
 };
 
 function getHttpStatus(err: unknown): number | undefined {
@@ -133,18 +125,7 @@ export function extractPresetFormAndMeta(
   preset: CommunityPreset,
 ): { form: PresetFormState; meta: PreservedPresetMeta } {
   const rec = preset as PresetWithExtras;
-  const rawSettings =
-    rec.settings && typeof rec.settings === "object" && !Array.isArray(rec.settings)
-      ? rec.settings
-      : {};
-
-  const {
-    use_scoreboard: _ignoredUseScoreboard,
-    game_day_weekday: _ignoredWeekday,
-    ...restSettings
-  } = rawSettings;
-
-  const weekdayRaw = rec.game_day_weekday ?? rawSettings.game_day_weekday ?? null;
+  const weekdayRaw = rec.game_day_weekday ?? null;
   const parsedWeekday =
     typeof weekdayRaw === "number" &&
     Number.isInteger(weekdayRaw) &&
@@ -152,10 +133,6 @@ export function extractPresetFormAndMeta(
     weekdayRaw <= 6
       ? weekdayRaw
       : null;
-
-  const useScoreboard = Boolean(
-    rec.use_scoreboard ?? rawSettings.use_scoreboard ?? false,
-  );
 
   const limitNum = Number(preset.default_player_limit);
   const validLimit =
@@ -179,13 +156,10 @@ export function extractPresetFormAndMeta(
       default_player_limit: String(validLimit),
       organizer_name: String(preset.organizer_name || ""),
       payment_details: String(preset.payment_details || ""),
-      use_scoreboard: useScoreboard,
       is_default: Boolean(preset.is_default),
     },
     meta: {
       game_day_weekday: parsedWeekday,
-      use_scoreboard: useScoreboard,
-      extraSettings: restSettings,
     },
   };
 }
@@ -204,15 +178,6 @@ export function buildPresetPayload(
     form.game_day_weekday !== undefined
       ? form.game_day_weekday
       : meta.game_day_weekday;
-  const effectiveUseScoreboard =
-    form.use_scoreboard !== undefined
-      ? Boolean(form.use_scoreboard)
-      : meta.use_scoreboard;
-
-  const mergedSettings: Record<string, unknown> = {
-    ...meta.extraSettings,
-    use_scoreboard: effectiveUseScoreboard,
-  };
 
   return {
     name: form.name.trim() || "Основной пресет",
@@ -225,7 +190,6 @@ export function buildPresetPayload(
     payment_details: form.payment_details.trim(),
     game_day_weekday: effectiveWeekday,
     is_default: Boolean(form.is_default),
-    settings: mergedSettings,
   } as UpsertCommunityPresetRequest;
 }
 

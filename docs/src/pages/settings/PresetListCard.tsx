@@ -73,16 +73,10 @@ const DeleteIcon: React.FC = () => (
 type PresetWithExtras = CommunityPreset & {
   game_day_weekday?: number | null;
   use_scoreboard?: boolean;
-  settings?: Record<string, unknown> | null;
 };
 
 function resolvePresetWeekdayLabel(preset: CommunityPreset): string | null {
-  const rec = preset as PresetWithExtras;
-  const settings =
-    rec.settings && typeof rec.settings === "object"
-      ? rec.settings
-      : undefined;
-  const raw = rec.game_day_weekday ?? settings?.game_day_weekday;
+  const raw = (preset as PresetWithExtras).game_day_weekday;
   if (typeof raw === "number" && Number.isInteger(raw) && raw in WEEKDAY_LABELS) {
     return WEEKDAY_LABELS[raw];
   }
@@ -90,12 +84,7 @@ function resolvePresetWeekdayLabel(preset: CommunityPreset): string | null {
 }
 
 function resolvePresetUseScoreboard(preset: CommunityPreset): boolean {
-  const rec = preset as PresetWithExtras;
-  const settings =
-    rec.settings && typeof rec.settings === "object"
-      ? rec.settings
-      : undefined;
-  return Boolean(rec.use_scoreboard ?? settings?.use_scoreboard);
+  return Boolean((preset as PresetWithExtras).use_scoreboard);
 }
 
 export const PresetListCard: React.FC<PresetListCardProps> = ({

@@ -10,7 +10,6 @@ import type { PresetFormState } from "./presets.helpers";
 
 export type PresetFormCardState = PresetFormState & {
   game_day_weekday?: number | null;
-  use_scoreboard?: boolean;
 };
 
 interface PresetFormCardProps {
@@ -63,7 +62,6 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
     form.game_day_weekday === null || form.game_day_weekday === undefined
       ? ""
       : String(form.game_day_weekday);
-  const useScoreboardValue = Boolean(form.use_scoreboard);
 
   const startMinutes = parseTimeToMinutes(form.default_start_time);
   const endMinutes = parseTimeToMinutes(form.default_end_time);
@@ -294,37 +292,6 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 
           <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
             <input
-              id="preset-use-scoreboard"
-              type="checkbox"
-              role="switch"
-              className="form-check-input ms-0"
-              style={{
-                width: "2.4em",
-                height: "1.25em",
-                cursor: !disabled ? "pointer" : "default",
-                backgroundColor: useScoreboardValue ? ACCENT_COLOR : "#2b3035",
-                borderColor: useScoreboardValue ? DARK_INK_COLOR : "#6c757d",
-              }}
-              disabled={disabled}
-              checked={useScoreboardValue}
-              onChange={(e) =>
-                onChange({
-                  ...form,
-                  use_scoreboard: e.target.checked,
-                })
-              }
-            />
-            <label
-              htmlFor="preset-use-scoreboard"
-              className="form-check-label small"
-              style={{ cursor: !disabled ? "pointer" : "default" }}
-            >
-              Использовать табло
-            </label>
-          </div>
-
-          <div className="form-check form-switch pt-1 d-flex align-items-center gap-2 ps-5">
-            <input
               id="preset-is-default"
               type="checkbox"
               role="switch"
@@ -355,7 +322,7 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 
       <button
         type="submit"
-        disabled={isSaving || !isManager || !hasToken}
+        disabled={disabled || hasInvalidTimeRange}
         className="btn w-100 py-2 text-uppercase"
         style={PRIMARY_BTN_STYLE}
       >

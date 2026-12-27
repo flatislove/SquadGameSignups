@@ -28,7 +28,7 @@ from backend.app.domains.communities.schemas import (
 )
 from backend.app.domains.communities.telegram_roles import resolve_community_role
 from backend.app.domains.games.presets import (
-    _PRESET_COLUMNS,
+    _PRESET_RETURNING_COLUMNS,
     _normalize_preset_row,
     load_presets_by_community,
 )
@@ -357,7 +357,7 @@ class CommunitiesService:
         idempotency_key: str | None = None,
     ) -> CommunityPresetResponse:
         _ = idempotency_key
-        await self.get_community_or_404(community_id)
+        community = await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
         params = self._build_preset_params(community_id, payload)
@@ -400,7 +400,7 @@ class CommunitiesService:
                             :payment_details,
                             :is_default
                         )
-                        RETURNING {_PRESET_COLUMNS}
+                        RETURNING {_PRESET_RETURNING_COLUMNS}
                         """
                     ),
                     params,
@@ -411,7 +411,11 @@ class CommunitiesService:
                 raise NotFoundError("Failed to create preset")
 
             await self.session.commit()
-            return CommunityPresetResponse.model_validate(_normalize_preset_row(dict(row)))
+            normalized = _normalize_preset_row(
+                dict(row),
+                use_scoreboard=bool(getattr(community, "use_scoreboard", False)),
+            )
+            return CommunityPresetResponse.model_validate(normalized)
         except IntegrityError as exc:
             if self.session.in_transaction():
                 await self.session.rollback()
@@ -426,7 +430,7 @@ class CommunitiesService:
         idempotency_key: str | None = None,
     ) -> CommunityPresetResponse:
         _ = idempotency_key
-        await self.get_community_or_404(community_id)
+        community = await self.get_community_or_404(community_id)
         await self.ensure_manager(community_id, tg_user_id)
 
         params = self._build_preset_params(community_id, payload, preset_id=preset_id)
@@ -457,7 +461,7 @@ class CommunitiesService:
                             is_default = :is_default,
                             updated_at = timezone('utc'::text, now())
                         WHERE id = :preset_id AND community_id = :community_id
-                        RETURNING {_PRESET_COLUMNS}
+                        RETURNING {_PRESET_RETURNING_COLUMNS}
                         """
                     ),
                     params,
@@ -468,7 +472,11 @@ class CommunitiesService:
                 raise NotFoundError("Preset not found")
 
             await self.session.commit()
-            return CommunityPresetResponse.model_validate(_normalize_preset_row(dict(row)))
+            normalized = _normalize_preset_row(
+                dict(row),
+                use_scoreboard=bool(getattr(community, "use_scoreboard", False)),
+            )
+            return CommunityPresetResponse.model_validate(normalized)
         except IntegrityError as exc:
             if self.session.in_transaction():
                 await self.session.rollback()

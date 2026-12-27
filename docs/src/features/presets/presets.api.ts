@@ -29,7 +29,6 @@ export interface UpsertCommunityPresetRequest {
   game_day_weekday: number | null;
   organizer_name: string;
   payment_details: string;
-  use_scoreboard: boolean;
   settings: Record<string, unknown>;
   is_default: boolean;
 }

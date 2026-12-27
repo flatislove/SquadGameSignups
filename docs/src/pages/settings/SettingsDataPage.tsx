@@ -43,7 +43,6 @@ interface SettingsDataPageProps {
 
 type PresetFormWithExtras = PresetFormState & {
   game_day_weekday?: number | null;
-  use_scoreboard?: boolean;
 };
 
 export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
@@ -65,9 +64,9 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const [form, setForm] = useState<PresetFormWithExtras>({
     ...INITIAL_FORM,
     game_day_weekday: INITIAL_META.game_day_weekday,
-    use_scoreboard: INITIAL_META.use_scoreboard,
   });
   const [meta, setMeta] = useState<PreservedPresetMeta>(INITIAL_META);
+  const [extraSettings, setExtraSettings] = useState<Record<string, unknown>>({});
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -97,18 +96,13 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       rawWeekday <= 6
         ? rawWeekday
         : null;
-    const useScoreboard =
-      typeof data.use_scoreboard === "boolean"
-        ? data.use_scoreboard
-        : Boolean(settingsObj.use_scoreboard);
 
     setConfirmDeleteId(null);
     setEditingPresetId(typeof data.id === "string" && data.id ? data.id : null);
     setMeta({
       game_day_weekday: weekday,
-      use_scoreboard: useScoreboard,
-      extraSettings: restSettings,
     });
+    setExtraSettings(restSettings);
     setForm({
       name:
         typeof data.name === "string" && data.name.trim()
@@ -127,7 +121,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         typeof data.organizer_name === "string" ? data.organizer_name : "",
       payment_details:
         typeof data.payment_details === "string" ? data.payment_details : "",
-      use_scoreboard: useScoreboard,
       is_default: Boolean(data.is_default),
     });
   };
@@ -136,11 +129,11 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     setEditingPresetId(null);
     setConfirmDeleteId(null);
     setMeta(INITIAL_META);
+    setExtraSettings({});
     setForm({
       ...INITIAL_FORM,
       name: "",
       game_day_weekday: INITIAL_META.game_day_weekday,
-      use_scoreboard: INITIAL_META.use_scoreboard,
       is_default: false,
     });
   };
@@ -167,9 +160,9 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     setForm({
       ...INITIAL_FORM,
       game_day_weekday: INITIAL_META.game_day_weekday,
-      use_scoreboard: INITIAL_META.use_scoreboard,
     });
     setMeta(INITIAL_META);
+    setExtraSettings({});
     setEditingPresetId(null);
     setConfirmDeleteId(null);
     setSavedMessage(null);
@@ -215,7 +208,7 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
         await queryClient.invalidateQueries({ queryKey: defaultPresetQueryKey });
       }
       setSavedMessage(
-        editingPresetId ? "Конфигурация обновлена" : "Конфигурация сохранена"
+        editingPresetId ? "Конфигурация обновлена" : "Конфигурация сохранена",
       );
     },
     onError: (err) => {
@@ -292,10 +285,6 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       form.game_day_weekday !== undefined
         ? form.game_day_weekday
         : meta.game_day_weekday;
-    const nextUseScoreboard =
-      form.use_scoreboard !== undefined
-        ? Boolean(form.use_scoreboard)
-        : meta.use_scoreboard;
 
     const payload: UpsertCommunityPresetRequest = {
       id: editingPresetId,
@@ -309,10 +298,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       game_day_weekday: nextWeekday,
       organizer_name: form.organizer_name.trim(),
       payment_details: form.payment_details.trim(),
-      use_scoreboard: nextUseScoreboard,
       settings: {
-        ...meta.extraSettings,
-        use_scoreboard: nextUseScoreboard,
+        ...extraSettings,
       },
       is_default: form.is_default,
     };

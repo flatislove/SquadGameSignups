@@ -34,7 +34,7 @@ def resolve_game_window(
 
 
 def parse_optional_decimal(value: Any) -> Decimal | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, Decimal):
         return value if value.is_finite() else None
@@ -153,6 +153,8 @@ def build_announcement_text(
     game: Game,
     player_limit: int | None = None,
     signups_count: int = 0,
+    confirmed_count: int | None = None,
+    reserve_count: int | None = None,
     entry_fee: Decimal | None = None,
     organizer_name: str | None = None,
     payment_details: str | None = None,
@@ -199,11 +201,19 @@ def build_announcement_text(
     active_signups = max(0, int(signups_count))
     if player_limit is not None and int(player_limit) > 0:
         limit = int(player_limit)
-        confirmed_slots = min(active_signups, limit)
-        lines.append(f"👥 Слотов: {confirmed_slots}/{limit}")
-        reserve_count = max(0, active_signups - limit)
-        if reserve_count > 0:
-            lines.append(f"⏳ Резерв: {reserve_count}")
+        resolved_confirmed = (
+            max(0, int(confirmed_count))
+            if confirmed_count is not None
+            else min(active_signups, limit)
+        )
+        resolved_reserve = (
+            max(0, int(reserve_count))
+            if reserve_count is not None
+            else max(0, active_signups - limit)
+        )
+        lines.append(f"👥 Слотов: {resolved_confirmed}/{limit}")
+        if resolved_reserve > 0:
+            lines.append(f"⏳ Резерв: {resolved_reserve}")
     elif active_signups > 0:
         lines.append(f"👥 Записалось: {active_signups}")
 

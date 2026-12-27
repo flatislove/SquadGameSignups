@@ -125,3 +125,7 @@ class Announcement(Base):
             if isinstance(self.publish_mode, enum.Enum)
             else str(self.publish_mode)
         )
+
+    @property
+    def is_published(self) -> bool:
+        return self.normalized_status == AnnouncementStatus.PUBLISHED.value

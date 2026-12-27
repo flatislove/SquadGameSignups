@@ -22,26 +22,43 @@ interface ManagementSettingsPageProps {
   onBack: () => void;
 }
 
+type SignupStrategyPreset = "fifo" | "members_first" | "custom";
+type OverflowTarget = "reserve" | "suggested";
+type PromoteOrder = "fifo" | "priority";
+
+interface CustomStrategyConfig {
+  prioritize_members: boolean;
+  prioritize_paid_or_deposit: boolean;
+  penalize_late_cancels: boolean;
+  suggested_enter_main_if_earlier: boolean;
+  promote_order: PromoteOrder;
+  overflow_target: OverflowTarget;
+  enforce_role_balance: boolean;
+}
+
 interface SettingsFormState {
+  signupStrategy: SignupStrategyPreset;
+  customStrategy: CustomStrategyConfig;
   memberPriorityEnabled: boolean;
   memberPriorityWindowHours: number;
   signupDeadlineHours: number;
   auto_reserve: boolean;
   auto_promote_from_reserve: boolean;
   use_scoreboard: boolean;
-  scoreboard_device_id: string;
-  scoreboard_endpoint: string;
   update_score_from_actions: boolean;
   trueskill_include_substitutes: boolean;
   restrict_visibility_to_members: boolean;
 }
 
-const BOARD_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
-
-function normalizeBoardIdInput(raw: string): string {
-  const candidate = raw.trim();
-  return BOARD_ID_RE.test(candidate) ? candidate : "";
-}
+const DEFAULT_CUSTOM_STRATEGY: CustomStrategyConfig = {
+  prioritize_members: true,
+  prioritize_paid_or_deposit: true,
+  penalize_late_cancels: true,
+  suggested_enter_main_if_earlier: false,
+  promote_order: "fifo",
+  overflow_target: "reserve",
+  enforce_role_balance: false,
+};
 
 function resolveAuthToken(explicitToken?: string | null): string {
   if (explicitToken && explicitToken.trim()) {
@@ -90,8 +107,8 @@ function resolveDefaultPresetUrl(
 function syncScoreboardLocalStorage(
   targetCommunityId: string,
   useScoreboard: boolean,
-  deviceId: string,
-  endpoint: string,
+  strategy: SignupStrategyPreset,
+  customStrategy: CustomStrategyConfig,
   notify = true
 ): void {
   if (typeof window === "undefined" || !targetCommunityId) return;
@@ -101,13 +118,12 @@ function syncScoreboardLocalStorage(
     const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     const changed =
       prev.scoreboardEnabled !== useScoreboard ||
-      prev.scoreboardDeviceId !== deviceId ||
-      prev.scoreboardEndpoint !== endpoint;
+      prev.signupStrategy !== strategy;
     const next = {
       ...prev,
       scoreboardEnabled: useScoreboard,
-      scoreboardDeviceId: deviceId,
-      scoreboardEndpoint: endpoint,
+      signupStrategy: strategy,
+      customStrategy,
     };
     window.localStorage.setItem(storageKey, JSON.stringify(next));
     if (notify && changed) {
@@ -120,6 +136,46 @@ function syncScoreboardLocalStorage(
   } catch {
     // Ignore storage errors
   }
+}
+
+function parseStrategy(raw: unknown): SignupStrategyPreset {
+  if (raw === "fifo" || raw === "members_first" || raw === "custom") {
+    return raw;
+  }
+  return "members_first";
+}
+
+function parseCustomStrategy(raw: unknown): CustomStrategyConfig {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_CUSTOM_STRATEGY };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    prioritize_members:
+      typeof obj.prioritize_members === "boolean"
+        ? obj.prioritize_members
+        : DEFAULT_CUSTOM_STRATEGY.prioritize_members,
+    prioritize_paid_or_deposit:
+      typeof obj.prioritize_paid_or_deposit === "boolean"
+        ? obj.prioritize_paid_or_deposit
+        : DEFAULT_CUSTOM_STRATEGY.prioritize_paid_or_deposit,
+    penalize_late_cancels:
+      typeof obj.penalize_late_cancels === "boolean"
+        ? obj.penalize_late_cancels
+        : DEFAULT_CUSTOM_STRATEGY.penalize_late_cancels,
+    suggested_enter_main_if_earlier:
+      typeof obj.suggested_enter_main_if_earlier === "boolean"
+        ? obj.suggested_enter_main_if_earlier
+        : DEFAULT_CUSTOM_STRATEGY.suggested_enter_main_if_earlier,
+    promote_order:
+      obj.promote_order === "priority" ? "priority" : "fifo",
+    overflow_target:
+      obj.overflow_target === "suggested" ? "suggested" : "reserve",
+    enforce_role_balance:
+      typeof obj.enforce_role_balance === "boolean"
+        ? obj.enforce_role_balance
+        : DEFAULT_CUSTOM_STRATEGY.enforce_role_balance,
+  };
 }
 
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
@@ -138,14 +194,14 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   }, []);
 
   const [form, setForm] = useState<SettingsFormState>({
+    signupStrategy: "members_first",
+    customStrategy: { ...DEFAULT_CUSTOM_STRATEGY },
     memberPriorityEnabled: true,
     memberPriorityWindowHours: 24,
     signupDeadlineHours: 2,
     auto_reserve: true,
     auto_promote_from_reserve: true,
     use_scoreboard: false,
-    scoreboard_device_id: "",
-    scoreboard_endpoint: "",
     update_score_from_actions: false,
     trueskill_include_substitutes: true,
     restrict_visibility_to_members: false,
@@ -198,31 +254,30 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             ? settingsObj.auto_promote_from_reserve
             : true;
         const loadedUseScoreboard =
-          typeof settingsObj.use_scoreboard === "boolean"
-            ? settingsObj.use_scoreboard
-            : Boolean(data.use_scoreboard);
-        const loadedDeviceId =
-          typeof settingsObj.scoreboard_device_id === "string"
-            ? settingsObj.scoreboard_device_id.trim()
-            : "";
-        const loadedEndpoint =
-          typeof settingsObj.scoreboard_endpoint === "string"
-            ? settingsObj.scoreboard_endpoint.trim()
-            : "";
+          typeof data.use_scoreboard === "boolean"
+            ? data.use_scoreboard
+            : Boolean(settingsObj.use_scoreboard);
+
+        const loadedStrategy = parseStrategy(settingsObj.signup_strategy);
+        const loadedCustom = parseCustomStrategy(settingsObj.custom_strategy);
 
         syncScoreboardLocalStorage(
           communityId,
           loadedUseScoreboard,
-          loadedDeviceId,
-          loadedEndpoint,
+          loadedStrategy,
+          loadedCustom,
           false
         );
 
         setForm({
+          signupStrategy: loadedStrategy,
+          customStrategy: loadedCustom,
           memberPriorityEnabled:
-            typeof settingsObj.member_priority_enabled === "boolean"
-              ? settingsObj.member_priority_enabled
-              : true,
+            loadedStrategy === "fifo"
+              ? false
+              : typeof settingsObj.member_priority_enabled === "boolean"
+                ? settingsObj.member_priority_enabled
+                : true,
           memberPriorityWindowHours:
             typeof settingsObj.member_priority_window_hours === "number" &&
             Number.isFinite(settingsObj.member_priority_window_hours)
@@ -238,8 +293,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             ? loadedAutoPromote
             : false,
           use_scoreboard: loadedUseScoreboard,
-          scoreboard_device_id: loadedDeviceId,
-          scoreboard_endpoint: loadedEndpoint,
           update_score_from_actions:
             typeof settingsObj.update_score_from_actions === "boolean"
               ? settingsObj.update_score_from_actions
@@ -270,6 +323,33 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     };
   }, [effectiveBaseUrl, communityId, token]);
 
+  const handleStrategySelect = (strategy: SignupStrategyPreset) => {
+    setForm((prev) => ({
+      ...prev,
+      signupStrategy: strategy,
+      memberPriorityEnabled:
+        strategy === "fifo"
+          ? false
+          : strategy === "members_first"
+            ? true
+            : prev.customStrategy.prioritize_members,
+      customStrategy:
+        strategy === "fifo"
+          ? {
+              ...prev.customStrategy,
+              prioritize_members: false,
+              suggested_enter_main_if_earlier: true,
+            }
+          : strategy === "members_first"
+            ? {
+                ...prev.customStrategy,
+                prioritize_members: true,
+                suggested_enter_main_if_earlier: false,
+              }
+            : prev.customStrategy,
+    }));
+  };
+
   const handleAutoReserveChange = (enabled: boolean) => {
     setForm((prev) => ({
       ...prev,
@@ -282,15 +362,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     e.preventDefault();
     if (!communityId || saving || !isManager) return;
 
-    const rawDeviceId = form.scoreboard_device_id.trim();
-    const normalizedDeviceId = normalizeBoardIdInput(rawDeviceId);
-    if (rawDeviceId && !normalizedDeviceId) {
-      setError(
-        "ID устройства / табло может содержать только латиницу, цифры, '_' и '-' (до 32 символов)."
-      );
-      return;
-    }
-
     setSaving(true);
     setError(null);
     setSavedMessage(null);
@@ -302,21 +373,26 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
       const effectiveAutoPromote =
         form.auto_reserve && form.auto_promote_from_reserve;
-      const trimmedEndpoint = form.scoreboard_endpoint.trim();
+      const effectiveMemberPriority =
+        form.signupStrategy === "fifo"
+          ? false
+          : form.signupStrategy === "members_first"
+            ? true
+            : form.customStrategy.prioritize_members;
 
       const mergedSettings = {
         ...(typeof basePreset.settings === "object" &&
         basePreset.settings !== null
           ? (basePreset.settings as Record<string, unknown>)
           : {}),
-        member_priority_enabled: form.memberPriorityEnabled,
+        signup_strategy: form.signupStrategy,
+        custom_strategy: form.customStrategy,
+        member_priority_enabled: effectiveMemberPriority,
         member_priority_window_hours: form.memberPriorityWindowHours,
         signup_deadline_hours: form.signupDeadlineHours,
         auto_reserve: form.auto_reserve,
         auto_promote_from_reserve: effectiveAutoPromote,
         use_scoreboard: form.use_scoreboard,
-        scoreboard_device_id: normalizedDeviceId,
-        scoreboard_endpoint: trimmedEndpoint,
         update_score_from_actions: form.update_score_from_actions,
         trueskill_include_substitutes: form.trueskill_include_substitutes,
         restrict_visibility_to_members: form.restrict_visibility_to_members,
@@ -360,17 +436,33 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
       if (typeof savedPreset.id === "string") {
         setPresetId(savedPreset.id);
       }
-      setForm((prev) => ({
-        ...prev,
-        scoreboard_device_id: normalizedDeviceId,
-        scoreboard_endpoint: trimmedEndpoint,
-      }));
-      setPresetRaw({ ...presetPayload, ...savedPreset });
+
+      const persistedUseScoreboard =
+        typeof savedPreset.use_scoreboard === "boolean"
+          ? savedPreset.use_scoreboard
+          : form.use_scoreboard;
+
+      const mergedSaved = {
+        ...presetPayload,
+        ...savedPreset,
+        use_scoreboard: persistedUseScoreboard,
+        settings: {
+          ...mergedSettings,
+          ...(typeof savedPreset.settings === "object" &&
+          savedPreset.settings !== null
+            ? (savedPreset.settings as Record<string, unknown>)
+            : {}),
+          use_scoreboard: persistedUseScoreboard,
+        },
+      };
+
+      setPresetRaw(mergedSaved);
+      setForm((prev) => ({ ...prev, use_scoreboard: persistedUseScoreboard }));
       syncScoreboardLocalStorage(
         communityId,
-        form.use_scoreboard,
-        normalizedDeviceId,
-        trimmedEndpoint,
+        persistedUseScoreboard,
+        form.signupStrategy,
+        form.customStrategy,
         true
       );
       setSavedMessage("Настройки успешно сохранены");
@@ -423,27 +515,237 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             >
               Запись, приоритет и резерв
             </div>
-            <div className="d-grid gap-3">
-              <div className="form-check form-switch m-0 d-flex justify-content-between align-items-center ps-0">
-                <label
-                  htmlFor="memberPrioritySwitch"
-                  className="form-check-label small fw-medium pe-2"
-                >
-                  Приоритет записи участникам группы
-                </label>
-                <input
-                  id="memberPrioritySwitch"
-                  className="form-check-input ms-0 flex-shrink-0"
-                  type="checkbox"
-                  role="switch"
+
+            <div className="d-grid gap-2 mb-3">
+              <div className="small text-body-secondary">Стратегия записи</div>
+              <div className="btn-group" role="group" aria-label="Стратегия записи">
+                <button
+                  type="button"
                   disabled={!isManager || loading}
-                  checked={form.memberPriorityEnabled}
-                  onChange={(e) =>
-                    setForm({ ...form, memberPriorityEnabled: e.target.checked })
-                  }
-                />
+                  className={`btn btn-sm ${
+                    form.signupStrategy === "fifo"
+                      ? "btn-primary"
+                      : "btn-outline-secondary text-light"
+                  }`}
+                  onClick={() => handleStrategySelect("fifo")}
+                >
+                  Живая очередь
+                </button>
+                <button
+                  type="button"
+                  disabled={!isManager || loading}
+                  className={`btn btn-sm ${
+                    form.signupStrategy === "members_first"
+                      ? "btn-primary"
+                      : "btn-outline-secondary text-light"
+                  }`}
+                  onClick={() => handleStrategySelect("members_first")}
+                >
+                  Свои первыми
+                </button>
+                <button
+                  type="button"
+                  disabled={!isManager || loading}
+                  className={`btn btn-sm ${
+                    form.signupStrategy === "custom"
+                      ? "btn-primary"
+                      : "btn-outline-secondary text-light"
+                  }`}
+                  onClick={() => handleStrategySelect("custom")}
+                >
+                  Кастом
+                </button>
               </div>
 
+              <div className="small text-body-secondary">
+                {form.signupStrategy === "fifo" &&
+                  "Без приоритетов: кто раньше записался (включая предложенных), тот в основе."}
+                {form.signupStrategy === "members_first" &&
+                  "Участники группы имеют приоритет над игроками не из группы."}
+                {form.signupStrategy === "custom" &&
+                  "Гибкие правила распределения в основу, резерв и промоута."}
+              </div>
+            </div>
+
+            {form.signupStrategy === "custom" && (
+              <div className="border border-secondary-subtle rounded-2 p-2 mb-3 d-grid gap-2 bg-dark bg-opacity-50">
+                <div className="form-check form-switch m-0">
+                  <input
+                    id="custom-prioritize-members"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={!isManager || loading}
+                    checked={form.customStrategy.prioritize_members}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        memberPriorityEnabled: e.target.checked,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          prioritize_members: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <label
+                    htmlFor="custom-prioritize-members"
+                    className="form-check-label small"
+                  >
+                    Приоритет участникам группы
+                  </label>
+                </div>
+
+                <div className="form-check form-switch m-0">
+                  <input
+                    id="custom-prioritize-paid"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={!isManager || loading}
+                    checked={form.customStrategy.prioritize_paid_or_deposit}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          prioritize_paid_or_deposit: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <label
+                    htmlFor="custom-prioritize-paid"
+                    className="form-check-label small"
+                  >
+                    Выше при оплате или депозите от суммы взноса
+                  </label>
+                </div>
+
+                <div className="form-check form-switch m-0">
+                  <input
+                    id="custom-penalize-late"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={!isManager || loading}
+                    checked={form.customStrategy.penalize_late_cancels}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          penalize_late_cancels: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <label
+                    htmlFor="custom-penalize-late"
+                    className="form-check-label small"
+                  >
+                    Понижать за историю поздних отмен
+                  </label>
+                </div>
+
+                <div className="form-check form-switch m-0">
+                  <input
+                    id="custom-suggested-earlier"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={!isManager || loading}
+                    checked={form.customStrategy.suggested_enter_main_if_earlier}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          suggested_enter_main_if_earlier: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <label
+                    htmlFor="custom-suggested-earlier"
+                    className="form-check-label small"
+                  >
+                    Предложенные идут в основу по времени заявки
+                  </label>
+                </div>
+
+                <div className="form-check form-switch m-0">
+                  <input
+                    id="custom-role-balance"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={!isManager || loading}
+                    checked={form.customStrategy.enforce_role_balance}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          enforce_role_balance: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <label
+                    htmlFor="custom-role-balance"
+                    className="form-check-label small"
+                  >
+                    Учитывать квоты/роли при наборе состава
+                  </label>
+                </div>
+
+                <div className="row g-2 pt-1">
+                  <div className="col-6">
+                    <label className="form-label small mb-1">Промоут из резерва</label>
+                    <select
+                      className="form-select form-select-sm bg-dark text-light border-secondary"
+                      disabled={!isManager || loading}
+                      value={form.customStrategy.promote_order}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          customStrategy: {
+                            ...prev.customStrategy,
+                            promote_order:
+                              e.target.value === "priority" ? "priority" : "fifo",
+                          },
+                        }))
+                      }
+                    >
+                      <option value="fifo">Строго FIFO</option>
+                      <option value="priority">По приоритету</option>
+                    </select>
+                  </div>
+
+                  <div className="col-6">
+                    <label className="form-label small mb-1">При переполнении</label>
+                    <select
+                      className="form-select form-select-sm bg-dark text-light border-secondary"
+                      disabled={!isManager || loading}
+                      value={form.customStrategy.overflow_target}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          customStrategy: {
+                            ...prev.customStrategy,
+                            overflow_target:
+                              e.target.value === "suggested"
+                                ? "suggested"
+                                : "reserve",
+                          },
+                        }))
+                      }
+                    >
+                      <option value="reserve">В резерв</option>
+                      <option value="suggested">На согласование</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="d-grid gap-3">
               <div>
                 <div className="d-flex justify-content-between align-items-center mb-1">
                   <label
@@ -470,7 +772,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   max={72}
                   step={1}
                   disabled={
-                    !isManager || loading || !form.memberPriorityEnabled
+                    !isManager || loading || form.signupStrategy === "fifo"
                   }
                   value={form.memberPriorityWindowHours}
                   onChange={(e) =>
@@ -582,48 +884,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   htmlFor="setting-use-scoreboard"
                   className="form-check-label small"
                 >
-                  Использование табло (синк через бэкенд)
+                  Использование табло
                 </label>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="setting-scoreboard-device-id"
-                  className="form-label small"
-                >
-                  ID устройства / доски табло
-                </label>
-                <input
-                  id="setting-scoreboard-device-id"
-                  type="text"
-                  className="form-control form-control-sm bg-dark text-light border-secondary"
-                  placeholder="Например: main или court-1"
-                  disabled={!isManager || loading}
-                  value={form.scoreboard_device_id}
-                  onChange={(e) =>
-                    setForm({ ...form, scoreboard_device_id: e.target.value })
-                  }
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="setting-scoreboard-endpoint"
-                  className="form-label small"
-                >
-                  Устаревший адрес подключения (не используется при серверном синке)
-                </label>
-                <input
-                  id="setting-scoreboard-endpoint"
-                  type="text"
-                  className="form-control form-control-sm bg-dark text-light border-secondary"
-                  placeholder="Опционально для совместимости"
-                  disabled={!isManager || loading}
-                  value={form.scoreboard_endpoint}
-                  onChange={(e) =>
-                    setForm({ ...form, scoreboard_endpoint: e.target.value })
-                  }
-                />
               </div>
 
               <div className="form-check form-switch pt-2 border-top border-secondary-subtle">

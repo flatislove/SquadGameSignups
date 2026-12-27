@@ -69,7 +69,7 @@ def inject_signup_summary(
         total_active = confirmed + reserve
         if player_limit is not None and int(player_limit) > 0:
             limit = int(player_limit)
-            slots_shown = min(total_active, limit)
+            slots_shown = min(confirmed, limit) if reserve == 0 else min(total_active, limit)
             status_line = f"👥 Слотов: {slots_shown}/{limit}"
             if _SLOTS_LINE_RE.search(updated):
                 updated = _SLOTS_LINE_RE.sub(status_line, updated, count=1)

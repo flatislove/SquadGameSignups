@@ -185,6 +185,8 @@ class AnnouncementsService:
             game=game,
             player_limit=player_limit,
             signups_count=confirmed_count + reserve_count,
+            confirmed_count=confirmed_count,
+            reserve_count=reserve_count,
             entry_fee=entry_fee,
             organizer_name=organizer_name,
             payment_details=payment_details,
@@ -347,7 +349,7 @@ class AnnouncementsService:
                 reply_markup = build_signup_keyboard(game)
 
                 if publish_now:
-                    announcement.published_messages = await self.publisher.send_or_edit(
+                    published_messages = await self.publisher.send_or_edit(
                         announcement,
                         ctx.text,
                         reply_markup=reply_markup,
@@ -355,7 +357,11 @@ class AnnouncementsService:
                         player_limit=ctx.player_limit,
                         reserve_count=ctx.reserve_count,
                     )
-                    announcement.status = "published"
+                    await self.repo.update_announcement(
+                        announcement,
+                        published_messages=published_messages,
+                        status="published",
+                    )
                 else:
                     await self.outbox.enqueue_event(
                         event_type="announcement.publish",
@@ -503,7 +509,7 @@ class AnnouncementsService:
                         run_at=publish_at,
                     )
                 else:
-                    announcement.published_messages = await self.publisher.send_or_edit(
+                    published_messages = await self.publisher.send_or_edit(
                         announcement,
                         ctx.text,
                         reply_markup=reply_markup,
@@ -511,7 +517,11 @@ class AnnouncementsService:
                         player_limit=ctx.player_limit,
                         reserve_count=ctx.reserve_count,
                     )
-                    announcement.status = "published"
+                    await self.repo.update_announcement(
+                        announcement,
+                        published_messages=published_messages,
+                        status="published",
+                    )
 
             await self.session.commit()
         except IntegrityError as exc:
@@ -559,16 +569,12 @@ class AnnouncementsService:
             player_limit=ctx.player_limit,
             reserve_count=ctx.reserve_count,
         )
-        if hasattr(self.repo, "update_announcement"):
-            await self.repo.update_announcement(
-                announcement,
-                published_messages=updated_messages,
-                status="published",
-            )
-        else:
-            announcement.published_messages = updated_messages
-            announcement.status = "published"
-        await self.session.flush()
+        await self.repo.update_announcement(
+            announcement,
+            published_messages=updated_messages,
+            status="published",
+        )
+        await self.session.commit()
 
     async def enqueue_due_payment_reminders(self, hours_before: int = 24) -> int:
         return await self.outbox.enqueue_due_payment_reminders(hours_before=hours_before)

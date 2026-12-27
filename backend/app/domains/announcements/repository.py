@@ -7,9 +7,10 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from backend.app.core.time import utc_now
-from backend.app.domains.announcements.models import Announcement
+from backend.app.domains.announcements.models import Announcement, AnnouncementStatus
 from backend.app.domains.communities.models import Community
 from backend.app.domains.games.models import Game
 
@@ -37,7 +38,11 @@ def _normalize_status(status: str | None, *, publish_mode: str) -> str:
         cleaned = status.strip().lower()
         if cleaned in _ALLOWED_STATUSES:
             return cleaned
-    return "scheduled" if publish_mode == "scheduled" else "published"
+    return (
+        AnnouncementStatus.SCHEDULED.value
+        if publish_mode == "scheduled"
+        else AnnouncementStatus.PUBLISHED.value
+    )
 
 
 def _normalize_publish_at(value: object | None) -> object | None:
@@ -126,7 +131,7 @@ class AnnouncementsRepository:
         normalized_publish_mode = _normalize_publish_mode(publish_mode)
         normalized_status = _normalize_status(status, publish_mode=normalized_publish_mode)
         normalized_published_messages = (
-            published_messages
+            [dict(item) for item in published_messages if isinstance(item, dict)]
             if published_messages is not None
             else ([] if hasattr(Announcement, "published_messages") else None)
         )
@@ -134,13 +139,9 @@ class AnnouncementsRepository:
         fields: dict[str, object] = {
             "id": uuid4(),
             "game_id": game_id,
-            "community_id": community_id,
             "target_chat_id": resolved_target_chat_id,
             "status": normalized_status,
             "publish_mode": normalized_publish_mode,
-            "title": title,
-            "body": body,
-            "publish_at": _normalize_publish_at(publish_at),
             "published_messages": normalized_published_messages,
             "created_by_user_id": resolved_author_id,
             "created_at": now,
@@ -167,11 +168,19 @@ class AnnouncementsRepository:
             merged["status"] = _normalize_status(str(merged["status"]), publish_mode=mode_val)
         if "publish_at" in merged:
             merged["publish_at"] = _normalize_publish_at(merged["publish_at"])
+        if "published_messages" in merged and merged["published_messages"] is not None:
+            raw_msgs = merged["published_messages"]
+            if isinstance(raw_msgs, list):
+                merged["published_messages"] = [
+                    dict(m) for m in raw_msgs if isinstance(m, dict)
+                ]
         if "updated_at" not in merged and hasattr(item, "updated_at"):
             merged["updated_at"] = utc_now()
 
         for key, value in merged.items():
             if hasattr(item, key):
                 setattr(item, key, value)
+                if key == "published_messages":
+                    flag_modified(item, "published_messages")
         await self.session.flush()
         return item

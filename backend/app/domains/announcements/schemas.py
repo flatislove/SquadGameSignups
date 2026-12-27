@@ -31,6 +31,14 @@ def _normalize_publish_mode_value(value: object) -> object:
     return value
 
 
+def _ensure_finite_price(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    if not value.is_finite():
+        raise ValueError("price must be a finite number")
+    return value
+
+
 class PaymentReminderInput(BaseModel):
     remind_at: datetime
 
@@ -81,6 +89,11 @@ class AnnouncementCreateRequest(BaseModel):
     @classmethod
     def _normalize_publish_mode_input(cls, value: object) -> object:
         return _normalize_publish_mode_value(value)
+
+    @field_validator("price", mode="after")
+    @classmethod
+    def _validate_price(cls, value: Decimal | None) -> Decimal | None:
+        return _ensure_finite_price(value)
 
     @model_validator(mode="after")
     def validate_schedule_and_time(self) -> AnnouncementCreateRequest:
@@ -144,6 +157,11 @@ class AnnouncementUpdateRequest(BaseModel):
     @classmethod
     def _normalize_publish_mode_input(cls, value: object) -> object:
         return _normalize_publish_mode_value(value)
+
+    @field_validator("price", mode="after")
+    @classmethod
+    def _validate_price(cls, value: Decimal | None) -> Decimal | None:
+        return _ensure_finite_price(value)
 
     @model_validator(mode="after")
     def validate_schedule(self) -> AnnouncementUpdateRequest:
@@ -209,11 +227,4 @@ class AnnouncementResponse(BaseModel):
             elif copied.get("created_by_user_id") is None and copied.get("author_user_id") is not None:
                 copied["created_by_user_id"] = copied["author_user_id"]
             return copied
-
-        author_id = getattr(data, "author_user_id", None)
-        created_by_id = getattr(data, "created_by_user_id", None)
-        if author_id is None and created_by_id is not None:
-            setattr(data, "author_user_id", created_by_id)
-        elif created_by_id is None and author_id is not None:
-            setattr(data, "created_by_user_id", author_id)
         return data

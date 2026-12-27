@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any
 from uuid import UUID
 
@@ -41,8 +42,14 @@ async def create_announcement(
     session: AsyncSession = Depends(get_db_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AnnouncementResponse:
-    _ = idempotency_key  # Подключите хранилище ключей в service/middleware при необходимости
     service = AnnouncementsService(session, bot=_get_bot(request))
+    params = inspect.signature(service.create_announcement).parameters
+    if "idempotency_key" in params:
+        return await service.create_announcement(
+            tg_user_id,
+            payload,
+            idempotency_key=idempotency_key,
+        )
     return await service.create_announcement(tg_user_id, payload)
 
 

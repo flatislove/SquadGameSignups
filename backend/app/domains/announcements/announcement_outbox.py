@@ -196,6 +196,8 @@ class AnnouncementOutboxService:
             game=game,
             player_limit=player_limit,
             signups_count=signups_count,
+            confirmed_count=confirmed_count,
+            reserve_count=reserve_count,
             entry_fee=parse_optional_decimal(entry_fee_raw),
             organizer_name=organizer_name,
             payment_details=payment_details,
@@ -245,7 +247,7 @@ class AnnouncementOutboxService:
             and len(item.published_messages) > 0
         ]
         if not published:
-            logger.debug("No published announcements to refresh for game_id=%s", game_id)
+            logger.info("No published announcements to refresh for game_id=%s", game_id)
             return 0
 
         venue = (
@@ -416,12 +418,12 @@ class AnnouncementOutboxService:
                                     SELECT p.telegram_id
                                     FROM public.game_signups gs
                                     JOIN public.players p ON p.id = gs.player_id
-                                    WHERE gs.game_id = :game_id
+                                    WHERE gs.game_id = CAST(:game_id AS uuid)
                                       AND gs.signup_status = 'confirmed'
                                       AND gs.payment_status IN ('unpaid', 'pending', 'rejected')
                                       AND p.telegram_id IS NOT NULL
                                 """),
-                                {"game_id": game_id},
+                                {"game_id": str(game_id)},
                             )
                         ).scalars().all()
                         unique_recipients = list(dict.fromkeys(int(value) for value in recipients))
@@ -439,10 +441,10 @@ class AnnouncementOutboxService:
                             text("""
                                 UPDATE public.games
                                 SET payment_reminders = COALESCE(payment_reminders, '[]'::jsonb) || CAST(:record AS jsonb)
-                                WHERE id = :game_id
+                                WHERE id = CAST(:game_id AS uuid)
                             """),
                             {
-                                "game_id": game_id,
+                                "game_id": str(game_id),
                                 "record": json.dumps(
                                     [
                                         {

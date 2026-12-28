@@ -10,6 +10,7 @@ import {
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
 import type { ManagementSettingsPageProps } from "./ManagementSettingsPage.types";
+import { ManagementPresetsCard } from "./ManagementPresetsCard";
 import { useManagementSettings } from "./useManagementSettings";
 
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
@@ -30,12 +31,20 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
   const {
     form,
     setForm,
+    presetId,
+    presetRaw,
+    presets,
+    presetsLoading,
+    presetsSaving,
     loading,
     saving,
     error,
     savedMessage,
     handleStrategySelect,
     handleAutoReserveChange,
+    selectPreset,
+    savePreset,
+    deletePreset,
     saveSettings,
   } = useManagementSettings({
     community,
@@ -45,7 +54,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     isManager,
   });
 
-  const isLocked = !isManager || loading || saving;
+  const isLocked = !isManager || loading || saving || presetsSaving;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +95,18 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="d-grid gap-3">
+          <ManagementPresetsCard
+            isManager={isManager}
+            isLocked={isLocked}
+            presetId={presetId}
+            presetRaw={presetRaw}
+            presets={presets}
+            presetsLoading={presetsLoading}
+            onSelectPreset={selectPreset}
+            onSavePreset={savePreset}
+            onDeletePreset={deletePreset}
+          />
+
           <div className="card bg-body-tertiary border border-secondary-subtle rounded-3 p-3">
             <div
               className="small text-uppercase mb-3"
@@ -550,7 +571,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
               type="submit"
               className="btn w-100 py-2 text-uppercase"
               style={PRIMARY_BTN_STYLE}
-              disabled={saving || loading}
+              disabled={saving || loading || presetsSaving}
             >
               {saving ? "Сохраняем..." : "Сохранить настройки"}
             </button>

@@ -9,6 +9,7 @@ import {
   type SettingsFormState,
   type SignupStrategyPreset,
 } from "./ManagementSettingsPage.types";
+import type { PresetSavePayload } from "./ManagementPresetsCard";
 import {
   getInitialUseScoreboard,
   parseCustomStrategy,
@@ -26,20 +27,39 @@ interface UseManagementSettingsParams {
   isManager: boolean;
 }
 
-async function parseJsonObjectSafe(
-  res: Response
-): Promise<Record<string, unknown>> {
+async function parseJsonSafe(res: Response): Promise<unknown> {
   const text = await res.text();
-  if (!text.trim()) return {};
+  if (!text.trim()) return null;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return {};
+    return JSON.parse(text) as unknown;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function resolvePresetsCollectionUrl(
+  effectiveBaseUrl: string | undefined,
+  communityId: string
+): string {
+  return resolveDefaultPresetUrl(effectiveBaseUrl, communityId).replace(
+    /\/default\/?$/,
+    ""
+  );
+}
+
+function resolvePresetItemUrl(
+  effectiveBaseUrl: string | undefined,
+  communityId: string,
+  presetId: string
+): string {
+  return `${resolvePresetsCollectionUrl(effectiveBaseUrl, communityId)}/${encodeURIComponent(presetId)}`;
 }
 
 export function useManagementSettings({
@@ -69,14 +89,91 @@ export function useManagementSettings({
   const [presetRaw, setPresetRaw] = useState<Record<string, unknown> | null>(
     null
   );
+  const [presets, setPresets] = useState<Array<Record<string, unknown>>>([]);
+  const [presetsLoading, setPresetsLoading] = useState<boolean>(false);
+  const [presetsSaving, setPresetsSaving] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
+  const applyPresetData = (
+    data: Record<string, unknown>,
+    currentCommunity: UserCommunity
+  ) => {
+    setPresetRaw(data);
+    setPresetId(typeof data.id === "string" ? data.id : null);
+
+    const settingsObj = asRecord(data.settings) ?? {};
+    const loadedAutoReserve =
+      typeof settingsObj.auto_reserve === "boolean"
+        ? settingsObj.auto_reserve
+        : true;
+    const loadedAutoPromote =
+      typeof settingsObj.auto_promote_from_reserve === "boolean"
+        ? settingsObj.auto_promote_from_reserve
+        : true;
+    const loadedUseScoreboard =
+      typeof data.use_scoreboard === "boolean"
+        ? data.use_scoreboard
+        : typeof settingsObj.use_scoreboard === "boolean"
+          ? settingsObj.use_scoreboard
+          : getInitialUseScoreboard(currentCommunity);
+
+    const loadedStrategy = parseStrategy(settingsObj.signup_strategy);
+    const loadedCustom = parseCustomStrategy(settingsObj.custom_strategy);
+
+    syncScoreboardLocalStorage(
+      communityId,
+      loadedUseScoreboard,
+      loadedStrategy,
+      loadedCustom,
+      false
+    );
+
+    setForm({
+      signupStrategy: loadedStrategy,
+      customStrategy: loadedCustom,
+      memberPriorityEnabled:
+        loadedStrategy === "fifo"
+          ? false
+          : typeof settingsObj.member_priority_enabled === "boolean"
+            ? settingsObj.member_priority_enabled
+            : true,
+      memberPriorityWindowHours:
+        typeof settingsObj.member_priority_window_hours === "number" &&
+        Number.isFinite(settingsObj.member_priority_window_hours)
+          ? settingsObj.member_priority_window_hours
+          : 24,
+      signupDeadlineHours:
+        typeof settingsObj.signup_deadline_hours === "number" &&
+        Number.isFinite(settingsObj.signup_deadline_hours)
+          ? settingsObj.signup_deadline_hours
+          : 2,
+      auto_reserve: loadedAutoReserve,
+      auto_promote_from_reserve: loadedAutoReserve
+        ? loadedAutoPromote
+        : false,
+      use_scoreboard: loadedUseScoreboard,
+      update_score_from_actions:
+        typeof settingsObj.update_score_from_actions === "boolean"
+          ? settingsObj.update_score_from_actions
+          : false,
+      trueskill_include_substitutes:
+        typeof settingsObj.trueskill_include_substitutes === "boolean"
+          ? settingsObj.trueskill_include_substitutes
+          : true,
+      restrict_visibility_to_members:
+        typeof settingsObj.restrict_visibility_to_members === "boolean"
+          ? settingsObj.restrict_visibility_to_members
+          : false,
+    });
+  };
+
   useEffect(() => {
     setPresetId(null);
     setPresetRaw(null);
+    setPresets([]);
     setError(null);
     setSavedMessage(null);
     setForm((prev) => ({
@@ -91,92 +188,64 @@ export function useManagementSettings({
 
     const loadSettings = async () => {
       setLoading(true);
+      setPresetsLoading(true);
       setError(null);
+      const authToken = resolveAuthToken(token);
+      const headers: Record<string, string> = authToken
+        ? { Authorization: `Bearer ${authToken}` }
+        : {};
+
       try {
-        const authToken = resolveAuthToken(token);
-        const res = await fetch(
-          resolveDefaultPresetUrl(effectiveBaseUrl, communityId),
-          {
-            headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
-          }
-        );
-        if (!res.ok) {
-          if (res.status === 404) return;
-          throw new Error(`Ошибка загрузки настроек (${res.status})`);
-        }
-        const data = await parseJsonObjectSafe(res);
+        const [defaultRes, listRes] = await Promise.all([
+          fetch(resolveDefaultPresetUrl(effectiveBaseUrl, communityId), {
+            headers,
+          }),
+          fetch(resolvePresetsCollectionUrl(effectiveBaseUrl, communityId), {
+            headers,
+          }).catch(() => null),
+        ]);
+
         if (cancelled) return;
 
-        setPresetRaw(data);
-        setPresetId(typeof data.id === "string" ? data.id : null);
-        const settingsObj =
-          data.settings && typeof data.settings === "object"
-            ? (data.settings as Record<string, unknown>)
-            : {};
+        let loadedPresets: Array<Record<string, unknown>> = [];
+        if (listRes && listRes.ok) {
+          const parsedList = await parseJsonSafe(listRes);
+          if (Array.isArray(parsedList)) {
+            loadedPresets = parsedList
+              .map(asRecord)
+              .filter((item): item is Record<string, unknown> => item !== null);
+          } else {
+            const obj = asRecord(parsedList);
+            const rawItems = obj?.items ?? obj?.presets;
+            if (Array.isArray(rawItems)) {
+              loadedPresets = rawItems
+                .map(asRecord)
+                .filter(
+                  (item): item is Record<string, unknown> => item !== null
+                );
+            }
+          }
+          setPresets(loadedPresets);
+        }
 
-        const loadedAutoReserve =
-          typeof settingsObj.auto_reserve === "boolean"
-            ? settingsObj.auto_reserve
-            : true;
-        const loadedAutoPromote =
-          typeof settingsObj.auto_promote_from_reserve === "boolean"
-            ? settingsObj.auto_promote_from_reserve
-            : true;
-        const loadedUseScoreboard =
-          typeof data.use_scoreboard === "boolean"
-            ? data.use_scoreboard
-            : typeof settingsObj.use_scoreboard === "boolean"
-              ? settingsObj.use_scoreboard
-              : getInitialUseScoreboard(community);
+        if (!defaultRes.ok) {
+          if (defaultRes.status === 404) {
+            const fallbackPreset =
+              loadedPresets.find((item) => Boolean(item.is_default)) ??
+              loadedPresets[0];
+            if (fallbackPreset) {
+              applyPresetData(fallbackPreset, community);
+            }
+            return;
+          }
+          throw new Error(`Ошибка загрузки настроек (${defaultRes.status})`);
+        }
 
-        const loadedStrategy = parseStrategy(settingsObj.signup_strategy);
-        const loadedCustom = parseCustomStrategy(settingsObj.custom_strategy);
-
-        syncScoreboardLocalStorage(
-          communityId,
-          loadedUseScoreboard,
-          loadedStrategy,
-          loadedCustom,
-          false
-        );
-
-        setForm({
-          signupStrategy: loadedStrategy,
-          customStrategy: loadedCustom,
-          memberPriorityEnabled:
-            loadedStrategy === "fifo"
-              ? false
-              : typeof settingsObj.member_priority_enabled === "boolean"
-                ? settingsObj.member_priority_enabled
-                : true,
-          memberPriorityWindowHours:
-            typeof settingsObj.member_priority_window_hours === "number" &&
-            Number.isFinite(settingsObj.member_priority_window_hours)
-              ? settingsObj.member_priority_window_hours
-              : 24,
-          signupDeadlineHours:
-            typeof settingsObj.signup_deadline_hours === "number" &&
-            Number.isFinite(settingsObj.signup_deadline_hours)
-              ? settingsObj.signup_deadline_hours
-              : 2,
-          auto_reserve: loadedAutoReserve,
-          auto_promote_from_reserve: loadedAutoReserve
-            ? loadedAutoPromote
-            : false,
-          use_scoreboard: loadedUseScoreboard,
-          update_score_from_actions:
-            typeof settingsObj.update_score_from_actions === "boolean"
-              ? settingsObj.update_score_from_actions
-              : false,
-          trueskill_include_substitutes:
-            typeof settingsObj.trueskill_include_substitutes === "boolean"
-              ? settingsObj.trueskill_include_substitutes
-              : true,
-          restrict_visibility_to_members:
-            typeof settingsObj.restrict_visibility_to_members === "boolean"
-              ? settingsObj.restrict_visibility_to_members
-              : false,
-        });
+        const data = asRecord(await parseJsonSafe(defaultRes)) ?? {};
+        applyPresetData(data, community);
+        if (loadedPresets.length === 0 && Object.keys(data).length > 0) {
+          setPresets([data]);
+        }
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -184,7 +253,10 @@ export function useManagementSettings({
           );
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setPresetsLoading(false);
+        }
       }
     };
 
@@ -229,6 +301,191 @@ export function useManagementSettings({
     }));
   };
 
+  const selectPreset = (preset: Record<string, unknown>) => {
+    setError(null);
+    setSavedMessage(null);
+    applyPresetData(preset, community);
+  };
+
+  const buildMergedSettings = (basePreset: Record<string, unknown>) => {
+    const effectiveAutoPromote =
+      form.auto_reserve && form.auto_promote_from_reserve;
+    const effectiveMemberPriority =
+      form.signupStrategy === "fifo"
+        ? false
+        : form.signupStrategy === "members_first"
+          ? true
+          : form.customStrategy.prioritize_members;
+
+    return {
+      ...(asRecord(basePreset.settings) ?? {}),
+      signup_strategy: form.signupStrategy,
+      custom_strategy: form.customStrategy,
+      member_priority_enabled: effectiveMemberPriority,
+      member_priority_window_hours: form.memberPriorityWindowHours,
+      signup_deadline_hours: form.signupDeadlineHours,
+      auto_reserve: form.auto_reserve,
+      auto_promote_from_reserve: effectiveAutoPromote,
+      use_scoreboard: form.use_scoreboard,
+      update_score_from_actions: form.update_score_from_actions,
+      trueskill_include_substitutes: form.trueskill_include_substitutes,
+      restrict_visibility_to_members: form.restrict_visibility_to_members,
+    };
+  };
+
+  const savePreset = async (payload: PresetSavePayload) => {
+    if (!communityId || presetsSaving || !isManager) return;
+
+    const authToken = resolveAuthToken(token);
+    if (!authToken) {
+      setError("Отсутствует токен авторизации для сохранения предустановки");
+      return;
+    }
+
+    setPresetsSaving(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const existing =
+        presets.find(
+          (item) => payload.id && String(item.id) === String(payload.id)
+        ) ??
+        (presetRaw && payload.id && String(presetRaw.id) === String(payload.id)
+          ? presetRaw
+          : {});
+
+      const presetBody = {
+        ...existing,
+        id: payload.id,
+        community_id: communityId,
+        name: payload.name,
+        default_player_limit: payload.default_player_limit,
+        default_entry_fee: payload.default_entry_fee,
+        default_start_time: payload.default_start_time,
+        default_end_time: payload.default_end_time,
+        organizer_name: payload.organizer_name,
+        payment_details: payload.payment_details,
+        use_scoreboard: form.use_scoreboard,
+        settings: buildMergedSettings(existing),
+        is_default: payload.is_default,
+      };
+
+      const isUpdate = Boolean(payload.id);
+      const url = isUpdate
+        ? resolvePresetItemUrl(effectiveBaseUrl, communityId, String(payload.id))
+        : resolvePresetsCollectionUrl(effectiveBaseUrl, communityId);
+
+      const res = await fetch(url, {
+        method: isUpdate ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(presetBody),
+      });
+      if (!res.ok) {
+        throw new Error(`Ошибка сохранения предустановки (${res.status})`);
+      }
+
+      const saved = asRecord(await parseJsonSafe(res)) ?? presetBody;
+      const savedId = typeof saved.id === "string" ? saved.id : payload.id;
+      const normalizedSaved = { ...saved, id: savedId ?? saved.id };
+
+      setPresets((prev) => {
+        const mapped = prev.map((item) => {
+          if (savedId && String(item.id) === String(savedId)) {
+            return normalizedSaved;
+          }
+          if (payload.is_default) {
+            return { ...item, is_default: false };
+          }
+          return item;
+        });
+        const exists = savedId
+          ? prev.some((item) => String(item.id) === String(savedId))
+          : false;
+        return exists ? mapped : [...mapped, normalizedSaved];
+      });
+
+      setPresetRaw(normalizedSaved);
+      setPresetId(savedId ?? null);
+
+      try {
+        await queryClient.invalidateQueries({ queryKey: ["communities"] });
+      } catch {
+        // Предустановка уже сохранена
+      }
+      setSavedMessage("Предустановка сохранена");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Не удалось сохранить предустановку"
+      );
+    } finally {
+      setPresetsSaving(false);
+    }
+  };
+
+  const deletePreset = async (targetPresetId: string) => {
+    if (!communityId || presetsSaving || !isManager || !targetPresetId) return;
+
+    const authToken = resolveAuthToken(token);
+    if (!authToken) {
+      setError("Отсутствует токен авторизации для удаления предустановки");
+      return;
+    }
+
+    setPresetsSaving(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(
+        resolvePresetItemUrl(effectiveBaseUrl, communityId, targetPresetId),
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        }
+      );
+      if (!res.ok) {
+        throw new Error(`Ошибка удаления предустановки (${res.status})`);
+      }
+
+      const remaining = presets.filter(
+        (item) => String(item.id) !== String(targetPresetId)
+      );
+      setPresets(remaining);
+
+      if (presetId === targetPresetId) {
+        const nextPreset =
+          remaining.find((item) => Boolean(item.is_default)) ??
+          remaining[0] ??
+          null;
+        setPresetRaw(nextPreset);
+        setPresetId(
+          nextPreset && typeof nextPreset.id === "string" ? nextPreset.id : null
+        );
+      }
+
+      try {
+        await queryClient.invalidateQueries({ queryKey: ["communities"] });
+      } catch {
+        // Предустановка уже удалена
+      }
+      setSavedMessage("Предустановка удалена");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Не удалось удалить предустановку"
+      );
+    } finally {
+      setPresetsSaving(false);
+    }
+  };
+
   const saveSettings = async () => {
     if (!communityId || saving || !isManager) return;
 
@@ -247,32 +504,7 @@ export function useManagementSettings({
       const basePreset = presetRaw ?? {};
       const resolvedPresetId =
         presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
-      const effectiveAutoPromote =
-        form.auto_reserve && form.auto_promote_from_reserve;
-      const effectiveMemberPriority =
-        form.signupStrategy === "fifo"
-          ? false
-          : form.signupStrategy === "members_first"
-            ? true
-            : form.customStrategy.prioritize_members;
-
-      const mergedSettings = {
-        ...(typeof basePreset.settings === "object" &&
-        basePreset.settings !== null
-          ? (basePreset.settings as Record<string, unknown>)
-          : {}),
-        signup_strategy: form.signupStrategy,
-        custom_strategy: form.customStrategy,
-        member_priority_enabled: effectiveMemberPriority,
-        member_priority_window_hours: form.memberPriorityWindowHours,
-        signup_deadline_hours: form.signupDeadlineHours,
-        auto_reserve: form.auto_reserve,
-        auto_promote_from_reserve: effectiveAutoPromote,
-        use_scoreboard: form.use_scoreboard,
-        update_score_from_actions: form.update_score_from_actions,
-        trueskill_include_substitutes: form.trueskill_include_substitutes,
-        restrict_visibility_to_members: form.restrict_visibility_to_members,
-      };
+      const mergedSettings = buildMergedSettings(basePreset);
 
       const presetPayload = {
         id: resolvedPresetId,
@@ -290,7 +522,10 @@ export function useManagementSettings({
         payment_details: String(basePreset.payment_details ?? ""),
         use_scoreboard: form.use_scoreboard,
         settings: mergedSettings,
-        is_default: true,
+        is_default:
+          typeof basePreset.is_default === "boolean"
+            ? basePreset.is_default
+            : true,
       };
 
       const presetRes = await fetch(
@@ -308,9 +543,11 @@ export function useManagementSettings({
         throw new Error(`Ошибка сохранения настроек (${presetRes.status})`);
       }
 
-      const savedPreset = await parseJsonObjectSafe(presetRes);
-      if (typeof savedPreset.id === "string") {
-        setPresetId(savedPreset.id);
+      const savedPreset = asRecord(await parseJsonSafe(presetRes)) ?? {};
+      const resolvedSavedId =
+        typeof savedPreset.id === "string" ? savedPreset.id : resolvedPresetId;
+      if (resolvedSavedId) {
+        setPresetId(resolvedSavedId);
       }
 
       await updateCommunitySettings(
@@ -334,15 +571,23 @@ export function useManagementSettings({
         use_scoreboard: form.use_scoreboard,
         settings: {
           ...mergedSettings,
-          ...(typeof savedPreset.settings === "object" &&
-          savedPreset.settings !== null
-            ? (savedPreset.settings as Record<string, unknown>)
-            : {}),
+          ...(asRecord(savedPreset.settings) ?? {}),
           use_scoreboard: form.use_scoreboard,
         },
       };
 
       setPresetRaw(mergedSaved);
+      setPresets((prev) => {
+        if (!resolvedSavedId) return prev;
+        const exists = prev.some(
+          (item) => String(item.id) === String(resolvedSavedId)
+        );
+        if (!exists) return [...prev, mergedSaved];
+        return prev.map((item) =>
+          String(item.id) === String(resolvedSavedId) ? mergedSaved : item
+        );
+      });
+
       syncScoreboardLocalStorage(
         communityId,
         form.use_scoreboard,
@@ -368,12 +613,20 @@ export function useManagementSettings({
   return {
     form,
     setForm,
+    presetId,
+    presetRaw,
+    presets,
+    presetsLoading,
+    presetsSaving,
     loading,
     saving,
     error,
     savedMessage,
     handleStrategySelect,
     handleAutoReserveChange,
+    selectPreset,
+    savePreset,
+    deletePreset,
     saveSettings,
   };
 }

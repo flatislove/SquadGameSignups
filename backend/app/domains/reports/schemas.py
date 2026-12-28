@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _ReportBaseSchema(BaseModel):
-    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
+    model_config = ConfigDict(
+        from_attributes=True,
+        str_strip_whitespace=True,
+        ser_json_inf_nan="constants",
+    )
 
 
 def _normalize_username(value: object) -> object:
@@ -26,6 +31,15 @@ def _normalize_optional_str(value: object) -> object:
     return value
 
 
+def _ensure_finite_float(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} должно быть числом")
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"{field_name} должно быть конечным числом")
+    return parsed
+
+
 class CommunityActionStatOut(_ReportBaseSchema):
     title: str
     count: int = Field(default=0, ge=0)
@@ -39,6 +53,11 @@ class PersonalReportStatsOut(_ReportBaseSchema):
     community_actions: List[CommunityActionStatOut] = Field(default_factory=list)
     win_rate: float = Field(default=0.0, ge=0.0, le=100.0)
     last_visit_date: Optional[str] = None
+
+    @field_validator("win_rate", mode="before")
+    @classmethod
+    def _clean_win_rate(cls, v: object) -> float:
+        return _ensure_finite_float(v, "win_rate")
 
     @field_validator("last_visit_date", mode="before")
     @classmethod
@@ -80,6 +99,35 @@ class PlayerMatchActionRowOut(_ReportBaseSchema):
     @classmethod
     def _clean_username(cls, v: object) -> object:
         return _normalize_username(v)
+
+    @field_validator("action_breakdown", mode="before")
+    @classmethod
+    def _clean_action_breakdown(cls, v: object) -> Dict[str, int]:
+        if not isinstance(v, dict):
+            return {}
+        cleaned: Dict[str, int] = {}
+        for key, raw_count in v.items():
+            if not isinstance(key, str):
+                continue
+            title = key.strip()
+            if not title or isinstance(raw_count, bool):
+                continue
+            try:
+                cleaned[title] = int(raw_count)
+            except (TypeError, ValueError):
+                continue
+        return cleaned
+
+    @field_validator("points", mode="before")
+    @classmethod
+    def _clean_points(cls, v: object) -> int | float:
+        if isinstance(v, bool):
+            return 0
+        if isinstance(v, int):
+            return v
+        if isinstance(v, float):
+            return _ensure_finite_float(v, "points")
+        return v
 
 
 class TeamRosterMemberOut(_ReportBaseSchema):

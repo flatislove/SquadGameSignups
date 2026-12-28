@@ -131,12 +131,25 @@ async def publish_game_report(
     bot = _get_bot(request)
     communities = CommunitiesService(session, bot=bot)
     await communities.ensure_manager(valid_community_id, tg_user_id)
+
     service = _build_reports_service(session, bot=bot)
     game = await service.get_game(str(valid_community_id), str(valid_game_id))
     if not game:
         raise NotFoundError("Игра не найдена")
-    report = await service.build_game_details(str(valid_community_id), str(valid_game_id), game)
+
     community = await communities.get_community_or_404(valid_community_id)
+    if community.chat_id is None:
+        raise AppError(
+            "COMMUNITY_CHAT_MISSING",
+            "У сообщества не привязан Telegram-чат для публикации отчёта",
+            status_code=422,
+        )
+
+    report = await service.build_game_details(
+        str(valid_community_id),
+        str(valid_game_id),
+        game,
+    )
     key = f"report.publish:{valid_game_id}"
     payload_json = json.dumps(
         {
@@ -159,13 +172,18 @@ async def publish_game_report(
             VALUES (
                 'report.publish',
                 'game',
-                :game_id,
+                CAST(:game_id AS uuid),
                 CAST(:payload AS jsonb),
                 :key,
                 'pending',
                 timezone('utc'::text, now())
             )
-            ON CONFLICT (idempotency_key) DO NOTHING
+            ON CONFLICT (idempotency_key) DO UPDATE
+            SET
+                payload = EXCLUDED.payload,
+                status = 'pending',
+                next_retry_at = timezone('utc'::text, now())
+            WHERE public.outbox_events.status <> 'sent'
         """),
         {
             "game_id": str(valid_game_id),

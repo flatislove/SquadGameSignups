@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 import logging
+import math
 from typing import Any, Dict, List, Optional, Protocol, Set, Tuple
 
 from .schemas import (
+    CommunityActionStatOut,
     DayTeamStandingRowOut,
     GameReportDetailsOut,
     PersonalReportStatsOut,
@@ -46,9 +48,10 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     if value is None or isinstance(value, bool):
         return default
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
         return default
+    return parsed if math.isfinite(parsed) else default
 
 
 class ReportsRepositoryProtocol(Protocol):
@@ -175,7 +178,9 @@ class ReportsService:
                 continue
             team_a = str(match.get("team_a_id") or "").strip()
             team_b = str(match.get("team_b_id") or "").strip()
-            if team_a in user_team_ids or team_b in user_team_ids:
+            in_a = bool(team_a and team_a in user_team_ids)
+            in_b = bool(team_b and team_b in user_team_ids)
+            if in_a ^ in_b:
                 decided_matches += 1
                 if winner in user_team_ids:
                     wins += 1
@@ -201,8 +206,11 @@ class ReportsService:
                         action_counts[title] += 1
 
         community_actions = [
-            {"title": title, "count": count}
-            for title, count in sorted(action_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+            CommunityActionStatOut(title=title, count=count)
+            for title, count in sorted(
+                action_counts.items(),
+                key=lambda kv: (-kv[1], kv[0].lower()),
+            )
         ]
 
         games_count = len(participated_game_ids)
@@ -212,13 +220,13 @@ class ReportsService:
 
         personal_stats = PersonalReportStatsOut(
             games_count=games_count,
+            total_games=total_games,
+            wins=wins,
+            losses=losses,
+            community_actions=community_actions,
             win_rate=win_rate,
             last_visit_date=last_visit_date,
         )
-        object.__setattr__(personal_stats, "total_games", total_games)
-        object.__setattr__(personal_stats, "wins", wins)
-        object.__setattr__(personal_stats, "losses", losses)
-        object.__setattr__(personal_stats, "community_actions", community_actions)
 
         game_summaries: List[ReportGameSummaryOut] = []
         for g in games:
@@ -325,7 +333,7 @@ class ReportsService:
             tid, tname = player_to_team.get(pid, ("", "—"))
             breakdown = {col: _safe_int(player_breakdowns[pid].get(col), 0) for col in action_columns}
             total_actions = sum(breakdown.values())
-            raw_pts = player_points[pid]
+            raw_pts = _safe_float(player_points[pid], 0.0)
             formatted_pts: int | float = int(raw_pts) if raw_pts.is_integer() else round(raw_pts, 2)
             player_rows.append(
                 PlayerMatchActionRowOut(

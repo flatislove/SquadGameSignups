@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import json
 import logging
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
@@ -43,6 +44,19 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _parse_details_dict(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except (ValueError, TypeError):
+            pass
+    return {}
 
 
 class ReportsRepository:
@@ -133,10 +147,11 @@ class ReportsRepository:
     async def get_signup_player_ids_by_game(self, community_id: str | UUID) -> Dict[str, Set[str]]:
         cid = _normalize_uuid_str(community_id)
         sql = text("""
-            SELECT game_id, player_id
-            FROM public.game_signups
-            WHERE community_id = CAST(:community_id AS uuid)
-              AND COALESCE(signup_status::text, '') <> 'cancelled'
+            SELECT gs.game_id, gs.player_id
+            FROM public.game_signups gs
+            JOIN public.games g ON g.id = gs.game_id
+            WHERE g.community_id = CAST(:community_id AS uuid)
+              AND COALESCE(gs.signup_status::text, '') <> 'cancelled'
         """)
         rows = (await self._session.execute(sql, {"community_id": cid})).mappings().all()
         result: Dict[str, Set[str]] = defaultdict(set)
@@ -286,7 +301,7 @@ class ReportsRepository:
                 "username": _normalize_username(r["telegram_username"]),
                 "action_title": _normalize_title(r["action_title"], "Действие"),
                 "points": r["points"],
-                "details": r["details"] if isinstance(r["details"], dict) else {},
+                "details": _parse_details_dict(r["details"]),
             }
             for r in rows
         ]

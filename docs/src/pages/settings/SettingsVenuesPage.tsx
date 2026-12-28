@@ -201,7 +201,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       await invalidateVenues();
     },
     onError: (err) => setActionError(err),
-    onSettled: () => setDeletingId(null),
+    onSettled: (_, __, venueId) => {
+      setDeletingId((prev) => (prev === venueId ? null : prev));
+    },
   });
 
   const isMutating =
@@ -223,6 +225,8 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
 
   useEffect(() => {
     if (!isAddModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !createMutation.isPending) {
         setActionError(null);
@@ -230,7 +234,10 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isAddModalOpen, createMutation.isPending]);
 
   const handleAdd = (e: React.FormEvent) => {
@@ -429,9 +436,9 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                     ) : (
                       <>
                         <div className="d-flex align-items-center justify-content-between gap-2">
-                          <div>
+                          <div className="min-w-0 flex-grow-1">
                             <div
-                              className="text-uppercase text-light"
+                              className="text-uppercase text-light text-truncate"
                               style={RUSSO_ONE_STYLE}
                             >
                               {venue.name}
@@ -471,7 +478,7 @@ export const SettingsVenuesPage: React.FC<SettingsVenuesPageProps> = ({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                              className="btn btn-sm btn-danger d-inline-flex align-items-center justify-content-center p-2"
                               title="Удалить"
                               aria-label="Удалить"
                               aria-expanded={isConfirmingDelete}

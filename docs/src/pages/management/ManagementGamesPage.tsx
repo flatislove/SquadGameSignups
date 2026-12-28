@@ -94,6 +94,10 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
     .replace(/\/+$/, "");
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const effectiveToken = resolveAuthToken(token);
+
+  const [confirmCloseGameId, setConfirmCloseGameId] = useState<string | null>(
+    null
+  );
   const [closingGameId, setClosingGameId] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<{
     gameId: string;
@@ -105,6 +109,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
   }, []);
 
   useEffect(() => {
+    setConfirmCloseGameId(null);
     setClosingGameId(null);
     setCloseError(null);
   }, [communityId]);
@@ -130,7 +135,9 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
 
   const unfinishedGames = useMemo(
     () =>
-      [...games].filter((g) => !isClosedGameStatus(g.status)).sort(gameComparator),
+      [...games]
+        .filter((g) => !isClosedGameStatus(g.status))
+        .sort(gameComparator),
     [games]
   );
   const finishedGames = useMemo(
@@ -160,6 +167,7 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
       if (!res.ok) {
         throw new Error(`Ошибка закрытия игры (${res.status})`);
       }
+      setConfirmCloseGameId((prev) => (prev === game.id ? null : prev));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["match-workspace", game.id] }),
         queryClient.invalidateQueries({ queryKey: ["game-report", game.id] }),
@@ -175,13 +183,16 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
           err instanceof Error ? err.message : "Не удалось закрыть игру",
       });
     } finally {
-      setClosingGameId(null);
+      setClosingGameId((prev) => (prev === game.id ? null : prev));
     }
   };
 
   const renderUnfinishedGameCard = (g: GameSummaryItem) => {
     const isClosing = closingGameId === g.id;
+    const isConfirming = confirmCloseGameId === g.id;
     const isDisabled = Boolean(closingGameId);
+    const titleText = g.title || `Игра ${g.game_date}`;
+
     return (
       <div
         key={g.id}
@@ -202,12 +213,16 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
         className={`card bg-dark text-light border border-secondary-subtle rounded-3 ${
           isClosing ? "opacity-75" : ""
         }`}
+        style={{ cursor: isDisabled ? "default" : "pointer" }}
       >
         <div className="card-body p-3">
           <div className="d-flex justify-content-between align-items-start gap-2">
-            <div>
-              <div className="text-uppercase" style={RUSSO_ONE_STYLE}>
-                {g.title || `Игра ${g.game_date}`}
+            <div className="min-w-0 flex-grow-1">
+              <div
+                className="text-uppercase text-truncate"
+                style={RUSSO_ONE_STYLE}
+              >
+                {titleText}
               </div>
               <div
                 className="small text-body-secondary mt-1"
@@ -226,18 +241,20 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                 {renderCounter(g)}
               </div>
             </div>
-            <div className="d-flex flex-column align-items-end gap-2">
+            <div className="d-flex flex-column align-items-end gap-2 flex-shrink-0">
               <span style={statusBadgeStyle(g.status)}>
                 {formatGameStatus(g.status)}
               </span>
               <button
                 type="button"
-                disabled={isClosing || Boolean(closingGameId)}
+                disabled={isDisabled || !effectiveToken}
                 aria-label="Закрыть игру"
+                aria-expanded={isConfirming}
                 title="Закрыть игру"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void closeGame(g);
+                  setCloseError(null);
+                  setConfirmCloseGameId((prev) => (prev === g.id ? null : g.id));
                 }}
                 className="btn btn-sm d-inline-flex align-items-center justify-content-center p-0"
                 style={{
@@ -274,6 +291,39 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
               </button>
             </div>
           </div>
+
+          {isConfirming && (
+            <div
+              role="group"
+              aria-label={`Подтверждение закрытия игры ${titleText}`}
+              className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="small text-warning">
+                Закрыть игру «{titleText}»?
+              </span>
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger text-uppercase"
+                  style={RUSSO_ONE_STYLE}
+                  disabled={isDisabled}
+                  onClick={() => void closeGame(g)}
+                >
+                  {isClosing ? "Закрытие..." : "Подтвердить"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary text-uppercase"
+                  style={RUSSO_ONE_STYLE}
+                  disabled={isDisabled}
+                  onClick={() => setConfirmCloseGameId(null)}
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -281,45 +331,64 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
 
   const renderFinishedGameCard = (g: GameSummaryItem) => {
     const isDisabled = Boolean(closingGameId);
+    const titleText = g.title || `Игра ${g.game_date}`;
+
     return (
-      <button
+      <div
         key={g.id}
-        type="button"
-        disabled={isDisabled}
-        onClick={() => void onSelectGame?.(g.id)}
-        className={`btn card bg-dark text-light border border-secondary-subtle rounded-3 text-start p-3 ${
+        role="button"
+        tabIndex={isDisabled ? -1 : 0}
+        aria-disabled={isDisabled}
+        onClick={() => {
+          if (!isDisabled) {
+            onSelectGame?.(g.id);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (!isDisabled && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onSelectGame?.(g.id);
+          }
+        }}
+        className={`card bg-dark text-light border border-secondary-subtle rounded-3 ${
           isClosedGameStatus(g.status) ? "opacity-75" : ""
         }`}
+        style={{ cursor: isDisabled ? "default" : "pointer" }}
       >
-        <div className="d-flex justify-content-between align-items-start gap-2">
-          <div>
-            <div className="fs-6 text-uppercase" style={RUSSO_ONE_STYLE}>
-              {g.title || `Игра ${g.game_date}`}
+        <div className="card-body p-3">
+          <div className="d-flex justify-content-between align-items-start gap-2">
+            <div className="min-w-0 flex-grow-1">
+              <div
+                className="fs-6 text-uppercase text-truncate"
+                style={RUSSO_ONE_STYLE}
+              >
+                {titleText}
+              </div>
+              <div
+                className="small text-body-secondary mt-1"
+                style={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {g.game_date} · {formatTimeRange(g.start_time, g.end_time)}
+              </div>
+              <div
+                className="small mt-1"
+                style={{
+                  ...RUSSO_ONE_STYLE,
+                  color: ACCENT_COLOR,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {renderCounter(g)}
+              </div>
             </div>
-            <div
-              className="small text-body-secondary mt-1"
-              style={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              {g.game_date} · {formatTimeRange(g.start_time, g.end_time)}
+            <div className="d-flex flex-column align-items-end gap-1 flex-shrink-0">
+              <span style={statusBadgeStyle(g.status)}>
+                {formatGameStatus(g.status)}
+              </span>
             </div>
-            <div
-              className="small mt-1"
-              style={{
-                ...RUSSO_ONE_STYLE,
-                color: ACCENT_COLOR,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {renderCounter(g)}
-            </div>
-          </div>
-          <div className="d-flex flex-column align-items-end gap-1">
-            <span style={statusBadgeStyle(g.status)}>
-              {formatGameStatus(g.status)}
-            </span>
           </div>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -361,11 +430,14 @@ export const ManagementGamesPage: React.FC<ManagementGamesPageProps> = ({
                     Незавершённые игры ({unfinishedGames.length})
                   </div>
                   {closeError && (
-                    <div className="alert alert-danger py-2 px-3 small mb-2 d-flex justify-content-between align-items-center gap-2">
+                    <div
+                      className="alert alert-danger py-2 px-3 small mb-2 d-flex justify-content-between align-items-center gap-2"
+                      role="alert"
+                    >
                       <span>{closeError.message}</span>
                       <button
                         type="button"
-                        className="btn btn-sm text-uppercase"
+                        className="btn btn-sm text-uppercase flex-shrink-0"
                         style={PRIMARY_BTN_STYLE}
                         onClick={() => setCloseError(null)}
                       >

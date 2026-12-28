@@ -60,8 +60,13 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
   onDeleteLog,
   onSubmit,
 }) => {
+  const isBusy = busy !== null;
+
   return (
-    <section className="card bg-body-tertiary border border-secondary-subtle rounded-3">
+    <section
+      data-bs-theme="dark"
+      className="card bg-body-tertiary border border-secondary-subtle rounded-3"
+    >
       <div className="card-body d-grid gap-3">
         <div
           className="small text-uppercase text-body-secondary"
@@ -75,21 +80,25 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
           </p>
         ) : (
           <div className="d-grid gap-2">
-            {actionLogs.map((log) => {
+            {actionLogs.map((log, index) => {
               const logNote = extractLogNote(log.details);
+              const isDeletingLog =
+                busy === `delete-log:${log.id}` || busy === `delete:${log.id}`;
               return (
                 <div
-                  key={log.id}
+                  key={log.id || `log-${index}`}
                   className="border border-secondary-subtle rounded-3 p-2 bg-dark d-flex justify-content-between gap-2 align-items-center"
                 >
-                  <div className="small">
+                  <div className="small min-w-0 flex-grow-1">
                     <div style={{ fontVariantNumeric: "tabular-nums" }}>
                       {log.action_title}: {log.points > 0 ? "+" : ""}
                       {log.points}
                       {log.player_name ? ` · ${log.player_name}` : ""}
                     </div>
                     {logNote && (
-                      <div className="text-body-secondary">{logNote}</div>
+                      <div className="text-body-secondary text-break">
+                        {logNote}
+                      </div>
                     )}
                     <div
                       className="text-body-secondary"
@@ -100,13 +109,21 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-sm btn-danger d-inline-flex align-items-center"
+                    className="btn btn-sm btn-danger d-inline-flex align-items-center justify-content-center flex-shrink-0"
                     title="Удалить запись активности"
                     aria-label="Удалить запись активности"
-                    disabled={busy !== null}
+                    disabled={isBusy}
                     onClick={() => onDeleteLog(log.id)}
                   >
-                    <DeleteSvgIcon />
+                    {isDeletingLog ? (
+                      <span
+                        className="spinner-border spinner-border-sm"
+                        role="status"
+                        aria-label="Удаление"
+                      />
+                    ) : (
+                      <DeleteSvgIcon />
+                    )}
                   </button>
                 </div>
               );
@@ -118,6 +135,7 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
             className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
             style={{ fontVariantNumeric: "tabular-nums" }}
             value={actionId}
+            disabled={isBusy}
             onChange={(e) => onActionIdChange(e.target.value)}
           >
             <option value="">— выберите активность —</option>
@@ -131,6 +149,7 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
           <select
             className="form-select form-select-sm bg-dark text-light border-secondary-subtle"
             value={playerId}
+            disabled={isBusy}
             onChange={(e) => onPlayerIdChange(e.target.value)}
           >
             <option value="">— игрок не указан —</option>
@@ -141,13 +160,16 @@ export const GameActivityLogSection: React.FC<GameActivityLogSectionProps> = ({
             ))}
           </select>
           <input
+            type="text"
             className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
             value={note}
+            disabled={isBusy}
             onChange={(e) => onNoteChange(e.target.value)}
             placeholder="Заметка (необязательно)"
           />
           <button
-            disabled={busy !== null || !actionId}
+            type="submit"
+            disabled={isBusy || !actionId}
             className="btn w-100 py-2 text-uppercase"
             style={PRIMARY_BTN_STYLE}
           >

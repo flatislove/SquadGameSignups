@@ -13,10 +13,14 @@ export function resolveAuthToken(explicitToken?: string | null): string {
     return explicitToken.trim();
   }
   const sessionToken = getSessionToken();
-  if (sessionToken) {
+  if (sessionToken && sessionToken.trim()) {
     return sessionToken.trim();
   }
+  if (typeof window === "undefined") {
+    return "";
+  }
   for (const storage of [window.sessionStorage, window.localStorage]) {
+    if (!storage) continue;
     for (const key of [
       "squad_session_token",
       "auth_token",
@@ -63,10 +67,19 @@ export function syncScoreboardLocalStorage(
   const storageKey = `community_settings_${targetCommunityId}`;
   try {
     const raw = window.localStorage.getItem(storageKey);
-    const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    let prev: Record<string, unknown> = {};
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        prev = parsed as Record<string, unknown>;
+      }
+    }
+    const prevCustom = JSON.stringify(prev.customStrategy ?? null);
+    const nextCustom = JSON.stringify(customStrategy);
     const changed =
       prev.scoreboardEnabled !== useScoreboard ||
-      prev.signupStrategy !== strategy;
+      prev.signupStrategy !== strategy ||
+      prevCustom !== nextCustom;
     const next = {
       ...prev,
       scoreboardEnabled: useScoreboard,

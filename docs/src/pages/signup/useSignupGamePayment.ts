@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
 import type { ConfirmedReceiptPayload, ReceiptCheckResponse } from "./PaymentReceiptModal";
@@ -50,6 +50,20 @@ export function validateReceiptFile(file: File): string | null {
   return null;
 }
 
+function buildMultipartAuthHeaders(
+  token?: string,
+  initData?: string,
+): Record<string, string> {
+  const raw = buildAuthHeaders(token, initData);
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.toLowerCase() !== "content-type") {
+      headers[key] = value;
+    }
+  }
+  return headers;
+}
+
 export function useSignupGamePayment({
   gameId,
   apiBaseUrl,
@@ -60,6 +74,7 @@ export function useSignupGamePayment({
   onRefreshState,
 }: UseSignupGamePaymentParams) {
   const queryClient = useQueryClient();
+  const mountedRef = useRef(true);
 
   const [paymentTarget, setPaymentTarget] = useState<SignupParticipant | null>(null);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
@@ -72,6 +87,13 @@ export function useSignupGamePayment({
   const [receiptSubmitting, setReceiptSubmitting] = useState(false);
   const [pendingReceiptContext, setPendingReceiptContext] =
     useState<PendingReceiptContext | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setPaymentTarget(null);
@@ -149,11 +171,17 @@ export function useSignupGamePayment({
         playerId: target.player_id,
       });
       await queryClient.invalidateQueries({ queryKey: ["user-deposit-balance"] });
-      closePaymentModal();
+      if (mountedRef.current) {
+        closePaymentModal();
+      }
     } catch (err) {
-      setPaymentError(formatApiErrorMessage(err, "Не удалось оплатить с депозита"));
+      if (mountedRef.current) {
+        setPaymentError(formatApiErrorMessage(err, "Не удалось оплатить с депозита"));
+      }
     } finally {
-      setPaymentSubmitting(false);
+      if (mountedRef.current) {
+        setPaymentSubmitting(false);
+      }
     }
   };
 
@@ -183,7 +211,7 @@ export function useSignupGamePayment({
 
       const res = await fetch(joinApiUrl(apiBaseUrl, endpoint), {
         method: "POST",
-        headers: buildAuthHeaders(token, initData),
+        headers: buildMultipartAuthHeaders(token, initData),
         body: formData,
       });
       if (!res.ok) throw new Error((await res.text()) || "Не удалось распознать чек");
@@ -191,6 +219,7 @@ export function useSignupGamePayment({
       const data = (await res.json()) as ReceiptCheckResponse & {
         payment_status?: PaymentStatus;
       };
+      if (!mountedRef.current) return;
       setPendingReceiptContext(payload);
       setReceiptMode(payload.mode);
       setReceiptResponse(data);
@@ -200,9 +229,13 @@ export function useSignupGamePayment({
       );
       setReceiptModalOpen(true);
     } catch (err) {
-      setPaymentError(formatApiErrorMessage(err, "Ошибка загрузки чека"));
+      if (mountedRef.current) {
+        setPaymentError(formatApiErrorMessage(err, "Ошибка загрузки чека"));
+      }
     } finally {
-      setPaymentSubmitting(false);
+      if (mountedRef.current) {
+        setPaymentSubmitting(false);
+      }
     }
   };
 
@@ -230,6 +263,7 @@ export function useSignupGamePayment({
           mode: receiptMode,
           signup_id: target.id,
           target_player_id: targetPlayerId,
+          community_id: communityId !== "all" ? communityId : undefined,
           amount: payload.amount,
           receipt_number: payload.receiptNumber,
           raw_text: payload.rawText,
@@ -241,10 +275,13 @@ export function useSignupGamePayment({
       const nextStatus: PaymentStatus = body.payment_status ?? "approved";
 
       if (receiptMode === "game") {
-        await onPaymentStatusUpdated(target.id, nextStatus, {
-          signupId: target.id,
-          playerId: targetPlayerId,
-        });
+        await Promise.all([
+          onPaymentStatusUpdated(target.id, nextStatus, {
+            signupId: target.id,
+            playerId: targetPlayerId,
+          }),
+          queryClient.invalidateQueries({ queryKey: ["user-deposit-balance"] }),
+        ]);
       } else {
         await Promise.all([
           onRefreshState(),
@@ -252,16 +289,22 @@ export function useSignupGamePayment({
         ]);
       }
 
-      setReceiptModalOpen(false);
-      setPendingReceiptContext(null);
-      setReceiptResponse(null);
-      setPaymentTarget(null);
+      if (mountedRef.current) {
+        setReceiptModalOpen(false);
+        setPendingReceiptContext(null);
+        setReceiptResponse(null);
+        setPaymentTarget(null);
+      }
     } catch (err) {
       const message = formatApiErrorMessage(err, "Не удалось применить чек");
-      setPaymentError(message);
+      if (mountedRef.current) {
+        setPaymentError(message);
+      }
       throw new Error(message);
     } finally {
-      setReceiptSubmitting(false);
+      if (mountedRef.current) {
+        setReceiptSubmitting(false);
+      }
     }
   };
 

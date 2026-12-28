@@ -26,6 +26,22 @@ interface UseManagementSettingsParams {
   isManager: boolean;
 }
 
+async function parseJsonObjectSafe(
+  res: Response
+): Promise<Record<string, unknown>> {
+  const text = await res.text();
+  if (!text.trim()) return {};
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
 export function useManagementSettings({
   community,
   communityId,
@@ -59,6 +75,17 @@ export function useManagementSettings({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    setPresetId(null);
+    setPresetRaw(null);
+    setError(null);
+    setSavedMessage(null);
+    setForm((prev) => ({
+      ...prev,
+      use_scoreboard: getInitialUseScoreboard(community),
+    }));
+  }, [communityId, community.use_scoreboard, community.settings?.use_scoreboard]);
+
+  useEffect(() => {
     if (!communityId) return;
     let cancelled = false;
 
@@ -77,7 +104,7 @@ export function useManagementSettings({
           if (res.status === 404) return;
           throw new Error(`Ошибка загрузки настроек (${res.status})`);
         }
-        const data = (await res.json()) as Record<string, unknown>;
+        const data = await parseJsonObjectSafe(res);
         if (cancelled) return;
 
         setPresetRaw(data);
@@ -165,7 +192,7 @@ export function useManagementSettings({
     return () => {
       cancelled = true;
     };
-  }, [effectiveBaseUrl, communityId, token, community]);
+  }, [effectiveBaseUrl, communityId, token]);
 
   const handleStrategySelect = (strategy: SignupStrategyPreset) => {
     setForm((prev) => ({
@@ -210,6 +237,12 @@ export function useManagementSettings({
     setSavedMessage(null);
 
     const authToken = resolveAuthToken(token);
+    if (!authToken) {
+      setSaving(false);
+      setError("Отсутствует токен авторизации для сохранения настроек");
+      return;
+    }
+
     try {
       const basePreset = presetRaw ?? {};
       const resolvedPresetId =
@@ -266,7 +299,7 @@ export function useManagementSettings({
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
-            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            Authorization: `Bearer ${authToken}`,
           },
           body: JSON.stringify(presetPayload),
         }
@@ -275,7 +308,7 @@ export function useManagementSettings({
         throw new Error(`Ошибка сохранения настроек (${presetRes.status})`);
       }
 
-      const savedPreset = (await presetRes.json()) as Record<string, unknown>;
+      const savedPreset = await parseJsonObjectSafe(presetRes);
       if (typeof savedPreset.id === "string") {
         setPresetId(savedPreset.id);
       }
@@ -317,7 +350,11 @@ export function useManagementSettings({
         form.customStrategy,
         true
       );
-      await queryClient.invalidateQueries({ queryKey: ["communities"] });
+      try {
+        await queryClient.invalidateQueries({ queryKey: ["communities"] });
+      } catch {
+        // Настройки уже сохранены
+      }
       setSavedMessage("Настройки успешно сохранены");
     } catch (err) {
       setError(

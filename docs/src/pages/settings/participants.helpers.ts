@@ -39,8 +39,11 @@ export function normalizeGender(
     return 'unknown';
   }
   const normalized = gender.trim().toLowerCase();
-  if (normalized === 'male' || normalized === 'female') {
-    return normalized;
+  if (normalized === 'male' || normalized === 'm' || normalized === 'man') {
+    return 'male';
+  }
+  if (normalized === 'female' || normalized === 'f' || normalized === 'woman') {
+    return 'female';
   }
   return 'unknown';
 }
@@ -50,8 +53,11 @@ export function formatGender(
 ): string {
   if (typeof gender === 'string' && gender.trim()) {
     const normalized = gender.trim().toLowerCase();
-    if (normalized === 'male' || normalized === 'female') {
-      return GENDER_LABEL_BY_VALUE[normalized];
+    if (normalized === 'male' || normalized === 'm' || normalized === 'man') {
+      return GENDER_LABEL_BY_VALUE.male;
+    }
+    if (normalized === 'female' || normalized === 'f' || normalized === 'woman') {
+      return GENDER_LABEL_BY_VALUE.female;
     }
     if (normalized === 'unknown') {
       return GENDER_LABEL_BY_VALUE.unknown;

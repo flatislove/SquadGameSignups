@@ -22,12 +22,33 @@ interface UseAnnouncementFormParams {
   onSaved: (wasEditing: boolean, isScheduled: boolean) => Promise<void>;
 }
 
-function getLocalTodayDateInput(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+function toLocalDateInput(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function toLocalDateTimeInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed.slice(0, 16);
+  }
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  const hours = String(parsed.getHours()).padStart(2, "0");
+  const minutes = String(parsed.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getLocalTodayDateInput(): string {
+  return toLocalDateInput(new Date());
 }
 
 function resolveNextWeekdayDate(targetWeekday: number): string {
@@ -39,10 +60,7 @@ function resolveNextWeekdayDate(targetWeekday: number): string {
     now.getMonth(),
     now.getDate() + deltaDays,
   );
-  const year = target.getFullYear();
-  const month = String(target.getMonth() + 1).padStart(2, "0");
-  const day = String(target.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return toLocalDateInput(target);
 }
 
 function extractPresetVenueId(preset: CommunityPresetItem): string {
@@ -159,7 +177,7 @@ export function useAnnouncementForm({
       setPaymentDetails(preset.paymentDetails);
     }
     if (typeof preset.publishAt === "string" && preset.publishAt) {
-      setPublishAt(preset.publishAt);
+      setPublishAt(toLocalDateTimeInput(preset.publishAt));
       setPublishModeState("scheduled");
     } else {
       setPublishAt("");
@@ -169,7 +187,7 @@ export function useAnnouncementForm({
       setReminders(
         preset.paymentReminders.map((at, idx) => ({
           id: `preset-rem-${idx}-${Date.now()}`,
-          remindAt: at,
+          remindAt: toLocalDateTimeInput(at),
         })),
       );
     }
@@ -281,7 +299,7 @@ export function useAnnouncementForm({
       item.status === "scheduled" ||
       Boolean(item.publish_at);
     setPublishModeState(hasSchedule ? "scheduled" : "now");
-    setPublishAt(item.publish_at ? item.publish_at.slice(0, 16) : "");
+    setPublishAt(item.publish_at ? toLocalDateTimeInput(item.publish_at) : "");
 
     const rawReminders = Array.isArray(raw.payment_reminders)
       ? raw.payment_reminders
@@ -294,7 +312,7 @@ export function useAnnouncementForm({
           if (typeof r === "string") {
             return {
               id: `edit-rem-${idx}-${Date.now()}`,
-              remindAt: r.slice(0, 16),
+              remindAt: toLocalDateTimeInput(r),
             };
           }
           if (!r || typeof r !== "object") return null;
@@ -302,7 +320,7 @@ export function useAnnouncementForm({
           const atRaw = String(rec.remind_at ?? rec.remindAt ?? rec.at ?? "");
           return {
             id: `edit-rem-${idx}-${Date.now()}`,
-            remindAt: atRaw ? atRaw.slice(0, 16) : "",
+            remindAt: atRaw ? toLocalDateTimeInput(atRaw) : "",
           };
         })
         .filter((x): x is PaymentReminderItem => x !== null && Boolean(x.remindAt)),
@@ -311,8 +329,14 @@ export function useAnnouncementForm({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setError(null);
     setNotice(null);
+
+    if (!authToken.trim()) {
+      setError("Отсутствует токен авторизации для сохранения анонса.");
+      return;
+    }
 
     const resolvedChatId = Number(chatId || defaultChatId || 0);
     if (!Number.isSafeInteger(resolvedChatId) || !resolvedChatId) {
@@ -344,8 +368,8 @@ export function useAnnouncementForm({
     }
 
     const parsedSlots = Number(slotsCount);
-    if (!Number.isFinite(parsedSlots) || parsedSlots <= 0) {
-      setError("Укажите корректный лимит игроков.");
+    if (!Number.isInteger(parsedSlots) || parsedSlots <= 0) {
+      setError("Укажите корректный целочисленный лимит игроков.");
       return;
     }
 
@@ -370,6 +394,7 @@ export function useAnnouncementForm({
         : "immediate";
       const activePresetId = selectedPresetId || defaultPreset?.id || null;
       const cleanDescription = description.trim();
+      const wasEditing = Boolean(editing);
 
       if (editing) {
         const updatePayload: AnnouncementUpdateRequest = {
@@ -416,8 +441,11 @@ export function useAnnouncementForm({
         await createAnnouncement(createPayload, authToken, effectiveBaseUrl);
       }
 
-      const wasEditing = Boolean(editing);
-      await onSaved(wasEditing, isScheduled);
+      try {
+        await onSaved(wasEditing, isScheduled);
+      } catch {
+        // Сохранение уже прошло; не маскируем его ошибкой рефетча
+      }
       reset(true);
       setNotice(
         wasEditing

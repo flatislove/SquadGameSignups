@@ -47,18 +47,20 @@ type PresetFormWithExtras = PresetFormState & {
 
 export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   community,
+  apiBaseUrl,
   onBack,
 }) => {
   const queryClient = useQueryClient();
   const token = getSessionToken();
   const communityId = String(community.id || getSelectedCommunityId() || "");
   const isManager = isManagerRole(community.role);
-  const presetsQueryKey = ["community-presets", communityId] as const;
+  const presetsQueryKey = ["community-presets", communityId, apiBaseUrl ?? ""] as const;
   const defaultPresetQueryKey = [
     "community-default-preset",
     communityId,
+    apiBaseUrl ?? "",
   ] as const;
-  const venuesQueryKey = ["venues", communityId] as const;
+  const venuesQueryKey = ["venues", communityId, apiBaseUrl ?? ""] as const;
 
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [form, setForm] = useState<PresetFormWithExtras>({
@@ -172,14 +174,15 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
   const presetsQuery = useQuery<CommunityPreset[], ProblemDetails>({
     queryKey: presetsQueryKey,
     enabled: Boolean(communityId && token),
-    queryFn: () => fetchCommunityPresetsList(communityId, token!),
+    queryFn: () => fetchCommunityPresetsList(communityId, token!, apiBaseUrl),
   });
 
-  const venuesQuery = useQuery<Venue[], ProblemDetails>({
-    queryKey: venuesQueryKey,
-    enabled: Boolean(communityId && token),
-    queryFn: () => fetchVenues(communityId, token!),
-  });
+const venuesQuery = useQuery<Venue[], ProblemDetails>({
+  queryKey: venuesQueryKey,
+  enabled: Boolean(communityId && token),
+  queryFn: () => fetchVenues(communityId, token!),
+});
+
 
   useEffect(() => {
     const items = presetsQuery.data;
@@ -196,7 +199,13 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
     UpsertCommunityPresetRequest
   >({
     mutationFn: (payload) =>
-      saveCommunityPresetItem(communityId, editingPresetId, payload, token!),
+      saveCommunityPresetItem(
+        communityId,
+        editingPresetId,
+        payload,
+        token!,
+        apiBaseUrl,
+      ),
     onSuccess: async (saved) => {
       setActionError(null);
       initializedForCommunityRef.current = communityId;
@@ -227,6 +236,8 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
 
   useEffect(() => {
     if (!isFormModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !isSavingPreset) {
         setActionError(null);
@@ -234,12 +245,15 @@ export const SettingsDataPage: React.FC<SettingsDataPageProps> = ({
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [isFormModalOpen, isSavingPreset]);
 
   const deleteMutation = useMutation<void, ProblemDetails, string>({
     mutationFn: (presetIdToDelete) =>
-      deleteCommunityPresetItem(communityId, presetIdToDelete, token!),
+      deleteCommunityPresetItem(communityId, presetIdToDelete, token!, apiBaseUrl),
     onSuccess: async (_, deletedId) => {
       setActionError(null);
       if (confirmDeleteId === deletedId) {

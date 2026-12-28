@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { GameSummaryItem } from "../features/match-tracker/match-tracker.api";
 import {
   PRIMARY_BTN_STYLE,
@@ -19,6 +19,16 @@ export const GameStartConfirmModal: React.FC<GameStartConfirmModalProps> = ({
   onCancel,
   onConfirm,
 }) => {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isStarting) {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isStarting, onCancel]);
+
   return (
     <div
       className="modal d-block"
@@ -51,8 +61,7 @@ export const GameStartConfirmModal: React.FC<GameStartConfirmModalProps> = ({
           <div className="modal-body small">
             Запустить игру{" "}
             <strong>{game.title || `Игра ${game.game_date}`}</strong> (
-            {game.game_date} · {formatTimeRange(game.start_time, game.end_time)}
-            )?
+            {game.game_date} · {formatTimeRange(game.start_time, game.end_time)})?
           </div>
           <div className="modal-footer border-secondary">
             <button

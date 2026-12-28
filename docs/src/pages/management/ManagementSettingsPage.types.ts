@@ -1,10 +1,10 @@
 import type { UserCommunity } from "../../features/communities/communities.api";
 
 export interface ManagementSettingsPageProps {
-  community: UserCommunity;
-  token?: string | null;
-  apiBaseUrl?: string;
-  onBack: () => void;
+  readonly community: UserCommunity;
+  readonly token?: string | null;
+  readonly apiBaseUrl?: string;
+  readonly onBack: () => void;
 }
 
 export type SignupStrategyPreset = "fifo" | "members_first" | "custom";
@@ -35,12 +35,13 @@ export interface SettingsFormState {
   restrict_visibility_to_members: boolean;
 }
 
-export const DEFAULT_CUSTOM_STRATEGY: CustomStrategyConfig = {
-  prioritize_members: true,
-  prioritize_paid_or_deposit: true,
-  penalize_late_cancels: true,
-  suggested_enter_main_if_earlier: false,
-  promote_order: "fifo",
-  overflow_target: "reserve",
-  enforce_role_balance: false,
-};
+export const DEFAULT_CUSTOM_STRATEGY: Readonly<CustomStrategyConfig> =
+  Object.freeze({
+    prioritize_members: true,
+    prioritize_paid_or_deposit: true,
+    penalize_late_cancels: true,
+    suggested_enter_main_if_earlier: false,
+    promote_order: "fifo",
+    overflow_target: "reserve",
+    enforce_role_balance: false,
+  });

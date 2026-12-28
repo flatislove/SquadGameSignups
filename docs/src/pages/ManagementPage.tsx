@@ -11,6 +11,7 @@ import { ManagementGameDetailsPage } from "./management/ManagementGameDetailsPag
 import { ManagementAnnouncementsPage } from "./management/ManagementAnnouncementsPage";
 import { ManagementSettingsPage } from "./management/ManagementSettingsPage";
 import { ManagementSignupDetailsPage } from "./management/ManagementSignupDetailsPage";
+import { SettingsPage } from "./SettingsPage";
 import { SignupGamesList } from "./signup/SignupGamesList";
 import {
   DARK_INK_COLOR,
@@ -23,6 +24,7 @@ type ManagementSection =
   | "announcements"
   | "signup"
   | "deposits"
+  | "data"
   | "settings"
   | "gameDetails";
 
@@ -38,6 +40,7 @@ type ManagementIconName =
   | "announcements"
   | "signup"
   | "deposits"
+  | "data"
   | "settings";
 
 interface ManagementMenuItem {
@@ -63,6 +66,7 @@ const MANAGEMENT_MENU_ITEMS: ManagementMenuItem[] = [
   { section: "announcements", label: "Анонсы", icon: "announcements" },
   { section: "signup", label: "Запись", icon: "signup" },
   { section: "deposits", label: "Депозиты", icon: "deposits" },
+  { section: "data", label: "Данные", icon: "data" },
   { section: "settings", label: "Настройки", icon: "settings" },
 ];
 
@@ -132,11 +136,19 @@ const ManagementIcon: React.FC<{ name: ManagementIconName }> = ({ name }) => {
           <line x1="2" y1="10" x2="22" y2="10" />
         </svg>
       );
+    case "data":
+      return (
+        <svg {...iconProps}>
+          <ellipse cx="12" cy="5" rx="9" ry="3" />
+          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
+          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
+        </svg>
+      );
     case "settings":
       return (
         <svg {...iconProps}>
           <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06-.06a1.65 1.65 0 0 0 1.82-.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06-.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82-.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       );
   }
@@ -470,6 +482,15 @@ export const ManagementPage: React.FC<ManagementPageProps> = ({
           apiBaseUrl={apiBaseUrl}
         />
       </SubScreen>
+    );
+  }
+  if (section === "data") {
+    return (
+      <SettingsPage
+        community={community}
+        apiBaseUrl={apiBaseUrl}
+        onBack={() => setSection(null)}
+      />
     );
   }
   if (section === "settings") {

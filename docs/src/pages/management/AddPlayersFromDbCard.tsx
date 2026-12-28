@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import type { AdminPlacementMode } from "./ManagementSignupDetailsPage.types";
 import {
   ACCENT_COLOR,
@@ -39,25 +39,35 @@ export const AddPlayersFromDbCard: React.FC<AddPlayersFromDbCardProps> = ({
   onClearSelection,
   onSubmit,
 }) => {
+  const selectedSet = useMemo(
+    () => new Set(selectedPlayerIds),
+    [selectedPlayerIds],
+  );
+  const selectedCount = selectedSet.size;
+
   return (
-    <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3">
+    <div
+      data-bs-theme="dark"
+      className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-3"
+      style={{ fontVariantNumeric: "tabular-nums" }}
+    >
       <div className="card-body p-3">
-        <div className="d-flex justify-content-between align-items-center mb-2">
+        <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
           <div
             className="small text-uppercase"
             style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
           >
             Добавить игроков из базы
           </div>
-          {selectedPlayerIds.length > 0 && (
+          {selectedCount > 0 && (
             <button
               type="button"
-              className="btn btn-link btn-sm p-0 small text-decoration-none"
+              className="btn btn-link btn-sm p-0 small text-decoration-none flex-shrink-0"
               style={{ color: ACCENT_COLOR }}
               disabled={isSubmitting}
               onClick={onClearSelection}
             >
-              Сбросить ({selectedPlayerIds.length})
+              Сбросить ({selectedCount})
             </button>
           )}
         </div>
@@ -100,19 +110,19 @@ export const AddPlayersFromDbCard: React.FC<AddPlayersFromDbCardProps> = ({
             <div className="small text-body-secondary">Нет доступных игроков</div>
           ) : (
             availablePlayers.map((player) => {
-              const checked = selectedPlayerIds.includes(player.id);
+              const checked = selectedSet.has(player.id);
               const cleanUsername = player.username
-                ? `@${player.username.replace(/^@/, "")}`
+                ? `@${player.username.replace(/^@+/, "")}`
                 : "";
               return (
                 <div
                   key={player.id}
-                  className="form-check form-switch d-flex align-items-center justify-content-between gap-2 m-0 py-1 px-2 rounded-1"
+                  className="form-check form-switch form-check-reverse d-flex align-items-center justify-content-between gap-2 m-0 py-1 px-2 rounded-1"
                 >
                   <label
                     htmlFor={`add-player-switch-${player.id}`}
                     className="form-check-label small text-truncate m-0 flex-grow-1"
-                    style={{ cursor: "pointer" }}
+                    style={{ cursor: isSubmitting ? "default" : "pointer" }}
                   >
                     {player.name}
                     {cleanUsername ? ` · ${cleanUsername}` : ""}
@@ -145,13 +155,13 @@ export const AddPlayersFromDbCard: React.FC<AddPlayersFromDbCardProps> = ({
           type="button"
           className="btn btn-sm w-100 py-2 text-uppercase"
           style={PRIMARY_BTN_STYLE}
-          disabled={selectedPlayerIds.length === 0 || isSubmitting}
+          disabled={selectedCount === 0 || isSubmitting}
           onClick={onSubmit}
         >
           {isSubmitting
             ? "Добавляем..."
-            : selectedPlayerIds.length > 0
-              ? `Добавить (${selectedPlayerIds.length})`
+            : selectedCount > 0
+              ? `Добавить (${selectedCount})`
               : "Добавить"}
         </button>
       </div>

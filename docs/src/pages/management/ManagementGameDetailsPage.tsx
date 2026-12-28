@@ -69,21 +69,22 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   const baseApi = (apiBaseUrl || sessionApiBaseUrl || "")
     .trim()
     .replace(/\/+$/, "");
-  const effectiveToken = token?.trim() || getSessionToken();
-  const encodedGameId = encodeURIComponent(gameId.trim());
+  const effectiveToken = token?.trim() || getSessionToken() || "";
+  const trimmedGameId = gameId.trim();
+  const encodedGameId = encodeURIComponent(trimmedGameId);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
 
   const query = useQuery<MatchWorkspaceResponse, Error>({
-    queryKey: ["match-workspace", gameId, baseApi, effectiveToken],
+    queryKey: ["match-workspace", trimmedGameId, baseApi, effectiveToken],
     queryFn: () =>
-      fetchMatchWorkspace(gameId, {
+      fetchMatchWorkspace(trimmedGameId, {
         ...(baseApi ? { apiBaseUrl: baseApi } : {}),
         ...(effectiveToken ? { token: effectiveToken } : {}),
       }),
-    enabled: Boolean(gameId),
+    enabled: Boolean(trimmedGameId),
     refetchOnMount: "always",
   });
   const data = query.data;
@@ -93,9 +94,15 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   );
 
   const reportQuery = useQuery<GameReportDetailsData, Error>({
-    queryKey: ["game-report", community.id, gameId, baseApi, effectiveToken],
+    queryKey: [
+      "game-report",
+      community.id,
+      trimmedGameId,
+      baseApi,
+      effectiveToken,
+    ],
     queryFn: () =>
-      fetchGameReportDetails(String(community.id), gameId, {
+      fetchGameReportDetails(String(community.id), trimmedGameId, {
         ...(baseApi ? { apiBaseUrl: baseApi } : {}),
         token: effectiveToken,
       }),
@@ -139,6 +146,15 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
     setEditingMatchIds({});
     setDeletedMatchIds({});
   };
+
+  useEffect(() => {
+    clearDraftFlags();
+    setActionId("");
+    setPlayerId("");
+    setNote("");
+    setError(null);
+    setNotice(null);
+  }, [trimmedGameId, community.id]);
 
   useEffect(() => {
     if (!data) return;
@@ -209,7 +225,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           queryKey: [
             "game-report",
             community.id,
-            gameId,
+            trimmedGameId,
             baseApi,
             effectiveToken,
           ],
@@ -224,7 +240,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
           : "Не удалось сохранить изменения"
       );
     } finally {
-      setBusy(null);
+      setBusy((prev) => (prev === label ? null : prev));
     }
   };
 
@@ -250,7 +266,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
 
   const saveAllGameChanges = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!data) return;
+    if (!data || !trimmedGameId) return;
 
     void request(
       "save-all",
@@ -335,6 +351,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
 
   const addLog = (event: React.FormEvent) => {
     event.preventDefault();
+    if (!trimmedGameId) return;
     if (!actionId) {
       setError("Выберите активность");
       return;
@@ -347,7 +364,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
       "action",
       () =>
         recordGameAction(
-          gameId,
+          trimmedGameId,
           {
             action_id: actionId,
             player_id: playerId || undefined,
@@ -369,7 +386,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   };
 
   const publishReport = () => {
-    const authToken = effectiveToken ?? "";
+    if (!trimmedGameId) return;
     void request(
       "report",
       () =>
@@ -380,9 +397,12 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
             authToken: string,
             apiUrl?: string
           ) => Promise<unknown>
-        )(String(community.id), gameId, authToken, baseApi || undefined).then(
-          () => undefined
-        ),
+        )(
+          String(community.id),
+          trimmedGameId,
+          effectiveToken,
+          baseApi || undefined
+        ).then(() => undefined),
       "Статистика поставлена в очередь публикации"
     );
   };
@@ -411,8 +431,14 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
   return (
     <SubScreen title="Игра" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
-        {error && <div className="alert alert-danger py-2 small">{error}</div>}
-        {notice && <div className="alert alert-success py-2 small">{notice}</div>}
+        {error && (
+          <div className="alert alert-danger py-2 small" role="alert">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="alert alert-success py-2 small">{notice}</div>
+        )}
 
         <GameEditorBlock
           status={data.status}
@@ -463,7 +489,7 @@ export const ManagementGameDetailsPage: React.FC<Props> = ({
               `delete:${logId}`,
               async () => {
                 try {
-                  await deleteGameActionLog(gameId, logId, {
+                  await deleteGameActionLog(trimmedGameId, logId, {
                     ...(baseApi ? { apiBaseUrl: baseApi } : {}),
                     ...(effectiveToken ? { token: effectiveToken } : {}),
                   });

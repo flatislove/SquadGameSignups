@@ -33,7 +33,8 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
   onRequestStartGame,
 }) => {
   const isStartedMode = mode === "started";
-  const isCardActionAllowed = canManage && (isStartedMode ? !isAnyOpening : !isAnyStarting);
+  const isBusy = isAnyOpening || isAnyStarting;
+  const isCardActionAllowed = isStartedMode ? !isBusy : canManage && !isBusy;
   const venueName = getGameVenueName(g);
 
   const triggerCardAction = () => {
@@ -121,7 +122,7 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
                 width: "34px",
                 height: "34px",
               }}
-              disabled={!canManage || isAnyOpening}
+              disabled={isBusy}
               aria-label="Войти в игру"
               title="Войти в игру"
               onClick={(e) => {
@@ -165,7 +166,7 @@ export const GameStartCard: React.FC<GameStartCardProps> = ({
                 width: "34px",
                 height: "34px",
               }}
-              disabled={!canManage || isAnyStarting}
+              disabled={!canManage || isBusy}
               aria-label="Стартовать игру"
               title="Стартовать игру"
               onClick={(e) => {

@@ -10,15 +10,6 @@ const FINISHED_STATUSES = new Set([
   "canceled",
   "ended",
 ]);
-const READY_TO_START_STATUSES = new Set([
-  "scheduled",
-  "ready",
-  "ready_to_start",
-  "open",
-  "announced",
-  "pending",
-  "draft",
-]);
 
 export function formatTimeRange(startTime: string, endTime: string): string {
   const start = startTime ? startTime.slice(0, 5) : "--:--";
@@ -67,9 +58,7 @@ export function isGameFinished(status?: string | null): boolean {
 
 export function isGameReadyToStart(status?: string | null): boolean {
   const normalized = String(status ?? "").trim().toLowerCase();
-  if (!normalized) return true;
-  if (isGameStarted(normalized) || isGameFinished(normalized)) return false;
-  return READY_TO_START_STATUSES.has(normalized) || true;
+  return !isGameStarted(normalized) && !isGameFinished(normalized);
 }
 
 function readRoleFromStorage(communityId: string | null): string | null {

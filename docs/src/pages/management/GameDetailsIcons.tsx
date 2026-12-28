@@ -2,12 +2,13 @@ import React from "react";
 
 interface IconProps {
   className?: string;
+  size?: number;
 }
 
-export const EditSvgIcon: React.FC<IconProps> = ({ className }) => (
+export const EditSvgIcon: React.FC<IconProps> = ({ className, size = 14 }) => (
   <svg
-    width="14"
-    height="14"
+    width={size}
+    height={size}
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
@@ -22,10 +23,10 @@ export const EditSvgIcon: React.FC<IconProps> = ({ className }) => (
   </svg>
 );
 
-export const DeleteSvgIcon: React.FC<IconProps> = ({ className }) => (
+export const DeleteSvgIcon: React.FC<IconProps> = ({ className, size = 14 }) => (
   <svg
-    width="14"
-    height="14"
+    width={size}
+    height={size}
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

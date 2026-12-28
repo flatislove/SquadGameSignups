@@ -45,8 +45,11 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     isManager,
   });
 
+  const isLocked = !isManager || loading || saving;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLocked) return;
     await saveSettings();
   };
 
@@ -71,7 +74,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
         )}
 
         {error && (
-          <div className="alert alert-danger py-2 px-3 small mb-3">
+          <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
             {error}
           </div>
         )}
@@ -94,13 +97,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             <div className="d-grid gap-2 mb-3">
               <div className="small text-body-secondary">Стратегия записи</div>
               <div
-                className="btn-group"
+                className="btn-group w-100"
                 role="group"
                 aria-label="Стратегия записи"
               >
                 <button
                   type="button"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   className={`btn btn-sm ${
                     form.signupStrategy === "fifo"
                       ? "btn-primary"
@@ -112,7 +115,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   className={`btn btn-sm ${
                     form.signupStrategy === "members_first"
                       ? "btn-primary"
@@ -124,7 +127,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   className={`btn btn-sm ${
                     form.signupStrategy === "custom"
                       ? "btn-primary"
@@ -153,7 +156,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     id="custom-prioritize-members"
                     type="checkbox"
                     className="form-check-input"
-                    disabled={!isManager || loading}
+                    disabled={isLocked}
                     checked={form.customStrategy.prioritize_members}
                     onChange={(e) =>
                       setForm((prev) => ({
@@ -179,7 +182,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     id="custom-prioritize-paid"
                     type="checkbox"
                     className="form-check-input"
-                    disabled={!isManager || loading}
+                    disabled={isLocked}
                     checked={form.customStrategy.prioritize_paid_or_deposit}
                     onChange={(e) =>
                       setForm((prev) => ({
@@ -204,7 +207,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     id="custom-penalize-late"
                     type="checkbox"
                     className="form-check-input"
-                    disabled={!isManager || loading}
+                    disabled={isLocked}
                     checked={form.customStrategy.penalize_late_cancels}
                     onChange={(e) =>
                       setForm((prev) => ({
@@ -229,7 +232,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     id="custom-suggested-earlier"
                     type="checkbox"
                     className="form-check-input"
-                    disabled={!isManager || loading}
+                    disabled={isLocked}
                     checked={form.customStrategy.suggested_enter_main_if_earlier}
                     onChange={(e) =>
                       setForm((prev) => ({
@@ -254,7 +257,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     id="custom-role-balance"
                     type="checkbox"
                     className="form-check-input"
-                    disabled={!isManager || loading}
+                    disabled={isLocked}
                     checked={form.customStrategy.enforce_role_balance}
                     onChange={(e) =>
                       setForm((prev) => ({
@@ -281,7 +284,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     </label>
                     <select
                       className="form-select form-select-sm bg-dark text-light border-secondary"
-                      disabled={!isManager || loading}
+                      disabled={isLocked}
                       value={form.customStrategy.promote_order}
                       onChange={(e) =>
                         setForm((prev) => ({
@@ -305,7 +308,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                     </label>
                     <select
                       className="form-select form-select-sm bg-dark text-light border-secondary"
-                      disabled={!isManager || loading}
+                      disabled={isLocked}
                       value={form.customStrategy.overflow_target}
                       onChange={(e) =>
                         setForm((prev) => ({
@@ -354,16 +357,15 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   min={0}
                   max={72}
                   step={1}
-                  disabled={
-                    !isManager || loading || form.signupStrategy === "fifo"
-                  }
+                  disabled={isLocked || form.signupStrategy === "fifo"}
                   value={form.memberPriorityWindowHours}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      memberPriorityWindowHours: Number(e.target.value),
-                    })
-                  }
+                  onChange={(e) => {
+                    const nextHours = Number(e.target.value);
+                    setForm((prev) => ({
+                      ...prev,
+                      memberPriorityWindowHours: nextHours,
+                    }));
+                  }}
                 />
               </div>
 
@@ -392,14 +394,15 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   min={0}
                   max={48}
                   step={1}
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   value={form.signupDeadlineHours}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      signupDeadlineHours: Number(e.target.value),
-                    })
-                  }
+                  onChange={(e) => {
+                    const nextHours = Number(e.target.value);
+                    setForm((prev) => ({
+                      ...prev,
+                      signupDeadlineHours: nextHours,
+                    }));
+                  }}
                 />
               </div>
 
@@ -408,7 +411,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-auto-reserve"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   checked={form.auto_reserve}
                   onChange={(e) => handleAutoReserveChange(e.target.checked)}
                 />
@@ -425,13 +428,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-auto-promote-reserve"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading || !form.auto_reserve}
+                  disabled={isLocked || !form.auto_reserve}
                   checked={form.auto_reserve && form.auto_promote_from_reserve}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       auto_promote_from_reserve: e.target.checked,
-                    })
+                    }))
                   }
                 />
                 <label
@@ -457,10 +460,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-use-scoreboard"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   checked={form.use_scoreboard}
                   onChange={(e) =>
-                    setForm({ ...form, use_scoreboard: e.target.checked })
+                    setForm((prev) => ({
+                      ...prev,
+                      use_scoreboard: e.target.checked,
+                    }))
                   }
                 />
                 <label
@@ -476,13 +482,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-update-score-actions"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   checked={form.update_score_from_actions}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       update_score_from_actions: e.target.checked,
-                    })
+                    }))
                   }
                 />
                 <label
@@ -498,13 +504,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-trueskill-substitutes"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   checked={form.trueskill_include_substitutes}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       trueskill_include_substitutes: e.target.checked,
-                    })
+                    }))
                   }
                 />
                 <label
@@ -520,13 +526,13 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   id="setting-restrict-visibility"
                   type="checkbox"
                   className="form-check-input"
-                  disabled={!isManager || loading}
+                  disabled={isLocked}
                   checked={form.restrict_visibility_to_members}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       restrict_visibility_to_members: e.target.checked,
-                    })
+                    }))
                   }
                 />
                 <label

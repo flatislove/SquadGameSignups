@@ -62,18 +62,30 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isSaving, onClose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   if (!isOpen) {
     return null;
   }
 
   return (
     <div
+      data-bs-theme="dark"
       role="dialog"
       aria-modal="true"
       aria-labelledby="addParticipantModalTitle"
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3 overflow-auto"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.72)', zIndex: 1050 }}
-      onClick={onClose}
+      onClick={() => {
+        if (!isSaving) onClose();
+      }}
     >
       <div
         className="card bg-dark text-light border border-secondary-subtle rounded-3 shadow w-100 my-auto"
@@ -102,6 +114,12 @@ export const ParticipantAddModal: React.FC<ParticipantAddModalProps> = ({
             <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
               <div className="fw-semibold">{error.title}</div>
               {error.detail && <div className="mt-1">{error.detail}</div>}
+            </div>
+          )}
+
+          {!hasToken && (
+            <div className="alert alert-warning py-2 px-3 small mb-3" role="alert">
+              Нет активной сессии для сохранения. Перезагрузите страницу или войдите заново.
             </div>
           )}
 

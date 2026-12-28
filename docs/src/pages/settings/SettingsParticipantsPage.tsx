@@ -228,7 +228,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
       await invalidateParticipants();
     },
     onError: (err) => setActionError(err),
-    onSettled: () => setDeletingId(null),
+    onSettled: (_, __, participantId) => {
+      setDeletingId((prev) => (prev === participantId ? null : prev));
+    },
   });
 
   const isMutating =
@@ -527,7 +529,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                         <input
                           type="text"
                           inputMode="numeric"
-                          className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
+                          className={`form-control form-control-sm bg-dark text-light border-secondary-subtle ${
+                            hasInvalidEditTgId ? 'is-invalid' : ''
+                          }`}
                           style={{ fontVariantNumeric: 'tabular-nums' }}
                           placeholder="Телеграм ID"
                           value={editTelegramId}
@@ -593,9 +597,9 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                     ) : (
                       <>
                         <div className="d-flex align-items-center justify-content-between gap-2">
-                          <div>
+                          <div className="min-w-0 flex-grow-1">
                             <div
-                              className="text-uppercase text-light"
+                              className="text-uppercase text-light text-truncate"
                               style={RUSSO_ONE_STYLE}
                             >
                               {item.name}
@@ -627,7 +631,7 @@ export const SettingsParticipantsPage: React.FC<SettingsParticipantsPageProps> =
                             </button>
                             <button
                               type="button"
-                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-2"
+                              className="btn btn-sm btn-danger d-inline-flex align-items-center justify-content-center p-2"
                               title="Удалить"
                               aria-label="Удалить"
                               aria-expanded={isConfirmingDelete}

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type {
   PaymentStatus,
   SignupParticipant,
@@ -35,6 +35,13 @@ const PAYMENT_OPTIONS: Array<{ value: PaymentStatus; label: string }> = [
   { value: "rejected" as PaymentStatus, label: "Отклонено" },
 ];
 
+function extractParticipantNote(participant: SignupParticipant): string {
+  const rec = participant as unknown as Record<string, unknown>;
+  if (typeof rec.note === "string") return rec.note;
+  if (typeof rec.admin_note === "string") return rec.admin_note;
+  return "";
+}
+
 export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
   participant,
   playerLimit,
@@ -50,12 +57,34 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
   const [note, setNote] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  useEffect(() => {
+    if (!participant) return;
+    setNote(extractParticipantNote(participant));
+    setConfirmDelete(false);
+  }, [participant]);
+
+  useEffect(() => {
+    if (!participant) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isBusy) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [participant, isBusy, onClose]);
+
   if (!participant) return null;
 
   const rec = participant as unknown as Record<string, unknown>;
   const label =
-    (typeof rec.name === "string" && rec.name) ||
-    (typeof rec.display_name === "string" && rec.display_name) ||
+    (typeof rec.name === "string" && rec.name.trim()) ||
+    (typeof rec.display_name === "string" && rec.display_name.trim()) ||
     (participant.tg_user_id ? `TG ${participant.tg_user_id}` : participant.player_id);
   const currentPayment = String(participant.payment_status ?? "");
 
@@ -65,14 +94,18 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
       style={{ backgroundColor: "rgba(0,0,0,0.72)", zIndex: 1060 }}
       role="dialog"
       aria-modal="true"
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
     >
       <div
         data-bs-theme="dark"
         className="card bg-dark text-light border border-secondary rounded-3 w-100"
-        style={{ maxWidth: 420 }}
+        style={{ maxWidth: 420, fontVariantNumeric: "tabular-nums" }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="card-body p-3 d-grid gap-3">
-          <div className="d-flex justify-content-between align-items-center">
+          <div className="d-flex justify-content-between align-items-center gap-2">
             <div
               className="small text-uppercase text-truncate"
               style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
@@ -81,7 +114,9 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
             </div>
             <button
               type="button"
-              className="btn-close btn-close-white"
+              className="btn-close btn-close-white flex-shrink-0"
+              aria-label="Закрыть"
+              disabled={isBusy}
               onClick={onClose}
             />
           </div>
@@ -89,21 +124,25 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
           <div>
             <div className="small text-body-secondary mb-1">Оплата</div>
             <div className="d-flex flex-wrap gap-1">
-              {PAYMENT_OPTIONS.map((opt) => (
-                <button
-                  key={String(opt.value)}
-                  type="button"
-                  disabled={isBusy}
-                  className={`btn btn-sm ${
-                    currentPayment === String(opt.value)
-                      ? "btn-success"
-                      : "btn-outline-secondary text-light"
-                  }`}
-                  onClick={() => onChangePayment(participant, opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              {PAYMENT_OPTIONS.map((opt) => {
+                const isSelected = currentPayment === String(opt.value);
+                return (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    disabled={isBusy}
+                    aria-pressed={isSelected}
+                    className={`btn btn-sm ${
+                      isSelected
+                        ? "btn-success"
+                        : "btn-outline-secondary text-light"
+                    }`}
+                    onClick={() => onChangePayment(participant, opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -165,12 +204,13 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                   type="text"
                   className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
                   value={note}
+                  disabled={isBusy}
                   placeholder="Например: +1 друг, оплатит на месте"
                   onChange={(e) => setNote(e.target.value)}
                 />
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-info"
+                  className="btn btn-sm btn-outline-info flex-shrink-0"
                   disabled={isBusy}
                   onClick={() => onSaveNote(participant, note.trim())}
                 >
@@ -180,7 +220,7 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
             </div>
           )}
 
-          <div className="d-flex justify-content-between align-items-center pt-2 border-top border-secondary-subtle">
+          <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2 border-top border-secondary-subtle">
             {onSendReminder ? (
               <button
                 type="button"
@@ -204,14 +244,24 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                 Удалить из списка
               </button>
             ) : (
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                disabled={isBusy}
-                onClick={() => onRemove(participant)}
-              >
-                Подтвердить удаление
-              </button>
+              <div className="d-flex gap-1">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={isBusy}
+                  onClick={() => onRemove(participant)}
+                >
+                  Подтвердить удаление
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary text-light"
+                  disabled={isBusy}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Отмена
+                </button>
+              </div>
             )}
           </div>
         </div>

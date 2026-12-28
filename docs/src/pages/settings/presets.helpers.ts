@@ -59,15 +59,32 @@ function getHttpStatus(err: unknown): number | undefined {
 }
 
 export function normalizeTimeInput(val: unknown, fallback: string): string {
-  if (typeof val !== "string" || !val.trim()) return fallback;
-  return val.trim().slice(0, 5);
+  if (typeof val !== "string") return fallback;
+  const trimmed = val.trim();
+  if (!trimmed) return fallback;
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(trimmed);
+  if (!match) return fallback;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return fallback;
+  }
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
 export function parseTimeToMinutes(hhmm: string): number {
-  const [hoursStr, minutesStr] = hhmm.split(":");
-  const hours = Number(hoursStr);
-  const minutes = Number(minutesStr ?? "0");
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return -1;
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return -1;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return -1;
   return hours * 60 + minutes;
 }
 
@@ -196,12 +213,14 @@ export function buildPresetPayload(
 export async function fetchCommunityPresetsList(
   communityId: string,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<CommunityPreset[]> {
   try {
     const items = await apiRequest<
       CommunityPreset[] | { items?: CommunityPreset[] }
     >(`/communities/${encodeURIComponent(communityId.trim())}/presets`, {
       method: "GET",
+      apiBaseUrl,
       token,
     });
     if (Array.isArray(items)) return items;
@@ -222,6 +241,7 @@ export async function saveCommunityPresetItem(
   presetId: string | null,
   payload: UpsertCommunityPresetRequest,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<CommunityPreset> {
   const encodedCommunityId = encodeURIComponent(communityId.trim());
 
@@ -231,6 +251,7 @@ export async function saveCommunityPresetItem(
         `/communities/${encodedCommunityId}/presets/${encodeURIComponent(presetId)}`,
         {
           method: "PATCH",
+          apiBaseUrl,
           body: payload,
           token,
           idempotencyKey: createIdempotencyKey(),
@@ -248,6 +269,7 @@ export async function saveCommunityPresetItem(
         `/communities/${encodedCommunityId}/presets`,
         {
           method: "POST",
+          apiBaseUrl,
           body: payload,
           token,
           idempotencyKey: createIdempotencyKey(),
@@ -268,11 +290,13 @@ export async function deleteCommunityPresetItem(
   communityId: string,
   presetId: string,
   token: string,
+  apiBaseUrl?: string,
 ): Promise<void> {
   await apiRequest<void>(
     `/communities/${encodeURIComponent(communityId.trim())}/presets/${encodeURIComponent(presetId)}`,
     {
       method: "DELETE",
+      apiBaseUrl,
       token,
     },
   );

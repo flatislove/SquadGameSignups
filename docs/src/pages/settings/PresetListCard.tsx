@@ -102,7 +102,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
   onCancelDelete,
 }) => {
   return (
-    <div className="mt-2">
+    <div className="mt-2" data-bs-theme="dark">
       <div
         className="small text-uppercase text-body-secondary mb-2"
         style={{ ...RUSSO_ONE_STYLE, fontVariantNumeric: "tabular-nums" }}
@@ -135,6 +135,7 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
             const isSelected = editingPresetId === preset.id;
             const isConfirmingDelete = confirmDeleteId === preset.id;
             const isDeletingThis = deletingPresetId === preset.id;
+            const displayName = preset.name || "Без названия";
 
             return (
               <div
@@ -144,10 +145,13 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                 }`}
               >
                 <div className="d-flex align-items-start justify-content-between gap-2">
-                  <div>
+                  <div className="min-w-0 flex-grow-1">
                     <div className="d-flex align-items-center gap-2 flex-wrap">
-                      <span className="text-uppercase" style={RUSSO_ONE_STYLE}>
-                        {preset.name || "Без названия"}
+                      <span
+                        className="text-uppercase text-truncate"
+                        style={RUSSO_ONE_STYLE}
+                      >
+                        {displayName}
                       </span>
                       {preset.is_default && (
                         <span
@@ -233,11 +237,11 @@ export const PresetListCard: React.FC<PresetListCardProps> = ({
                 {isManager && isConfirmingDelete && (
                   <div
                     role="group"
-                    aria-label={`Подтверждение удаления конфигурации ${preset.name || "Без названия"}`}
+                    aria-label={`Подтверждение удаления конфигурации ${displayName}`}
                     className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
                   >
                     <span className="small text-warning">
-                      Подтвердите удаление конфигурации «{preset.name || "Без названия"}»?
+                      Подтвердите удаление конфигурации «{displayName}»?
                     </span>
                     <div className="d-flex gap-2">
                       <button

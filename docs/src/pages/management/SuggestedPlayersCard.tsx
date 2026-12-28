@@ -56,25 +56,37 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
 }) => {
   if (suggestedList.length === 0) return null;
 
+  const hasBusyEntry = busyEntryId !== null;
+
   return (
-    <div className="card bg-body-tertiary text-light border border-warning-subtle rounded-3 mb-3">
+    <div
+      data-bs-theme="dark"
+      className="card bg-body-tertiary text-light border border-warning-subtle rounded-3 mb-3"
+    >
       <div className="card-body p-3">
         <div
           className="small text-uppercase mb-2"
-          style={{ ...RUSSO_ONE_STYLE, color: "#ffc107" }}
+          style={{
+            ...RUSSO_ONE_STYLE,
+            color: "#ffc107",
+            fontVariantNumeric: "tabular-nums",
+          }}
         >
           Предложенные игроки ({suggestedList.length})
         </div>
         <div className="d-flex flex-column gap-2">
-          {suggestedList.map((entry) => {
-            const isBusy = busyEntryId === entry.id;
+          {suggestedList.map((entry, index) => {
+            const isEntryBusy = busyEntryId === entry.id;
+            const disableStatus = isEntryBusy || isStatusPending || hasBusyEntry;
+            const disableRemove = isEntryBusy || isRemovePending || hasBusyEntry;
             const { primary, secondary } = getParticipantLabel(entry);
+
             return (
               <div
-                key={entry.id}
+                key={entry.id || `${entry.player_id}-${index}`}
                 className="d-flex align-items-center justify-content-between gap-2 bg-dark border border-secondary-subtle rounded-2 px-2 py-2"
               >
-                <div className="small text-truncate">
+                <div className="small text-truncate min-w-0 flex-grow-1">
                   <span className="fw-semibold">{primary}</span>
                   {secondary ? (
                     <span className="text-body-secondary ms-1">
@@ -86,7 +98,7 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
                   <button
                     type="button"
                     className="btn btn-success btn-sm py-0 px-2"
-                    disabled={isBusy || isStatusPending}
+                    disabled={disableStatus}
                     onClick={() =>
                       onSetStatus(entry, "confirmed" as SignupStatus)
                     }
@@ -96,7 +108,7 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
                   <button
                     type="button"
                     className="btn btn-outline-secondary btn-sm py-0 px-2 text-light"
-                    disabled={isBusy || isStatusPending}
+                    disabled={disableStatus}
                     onClick={() =>
                       onSetStatus(entry, "reserve" as SignupStatus)
                     }
@@ -106,7 +118,9 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
                   <button
                     type="button"
                     className="btn btn-outline-danger btn-sm py-0 px-2"
-                    disabled={isBusy || isRemovePending}
+                    aria-label={`Отклонить предложение игрока ${primary}`}
+                    title={`Отклонить предложение игрока ${primary}`}
+                    disabled={disableRemove}
                     onClick={() => onRemove(entry)}
                   >
                     ×

@@ -36,6 +36,11 @@ function formatReminderDate(value: string | undefined): string {
   return parsed.toLocaleString("ru-RU");
 }
 
+function isValidReminderAt(value: string): boolean {
+  if (!value.trim()) return false;
+  return Number.isFinite(Date.parse(value));
+}
+
 export const AnnouncementRemindersSection: React.FC<
   AnnouncementRemindersSectionProps
 > = ({
@@ -49,6 +54,8 @@ export const AnnouncementRemindersSection: React.FC<
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  const canAddReminder = !disabled && isValidReminderAt(reminderAt);
 
   return (
     <div
@@ -65,7 +72,10 @@ export const AnnouncementRemindersSection: React.FC<
         <input
           type="datetime-local"
           className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-          style={{ fontVariantNumeric: "tabular-nums" }}
+          style={{
+            fontVariantNumeric: "tabular-nums",
+            colorScheme: "dark",
+          }}
           value={reminderAt}
           onChange={(e) => onReminderAtChange(e.target.value)}
           disabled={disabled}
@@ -75,7 +85,7 @@ export const AnnouncementRemindersSection: React.FC<
           className="btn btn-sm text-nowrap flex-shrink-0"
           style={PRIMARY_BTN_STYLE}
           onClick={onAddReminder}
-          disabled={disabled || !reminderAt}
+          disabled={!canAddReminder}
           aria-label="Добавить напоминание об оплате"
         >
           +
@@ -88,13 +98,15 @@ export const AnnouncementRemindersSection: React.FC<
         </div>
       ) : (
         <div className="d-grid gap-1">
-          {reminders.map((rem) => {
+          {reminders.map((rem, index) => {
             const rawTimestamp = resolveReminderTimestamp(
               rem as ReminderWithAliases,
             );
+            const formatted = formatReminderDate(rawTimestamp);
+            const itemKey = rem.id || rawTimestamp || `reminder-${index}`;
             return (
               <div
-                key={rem.id}
+                key={itemKey}
                 className="d-flex justify-content-between align-items-center bg-dark border border-secondary-subtle rounded-3 px-2 py-1 small"
               >
                 <span
@@ -104,14 +116,14 @@ export const AnnouncementRemindersSection: React.FC<
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {formatReminderDate(rawTimestamp)}
+                  {formatted}
                 </span>
                 <button
                   type="button"
                   className="btn btn-sm btn-link text-danger p-0 ms-2 d-inline-flex align-items-center justify-content-center flex-shrink-0"
                   onClick={() => onRemoveReminder(rem.id)}
                   disabled={disabled}
-                  aria-label="Удалить напоминание"
+                  aria-label={`Удалить напоминание ${formatted}`}
                 >
                   <svg
                     width="14"

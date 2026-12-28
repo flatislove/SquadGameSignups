@@ -23,8 +23,9 @@ export const SuggestPlayerModal: React.FC<SuggestPlayerModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setPlayerName("");
+      onClearError();
     }
-  }, [isOpen]);
+  }, [isOpen, onClearError]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -56,6 +57,7 @@ export const SuggestPlayerModal: React.FC<SuggestPlayerModalProps> = ({
 
   return (
     <div
+      data-bs-theme="dark"
       className="modal d-block"
       tabIndex={-1}
       role="dialog"

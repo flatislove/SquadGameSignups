@@ -68,7 +68,12 @@ export function useManagementSignupActions({
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
 
   const detailQuery = useQuery({
-    queryKey: ["signup-game-details", gameId, effectiveToken ?? ""],
+    queryKey: [
+      "signup-game-details",
+      gameId,
+      effectiveApiBaseUrl ?? "",
+      effectiveToken ?? "",
+    ],
     queryFn: () =>
       getSignupGameDetails(gameId, effectiveApiBaseUrl, effectiveToken),
     enabled:
@@ -81,6 +86,7 @@ export function useManagementSignupActions({
     queryKey: [
       "community-players",
       effectiveCommunityId,
+      effectiveApiBaseUrl ?? "",
       effectiveToken ?? "",
     ],
     queryFn: () =>
@@ -117,6 +123,7 @@ export function useManagementSignupActions({
     mutationFn: () =>
       postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
+      setAdminError(null);
       onResetCancel();
       await refreshState();
     },
@@ -126,6 +133,7 @@ export function useManagementSignupActions({
     mutationFn: () =>
       deleteGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
     onSuccess: async () => {
+      setAdminError(null);
       onResetCancel();
       await refreshState();
     },
@@ -280,7 +288,11 @@ export function useManagementSignupActions({
   ) => {
     if (playerIds.length === 0 || !canManage) return;
     setAdminError(null);
-    await addPlayersMutation.mutateAsync({ playerIds, placement });
+    try {
+      await addPlayersMutation.mutateAsync({ playerIds, placement });
+    } catch {
+      // Ошибка уже записана в adminError через onError
+    }
   };
 
   const handleAdminSetStatus = async (
@@ -295,8 +307,10 @@ export function useManagementSignupActions({
         signupId: participant.id,
         signupStatus: nextStatus,
       });
+    } catch {
+      // Ошибка уже записана в adminError через onError
     } finally {
-      setBusyEntryId(null);
+      setBusyEntryId((prev) => (prev === participant.id ? null : prev));
     }
   };
 
@@ -322,8 +336,10 @@ export function useManagementSignupActions({
         signupId: participant.id,
         paymentStatus: nextStatus,
       });
+    } catch {
+      // Ошибка уже записана в adminError через onError
     } finally {
-      setBusyPaymentId(null);
+      setBusyPaymentId((prev) => (prev === participant.id ? null : prev));
     }
   };
 
@@ -335,8 +351,10 @@ export function useManagementSignupActions({
     setBusyEntryId(participant.id);
     try {
       await removeEntryMutation.mutateAsync(participant.id);
+    } catch {
+      // Ошибка уже записана в adminError через onError
     } finally {
-      setBusyEntryId(null);
+      setBusyEntryId((prev) => (prev === participant.id ? null : prev));
     }
   };
 

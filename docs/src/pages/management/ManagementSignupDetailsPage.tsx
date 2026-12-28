@@ -76,6 +76,14 @@ export const ManagementSignupDetailsPage: React.FC<
   const communityPlayers = actions.playersQuery.data ?? [];
   const currentTgUserId = actions.detailQuery.data?.current_tg_user_id ?? null;
 
+  const syncedManagedParticipant = useMemo(() => {
+    if (!managedParticipant) return null;
+    return (
+      allSignups.find((entry) => entry.id === managedParticipant.id) ??
+      managedParticipant
+    );
+  }, [allSignups, managedParticipant]);
+
   const userSignup = useMemo(
     () =>
       currentTgUserId !== null
@@ -134,6 +142,14 @@ export const ManagementSignupDetailsPage: React.FC<
   const isGameStarted = STARTED_GAME_STATUSES.has(rawGameStatus);
   const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
   const canSignupToGame = !isGameStarted && !isGameClosed;
+
+  const isAnyMutationPending =
+    actions.signupMutation.isPending ||
+    actions.cancelMutation.isPending ||
+    actions.statusMutation.isPending ||
+    actions.paymentMutation.isPending ||
+    actions.removeEntryMutation.isPending ||
+    actions.addPlayersMutation.isPending;
 
   const handleBackClick = () => {
     setConfirmCancel(false);
@@ -229,7 +245,9 @@ export const ManagementSignupDetailsPage: React.FC<
     community.title?.trim() ||
     (game.title && game.title.trim()) ||
     "Игра";
-  const timeRange = `${game.start_time.slice(0, 5)}–${game.end_time.slice(0, 5)}`;
+  const startLabel = game.start_time ? game.start_time.slice(0, 5) : "--:--";
+  const endLabel = game.end_time ? game.end_time.slice(0, 5) : "--:--";
+  const timeRange = `${startLabel}–${endLabel}`;
 
   return (
     <SubScreen title="Запись" onBack={handleBackClick}>
@@ -288,7 +306,10 @@ export const ManagementSignupDetailsPage: React.FC<
         )}
 
         {actionError && (
-          <div className="alert alert-danger py-1 px-2 small mb-2">
+          <div
+            className="alert alert-danger py-1 px-2 small mb-2"
+            role="alert"
+          >
             {actionError}
           </div>
         )}
@@ -359,6 +380,7 @@ export const ManagementSignupDetailsPage: React.FC<
             type="button"
             className="btn btn-outline-light py-2 text-uppercase small d-flex align-items-center justify-content-center gap-2"
             style={RUSSO_ONE_STYLE}
+            disabled={isAnyMutationPending}
             onClick={() => setAddModalOpen(true)}
           >
             <span>Добавить игроков</span>
@@ -411,12 +433,12 @@ export const ManagementSignupDetailsPage: React.FC<
         />
 
         <ParticipantManageModal
-          participant={managedParticipant}
+          participant={syncedManagedParticipant}
           playerLimit={game.player_limit}
           isBusy={
-            managedParticipant !== null &&
-            (actions.busyEntryId === managedParticipant.id ||
-              actions.busyPaymentId === managedParticipant.id ||
+            syncedManagedParticipant !== null &&
+            (actions.busyEntryId === syncedManagedParticipant.id ||
+              actions.busyPaymentId === syncedManagedParticipant.id ||
               actions.statusMutation.isPending ||
               actions.paymentMutation.isPending ||
               actions.removeEntryMutation.isPending)

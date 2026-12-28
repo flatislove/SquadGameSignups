@@ -78,7 +78,7 @@ const ActivitiesIcon: React.FC = () => (
   </svg>
 );
 
-const PresetsIcon: React.FC = () => (
+const DataIcon: React.FC = () => (
   <svg
     width="20"
     height="20"
@@ -92,8 +92,9 @@ const PresetsIcon: React.FC = () => (
     style={{ color: DARK_INK_COLOR }}
     aria-hidden="true"
   >
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    <ellipse cx="12" cy="5" rx="9" ry="3" />
+    <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
+    <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
   </svg>
 );
 
@@ -133,7 +134,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [communityId]);
 
   if (!isManager) {
-    return <SubScreen title="Настройки" onBack={onBack} />;
+    return <SubScreen title="Данные" onBack={onBack} />;
   }
 
   if (section === "participants") {
@@ -181,11 +182,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { key: "participants", label: "Участники", icon: <ParticipantsIcon /> },
     { key: "venues", label: "Площадки", icon: <VenuesIcon /> },
     { key: "activities", label: "Активности", icon: <ActivitiesIcon /> },
-    { key: "data", label: "Предустановки", icon: <PresetsIcon /> },
+    { key: "data", label: "Данные", icon: <DataIcon /> },
   ];
 
   return (
-    <SubScreen title="Настройки" onBack={onBack}>
+    <SubScreen title="Данные" onBack={onBack}>
       <div
         data-bs-theme="dark"
         className="card bg-body-tertiary border border-secondary-subtle text-light rounded-3"

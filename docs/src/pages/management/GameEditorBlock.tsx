@@ -77,6 +77,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
 
   return (
     <form
+      data-bs-theme="dark"
       onSubmit={onSubmit}
       className="card bg-body-tertiary border border-secondary-subtle rounded-3"
     >
@@ -86,7 +87,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
             Редактирование игры
           </div>
           <span
-            className="badge border text-uppercase"
+            className="badge border text-uppercase flex-shrink-0"
             style={{
               ...RUSSO_ONE_STYLE,
               backgroundColor: closedStatus ? DARK_INK_COLOR : ACCENT_COLOR,
@@ -102,8 +103,10 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
           <div>
             <label className="form-label small mb-1">Название игры</label>
             <input
+              type="text"
               className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
               value={title}
+              disabled={isSaving}
               onChange={(e) => onTitleChange(e.target.value)}
               aria-label="Название игры"
             />
@@ -115,8 +118,9 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                 type="date"
                 aria-label="Дата игры"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                 value={date}
+                disabled={isSaving}
                 onChange={(e) => onDateChange(e.target.value)}
               />
             </div>
@@ -126,8 +130,9 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                 type="time"
                 aria-label="Начало"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                 value={start}
+                disabled={isSaving}
                 onChange={(e) => onStartChange(e.target.value)}
               />
             </div>
@@ -137,8 +142,9 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                 type="time"
                 aria-label="Окончание"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                 value={end}
+                disabled={isSaving}
                 onChange={(e) => onEndChange(e.target.value)}
               />
             </div>
@@ -175,7 +181,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                   >
                     <div className="d-flex justify-content-between align-items-center gap-2">
                       <div
-                        className={`small ${
+                        className={`small min-w-0 flex-grow-1 text-truncate ${
                           isMarkedDeleted
                             ? "text-decoration-line-through text-danger"
                             : ""
@@ -187,7 +193,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                         {draft.points})
                         {isMarkedDeleted ? " · будет удалена" : ""}
                       </div>
-                      <div className="d-flex gap-1">
+                      <div className="d-flex gap-1 flex-shrink-0">
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
@@ -246,6 +252,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                             aria-label="Название активности"
                             className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
                             value={draft.title}
+                            disabled={isSaving}
                             onChange={(e) =>
                               onActionDraftChange(act.id, {
                                 ...draft,
@@ -261,6 +268,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                             className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
                             style={{ fontVariantNumeric: "tabular-nums" }}
                             value={draft.points}
+                            disabled={isSaving}
                             onChange={(e) =>
                               onActionDraftChange(act.id, {
                                 ...draft,
@@ -312,7 +320,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                   >
                     <div className="d-flex justify-content-between align-items-center gap-2">
                       <div
-                        className={`small ${
+                        className={`small min-w-0 flex-grow-1 text-truncate ${
                           isMarkedDeleted
                             ? "text-decoration-line-through text-danger"
                             : ""
@@ -323,7 +331,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                         {score.a}:{score.b})
                         {isMarkedDeleted ? " · будет удалён" : ""}
                       </div>
-                      <div className="d-flex gap-1">
+                      <div className="d-flex gap-1 flex-shrink-0">
                         <button
                           type="button"
                           className={`btn btn-sm d-inline-flex align-items-center ${
@@ -383,6 +391,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                           className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
                           style={{ fontVariantNumeric: "tabular-nums" }}
                           value={score.a}
+                          disabled={isSaving}
                           onChange={(e) =>
                             onMatchScoreChange(match.id, {
                               ...score,
@@ -398,6 +407,7 @@ export const GameEditorBlock: React.FC<GameEditorBlockProps> = ({
                           className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
                           style={{ fontVariantNumeric: "tabular-nums" }}
                           value={score.b}
+                          disabled={isSaving}
                           onChange={(e) =>
                             onMatchScoreChange(match.id, {
                               ...score,

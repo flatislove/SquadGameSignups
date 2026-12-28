@@ -72,12 +72,19 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
   const communityId = String(community.id);
   const authToken = tokenOf(token);
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     ensureRussoOneFontLoaded();
   }, []);
+
+  useEffect(() => {
+    setConfirmDeleteId(null);
+    setDeletingId(null);
+    setActionError(null);
+  }, [communityId]);
 
   const venuesQuery = useQuery<Venue[], Error>({
     queryKey: ["venues", communityId, effectiveBaseUrl],
@@ -152,6 +159,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
 
   const handleEditAnnouncement = (item: AnnouncementResponse) => {
     setActionError(null);
+    setConfirmDeleteId(null);
     form.beginEdit(item);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -162,6 +170,9 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     setDeletingId(item.id);
     try {
       await deleteAnnouncement(item.id, authToken, effectiveBaseUrl);
+      if (confirmDeleteId === item.id) {
+        setConfirmDeleteId(null);
+      }
       const editingRecord =
         form.editing && typeof form.editing === "object"
           ? (form.editing as { id?: unknown })
@@ -175,7 +186,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
         getErrorMessage(err, "Не удалось удалить анонс. Попробуйте ещё раз.")
       );
     } finally {
-      setDeletingId(null);
+      setDeletingId((prev) => (prev === item.id ? null : prev));
     }
   };
 
@@ -186,7 +197,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
     <SubScreen title="Анонсы" onBack={onBack}>
       <div data-bs-theme="dark" className="text-light d-grid gap-3">
         {combinedError && (
-          <div className="alert alert-danger py-2 small mb-0">
+          <div className="alert alert-danger py-2 small mb-0" role="alert">
             {combinedError}
           </div>
         )}
@@ -201,7 +212,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
           className="card bg-body-tertiary border border-secondary-subtle rounded-3"
         >
           <div className="card-body d-grid gap-2">
-            <div className="d-flex justify-content-between align-items-center">
+            <div className="d-flex justify-content-between align-items-center gap-2">
               <span
                 className="small text-uppercase text-body-secondary"
                 style={RUSSO_ONE_STYLE}
@@ -226,7 +237,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
               <input
                 type="date"
                 className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                 value={form.gameDate ?? ""}
                 onChange={(e) => form.setGameDate?.(e.target.value)}
                 disabled={isBusy}
@@ -286,7 +297,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="time"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
+                  style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                   value={form.startTime}
                   onChange={(e) => form.setStartTime(e.target.value)}
                   disabled={isBusy}
@@ -297,7 +308,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="time"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
+                  style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                   value={form.endTime}
                   onChange={(e) => form.setEndTime(e.target.value)}
                   disabled={isBusy}
@@ -377,7 +388,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                 <input
                   type="datetime-local"
                   className="form-control form-control-sm bg-dark text-light border-secondary-subtle"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
+                  style={{ fontVariantNumeric: "tabular-nums", colorScheme: "dark" }}
                   value={form.publishAt}
                   onChange={(e) => form.setPublishAt(e.target.value)}
                   disabled={isBusy}
@@ -428,7 +439,8 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
             </div>
 
             <button
-              disabled={isBusy}
+              type="submit"
+              disabled={isBusy || !authToken}
               className="btn w-100 py-2 text-uppercase mt-1"
               style={PRIMARY_BTN_STYLE}
             >
@@ -464,6 +476,7 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                     typeof raw.description === "string"
                       ? raw.description
                       : item.body || "";
+                  const isConfirmingDelete = confirmDeleteId === item.id;
                   const isDeletingThis = deletingId === item.id;
                   return (
                     <div
@@ -472,12 +485,12 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                     >
                       <div className="card-body py-2 px-3">
                         <div className="d-flex justify-content-between align-items-start gap-2">
-                          <div className="fw-semibold">
+                          <div className="fw-semibold min-w-0 text-truncate">
                             {item.title || "Анонс"}
                           </div>
                           {item.status && (
                             <span
-                              className="badge border text-uppercase"
+                              className="badge border text-uppercase flex-shrink-0"
                               style={{
                                 ...RUSSO_ONE_STYLE,
                                 backgroundColor: ACCENT_COLOR,
@@ -537,14 +550,18 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-0"
+                              className="btn btn-sm btn-danger d-inline-flex align-items-center justify-content-center p-0"
                               style={{ width: "32px", height: "32px" }}
                               disabled={isBusy}
                               aria-label="Удалить анонс"
+                              aria-expanded={isConfirmingDelete}
                               title="Удалить анонс"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void handleDeleteAnnouncement(item);
+                                setActionError(null);
+                                setConfirmDeleteId((prev) =>
+                                  prev === item.id ? null : item.id,
+                                );
                               }}
                             >
                               {isDeletingThis ? (
@@ -576,6 +593,38 @@ export const ManagementAnnouncementsPage: React.FC<Props> = ({
                             </button>
                           </div>
                         </div>
+
+                        {isConfirmingDelete && (
+                          <div
+                            role="group"
+                            aria-label={`Подтверждение удаления анонса ${item.title || "Анонс"}`}
+                            className="mt-2 pt-2 border-top border-secondary-subtle d-flex align-items-center justify-content-between gap-2 flex-wrap"
+                          >
+                            <span className="small text-warning">
+                              Удалить анонс «{item.title || "Анонс"}»?
+                            </span>
+                            <div className="d-flex gap-2">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isBusy}
+                                onClick={() => void handleDeleteAnnouncement(item)}
+                              >
+                                {isDeletingThis ? "Удаление..." : "Подтвердить"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary text-uppercase"
+                                style={RUSSO_ONE_STYLE}
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

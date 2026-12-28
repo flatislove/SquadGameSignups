@@ -43,7 +43,7 @@ function getSuggestedLabel(entry: SignupParticipant): string {
     (typeof rec.tg_username === "string" && rec.tg_username.trim()) ||
     "";
   const cleanUsername = rawUsername
-    ? `@${rawUsername.replace(/^@/, "")}`
+    ? `@${rawUsername.replace(/^@+/, "")}`
     : "";
 
   if (rawName && cleanUsername) return `${rawName} · ${cleanUsername}`;
@@ -75,6 +75,8 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const isBusy = isSubmitting || busyEntryId !== null;
+
   useEffect(() => {
     if (!open) return;
     setTab(suggestedList.length > 0 ? "suggested" : "db");
@@ -82,12 +84,31 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
     setSelectedIds([]);
   }, [open, suggestedList.length]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isBusy) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, isBusy, onClose]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
   const filteredPlayers = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim().toLowerCase().replace(/^@+/, "");
     if (!q) return availablePlayers;
     return availablePlayers.filter((p) => {
       const n = p.name.toLowerCase().includes(q);
-      const u = p.username ? p.username.toLowerCase().includes(q) : false;
+      const cleanUsername = (p.username ?? "").toLowerCase().replace(/^@+/, "");
+      const u = cleanUsername ? cleanUsername.includes(q) : false;
       return n || u;
     });
   }, [availablePlayers, search]);
@@ -106,11 +127,20 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
       style={{ backgroundColor: "rgba(0,0,0,0.72)", zIndex: 1060 }}
       role="dialog"
       aria-modal="true"
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
     >
       <div
         data-bs-theme="dark"
         className="card bg-dark text-light border border-secondary rounded-3 w-100"
-        style={{ maxWidth: 460, maxHeight: "88vh", overflowY: "auto" }}
+        style={{
+          maxWidth: 460,
+          maxHeight: "88vh",
+          overflowY: "auto",
+          fontVariantNumeric: "tabular-nums",
+        }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="card-body p-3">
           <div className="d-flex justify-content-between align-items-center mb-2">
@@ -123,6 +153,8 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
             <button
               type="button"
               className="btn-close btn-close-white"
+              aria-label="Закрыть"
+              disabled={isBusy}
               onClick={onClose}
             />
           </div>
@@ -135,6 +167,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                   ? "btn-primary"
                   : "btn-outline-secondary text-light"
               }`}
+              disabled={isBusy}
               onClick={() => setTab("suggested")}
             >
               Предложенные ({suggestedList.length})
@@ -146,6 +179,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                   ? "btn-primary"
                   : "btn-outline-secondary text-light"
               }`}
+              disabled={isBusy}
               onClick={() => setTab("db")}
             >
               Из базы ({availablePlayers.length})
@@ -159,7 +193,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
             <select
               className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
               value={placement}
-              disabled={isSubmitting}
+              disabled={isBusy}
               onChange={(e) =>
                 setPlacement(e.target.value as AdminPlacementMode)
               }
@@ -210,6 +244,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                         <button
                           type="button"
                           className="btn btn-outline-danger btn-sm py-0 px-2"
+                          aria-label={`Отклонить ${label}`}
                           disabled={busy}
                           onClick={() => onRejectSuggested(entry)}
                         >
@@ -228,6 +263,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                 className="form-control form-control-sm bg-body-tertiary text-light border-secondary mb-2"
                 placeholder="Поиск по имени или @username..."
                 value={search}
+                disabled={isLoadingPlayers || isBusy}
                 onChange={(e) => setSearch(e.target.value)}
               />
               <div
@@ -242,7 +278,7 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                   </div>
                 ) : (
                   filteredPlayers.map((p) => {
-                    const checked = selectedIds.includes(p.id);
+                    const checked = selectedSet.has(p.id);
                     return (
                       <label
                         key={p.id}
@@ -251,14 +287,14 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                         <span className="small text-truncate">
                           {p.name}
                           {p.username
-                            ? ` · @${p.username.replace(/^@/, "")}`
+                            ? ` · @${p.username.replace(/^@+/, "")}`
                             : ""}
                         </span>
                         <input
                           type="checkbox"
                           className="form-check-input"
                           checked={checked}
-                          disabled={isSubmitting}
+                          disabled={isBusy}
                           onChange={() => toggleId(p.id)}
                         />
                       </label>
@@ -270,15 +306,14 @@ export const AddPlayersModal: React.FC<AddPlayersModalProps> = ({
                 type="button"
                 className="btn btn-sm w-100 py-2 text-uppercase"
                 style={PRIMARY_BTN_STYLE}
-                disabled={selectedIds.length === 0 || isSubmitting}
+                disabled={selectedSet.size === 0 || isBusy}
                 onClick={() => {
-                  onAddFromDb(selectedIds, placement);
-                  setSelectedIds([]);
+                  onAddFromDb(Array.from(selectedSet), placement);
                 }}
               >
                 {isSubmitting
                   ? "Добавляем..."
-                  : `Добавить (${selectedIds.length})`}
+                  : `Добавить (${selectedSet.size})`}
               </button>
             </>
           )}

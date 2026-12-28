@@ -68,6 +68,19 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
   const hasInvalidTimeRange =
     startMinutes !== null && endMinutes !== null && endMinutes <= startMinutes;
 
+  const parsedFee = Number(form.default_entry_fee);
+  const hasInvalidFee =
+    form.default_entry_fee.trim() !== "" && (!Number.isFinite(parsedFee) || parsedFee < 0);
+
+  const parsedLimit = Number(form.default_player_limit);
+  const hasInvalidLimit =
+    form.default_player_limit.trim() === "" ||
+    !Number.isInteger(parsedLimit) ||
+    parsedLimit < 1 ||
+    parsedLimit > 100;
+
+  const hasInvalidName = form.name.trim() === "";
+
   useEffect(() => {
     if (!onClose) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -80,7 +93,7 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
   }, [onClose, isSaving]);
 
   return (
-    <form onSubmit={onSubmit} className="d-grid gap-3">
+    <form onSubmit={onSubmit} className="d-grid gap-3" data-bs-theme="dark">
       <div className="card bg-dark text-light border border-secondary-subtle rounded-3 shadow p-3">
         <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
           <h2
@@ -223,7 +236,9 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
                 type="number"
                 min={0}
                 step="0.01"
-                className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
+                className={`form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle ${
+                  hasInvalidFee ? "is-invalid" : ""
+                }`}
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_entry_fee}
@@ -244,7 +259,9 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
                 type="number"
                 min={1}
                 max={100}
-                className="form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle"
+                className={`form-control form-control-sm bg-body-tertiary text-light border-secondary-subtle ${
+                  hasInvalidLimit ? "is-invalid" : ""
+                }`}
                 style={{ fontVariantNumeric: "tabular-nums" }}
                 disabled={disabled}
                 value={form.default_player_limit}
@@ -322,7 +339,13 @@ export const PresetFormCard: React.FC<PresetFormCardProps> = ({
 
       <button
         type="submit"
-        disabled={disabled || hasInvalidTimeRange}
+        disabled={
+          disabled ||
+          hasInvalidTimeRange ||
+          hasInvalidFee ||
+          hasInvalidLimit ||
+          hasInvalidName
+        }
         className="btn w-100 py-2 text-uppercase"
         style={PRIMARY_BTN_STYLE}
       >

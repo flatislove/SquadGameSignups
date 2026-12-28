@@ -237,24 +237,27 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
   }, [games]);
 
   const invalidateGameQueries = async (gameId: string) => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: ["match-tracker-games", activeCommunityId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ["match-workspace", gameId],
-      }),
+    const invalidations: Array<Promise<unknown>> = [
+      queryClient.invalidateQueries({ queryKey: ["match-workspace", gameId] }),
       queryClient.invalidateQueries({ queryKey: ["game-report", gameId] }),
       queryClient.invalidateQueries({
         queryKey: ["signup-game-details", gameId],
       }),
       queryClient.invalidateQueries({ queryKey: ["signup-group-games"] }),
-    ]);
+    ];
+    if (activeCommunityId) {
+      invalidations.push(
+        queryClient.invalidateQueries({
+          queryKey: ["match-tracker-games", activeCommunityId],
+        })
+      );
+    }
+    await Promise.all(invalidations);
     await gamesQuery.refetch();
   };
 
   const handleOpenLiveGameClick = async (game: GameSummaryItem) => {
-    if (!canManage || !isGameStarted(game.status) || openingGameId) return;
+    if (!isGameStarted(game.status) || openingGameId || startingGameId) return;
     setOpeningGameId(game.id);
     try {
       if (onOpenLiveGame) {
@@ -373,7 +376,7 @@ export const GamesListPage: React.FC<GamesListPageProps> = ({
                       key={g.id}
                       game={g}
                       mode="started"
-                      disabled={!canManage || isAnyActionInProgress}
+                      disabled={isAnyActionInProgress}
                       isBusy={openingGameId === g.id}
                       onSelect={(game) => void handleOpenLiveGameClick(game)}
                     />

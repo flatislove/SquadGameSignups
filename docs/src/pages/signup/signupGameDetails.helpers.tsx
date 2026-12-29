@@ -9,6 +9,9 @@ export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   unpaid: "Не оплачено",
   pending: "На проверке",
   approved: "Оплачено",
+  deposit: "Оплачено с депозита",
+  waived: "Без дедлайна",
+  refunded: "Возврат",
   rejected: "Отклонено",
 };
 

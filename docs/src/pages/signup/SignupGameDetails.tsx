@@ -28,7 +28,6 @@ import {
   CLOSED_GAME_STATUSES,
   STARTED_GAME_STATUSES,
   formatApiErrorMessage,
-  isWithinThreeHours,
 } from "./signupGameDetails.helpers";
 import { useSignupGamePayment } from "./useSignupGamePayment";
 
@@ -49,6 +48,11 @@ function parseEntryFee(value: unknown): number {
     return Number.isFinite(parsed) ? parsed : 0;
   }
   return 0;
+}
+
+function isPaidStatus(status: unknown, isPaid?: boolean): boolean {
+  if (isPaid) return true;
+  return status === "approved" || status === "deposit" || status === "waived";
 }
 
 export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
@@ -129,7 +133,11 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
             itemId === targetId ||
             itemPlayerId === targetId;
           return isMatch
-            ? { ...item, payment_status: paymentStatus, is_paid: paymentStatus === "approved" }
+            ? {
+                ...item,
+                payment_status: paymentStatus,
+                is_paid: isPaidStatus(paymentStatus),
+              }
             : item;
         }),
       };
@@ -148,7 +156,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   });
 
   const signupMutation = useMutation({
-    mutationFn: () => postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
+    mutationFn: (options?: { voluntaryReserve?: boolean }) =>
+      postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken, options),
     onSuccess: async () => {
       setConfirmCancel(false);
       setSuggestMessage(null);
@@ -198,7 +207,11 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const confirmedList = useMemo(
     () =>
       [...allSignups]
-        .filter((s) => s.signup_status === "confirmed")
+        .filter(
+          (s) =>
+            s.signup_status === "confirmed" ||
+            s.signup_status === "pending_payment",
+        )
         .sort((a, b) => a.created_at.localeCompare(b.created_at)),
     [allSignups],
   );
@@ -220,7 +233,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const unpaidPlayers = useMemo(
     () =>
       [...confirmedList, ...reserveList]
-        .filter((p) => p.payment_status !== "approved" && !p.is_paid)
+        .filter((p) => !isPaidStatus(p.payment_status, p.is_paid))
         .map((p) => ({
           id: p.player_id,
           name: p.player_name,
@@ -265,6 +278,7 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
   const isGameStarted = STARTED_GAME_STATUSES.has(rawGameStatus);
   const isGameClosed = CLOSED_GAME_STATUSES.has(rawGameStatus);
   const entryFee = parseEntryFee((game as { entry_fee?: unknown }).entry_fee);
+  const allowVoluntaryReserve = Boolean(game.allow_voluntary_reserve);
   const actionError = signupMutation.error
     ? formatApiErrorMessage(signupMutation.error, "Не удалось записаться на игру")
     : cancelMutation.error
@@ -307,10 +321,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         isGameStarted={isGameStarted}
         isGameClosed={isGameClosed}
         isMainFull={confirmedList.length >= game.player_limit}
+        allowVoluntaryReserve={allowVoluntaryReserve}
         confirmCancel={confirmCancel}
-        lateCancelWarning={
-          userSignupStatus === "confirmed" && isWithinThreeHours(game.game_date, game.start_time)
-        }
         actionError={actionError}
         suggestError={suggestError}
         suggestMessage={suggestMessage}
@@ -318,7 +330,8 @@ export const SignupGameDetails: React.FC<SignupGameDetailsProps> = ({
         signupPending={signupMutation.isPending}
         cancelPending={cancelMutation.isPending}
         suggestPending={suggestMutation.isPending}
-        onSignup={() => signupMutation.mutate()}
+        onSignup={() => signupMutation.mutate(undefined)}
+        onSignupReserve={() => signupMutation.mutate({ voluntaryReserve: true })}
         onRequestCancel={() => setConfirmCancel(true)}
         onConfirmCancel={() => cancelMutation.mutate()}
         onKeepCancel={() => setConfirmCancel(false)}

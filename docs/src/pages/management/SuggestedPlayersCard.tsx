@@ -10,16 +10,22 @@ interface SuggestedPlayersCardProps {
   busyEntryId: string | null;
   isStatusPending: boolean;
   isRemovePending: boolean;
+  canAssignWildcard?: boolean;
   onSetStatus: (
     participant: SignupParticipant,
     nextStatus: SignupStatus
   ) => void;
-  onRemove: (participant: SignupParticipant) => void;
+  onAssignWildcard?: (participant: SignupParticipant) => void;
+  onRemove: (
+    participant: SignupParticipant,
+    options?: { rejectPlusOne?: boolean }
+  ) => void;
 }
 
 function getParticipantLabel(entry: SignupParticipant): {
   primary: string;
   secondary: string;
+  isPlusOne: boolean;
 } {
   const record = entry as unknown as Record<string, unknown>;
   const rawName =
@@ -42,8 +48,13 @@ function getParticipantLabel(entry: SignupParticipant): {
     cleanUsername ||
     (entry.tg_user_id ? `TG ${entry.tg_user_id}` : `Игрок ${entry.player_id}`);
   const secondary = rawName && cleanUsername ? cleanUsername : "";
+  const rawKind = String(entry.signup_kind ?? "");
+  const isPlusOne =
+    rawKind === "plus_one" ||
+    rawKind === "guest_plus_one" ||
+    Boolean(entry.suggested_by_player_id);
 
-  return { primary, secondary };
+  return { primary, secondary, isPlusOne };
 }
 
 export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
@@ -51,7 +62,9 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
   busyEntryId,
   isStatusPending,
   isRemovePending,
+  canAssignWildcard = true,
   onSetStatus,
+  onAssignWildcard,
   onRemove,
 }) => {
   if (suggestedList.length === 0) return null;
@@ -79,7 +92,7 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
             const isEntryBusy = busyEntryId === entry.id;
             const disableStatus = isEntryBusy || isStatusPending || hasBusyEntry;
             const disableRemove = isEntryBusy || isRemovePending || hasBusyEntry;
-            const { primary, secondary } = getParticipantLabel(entry);
+            const { primary, secondary, isPlusOne } = getParticipantLabel(entry);
 
             return (
               <div
@@ -88,6 +101,9 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
               >
                 <div className="small text-truncate min-w-0 flex-grow-1">
                   <span className="fw-semibold">{primary}</span>
+                  {isPlusOne ? (
+                    <span className="badge text-bg-secondary ms-1">+1</span>
+                  ) : null}
                   {secondary ? (
                     <span className="text-body-secondary ms-1">
                       {secondary}
@@ -105,6 +121,16 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
                   >
                     В основу
                   </button>
+                  {canAssignWildcard && onAssignWildcard ? (
+                    <button
+                      type="button"
+                      className="btn btn-outline-warning btn-sm py-0 px-2"
+                      disabled={disableStatus}
+                      onClick={() => onAssignWildcard(entry)}
+                    >
+                      WC
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="btn btn-outline-secondary btn-sm py-0 px-2 text-light"
@@ -121,7 +147,7 @@ export const SuggestedPlayersCard: React.FC<SuggestedPlayersCardProps> = ({
                     aria-label={`Отклонить предложение игрока ${primary}`}
                     title={`Отклонить предложение игрока ${primary}`}
                     disabled={disableRemove}
-                    onClick={() => onRemove(entry)}
+                    onClick={() => onRemove(entry, { rejectPlusOne: true })}
                   >
                     ×
                   </button>

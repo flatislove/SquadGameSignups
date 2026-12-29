@@ -26,7 +26,10 @@ import {
 } from "./ManagementSignupDetailsPage.types";
 import { useManagementSignupActions } from "./useManagementSignupActions";
 import { AddPlayersModal } from "./AddPlayersModal";
-import { ParticipantManageModal } from "./ParticipantManageModal";
+import {
+  ParticipantManageModal,
+  type PaymentChangeOptions,
+} from "./ParticipantManageModal";
 
 export const ManagementSignupDetailsPage: React.FC<
   ManagementSignupDetailsPageProps
@@ -111,7 +114,11 @@ export const ManagementSignupDetailsPage: React.FC<
   const confirmedList = useMemo(
     () =>
       [...allSignups]
-        .filter((s) => s.signup_status === "confirmed")
+        .filter(
+          (s) =>
+            s.signup_status === "confirmed" ||
+            s.signup_status === "pending_payment"
+        )
         .sort((a, b) => a.created_at.localeCompare(b.created_at)),
     [allSignups]
   );
@@ -147,6 +154,7 @@ export const ManagementSignupDetailsPage: React.FC<
     actions.signupMutation.isPending ||
     actions.cancelMutation.isPending ||
     actions.statusMutation.isPending ||
+    actions.skipPromotionMutation.isPending ||
     actions.paymentMutation.isPending ||
     actions.removeEntryMutation.isPending ||
     actions.addPlayersMutation.isPending;
@@ -163,8 +171,13 @@ export const ManagementSignupDetailsPage: React.FC<
     participant: SignupParticipant,
     placement: AdminPlacementMode
   ) => {
+    const placementKey = String(placement);
+    if (placementKey === "wildcard") {
+      await actions.handleAdminSetStatus(participant, "confirmed" as SignupStatus);
+      return;
+    }
     const targetStatus: SignupStatus =
-      placement === "reserve"
+      placementKey === "reserve"
         ? ("reserve" as SignupStatus)
         : ("confirmed" as SignupStatus);
     await actions.handleAdminSetStatus(participant, targetStatus);
@@ -172,10 +185,10 @@ export const ManagementSignupDetailsPage: React.FC<
 
   const handleModalMoveTo = async (
     participant: SignupParticipant,
-    target: SignupStatus | "confirmed_tail"
+    target: SignupStatus | "confirmed_tail" | "wildcard"
   ) => {
     const nextStatus: SignupStatus =
-      target === "confirmed_tail"
+      target === "confirmed_tail" || target === "wildcard"
         ? ("confirmed" as SignupStatus)
         : target;
     await actions.handleAdminSetStatus(participant, nextStatus);
@@ -184,18 +197,28 @@ export const ManagementSignupDetailsPage: React.FC<
 
   const handleModalChangePayment = async (
     participant: SignupParticipant,
-    nextStatus: PaymentStatus
+    nextStatus: PaymentStatus,
+    options?: PaymentChangeOptions
   ) => {
-    await actions.handleAdminChangePayment(participant, nextStatus);
+    await actions.handleAdminChangePayment(participant, nextStatus, options);
     setManagedParticipant((prev) =>
       prev && prev.id === participant.id
-        ? { ...prev, payment_status: nextStatus }
+        ? {
+            ...prev,
+            payment_status: nextStatus,
+            payment_due_at: options?.clearDueAt
+              ? null
+              : options?.paymentDueAt ?? prev.payment_due_at,
+          }
         : prev
     );
   };
 
-  const handleModalRemove = async (participant: SignupParticipant) => {
-    await actions.handleAdminRemoveParticipant(participant);
+  const handleModalRemove = async (
+    participant: SignupParticipant,
+    options?: { rejectPlusOne?: boolean }
+  ) => {
+    await actions.handleAdminRemoveParticipant(participant, options);
     setManagedParticipant(null);
   };
 
@@ -232,11 +255,16 @@ export const ManagementSignupDetailsPage: React.FC<
 
   const { game } = actions.detailQuery.data;
   const isMainFull = confirmedList.length >= game.player_limit;
+  const wildcardSlots = Number(game.wildcard_slots ?? 0) || 0;
+  const allowVoluntaryReserve = Boolean(game.allow_voluntary_reserve);
+  const paymentPolicyMode = game.payment_policy_mode ?? "none";
+
   const actionError =
     actions.adminError ||
     (actions.signupMutation.error as Error | null)?.message ||
     (actions.cancelMutation.error as Error | null)?.message ||
     (actions.statusMutation.error as Error | null)?.message ||
+    (actions.skipPromotionMutation.error as Error | null)?.message ||
     (actions.paymentMutation.error as Error | null)?.message ||
     (actions.removeEntryMutation.error as Error | null)?.message;
 
@@ -258,11 +286,21 @@ export const ManagementSignupDetailsPage: React.FC<
       >
         <div className="card bg-body-tertiary text-light border border-secondary-subtle rounded-3 mb-2">
           <div className="card-body p-3">
-            <div
-              className="text-uppercase mb-2"
-              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-            >
-              {blockTitle}
+            <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+              <div
+                className="text-uppercase text-truncate"
+                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+              >
+                {blockTitle}
+              </div>
+              <div className="d-flex gap-1 flex-shrink-0">
+                {wildcardSlots > 0 ? (
+                  <span className="badge text-bg-warning">WC: {wildcardSlots}</span>
+                ) : null}
+                {paymentPolicyMode === "prepay_only" ? (
+                  <span className="badge text-bg-info">Предоплата</span>
+                ) : null}
+              </div>
             </div>
             <div className="row g-2 small">
               <div className="col-6">
@@ -317,19 +355,33 @@ export const ManagementSignupDetailsPage: React.FC<
         <div className="d-grid gap-2 mb-3">
           {!userSignup ? (
             canSignupToGame && (
-              <button
-                type="button"
-                className="btn w-100 py-2 text-uppercase"
-                style={PRIMARY_BTN_STYLE}
-                disabled={actions.signupMutation.isPending}
-                onClick={() => actions.signupMutation.mutate()}
-              >
-                {actions.signupMutation.isPending
-                  ? "Записываем..."
-                  : isMainFull
-                    ? "Записаться в резерв"
-                    : "Записаться"}
-              </button>
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  className="btn flex-grow-1 py-2 text-uppercase"
+                  style={PRIMARY_BTN_STYLE}
+                  disabled={actions.signupMutation.isPending}
+                  onClick={() => actions.signupMutation.mutate(undefined)}
+                >
+                  {actions.signupMutation.isPending
+                    ? "Записываем..."
+                    : isMainFull
+                      ? "Записаться в резерв"
+                      : "Записаться"}
+                </button>
+                {allowVoluntaryReserve && !isMainFull ? (
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary text-light py-2 px-3 small"
+                    disabled={actions.signupMutation.isPending}
+                    onClick={() =>
+                      actions.signupMutation.mutate({ voluntaryReserve: true })
+                    }
+                  >
+                    В резерв
+                  </button>
+                ) : null}
+              </div>
             )
           ) : !confirmCancel ? (
             !isGameClosed && (
@@ -347,8 +399,8 @@ export const ManagementSignupDetailsPage: React.FC<
             <div className="card bg-body-tertiary text-light border-danger rounded-3">
               <div className="card-body p-2">
                 <div className="small fw-semibold mb-2">
-                  Подтвердить отмену записи? Первый из резерва перейдёт в
-                  основной список.
+                  Подтвердить отмену записи? Привязанные +1 не отменятся; первый
+                  из резерва перейдёт в основной список.
                 </div>
                 <div className="d-flex gap-2">
                   <button
@@ -425,7 +477,9 @@ export const ManagementSignupDetailsPage: React.FC<
             void handleApproveSuggested(participant, placement)
           }
           onRejectSuggested={(participant) =>
-            void actions.handleAdminRemoveParticipant(participant)
+            void actions.handleAdminRemoveParticipant(participant, {
+              rejectPlusOne: true,
+            })
           }
           onAddFromDb={(playerIds, placement) =>
             void actions.handleAddPlayersManual(playerIds, placement)
@@ -435,17 +489,19 @@ export const ManagementSignupDetailsPage: React.FC<
         <ParticipantManageModal
           participant={syncedManagedParticipant}
           playerLimit={game.player_limit}
+          wildcardSlots={wildcardSlots}
           isBusy={
             syncedManagedParticipant !== null &&
             (actions.busyEntryId === syncedManagedParticipant.id ||
               actions.busyPaymentId === syncedManagedParticipant.id ||
               actions.statusMutation.isPending ||
+              actions.skipPromotionMutation.isPending ||
               actions.paymentMutation.isPending ||
               actions.removeEntryMutation.isPending)
           }
           onClose={() => setManagedParticipant(null)}
-          onChangePayment={(participant, status) =>
-            void handleModalChangePayment(participant, status)
+          onChangePayment={(participant, status, options) =>
+            void handleModalChangePayment(participant, status, options)
           }
           onMoveTo={(participant, target) =>
             void handleModalMoveTo(participant, target)
@@ -453,7 +509,15 @@ export const ManagementSignupDetailsPage: React.FC<
           onShiftOrder={() => {
             // Подключите API перестановки позиции (roster_order), когда бэкенд будет готов
           }}
-          onRemove={(participant) => void handleModalRemove(participant)}
+          onToggleSkipPromotion={(participant, skipNextPromotion) =>
+            void actions.handleAdminSetSkipPromotion(
+              participant,
+              skipNextPromotion
+            )
+          }
+          onRemove={(participant, options) =>
+            void handleModalRemove(participant, options)
+          }
         />
       </div>
     </SubScreen>

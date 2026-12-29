@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import json
 from typing import Any
 from uuid import UUID
 
@@ -23,6 +24,7 @@ _PRESET_RETURNING_COLUMNS = """
     game_day_weekday,
     organizer_name,
     payment_details,
+    settings,
     is_default
 """
 
@@ -38,6 +40,7 @@ _PRESET_COLUMNS = """
     p.game_day_weekday,
     p.organizer_name,
     p.payment_details,
+    p.settings,
     p.is_default
 """
 
@@ -67,6 +70,19 @@ def _as_optional_decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
+def _as_settings_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            return {}
+    return {}
+
+
 def _normalize_preset_row(
     row: Any,
     *,
@@ -93,6 +109,7 @@ def _normalize_preset_row(
     )
     item["organizer_name"] = str(item.get("organizer_name") or "").strip()
     item["payment_details"] = str(item.get("payment_details") or "").strip()
+    item["settings"] = _as_settings_dict(item.get("settings"))
     item["is_default"] = bool(item.get("is_default", False))
 
     if use_scoreboard is not None:

@@ -1,5 +1,15 @@
 import { apiRequest, createIdempotencyKey } from '../../shared/api/http-client';
 
+export interface PresetPolicySettings {
+  wildcard_slots?: number;
+  member_priority_window_hours?: number;
+  signup_deadline_hours?: number;
+  payment_deadline_hours?: number;
+  late_payment_grace_minutes?: number;
+  promo_response_timeout_minutes?: number;
+  [key: string]: unknown;
+}
+
 export interface CommunityPreset {
   id: string;
   community_id: string;
@@ -13,7 +23,7 @@ export interface CommunityPreset {
   organizer_name?: string | null;
   payment_details?: string | null;
   use_scoreboard?: boolean;
-  settings?: Record<string, unknown> | null;
+  settings?: PresetPolicySettings | Record<string, unknown> | null;
   is_default?: boolean;
 }
 
@@ -29,13 +39,58 @@ export interface UpsertCommunityPresetRequest {
   game_day_weekday: number | null;
   organizer_name: string;
   payment_details: string;
-  settings: Record<string, unknown>;
+  settings: PresetPolicySettings;
   is_default: boolean;
 }
 
 type PresetsListResponse =
   | CommunityPreset[]
   | { items?: CommunityPreset[]; presets?: CommunityPreset[] };
+
+const DEFAULT_PRESET_SETTINGS: Required<
+  Pick<
+    PresetPolicySettings,
+    | 'wildcard_slots'
+    | 'member_priority_window_hours'
+    | 'signup_deadline_hours'
+    | 'payment_deadline_hours'
+    | 'late_payment_grace_minutes'
+    | 'promo_response_timeout_minutes'
+  >
+> = {
+  wildcard_slots: 0,
+  member_priority_window_hours: 0,
+  signup_deadline_hours: 0,
+  payment_deadline_hours: 12,
+  late_payment_grace_minutes: 60,
+  promo_response_timeout_minutes: 30,
+};
+
+export function normalizePresetSettings(
+  raw?: PresetPolicySettings | Record<string, unknown> | null,
+): PresetPolicySettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_PRESET_SETTINGS };
+  }
+  return {
+    ...DEFAULT_PRESET_SETTINGS,
+    ...raw,
+  };
+}
+
+export function resolvePresetWildcardSlots(
+  preset?: Pick<CommunityPreset, 'default_player_limit' | 'settings'> | null,
+): number {
+  if (!preset) return 0;
+  const raw = preset.settings?.wildcard_slots;
+  const parsed = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  const limit = Number(preset.default_player_limit);
+  if (Number.isFinite(limit) && limit > 0) {
+    return Math.min(Math.floor(parsed), Math.max(0, Math.floor(limit) - 1));
+  }
+  return Math.floor(parsed);
+}
 
 function presetsCollectionPath(communityId: string): string {
   return `/communities/${encodeURIComponent(communityId.trim())}/presets`;
@@ -55,6 +110,15 @@ function getHttpStatus(err: unknown): number | undefined {
   }
   const rawStatus = (err as { status?: unknown }).status;
   return typeof rawStatus === 'number' ? rawStatus : undefined;
+}
+
+function serializePresetPayload(
+  payload: UpsertCommunityPresetRequest,
+): UpsertCommunityPresetRequest {
+  return {
+    ...payload,
+    settings: normalizePresetSettings(payload.settings),
+  };
 }
 
 export function fetchDefaultCommunityPreset(
@@ -111,7 +175,7 @@ export function upsertDefaultCommunityPreset(
 ): Promise<CommunityPreset> {
   return apiRequest<CommunityPreset>(defaultPresetPath(communityId), {
     method: 'PUT',
-    body: payload,
+    body: serializePresetPayload(payload),
     token,
     idempotencyKey: createIdempotencyKey(),
   });
@@ -122,17 +186,18 @@ export async function createCommunityPreset(
   payload: UpsertCommunityPresetRequest,
   token: string,
 ): Promise<CommunityPreset> {
+  const body = serializePresetPayload(payload);
   try {
     return await apiRequest<CommunityPreset>(presetsCollectionPath(communityId), {
       method: 'POST',
-      body: payload,
+      body,
       token,
       idempotencyKey: createIdempotencyKey(),
     });
   } catch (err: unknown) {
     const status = getHttpStatus(err);
     if (status === 404 || status === 405) {
-      return upsertDefaultCommunityPreset(communityId, payload, token);
+      return upsertDefaultCommunityPreset(communityId, body, token);
     }
     throw err;
   }
@@ -144,12 +209,13 @@ export async function updateCommunityPreset(
   payload: UpsertCommunityPresetRequest,
   token: string,
 ): Promise<CommunityPreset> {
+  const body = serializePresetPayload(payload);
   try {
     return await apiRequest<CommunityPreset>(
       presetItemPath(communityId, presetId),
       {
         method: 'PATCH',
-        body: payload,
+        body,
         token,
         idempotencyKey: createIdempotencyKey(),
       },
@@ -157,7 +223,7 @@ export async function updateCommunityPreset(
   } catch (err: unknown) {
     const status = getHttpStatus(err);
     if (status === 404 || status === 405) {
-      return upsertDefaultCommunityPreset(communityId, payload, token);
+      return upsertDefaultCommunityPreset(communityId, body, token);
     }
     throw err;
   }

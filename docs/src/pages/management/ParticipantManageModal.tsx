@@ -6,32 +6,49 @@ import type {
 } from "../../features/signups/signups.api";
 import { ACCENT_COLOR, RUSSO_ONE_STYLE } from "../../pages/live_match/matchPage.types";
 
+export interface PaymentChangeOptions {
+  paymentDueAt?: string | null;
+  clearDueAt?: boolean;
+}
+
 interface ParticipantManageModalProps {
   participant: SignupParticipant | null;
   playerLimit: number;
+  wildcardSlots?: number;
   isBusy: boolean;
   onClose: () => void;
   onChangePayment: (
     participant: SignupParticipant,
-    status: PaymentStatus
+    status: PaymentStatus,
+    options?: PaymentChangeOptions
   ) => void;
   onMoveTo: (
     participant: SignupParticipant,
-    target: SignupStatus | "confirmed_tail"
+    target: SignupStatus | "confirmed_tail" | "wildcard"
   ) => void;
   onShiftOrder: (
     participant: SignupParticipant,
     direction: "up" | "down"
   ) => void;
+  onToggleSkipPromotion?: (
+    participant: SignupParticipant,
+    skipNextPromotion: boolean
+  ) => void;
   onSendReminder?: (participant: SignupParticipant) => void;
   onSaveNote?: (participant: SignupParticipant, note: string) => void;
-  onRemove: (participant: SignupParticipant) => void;
+  onRemove: (
+    participant: SignupParticipant,
+    options?: { rejectPlusOne?: boolean }
+  ) => void;
 }
 
 const PAYMENT_OPTIONS: Array<{ value: PaymentStatus; label: string }> = [
-  { value: "paid" as PaymentStatus, label: "Оплачено" },
+  { value: "approved" as PaymentStatus, label: "Оплачено" },
+  { value: "deposit" as PaymentStatus, label: "Депозит" },
+  { value: "waived" as PaymentStatus, label: "Без дедлайна" },
   { value: "pending" as PaymentStatus, label: "Проверяется" },
   { value: "unpaid" as PaymentStatus, label: "Не оплачено" },
+  { value: "refunded" as PaymentStatus, label: "Возврат" },
   { value: "rejected" as PaymentStatus, label: "Отклонено" },
 ];
 
@@ -42,14 +59,23 @@ function extractParticipantNote(participant: SignupParticipant): string {
   return "";
 }
 
+function formatDueAtLabel(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
   participant,
   playerLimit,
+  wildcardSlots = 0,
   isBusy,
   onClose,
   onChangePayment,
   onMoveTo,
   onShiftOrder,
+  onToggleSkipPromotion,
   onSendReminder,
   onSaveNote,
   onRemove,
@@ -87,6 +113,25 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
     (typeof rec.display_name === "string" && rec.display_name.trim()) ||
     (participant.tg_user_id ? `TG ${participant.tg_user_id}` : participant.player_id);
   const currentPayment = String(participant.payment_status ?? "");
+  const rawKind = String(participant.signup_kind ?? "");
+  const isPlusOne =
+    rawKind === "plus_one" ||
+    rawKind === "guest_plus_one" ||
+    participant.signup_status === "suggested";
+  const skipPromotion = Boolean(participant.skip_next_promotion);
+  const dueTimeLabel = formatDueAtLabel(participant.payment_due_at);
+
+  const extendDeadlineByHours = (hours: number) => {
+    const nextIso = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+    const nextStatus = (
+      currentPayment === "approved" ||
+      currentPayment === "deposit" ||
+      currentPayment === "waived"
+        ? "unpaid"
+        : currentPayment || "unpaid"
+    ) as PaymentStatus;
+    onChangePayment(participant, nextStatus, { paymentDueAt: nextIso });
+  };
 
   return (
     <div
@@ -101,16 +146,24 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
       <div
         data-bs-theme="dark"
         className="card bg-dark text-light border border-secondary rounded-3 w-100"
-        style={{ maxWidth: 420, fontVariantNumeric: "tabular-nums" }}
+        style={{ maxWidth: 440, fontVariantNumeric: "tabular-nums" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="card-body p-3 d-grid gap-3">
           <div className="d-flex justify-content-between align-items-center gap-2">
-            <div
-              className="small text-uppercase text-truncate"
-              style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-            >
-              {label}
+            <div className="d-flex align-items-center gap-2 min-w-0">
+              <div
+                className="small text-uppercase text-truncate"
+                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+              >
+                {label}
+              </div>
+              {isPlusOne ? (
+                <span className="badge text-bg-secondary flex-shrink-0">+1</span>
+              ) : null}
+              {participant.is_wildcard ? (
+                <span className="badge text-bg-warning flex-shrink-0">WC</span>
+              ) : null}
             </div>
             <button
               type="button"
@@ -122,7 +175,12 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
           </div>
 
           <div>
-            <div className="small text-body-secondary mb-1">Оплата</div>
+            <div className="d-flex justify-content-between align-items-center small text-body-secondary mb-1">
+              <span>Оплата</span>
+              {dueTimeLabel ? (
+                <span className="text-warning">Дедлайн: {dueTimeLabel}</span>
+              ) : null}
+            </div>
             <div className="d-flex flex-wrap gap-1">
               {PAYMENT_OPTIONS.map((opt) => {
                 const isSelected = currentPayment === String(opt.value);
@@ -143,6 +201,40 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+            <div className="d-flex flex-wrap gap-1 mt-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-warning"
+                disabled={isBusy}
+                onClick={() => extendDeadlineByHours(1)}
+              >
+                +1 ч дедлайн
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-warning"
+                disabled={isBusy}
+                onClick={() => extendDeadlineByHours(3)}
+              >
+                +3 ч дедлайн
+              </button>
+              {dueTimeLabel ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary text-light"
+                  disabled={isBusy}
+                  onClick={() =>
+                    onChangePayment(
+                      participant,
+                      (currentPayment || "unpaid") as PaymentStatus,
+                      { clearDueAt: true }
+                    )
+                  }
+                >
+                  Снять дедлайн
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -167,6 +259,16 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
               >
                 В конец основы ({playerLimit})
               </button>
+              {wildcardSlots > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-warning"
+                  disabled={isBusy}
+                  onClick={() => onMoveTo(participant, "wildcard")}
+                >
+                  Wild Card ({wildcardSlots})
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-sm btn-outline-light"
@@ -174,6 +276,16 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                 onClick={() => onMoveTo(participant, "reserve" as SignupStatus)}
               >
                 В резерв
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-info"
+                disabled={isBusy}
+                onClick={() =>
+                  onMoveTo(participant, "pending_payment" as SignupStatus)
+                }
+              >
+                В оплату
               </button>
               <button
                 type="button"
@@ -192,6 +304,26 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                 ↓ Ниже
               </button>
             </div>
+            {onToggleSkipPromotion ? (
+              <div className="form-check form-switch mt-2">
+                <input
+                  id={`skip-promo-${participant.id}`}
+                  type="checkbox"
+                  className="form-check-input"
+                  checked={skipPromotion}
+                  disabled={isBusy}
+                  onChange={(e) =>
+                    onToggleSkipPromotion(participant, e.target.checked)
+                  }
+                />
+                <label
+                  htmlFor={`skip-promo-${participant.id}`}
+                  className="form-check-label small text-light"
+                >
+                  Пропустить следующий промоут из резерва
+                </label>
+              </div>
+            ) : null}
           </div>
 
           {onSaveNote && (
@@ -241,7 +373,7 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                 disabled={isBusy}
                 onClick={() => setConfirmDelete(true)}
               >
-                Удалить из списка
+                {isPlusOne ? "Отклонить +1" : "Удалить из списка"}
               </button>
             ) : (
               <div className="d-flex gap-1">
@@ -249,7 +381,9 @@ export const ParticipantManageModal: React.FC<ParticipantManageModalProps> = ({
                   type="button"
                   className="btn btn-sm btn-danger"
                   disabled={isBusy}
-                  onClick={() => onRemove(participant)}
+                  onClick={() =>
+                    onRemove(participant, { rejectPlusOne: isPlusOne })
+                  }
                 >
                   Подтвердить удаление
                 </button>

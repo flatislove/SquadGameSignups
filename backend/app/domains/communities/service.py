@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, time
 from decimal import Decimal
+import json
+import logging
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -21,16 +22,18 @@ from backend.app.domains.communities.repository import CommunitiesRepository
 from backend.app.domains.communities.schemas import (
     AccessibleCommunityResponse,
     CommunityCreateRequest,
+    CommunityPolicySettings,
     CommunityPresetResponse,
     CommunityPresetUpsertRequest,
     CommunityUpdateRequest,
+    PresetPolicySettings,
     TelegramGroupUpsertIn,
 )
 from backend.app.domains.communities.telegram_roles import resolve_community_role
 from backend.app.domains.games.presets import (
     _PRESET_RETURNING_COLUMNS,
     _normalize_preset_row,
-    load_presets_by_community,
+    list_community_presets,
 )
 
 logger = logging.getLogger(__name__)
@@ -114,6 +117,14 @@ class CommunitiesService:
         await self.session.refresh(instance)
         return instance
 
+    @staticmethod
+    def _coerce_community_settings(community: Community) -> dict[str, Any]:
+        base = CommunityPolicySettings().model_dump()
+        raw = getattr(community, "settings", None)
+        if isinstance(raw, dict):
+            base.update(raw)
+        return base
+
     async def get_accessible_community_or_404(
         self,
         community_id: UUID,
@@ -131,6 +142,7 @@ class CommunitiesService:
             chat_type=community.chat_type,
             title=community.title,
             use_scoreboard=bool(getattr(community, "use_scoreboard", False)),
+            settings=self._coerce_community_settings(community),
             is_active=community.is_active,
             created_at=community.created_at,
             updated_at=community.updated_at,
@@ -189,6 +201,7 @@ class CommunitiesService:
                     chat_type=comm.chat_type,
                     title=comm.title,
                     use_scoreboard=bool(getattr(comm, "use_scoreboard", False)),
+                    settings=self._coerce_community_settings(comm),
                     is_active=comm.is_active,
                     created_at=comm.created_at,
                     updated_at=comm.updated_at,
@@ -220,6 +233,7 @@ class CommunitiesService:
 
         cleaned_title = data.title.strip() or f"Chat {data.chat_id}"
         cleaned_chat_type = data.chat_type.strip()
+        normalized_settings = CommunityPolicySettings.model_validate(data.settings or {}).model_dump()
 
         try:
             community = await self.repo.create_community(
@@ -227,6 +241,19 @@ class CommunitiesService:
                 title=cleaned_title,
                 chat_type=cleaned_chat_type,
                 use_scoreboard=bool(data.use_scoreboard),
+            )
+            await self.session.execute(
+                text(
+                    """
+                    UPDATE public.communities
+                    SET settings = CAST(:settings AS jsonb)
+                    WHERE id = :community_id
+                    """
+                ),
+                {
+                    "community_id": community.id,
+                    "settings": json.dumps(normalized_settings),
+                },
             )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
@@ -256,6 +283,23 @@ class CommunitiesService:
                 use_scoreboard=data.use_scoreboard,
                 is_active=data.is_active,
             )
+            if "settings" in data.model_fields_set and data.settings is not None:
+                merged = self._coerce_community_settings(community)
+                merged.update(CommunityPolicySettings.model_validate(data.settings).model_dump())
+                await self.session.execute(
+                    text(
+                        """
+                        UPDATE public.communities
+                        SET settings = CAST(:settings AS jsonb),
+                            updated_at = timezone('utc'::text, now())
+                        WHERE id = :community_id
+                        """
+                    ),
+                    {
+                        "community_id": community.id,
+                        "settings": json.dumps(merged),
+                    },
+                )
             return await self._flush_or_commit_and_refresh(community)
         except IntegrityError as exc:
             if self.session.in_transaction():
@@ -319,6 +363,7 @@ class CommunitiesService:
         payload: CommunityPresetUpsertRequest,
         preset_id: UUID | None = None,
     ) -> dict[str, Any]:
+        preset_settings = PresetPolicySettings.model_validate(payload.settings or {}).model_dump()
         params: dict[str, Any] = {
             "community_id": community_id,
             "name": (payload.name or "Основной пресет").strip() or "Основной пресет",
@@ -330,6 +375,7 @@ class CommunitiesService:
             "game_day_weekday": payload.game_day_weekday,
             "organizer_name": (payload.organizer_name or "").strip(),
             "payment_details": (payload.payment_details or "").strip(),
+            "settings": json.dumps(preset_settings),
             "is_default": bool(payload.is_default),
         }
         if preset_id is not None:
@@ -342,12 +388,8 @@ class CommunitiesService:
         tg_user_id: int,
     ) -> list[CommunityPresetResponse]:
         await self.ensure_member(community_id, tg_user_id)
-        presets_by_id, _ = await load_presets_by_community(self.session, [community_id])
-        return [
-            CommunityPresetResponse.model_validate(item)
-            for item in presets_by_id.values()
-            if item.get("community_id") == community_id
-        ]
+        rows = await list_community_presets(self.session, community_id)
+        return [CommunityPresetResponse.model_validate(item) for item in rows]
 
     async def create_preset(
         self,
@@ -385,6 +427,7 @@ class CommunitiesService:
                             game_day_weekday,
                             organizer_name,
                             payment_details,
+                            settings,
                             is_default
                         )
                         VALUES (
@@ -398,6 +441,7 @@ class CommunitiesService:
                             :game_day_weekday,
                             :organizer_name,
                             :payment_details,
+                            CAST(:settings AS jsonb),
                             :is_default
                         )
                         RETURNING {_PRESET_RETURNING_COLUMNS}
@@ -458,6 +502,7 @@ class CommunitiesService:
                             game_day_weekday = :game_day_weekday,
                             organizer_name = :organizer_name,
                             payment_details = :payment_details,
+                            settings = CAST(:settings AS jsonb),
                             is_default = :is_default,
                             updated_at = timezone('utc'::text, now())
                         WHERE id = :preset_id AND community_id = :community_id

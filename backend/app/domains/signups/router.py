@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -29,7 +30,9 @@ from backend.app.domains.games.presets import load_presets_by_community
 from backend.app.domains.signups.formatters import parse_decimal_or_default
 from backend.app.domains.signups.schemas import (
     AdminAddPlayerSignupRequest,
+    ParticipantSignupRequest,
     PaymentStatusChangeRequest,
+    PromotionSkipRequest,
     SignupGamePagePayload,
     SignupGroupGame,
     SignupStatusChangeRequest,
@@ -45,6 +48,8 @@ _DEFAULT_ENTRY_FEE = Decimal("0.00")
 class SignupEntryPatchRequest(BaseModel):
     signup_status: str | None = None
     payment_status: str | None = None
+    payment_due_at: datetime | None = None
+    clear_due_at: bool = False
 
 
 class RefundSignupRequest(BaseModel):
@@ -383,6 +388,7 @@ async def get_signup_game_details(
 async def create_game_signup(
     game_id: UUID,
     request: Request,
+    payload: ParticipantSignupRequest | None = Body(default=None),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
@@ -393,6 +399,7 @@ async def create_game_signup(
         tg_user_id=current_user.telegram_id,
         telegram_username=current_user.username,
         display_name=current_user.display_name,
+        voluntary_reserve=bool(payload.voluntary_reserve) if payload is not None else False,
     )
 
 
@@ -442,9 +449,12 @@ async def add_player_signup_entry(
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
     service = SignupsService(session, bot=_get_bot_from_request(request))
-    await service.add_player_to_game(
+    await service.admin_service.add_player_to_game(
         game_id=game_id,
         player_id=payload.player_id,
+        signup_kind=payload.signup_kind.value,
+        signup_status=payload.signup_status.value if payload.signup_status is not None else None,
+        assign_wildcard=payload.assign_wildcard,
         actor_tg_user_id=current_user.telegram_id,
     )
 
@@ -454,13 +464,15 @@ async def delete_game_signup_entry(
     game_id: UUID,
     signup_id: UUID,
     request: Request,
+    reject_plus_one: bool = Query(default=False),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
     service = SignupsService(session, bot=_get_bot_from_request(request))
-    await service.remove_signup_entry(
+    await service.admin_service.remove_signup_entry(
         game_id=game_id,
         signup_id=signup_id,
+        reject_plus_one=reject_plus_one,
         actor_tg_user_id=current_user.telegram_id,
     )
 
@@ -484,6 +496,26 @@ async def update_signup_entry_payment(
         game_id=game_id,
         signup_id=entry_id,
         payment_status=payment_val,
+        payment_due_at=payload.payment_due_at,
+        clear_due_at=payload.clear_due_at,
+        actor_tg_user_id=current_user.telegram_id,
+    )
+
+
+@router.patch("/{game_id}/entries/{entry_id}/skip-promotion", status_code=status.HTTP_204_NO_CONTENT)
+async def update_signup_entry_skip_promotion(
+    game_id: UUID,
+    entry_id: UUID,
+    payload: PromotionSkipRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    service = SignupsService(session, bot=_get_bot_from_request(request))
+    await service.admin_service.set_skip_next_promotion(
+        game_id=game_id,
+        signup_id=entry_id,
+        skip_next_promotion=payload.skip_next_promotion,
         actor_tg_user_id=current_user.telegram_id,
     )
 
@@ -500,7 +532,11 @@ async def update_signup_entry_status(
     service = SignupsService(session, bot=_get_bot_from_request(request))
     if payload.payment_status is not None:
         payment_req = PaymentStatusChangeRequest.model_validate(
-            {"payment_status": payload.payment_status}
+            {
+                "payment_status": payload.payment_status,
+                "payment_due_at": payload.payment_due_at,
+                "clear_due_at": payload.clear_due_at,
+            }
         )
         payment_val = (
             payment_req.payment_status.value
@@ -511,6 +547,8 @@ async def update_signup_entry_status(
             game_id=game_id,
             signup_id=entry_id,
             payment_status=payment_val,
+            payment_due_at=payment_req.payment_due_at,
+            clear_due_at=payment_req.clear_due_at,
             actor_tg_user_id=current_user.telegram_id,
         )
         return

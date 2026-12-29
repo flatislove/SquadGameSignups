@@ -263,26 +263,26 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
               <div className="form-check form-switch m-0">
                 <input
-                  id="custom-penalize-late"
+                  id="custom-independent-plus-one"
                   type="checkbox"
                   className="form-check-input"
                   disabled={isLocked}
-                  checked={form.customStrategy.penalize_late_cancels}
+                  checked={form.customStrategy.independent_plus_one}
                   onChange={(e) =>
                     setForm((prev) => ({
                       ...prev,
                       customStrategy: {
                         ...prev.customStrategy,
-                        penalize_late_cancels: e.target.checked,
+                        independent_plus_one: e.target.checked,
                       },
                     }))
                   }
                 />
                 <label
-                  htmlFor="custom-penalize-late"
+                  htmlFor="custom-independent-plus-one"
                   className="form-check-label small"
                 >
-                  Понижать за историю поздних отмен
+                  Независимые гости +1
                 </label>
               </div>
 
@@ -313,26 +313,26 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
 
               <div className="form-check form-switch m-0">
                 <input
-                  id="custom-role-balance"
+                  id="custom-wildcard-slots"
                   type="checkbox"
                   className="form-check-input"
                   disabled={isLocked}
-                  checked={form.customStrategy.enforce_role_balance}
+                  checked={form.customStrategy.wildcard_slots_enabled}
                   onChange={(e) =>
                     setForm((prev) => ({
                       ...prev,
                       customStrategy: {
                         ...prev.customStrategy,
-                        enforce_role_balance: e.target.checked,
+                        wildcard_slots_enabled: e.target.checked,
                       },
                     }))
                   }
                 />
                 <label
-                  htmlFor="custom-role-balance"
+                  htmlFor="custom-wildcard-slots"
                   className="form-check-label small"
                 >
-                  Учитывать квоты/роли при наборе состава
+                  Слоты Wild Card по умолчанию
                 </label>
               </div>
 

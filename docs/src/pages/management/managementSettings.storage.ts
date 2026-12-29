@@ -126,10 +126,6 @@ export function parseCustomStrategy(raw: unknown): CustomStrategyConfig {
       typeof obj.prioritize_paid_or_deposit === "boolean"
         ? obj.prioritize_paid_or_deposit
         : DEFAULT_CUSTOM_STRATEGY.prioritize_paid_or_deposit,
-    penalize_late_cancels:
-      typeof obj.penalize_late_cancels === "boolean"
-        ? obj.penalize_late_cancels
-        : DEFAULT_CUSTOM_STRATEGY.penalize_late_cancels,
     suggested_enter_main_if_earlier:
       typeof obj.suggested_enter_main_if_earlier === "boolean"
         ? obj.suggested_enter_main_if_earlier
@@ -138,14 +134,18 @@ export function parseCustomStrategy(raw: unknown): CustomStrategyConfig {
       typeof obj.require_guest_approval === "boolean"
         ? obj.require_guest_approval
         : DEFAULT_CUSTOM_STRATEGY.require_guest_approval,
+    independent_plus_one:
+      typeof obj.independent_plus_one === "boolean"
+        ? obj.independent_plus_one
+        : DEFAULT_CUSTOM_STRATEGY.independent_plus_one,
+    wildcard_slots_enabled:
+      typeof obj.wildcard_slots_enabled === "boolean"
+        ? obj.wildcard_slots_enabled
+        : DEFAULT_CUSTOM_STRATEGY.wildcard_slots_enabled,
     promote_order:
       obj.promote_order === "priority" ? "priority" : "fifo",
     overflow_target:
       obj.overflow_target === "suggested" ? "suggested" : "reserve",
-    enforce_role_balance:
-      typeof obj.enforce_role_balance === "boolean"
-        ? obj.enforce_role_balance
-        : DEFAULT_CUSTOM_STRATEGY.enforce_role_balance,
   };
 }
 

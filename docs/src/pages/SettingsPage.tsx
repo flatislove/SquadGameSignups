@@ -15,6 +15,7 @@ type SettingsSection = "participants" | "venues" | "activities";
 
 interface SettingsPageProps {
   community: UserCommunity;
+  token?: string | null;
   apiBaseUrl?: string;
   onBack: () => void;
 }
@@ -97,6 +98,7 @@ const ChevronRightIcon: React.FC = () => (
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   community,
+  token,
   apiBaseUrl,
   onBack,
 }) => {
@@ -148,10 +150,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     key: SettingsSection;
     label: string;
     icon: React.ReactNode;
+    token?: string | null;
   }> = [
-    { key: "participants", label: "Участники", icon: <ParticipantsIcon /> },
-    { key: "venues", label: "Площадки", icon: <VenuesIcon /> },
-    { key: "activities", label: "Активности", icon: <ActivitiesIcon /> },
+    {
+      key: "participants",
+      label: "Участники",
+      icon: <ParticipantsIcon />,
+      token,
+    },
+    { key: "venues", label: "Площадки", icon: <VenuesIcon />, token },
+    { key: "activities", label: "Активности", icon: <ActivitiesIcon />, token },
   ];
 
   return (

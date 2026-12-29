@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, time
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -79,6 +79,28 @@ def _normalize_decimal_number(value: Decimal | float | int | str | None) -> floa
     return float(dec)
 
 
+class CommunityPolicySettings(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    payment_policy_mode: Literal["none", "deadline", "prepay_only"] = "none"
+    payment_overdue_action: Literal["notify", "move_to_reserve", "cancel"] = "notify"
+    allow_voluntary_reserve: bool = True
+    reserve_skip_behavior: Literal["skip_once", "move_to_end"] = "skip_once"
+    max_suggested_players: int = Field(default=0, ge=0, le=50)
+    require_guest_approval: bool = False
+
+
+class PresetPolicySettings(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    wildcard_slots: int = Field(default=0, ge=0, le=99)
+    member_priority_window_hours: int = Field(default=0, ge=0, le=720)
+    signup_deadline_hours: int = Field(default=0, ge=0, le=720)
+    payment_deadline_hours: int = Field(default=12, ge=0, le=720)
+    late_payment_grace_minutes: int = Field(default=60, ge=0, le=1440)
+    promo_response_timeout_minutes: int = Field(default=30, ge=0, le=1440)
+
+
 class CommunityCreateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -86,11 +108,21 @@ class CommunityCreateRequest(BaseModel):
     chat_type: str = Field(default="group", min_length=1, max_length=32)
     title: str = Field(..., min_length=1, max_length=128)
     use_scoreboard: bool = False
+    settings: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("chat_type", mode="before")
     @classmethod
     def _validate_chat_type(cls, v: object) -> object:
         return _normalize_chat_type(v)
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def _normalize_settings(cls, v: object) -> dict[str, Any]:
+        if not isinstance(v, dict):
+            return CommunityPolicySettings().model_dump()
+        merged = CommunityPolicySettings().model_dump()
+        merged.update(CommunityPolicySettings.model_validate(v).model_dump())
+        return merged
 
 
 class CommunityUpdateRequest(BaseModel):
@@ -99,6 +131,16 @@ class CommunityUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=128)
     use_scoreboard: bool | None = None
     is_active: bool | None = None
+    settings: dict[str, Any] | None = None
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def _normalize_settings(cls, v: object) -> dict[str, Any] | None:
+        if v is None:
+            return None
+        if not isinstance(v, dict):
+            return CommunityPolicySettings().model_dump()
+        return CommunityPolicySettings.model_validate(v).model_dump()
 
 
 class TelegramGroupUpsertIn(BaseModel):
@@ -122,9 +164,18 @@ class CommunityResponse(BaseModel):
     chat_type: str
     title: str
     use_scoreboard: bool = False
+    settings: dict[str, Any] = Field(default_factory=dict)
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def _coerce_settings(cls, v: object) -> dict[str, Any]:
+        base = CommunityPolicySettings().model_dump()
+        if isinstance(v, dict):
+            base.update(v)
+        return base
 
 
 class AccessibleCommunityResponse(CommunityResponse):
@@ -145,6 +196,7 @@ class CommunityPresetUpsertRequest(BaseModel):
     game_day_weekday: int | None = Field(default=None, ge=0, le=6)
     organizer_name: str = Field(default="", max_length=128)
     payment_details: str = Field(default="", max_length=512)
+    settings: dict[str, Any] = Field(default_factory=dict)
     use_scoreboard: bool = False
     is_default: bool = False
 
@@ -165,14 +217,25 @@ class CommunityPresetUpsertRequest(BaseModel):
     def _validate_entry_fee(cls, v: object) -> Decimal:
         return _parse_decimal_fee(v)
 
+    @field_validator("settings", mode="before")
+    @classmethod
+    def _normalize_settings(cls, v: object) -> dict[str, Any]:
+        base = PresetPolicySettings().model_dump()
+        if isinstance(v, dict):
+            base.update(PresetPolicySettings.model_validate(v).model_dump())
+        return base
+
     @model_validator(mode="after")
-    def _validate_time_range(self) -> CommunityPresetUpsertRequest:
+    def _validate_time_and_wildcard(self) -> CommunityPresetUpsertRequest:
         if (
             self.default_start_time is not None
             and self.default_end_time is not None
             and self.default_end_time <= self.default_start_time
         ):
             raise ValueError("default_end_time must be greater than default_start_time")
+        wildcard_slots = int(self.settings.get("wildcard_slots", 0) or 0)
+        if wildcard_slots >= self.default_player_limit:
+            raise ValueError("wildcard_slots must be less than default_player_limit")
         return self
 
 
@@ -190,6 +253,7 @@ class CommunityPresetResponse(BaseModel):
     game_day_weekday: int | None = None
     organizer_name: str = ""
     payment_details: str = ""
+    settings: dict[str, Any] = Field(default_factory=dict)
     use_scoreboard: bool = False
     is_default: bool = False
 
@@ -211,10 +275,15 @@ class CommunityPresetResponse(BaseModel):
                 "game_day_weekday": getattr(obj, "game_day_weekday", None),
                 "organizer_name": getattr(obj, "organizer_name", "") or "",
                 "payment_details": getattr(obj, "payment_details", "") or "",
+                "settings": getattr(obj, "settings", {}) or {},
                 "use_scoreboard": bool(getattr(obj, "use_scoreboard", False)),
                 "is_default": bool(getattr(obj, "is_default", False)),
             }
 
+        settings_base = PresetPolicySettings().model_dump()
+        if isinstance(raw.get("settings"), dict):
+            settings_base.update(raw["settings"])
+        raw["settings"] = settings_base
         raw["default_entry_fee"] = _normalize_decimal_number(raw.get("default_entry_fee"))
         raw["default_start_time"] = _format_time_hhmm(raw.get("default_start_time"))
         raw["default_end_time"] = _format_time_hhmm(raw.get("default_end_time"))

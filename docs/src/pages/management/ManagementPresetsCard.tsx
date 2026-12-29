@@ -1,5 +1,10 @@
 import React, { useState } from "react";
 import { ACCENT_COLOR, RUSSO_ONE_STYLE } from "../../pages/live_match/matchPage.types";
+import {
+  normalizePresetSettings,
+  resolvePresetWildcardSlots,
+  type PresetPolicySettings,
+} from "../../features/presets/presets.api";
 
 export interface PresetVenueOption {
   id: string;
@@ -16,6 +21,11 @@ export interface PresetDraft {
   default_end_time: string;
   organizer_name: string;
   payment_details: string;
+  wildcard_slots: string;
+  member_priority_window_hours: string;
+  signup_deadline_hours: string;
+  payment_deadline_hours: string;
+  settings_base: PresetPolicySettings;
   is_default: boolean;
 }
 
@@ -30,6 +40,7 @@ export interface PresetSavePayload {
   default_end_time: string;
   organizer_name: string;
   payment_details: string;
+  settings: PresetPolicySettings;
   is_default: boolean;
 }
 
@@ -67,6 +78,11 @@ const EMPTY_PRESET_DRAFT: PresetDraft = {
   default_end_time: "22:00",
   organizer_name: "",
   payment_details: "",
+  wildcard_slots: "0",
+  member_priority_window_hours: "0",
+  signup_deadline_hours: "0",
+  payment_deadline_hours: "12",
+  settings_base: normalizePresetSettings(null),
   is_default: false,
 };
 
@@ -103,6 +119,27 @@ function readWeekday(preset: Record<string, unknown>): number | null {
     }
   }
   return null;
+}
+
+function readPresetSettings(preset: Record<string, unknown>): PresetPolicySettings {
+  const rawSettings = preset.settings;
+  if (rawSettings && typeof rawSettings === "object") {
+    return normalizePresetSettings(rawSettings as PresetPolicySettings);
+  }
+  return normalizePresetSettings(null);
+}
+
+function buildSettingsFromDraft(draft: PresetDraft): PresetPolicySettings {
+  return normalizePresetSettings({
+    ...draft.settings_base,
+    wildcard_slots: Math.max(0, Math.floor(Number(draft.wildcard_slots) || 0)),
+    member_priority_window_hours: Math.max(
+      0,
+      Number(draft.member_priority_window_hours) || 0
+    ),
+    signup_deadline_hours: Math.max(0, Number(draft.signup_deadline_hours) || 0),
+    payment_deadline_hours: Math.max(0, Number(draft.payment_deadline_hours) || 0),
+  });
 }
 
 const PlusIcon: React.FC = () => (
@@ -194,6 +231,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
     setDraft({
       ...EMPTY_PRESET_DRAFT,
       venue_id: venues[0] ? String(venues[0].id) : "",
+      settings_base: normalizePresetSettings(null),
       is_default: presets.length === 0,
     });
     setEditorOpen(true);
@@ -203,6 +241,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
     setConfirmDeleteId(null);
     const id = readPresetId(preset);
     const weekday = readWeekday(preset);
+    const settings = readPresetSettings(preset);
     setEditingId(id);
     setDraft({
       name: readPresetField(preset, ["name", "title"], "Пресет"),
@@ -238,6 +277,13 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
         ""
       ),
       payment_details: readPresetField(preset, ["payment_details"], ""),
+      wildcard_slots: String(settings.wildcard_slots ?? 0),
+      member_priority_window_hours: String(
+        settings.member_priority_window_hours ?? 0
+      ),
+      signup_deadline_hours: String(settings.signup_deadline_hours ?? 0),
+      payment_deadline_hours: String(settings.payment_deadline_hours ?? 12),
+      settings_base: settings,
       is_default: Boolean(preset.is_default),
     });
     setEditorOpen(true);
@@ -264,6 +310,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
       default_end_time: draft.default_end_time || "22:00",
       organizer_name: draft.organizer_name.trim(),
       payment_details: draft.payment_details.trim(),
+      settings: buildSettingsFromDraft(draft),
       is_default: draft.is_default,
     });
     setEditorOpen(false);
@@ -350,6 +397,11 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
               ["default_entry_fee", "price", "entry_fee"],
               "0"
             );
+            const itemSettings = readPresetSettings(item);
+            const wildcardCount = resolvePresetWildcardSlots({
+              default_player_limit: Number(limit) || 18,
+              settings: itemSettings,
+            });
 
             return (
               <div
@@ -366,6 +418,11 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                     {isDefault && (
                       <span className="badge text-bg-success">
                         По умолчанию
+                      </span>
+                    )}
+                    {wildcardCount > 0 && (
+                      <span className="badge text-bg-warning">
+                        WC: {wildcardCount}
                       </span>
                     )}
                   </div>
@@ -439,6 +496,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                               ["payment_details"],
                               ""
                             ),
+                            settings: itemSettings,
                             is_default: true,
                           })
                         }
@@ -624,6 +682,78 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                   }))
                 }
               />
+            </div>
+          </div>
+
+          <div className="border-top border-secondary-subtle pt-2">
+            <div className="small text-body-secondary mb-1">
+              Переопределение политик записи и оплаты
+            </div>
+            <div className="row g-2">
+              <div className="col-6">
+                <label className="form-label small mb-1">Wild Card слотов</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
+                  value={draft.wildcard_slots}
+                  disabled={isLocked}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      wildcard_slots: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="col-6">
+                <label className="form-label small mb-1">Дедлайн оплаты (ч)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
+                  value={draft.payment_deadline_hours}
+                  disabled={isLocked}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      payment_deadline_hours: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="col-6">
+                <label className="form-label small mb-1">Приоритет своих (ч)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
+                  value={draft.member_priority_window_hours}
+                  disabled={isLocked}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      member_priority_window_hours: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="col-6">
+                <label className="form-label small mb-1">Дедлайн записи (ч)</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
+                  value={draft.signup_deadline_hours}
+                  disabled={isLocked}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      signup_deadline_hours: e.target.value,
+                    }))
+                  }
+                />
+              </div>
             </div>
           </div>
 

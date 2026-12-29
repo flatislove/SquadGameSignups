@@ -8,8 +8,8 @@ interface SignupGameActionsProps {
   isGameStarted: boolean;
   isGameClosed: boolean;
   isMainFull: boolean;
+  allowVoluntaryReserve?: boolean;
   confirmCancel: boolean;
-  lateCancelWarning: boolean;
   actionError: string | null;
   suggestError: string | null;
   suggestMessage: string | null;
@@ -18,6 +18,7 @@ interface SignupGameActionsProps {
   cancelPending: boolean;
   suggestPending: boolean;
   onSignup: () => void;
+  onSignupReserve?: () => void;
   onRequestCancel: () => void;
   onConfirmCancel: () => void;
   onKeepCancel: () => void;
@@ -30,8 +31,8 @@ export const SignupGameActions: React.FC<SignupGameActionsProps> = ({
   isGameStarted,
   isGameClosed,
   isMainFull,
+  allowVoluntaryReserve = false,
   confirmCancel,
-  lateCancelWarning,
   actionError,
   suggestError,
   suggestMessage,
@@ -40,6 +41,7 @@ export const SignupGameActions: React.FC<SignupGameActionsProps> = ({
   cancelPending,
   suggestPending,
   onSignup,
+  onSignupReserve,
   onRequestCancel,
   onConfirmCancel,
   onKeepCancel,
@@ -64,30 +66,48 @@ export const SignupGameActions: React.FC<SignupGameActionsProps> = ({
 
     {!isUserSignedUp ? (
       canSignupToGame ? (
-        <div className="d-flex align-items-stretch gap-2">
-          <button
-            type="button"
-            className="btn flex-grow-1 py-2 text-uppercase"
-            style={PRIMARY_BTN_STYLE}
-            disabled={signupPending}
-            onClick={onSignup}
-          >
-            {signupPending ? "Записываем..." : isMainFull ? "Записаться в резерв" : "Записаться"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center px-3"
-            aria-label="Предложить игрока"
-            title="Предложить игрока"
-            disabled={isGameClosed || suggestPending}
-            onClick={onOpenSuggest}
-          >
-            <UserPlusIcon />
-          </button>
+        <div className="d-grid gap-2">
+          <div className="d-flex align-items-stretch gap-2">
+            <button
+              type="button"
+              className="btn flex-grow-1 py-2 text-uppercase"
+              style={PRIMARY_BTN_STYLE}
+              disabled={signupPending}
+              onClick={onSignup}
+            >
+              {signupPending
+                ? "Записываем..."
+                : isMainFull
+                  ? "Записаться в резерв"
+                  : "Записаться"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center px-3"
+              aria-label="Предложить игрока или +1"
+              title="Предложить игрока или +1"
+              disabled={isGameClosed || suggestPending}
+              onClick={onOpenSuggest}
+            >
+              <UserPlusIcon />
+            </button>
+          </div>
+          {allowVoluntaryReserve && !isMainFull && onSignupReserve ? (
+            <button
+              type="button"
+              className="btn btn-outline-secondary text-light btn-sm py-1"
+              disabled={signupPending}
+              onClick={onSignupReserve}
+            >
+              Записаться в резерв
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="alert alert-secondary py-2 px-3 small mb-0">
-          {isGameStarted ? "Игра уже стартовала — запись закрыта." : "Запись на эту игру недоступна."}
+          {isGameStarted
+            ? "Игра уже стартовала — запись закрыта."
+            : "Запись на эту игру недоступна."}
         </div>
       )
     ) : !confirmCancel ? (
@@ -105,8 +125,8 @@ export const SignupGameActions: React.FC<SignupGameActionsProps> = ({
           <button
             type="button"
             className="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center px-3"
-            aria-label="Предложить игрока"
-            title="Предложить игрока"
+            aria-label="Предложить игрока или +1"
+            title="Предложить игрока или +1"
             disabled={suggestPending}
             onClick={onOpenSuggest}
           >
@@ -118,9 +138,8 @@ export const SignupGameActions: React.FC<SignupGameActionsProps> = ({
       <div className="card bg-body-tertiary text-light border-danger rounded-3">
         <div className="card-body p-2">
           <div className="small fw-semibold mb-2">
-            {lateCancelWarning
-              ? "До начала игры осталось 3 часа или меньше — отмена будет отмечена как поздняя (возможен штраф/решение админа). Подтвердить?"
-              : "Подтвердить отмену записи? Запись будет удалена из базы, а первый из резерва перейдёт в основной список."}
+            Подтвердить отмену записи? Привязанные +1 сохраняются; следующий
+            игрок из резерва перейдёт в основной список.
           </div>
           <div className="d-flex gap-2">
             <button

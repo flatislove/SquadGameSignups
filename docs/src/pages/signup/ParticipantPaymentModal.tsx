@@ -15,6 +15,7 @@ export interface ParticipantPaymentModalProps {
   targetSignup: SignupParticipant | null;
   entryFee: number;
   depositBalance: number;
+  paymentPolicyMode?: "none" | "deadline" | "prepay_only" | string;
   submitting?: boolean;
   error?: string | null;
   onClose: () => void;
@@ -27,11 +28,30 @@ export interface ParticipantPaymentModalProps {
   }) => Promise<void> | void;
 }
 
+const EXTRA_PAYMENT_STATUS_LABELS: Record<string, string> = {
+  deposit: "Оплачено с депозита",
+  waived: "Без дедлайна",
+  refunded: "Возврат",
+};
+
+function formatDeadline(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleString([], {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export const ParticipantPaymentModal: React.FC<ParticipantPaymentModalProps> = ({
   open,
   targetSignup,
   entryFee,
   depositBalance,
+  paymentPolicyMode = "none",
   submitting = false,
   error = null,
   onClose,
@@ -96,7 +116,13 @@ export const ParticipantPaymentModal: React.FC<ParticipantPaymentModalProps> = (
   const visibleError = localError || error;
   const rawStatus = String(targetSignup.payment_status ?? "unpaid").toLowerCase();
   const paymentStatusLabel =
-    (PAYMENT_STATUS_LABELS as Record<string, string>)[rawStatus] ?? rawStatus;
+    (PAYMENT_STATUS_LABELS as Record<string, string>)[rawStatus] ??
+    EXTRA_PAYMENT_STATUS_LABELS[rawStatus] ??
+    rawStatus;
+  const isPlusOne =
+    targetSignup.signup_kind === "plus_one" ||
+    Boolean(targetSignup.invited_by_player_id);
+  const deadlineLabel = formatDeadline(targetSignup.payment_due_at);
 
   const handleClose = () => {
     if (!submitting) onClose();
@@ -152,11 +178,19 @@ export const ParticipantPaymentModal: React.FC<ParticipantPaymentModalProps> = (
         <div className="card-body p-3 d-grid gap-3">
           <div className="d-flex justify-content-between align-items-start gap-2">
             <div>
-              <div
-                className="small text-uppercase"
-                style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
-              >
-                Оплата — {targetSignup.player_name}
+              <div className="d-flex align-items-center gap-2">
+                <div
+                  className="small text-uppercase"
+                  style={{ ...RUSSO_ONE_STYLE, color: ACCENT_COLOR }}
+                >
+                  Оплата — {targetSignup.player_name}
+                </div>
+                {isPlusOne ? (
+                  <span className="badge text-bg-secondary">+1</span>
+                ) : null}
+                {paymentPolicyMode === "prepay_only" ? (
+                  <span className="badge text-bg-info">Предоплата</span>
+                ) : null}
               </div>
               <div className="small text-body-secondary mt-1">
                 Ваш депозит: <strong className="text-light">{depositBalance.toFixed(2)}</strong> ·
@@ -165,6 +199,11 @@ export const ParticipantPaymentModal: React.FC<ParticipantPaymentModalProps> = (
               <div className="small text-body-secondary">
                 Статус участника: <strong className="text-light">{paymentStatusLabel}</strong>
               </div>
+              {deadlineLabel ? (
+                <div className="small text-warning">
+                  Оплатить до: <strong>{deadlineLabel}</strong>
+                </div>
+              ) : null}
             </div>
             <button
               type="button"

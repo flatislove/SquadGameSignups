@@ -18,14 +18,25 @@ from backend.app.domains.finance.models import (
     PlayerGroupDeposits,
 )
 from backend.app.domains.finance.service import FinanceService
-from backend.app.domains.games.models import PaymentStatus, RefundResolutionType
+from backend.app.domains.games.models import PaymentStatus, RefundResolutionType, SignupStatus
 from backend.app.domains.games.presets import resolve_community_preset
+from backend.app.domains.signups.formatters import parse_int_or_default
 from backend.app.domains.signups.repository import SignupsRepository
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+_DEFAULT_PLAYER_LIMIT = 18
 _ALLOWED_PAYMENT_STATUSES = frozenset(item.value for item in PaymentStatus)
+_ADMIN_ONLY_PAYMENT_STATUSES = frozenset(
+    value
+    for value in (
+        getattr(PaymentStatus, "WAIVED", None),
+        getattr(PaymentStatus, "REFUNDED", None),
+        PaymentStatus.UNPAID.value,
+    )
+    if value is not None
+)
 
 
 def _parse_decimal_or_default(value: Any, default: Decimal) -> Decimal:
@@ -81,6 +92,19 @@ class SignupPaymentService:
             and getattr(player, "telegram_id", None) is not None
             and int(player.telegram_id) == int(actor_tg_user_id)
         )
+
+    async def _resolve_open_main_limit(self, game: Any, preset: dict[str, Any] | None) -> int:
+        player_limit = parse_int_or_default(
+            preset.get("default_player_limit") if preset else None,
+            _DEFAULT_PLAYER_LIMIT,
+        )
+        settings = dict((preset.get("settings") if preset else None) or {})
+        override = getattr(game, "settings_override", None)
+        if isinstance(override, dict):
+            settings.update(override)
+        wildcard_slots = parse_int_or_default(settings.get("wildcard_slots"), 0)
+        effective_wildcard = min(max(0, wildcard_slots), max(0, player_limit - 1))
+        return max(0, player_limit - effective_wildcard)
 
     async def mark_signup_paid(
         self,
@@ -190,7 +214,29 @@ class SignupPaymentService:
             game.id,
             signup_id,
             PaymentStatus.APPROVED.value,
+            clear_due_at=True,
         )
+
+        pending_payment_status = getattr(SignupStatus, "PENDING_PAYMENT", None)
+        promoted_status: str | None = None
+        if pending_payment_status is not None and signup.signup_status == pending_payment_status.value:
+            open_main_limit = await self._resolve_open_main_limit(game, preset)
+            confirmed_count = await self.repo.count_confirmed_signups(game.id)
+            promoted_status = (
+                SignupStatus.CONFIRMED.value
+                if confirmed_count < open_main_limit
+                else SignupStatus.RESERVE.value
+            )
+            await self.repo.update_signup_status(
+                game.id,
+                signup_id,
+                promoted_status,
+                promoted_at=datetime.now(timezone.utc)
+                if promoted_status == SignupStatus.CONFIRMED.value
+                else None,
+                clear_payment_due_at=True,
+            )
+
         try:
             async with self.session.begin_nested():
                 await self.session.execute(
@@ -217,6 +263,8 @@ class SignupPaymentService:
             "payment_status": PaymentStatus.APPROVED.value,
             "paid_via_deposit": paid_via_deposit,
         }
+        if promoted_status is not None:
+            payload["signup_status"] = promoted_status
         if new_balance is not None:
             payload["new_balance"] = float(new_balance)
         return payload
@@ -326,6 +374,7 @@ class SignupPaymentService:
                         UPDATE public.game_signups
                         SET
                             payment_status = :refunded::public.payment_status,
+                            payment_due_at = NULL,
                             refund_resolution = :resolution::public.refund_resolution_type,
                             refund_resolved_at = :resolved_at
                         WHERE id = :signup_id AND game_id = :game_id
@@ -347,6 +396,7 @@ class SignupPaymentService:
                 game.id,
                 signup_id,
                 PaymentStatus.UNPAID.value,
+                clear_due_at=True,
             )
         await self.session.commit()
 
@@ -362,6 +412,8 @@ class SignupPaymentService:
         game_id: UUID,
         signup_id: UUID,
         payment_status: str,
+        payment_due_at: datetime | None = None,
+        clear_due_at: bool = False,
         actor_tg_user_id: int | None = None,
     ) -> None:
         loaded = await self.repo.get_game_context(game_id, for_update=True)
@@ -382,11 +434,16 @@ class SignupPaymentService:
             signup=signup,
             actor_tg_user_id=actor_tg_user_id,
         )
-        if is_own and normalized_status in {
-            PaymentStatus.PENDING.value,
-            PaymentStatus.APPROVED.value,
-            PaymentStatus.REJECTED.value,
-        }:
+        if (
+            is_own
+            and normalized_status not in _ADMIN_ONLY_PAYMENT_STATUSES
+            and normalized_status
+            in {
+                PaymentStatus.PENDING.value,
+                PaymentStatus.APPROVED.value,
+                PaymentStatus.REJECTED.value,
+            }
+        ):
             await self.communities_service.ensure_member(community.id, actor_tg_user_id)
         else:
             await self._require_community_admin(
@@ -394,5 +451,16 @@ class SignupPaymentService:
                 actor_tg_user_id=actor_tg_user_id,
             )
 
-        await self.repo.update_payment_status(game.id, signup_id, normalized_status)
+        waived_value = getattr(PaymentStatus, "WAIVED", None)
+        should_clear_due = clear_due_at or (
+            waived_value is not None and normalized_status == waived_value.value
+        )
+
+        await self.repo.update_payment_status(
+            game.id,
+            signup_id,
+            normalized_status,
+            payment_due_at=payment_due_at,
+            clear_due_at=should_clear_due,
+        )
         await self.session.commit()

@@ -21,13 +21,32 @@ export interface SignupGroupGame {
   payment_details: string;
   player_limit: number;
   signups_count: number;
+  allow_voluntary_reserve?: boolean;
+  wildcard_slots?: number;
+  payment_policy_mode?: "none" | "deadline" | "prepay_only" | string;
 }
 
-export type SignupStatus = "confirmed" | "reserve" | "suggested" | "cancelled";
-export type PaymentStatus = "unpaid" | "pending" | "approved" | "rejected";
+export type SignupStatus =
+  | "confirmed"
+  | "reserve"
+  | "pending_payment"
+  | "suggested"
+  | "cancelled";
+
+export type PaymentStatus =
+  | "unpaid"
+  | "pending"
+  | "deposit"
+  | "approved"
+  | "waived"
+  | "refunded"
+  | "rejected";
+
+export type SignupKind = "player" | "plus_one" | "wildcard" | "suggested";
 
 export interface PaymentStatusUpdateResult {
   signup_id?: string;
+  signup_status?: SignupStatus | string;
   payment_status?: PaymentStatus | string;
   paid_via_deposit?: boolean;
   new_balance?: number;
@@ -41,8 +60,13 @@ export interface SignupParticipant {
   tg_user_id: number;
   player_name: string;
   role?: TelegramGroupRole;
+  signup_kind?: SignupKind;
+  is_wildcard?: boolean;
   signup_status: SignupStatus;
   payment_status: PaymentStatus;
+  payment_due_at?: string | null;
+  skip_next_promotion?: boolean;
+  invited_by_player_id?: string | null;
   is_paid: boolean;
   suggested_by_player_id?: string | null;
   is_suggested?: boolean;
@@ -225,12 +249,14 @@ export async function getCommunityPlayers(
 export async function postGameSignup(
   gameId: string,
   apiBaseUrl?: string,
-  token?: string
+  token?: string,
+  options?: { voluntaryReserve?: boolean }
 ): Promise<void> {
   return apiRequest<void>(`/signups/${encodeSegment(gameId)}`, {
     method: "POST",
     apiBaseUrl,
     token: await resolveToken(token),
+    body: options?.voluntaryReserve ? { voluntary_reserve: true } : undefined,
   });
 }
 
@@ -275,13 +301,25 @@ export async function postAdminAddSignupEntry(
   gameId: string,
   playerId: string,
   apiBaseUrl?: string,
-  token?: string
+  token?: string,
+  options?: {
+    signupKind?: SignupKind;
+    signupStatus?: SignupStatus;
+    assignWildcard?: boolean;
+  }
 ): Promise<void> {
   return apiRequest<void>(`/signups/${encodeSegment(gameId)}/entries`, {
     method: "POST",
     apiBaseUrl,
     token: await resolveToken(token),
-    body: { player_id: playerId },
+    body: {
+      player_id: playerId,
+      ...(options?.signupKind ? { signup_kind: options.signupKind } : {}),
+      ...(options?.signupStatus ? { signup_status: options.signupStatus } : {}),
+      ...(options?.assignWildcard !== undefined
+        ? { assign_wildcard: options.assignWildcard }
+        : {}),
+    },
   });
 }
 
@@ -289,16 +327,18 @@ export async function deleteAdminSignupEntry(
   gameId: string,
   signupId: string,
   apiBaseUrl?: string,
-  token?: string
+  token?: string,
+  options?: { rejectPlusOne?: boolean }
 ): Promise<void> {
-  return apiRequest<void>(
+  const path = buildQueryPath(
     `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}`,
-    {
-      method: "DELETE",
-      apiBaseUrl,
-      token: await resolveToken(token),
-    }
+    options?.rejectPlusOne ? { reject_plus_one: "true" } : undefined
   );
+  return apiRequest<void>(path, {
+    method: "DELETE",
+    apiBaseUrl,
+    token: await resolveToken(token),
+  });
 }
 
 export async function postMarkSignupPaid(
@@ -335,12 +375,31 @@ export async function patchSignupStatus(
   );
 }
 
+export async function patchSkipPromotion(
+  gameId: string,
+  signupId: string,
+  skipNextPromotion: boolean,
+  apiBaseUrl?: string,
+  token?: string
+): Promise<void> {
+  return apiRequest<void>(
+    `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/skip-promotion`,
+    {
+      method: "PATCH",
+      apiBaseUrl,
+      token: await resolveToken(token),
+      body: { skip_next_promotion: skipNextPromotion },
+    }
+  );
+}
+
 export async function patchPaymentStatus(
   gameId: string,
   signupId: string,
   paymentStatus: PaymentStatus,
   apiBaseUrl?: string,
-  token?: string
+  token?: string,
+  options?: { paymentDueAt?: string | null; clearDueAt?: boolean }
 ): Promise<PaymentStatusUpdateResult> {
   return apiRequest<PaymentStatusUpdateResult>(
     `/signups/${encodeSegment(gameId)}/entries/${encodeSegment(signupId)}/payment`,
@@ -348,7 +407,13 @@ export async function patchPaymentStatus(
       method: "PATCH",
       apiBaseUrl,
       token: await resolveToken(token),
-      body: { payment_status: paymentStatus },
+      body: {
+        payment_status: paymentStatus,
+        ...(options?.paymentDueAt !== undefined
+          ? { payment_due_at: options.paymentDueAt }
+          : {}),
+        ...(options?.clearDueAt ? { clear_due_at: true } : {}),
+      },
     }
   );
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -25,6 +26,7 @@ from backend.app.domains.signups.models import (
     GameReadModel,
     GameSignupModel,
     PlayerReadModel,
+    SignupKind,
     UserReadModel,
     VenueReadModel,
 )
@@ -32,6 +34,14 @@ from backend.app.domains.signups.schemas import SignupGroupGame, SignupParticipa
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
+_PAID_LIKE_VALUES = frozenset(
+    value
+    for value in (
+        PaymentStatus.APPROVED.value,
+        getattr(PaymentStatus, "WAIVED", PaymentStatus.APPROVED).value,
+        getattr(PaymentStatus, "DEPOSIT", PaymentStatus.APPROVED).value,
+    )
+)
 
 
 class SignupsRepository:
@@ -151,6 +161,7 @@ class SignupsRepository:
             return []
 
         unique_community_ids = list(dict.fromkeys(community_ids))
+        wildcard_status = getattr(SignupStatus, "WILDCARD", SignupStatus.CONFIRMED).value
         active_count_subq = (
             select(
                 GameSignupModel.game_id,
@@ -158,7 +169,11 @@ class SignupsRepository:
             )
             .where(
                 GameSignupModel.signup_status.in_(
-                    (SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value)
+                    (
+                        SignupStatus.CONFIRMED.value,
+                        SignupStatus.RESERVE.value,
+                        wildcard_status,
+                    )
                 )
             )
             .group_by(GameSignupModel.game_id)
@@ -205,11 +220,15 @@ class SignupsRepository:
 
             raw_fee = preset.get("default_entry_fee") if preset else None
             raw_limit = preset.get("default_player_limit") if preset else None
+            preset_settings = (preset.get("settings") if preset else None) or {}
+            wildcard_slots = parse_int_or_default(preset_settings.get("wildcard_slots"), 0)
             organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
             payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
             entry_fee = parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
             player_limit = parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
+            if wildcard_slots >= player_limit:
+                wildcard_slots = max(0, player_limit - 1)
 
             items.append(
                 SignupGroupGame.model_validate(
@@ -225,6 +244,7 @@ class SignupsRepository:
                         "organizer_name": organizer_name,
                         "payment_details": payment_details,
                         "player_limit": player_limit,
+                        "wildcard_slots": wildcard_slots,
                         "signups_count": int(row["signups_count"] or 0),
                     }
                 )
@@ -253,25 +273,20 @@ class SignupsRepository:
         return row[0], row[1], row[2]
 
     async def list_game_signups(self, game_id: UUID) -> list[SignupParticipant]:
-        has_suggester = hasattr(GameSignupModel, "suggested_by_player_id")
         suggester_col = (
             GameSignupModel.suggested_by_player_id
-            if has_suggester
+            if hasattr(GameSignupModel, "suggested_by_player_id")
             else cast(null(), PG_UUID(as_uuid=True)).label("suggested_by_player_id")
         )
 
         stmt = (
             select(
-                GameSignupModel.id,
-                GameSignupModel.player_id,
+                GameSignupModel,
                 func.coalesce(PlayerReadModel.telegram_id, UserReadModel.telegram_id, 0).label(
                     "tg_user_id"
                 ),
                 PlayerReadModel.name.label("player_name"),
-                GameSignupModel.signup_status,
-                GameSignupModel.payment_status,
                 suggester_col,
-                GameSignupModel.created_at,
             )
             .select_from(GameSignupModel)
             .join(PlayerReadModel, PlayerReadModel.id == GameSignupModel.player_id)
@@ -280,32 +295,44 @@ class SignupsRepository:
                 GameSignupModel.game_id == game_id,
                 GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
             )
-            .order_by(GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
+            .order_by(GameSignupModel.queued_at.asc(), GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
         )
 
-        rows = (await self.session.execute(stmt)).mappings().all()
+        rows = (await self.session.execute(stmt)).all()
         participants: list[SignupParticipant] = []
-        for row in rows:
+        for signup, tg_user_id, player_name, suggested_by_player_id in rows:
+            payment_val = str(signup.payment_status)
             payload: dict[str, Any] = {
-                "id": row["id"],
-                "player_id": row["player_id"],
-                "tg_user_id": int(row["tg_user_id"] or 0),
-                "player_name": row["player_name"],
-                "signup_status": row["signup_status"],
-                "payment_status": row["payment_status"],
-                "is_paid": row["payment_status"] == PaymentStatus.APPROVED.value,
-                "created_at": row["created_at"],
+                "id": signup.id,
+                "player_id": signup.player_id,
+                "tg_user_id": int(tg_user_id or 0),
+                "player_name": player_name,
+                "signup_kind": getattr(signup, "signup_kind", SignupKind.MEMBER.value),
+                "signup_status": signup.signup_status,
+                "payment_status": signup.payment_status,
+                "is_paid": payment_val in _PAID_LIKE_VALUES,
+                "is_voluntary_reserve": bool(getattr(signup, "is_voluntary_reserve", False)),
+                "skip_next_promotion": bool(getattr(signup, "skip_next_promotion", False)),
+                "suggested_by_player_id": suggested_by_player_id,
+                "payment_due_at": getattr(signup, "payment_due_at", None),
+                "promo_response_due_at": getattr(signup, "promo_response_due_at", None),
+                "queued_at": getattr(signup, "queued_at", signup.created_at),
+                "promoted_at": getattr(signup, "promoted_at", None),
+                "created_at": signup.created_at,
             }
-            if has_suggester and "suggested_by_player_id" in SignupParticipant.model_fields:
-                payload["suggested_by_player_id"] = row["suggested_by_player_id"]
             participants.append(SignupParticipant.model_validate(payload))
         return participants
 
     async def count_active_signups(self, game_id: UUID) -> int:
+        wildcard_status = getattr(SignupStatus, "WILDCARD", SignupStatus.CONFIRMED).value
         stmt = select(func.count(GameSignupModel.id)).where(
             GameSignupModel.game_id == game_id,
             GameSignupModel.signup_status.in_(
-                (SignupStatus.CONFIRMED.value, SignupStatus.RESERVE.value)
+                (
+                    SignupStatus.CONFIRMED.value,
+                    SignupStatus.RESERVE.value,
+                    wildcard_status,
+                )
             ),
         )
         return int((await self.session.execute(stmt)).scalar_one() or 0)
@@ -314,6 +341,33 @@ class SignupsRepository:
         stmt = select(func.count(GameSignupModel.id)).where(
             GameSignupModel.game_id == game_id,
             GameSignupModel.signup_status == SignupStatus.CONFIRMED.value,
+        )
+        return int((await self.session.execute(stmt)).scalar_one() or 0)
+
+    async def count_wildcard_signups(self, game_id: UUID) -> int:
+        wildcard_status = getattr(SignupStatus, "WILDCARD", None)
+        if wildcard_status is None:
+            return 0
+        stmt = select(func.count(GameSignupModel.id)).where(
+            GameSignupModel.game_id == game_id,
+            GameSignupModel.signup_status == wildcard_status.value,
+        )
+        return int((await self.session.execute(stmt)).scalar_one() or 0)
+
+    async def count_suggested_signups(self, game_id: UUID) -> int:
+        suggested_status = getattr(SignupStatus, "SUGGESTED", None)
+        statuses = {SignupKind.GUEST_PLUS_ONE.value}
+        stmt = select(func.count(GameSignupModel.id)).where(
+            GameSignupModel.game_id == game_id,
+            GameSignupModel.signup_status != SignupStatus.CANCELLED.value,
+            (
+                (GameSignupModel.signup_kind.in_(statuses))
+                | (
+                    GameSignupModel.signup_status == suggested_status.value
+                    if suggested_status is not None
+                    else False
+                )
+            ),
         )
         return int((await self.session.execute(stmt)).scalar_one() or 0)
 
@@ -339,7 +393,7 @@ class SignupsRepository:
                 GameSignupModel.game_id == game_id,
                 GameSignupModel.signup_status == SignupStatus.RESERVE.value,
             )
-            .order_by(GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
+            .order_by(GameSignupModel.queued_at.asc(), GameSignupModel.created_at.asc(), GameSignupModel.id.asc())
             .limit(1)
             .with_for_update(of=GameSignupModel)
         )
@@ -397,8 +451,11 @@ class SignupsRepository:
         game_id: UUID,
         community_id: UUID,
         player_id: UUID,
+        signup_kind: str = SignupKind.MEMBER.value,
         signup_status: str = SignupStatus.CONFIRMED.value,
         suggested_by_player_id: UUID | None = None,
+        is_voluntary_reserve: bool = False,
+        payment_due_at: datetime | None = None,
     ) -> GameSignupModel:
         _ = community_id
         now = utc_now()
@@ -406,8 +463,13 @@ class SignupsRepository:
             "id": uuid4(),
             "game_id": game_id,
             "player_id": player_id,
+            "signup_kind": signup_kind,
             "signup_status": signup_status,
             "payment_status": PaymentStatus.UNPAID.value,
+            "is_voluntary_reserve": bool(is_voluntary_reserve),
+            "skip_next_promotion": False,
+            "payment_due_at": payment_due_at,
+            "queued_at": now,
             "created_at": now,
             "updated_at": now,
         }
@@ -421,6 +483,7 @@ class SignupsRepository:
 
     async def mark_signup_paid(self, signup: GameSignupModel) -> GameSignupModel:
         signup.payment_status = PaymentStatus.APPROVED.value
+        signup.payment_due_at = None
         signup.updated_at = utc_now()
         await self.session.flush()
         return signup
@@ -430,6 +493,41 @@ class SignupsRepository:
         game_id: UUID,
         signup_id: UUID,
         signup_status: str,
+        *,
+        promoted_at: datetime | None = None,
+        queued_at: datetime | None = None,
+        payment_due_at: datetime | None = None,
+        clear_payment_due_at: bool = False,
+    ) -> int:
+        values: dict[str, Any] = {
+            "signup_status": signup_status,
+            "updated_at": utc_now(),
+        }
+        if promoted_at is not None:
+            values["promoted_at"] = promoted_at
+        if queued_at is not None:
+            values["queued_at"] = queued_at
+        if clear_payment_due_at:
+            values["payment_due_at"] = None
+        elif payment_due_at is not None:
+            values["payment_due_at"] = payment_due_at
+
+        stmt = (
+            update(GameSignupModel)
+            .where(
+                GameSignupModel.id == signup_id,
+                GameSignupModel.game_id == game_id,
+            )
+            .values(**values)
+        )
+        result = await self.session.execute(stmt)
+        return result.rowcount or 0
+
+    async def set_skip_next_promotion(
+        self,
+        game_id: UUID,
+        signup_id: UUID,
+        skip: bool,
     ) -> int:
         stmt = (
             update(GameSignupModel)
@@ -437,7 +535,7 @@ class SignupsRepository:
                 GameSignupModel.id == signup_id,
                 GameSignupModel.game_id == game_id,
             )
-            .values(signup_status=signup_status, updated_at=utc_now())
+            .values(skip_next_promotion=bool(skip), updated_at=utc_now())
         )
         result = await self.session.execute(stmt)
         return result.rowcount or 0
@@ -447,24 +545,49 @@ class SignupsRepository:
         game_id: UUID,
         signup_id: UUID,
         payment_status: str,
+        *,
+        payment_due_at: datetime | None = None,
+        clear_due_at: bool = False,
     ) -> int:
+        values: dict[str, Any] = {
+            "payment_status": payment_status,
+            "updated_at": utc_now(),
+        }
+        if clear_due_at or payment_status in _PAID_LIKE_VALUES:
+            values["payment_due_at"] = None
+        elif payment_due_at is not None:
+            values["payment_due_at"] = payment_due_at
+
         stmt = (
             update(GameSignupModel)
             .where(
                 GameSignupModel.id == signup_id,
                 GameSignupModel.game_id == game_id,
             )
-            .values(payment_status=payment_status, updated_at=utc_now())
+            .values(**values)
         )
         result = await self.session.execute(stmt)
+        return result.rowcount or 0
+
+    async def delete_signup(self, game_id: UUID, signup_id: UUID) -> int:
+        stmt = update(GameSignupModel).where(
+            GameSignupModel.id == signup_id,
+            GameSignupModel.game_id == game_id,
+        )
+        from sqlalchemy import delete
+
+        result = await self.session.execute(
+            delete(GameSignupModel).where(
+                GameSignupModel.id == signup_id,
+                GameSignupModel.game_id == game_id,
+            )
+        )
         return result.rowcount or 0
 
     async def cancel_signup(
         self,
         game_id: UUID,
         player_id: UUID,
-        *,
-        late_cancel_penalty: bool = False,
     ) -> int:
         now = utc_now()
         values: dict[str, Any] = {
@@ -473,7 +596,7 @@ class SignupsRepository:
             "updated_at": now,
         }
         if hasattr(GameSignupModel, "late_cancel"):
-            values["late_cancel"] = bool(late_cancel_penalty)
+            values["late_cancel"] = False
 
         stmt = (
             update(GameSignupModel)

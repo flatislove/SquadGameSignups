@@ -7,9 +7,11 @@ import {
   getSignupGameDetails,
   patchPaymentStatus,
   patchSignupStatus,
+  patchSkipPromotion,
   postAdminAddSignupEntry,
   postGameSignup,
   type PaymentStatus,
+  type SignupKind,
   type SignupParticipant,
   type SignupStatus,
 } from "../../features/signups/signups.api";
@@ -33,20 +35,24 @@ async function callAdminAddSignup(
   apiBaseUrl?: string,
   token?: string
 ): Promise<unknown> {
-  const fn = postAdminAddSignupEntry as unknown as (
-    gId: string,
-    pId: string,
-    baseUrl?: string,
-    authToken?: string,
-    extra?: { placement?: AdminPlacementMode; force_confirmed?: boolean }
-  ) => Promise<unknown>;
-
-  if (placement === "auto") {
-    return fn(gameId, playerId, apiBaseUrl, token);
+  const placementKey = String(placement);
+  if (placementKey === "auto") {
+    return postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token);
   }
-  return fn(gameId, playerId, apiBaseUrl, token, {
-    placement,
-    force_confirmed: placement === "confirmed_tail",
+  if (placementKey === "wildcard") {
+    return postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token, {
+      signupKind: "wildcard" as SignupKind,
+      signupStatus: "confirmed" as SignupStatus,
+      assignWildcard: true,
+    });
+  }
+  if (placementKey === "reserve") {
+    return postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token, {
+      signupStatus: "reserve" as SignupStatus,
+    });
+  }
+  return postAdminAddSignupEntry(gameId, playerId, apiBaseUrl, token, {
+    signupStatus: "confirmed" as SignupStatus,
   });
 }
 
@@ -120,8 +126,8 @@ export function useManagementSignupActions({
   };
 
   const signupMutation = useMutation({
-    mutationFn: () =>
-      postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken),
+    mutationFn: (options?: { voluntaryReserve?: boolean }) =>
+      postGameSignup(gameId, effectiveApiBaseUrl, effectiveToken, options),
     onSuccess: async () => {
       setAdminError(null);
       onResetCancel();
@@ -207,20 +213,52 @@ export function useManagementSignupActions({
     },
   });
 
+  const skipPromotionMutation = useMutation({
+    mutationFn: async ({
+      signupId,
+      skipNextPromotion,
+    }: {
+      signupId: string;
+      skipNextPromotion: boolean;
+    }) => {
+      await patchSkipPromotion(
+        gameId,
+        signupId,
+        skipNextPromotion,
+        effectiveApiBaseUrl,
+        effectiveToken
+      );
+    },
+    onSuccess: async () => {
+      setAdminError(null);
+      await refreshState();
+    },
+    onError: (err: unknown) => {
+      setAdminError(
+        err instanceof Error ? err.message : "Ошибка обновления очереди"
+      );
+    },
+  });
+
   const paymentMutation = useMutation({
     mutationFn: async ({
       signupId,
       paymentStatus,
+      paymentDueAt,
+      clearDueAt,
     }: {
       signupId: string;
       paymentStatus: PaymentStatus;
+      paymentDueAt?: string | null;
+      clearDueAt?: boolean;
     }) => {
       return patchPaymentStatus(
         gameId,
         signupId,
         paymentStatus,
         effectiveApiBaseUrl,
-        effectiveToken
+        effectiveToken,
+        { paymentDueAt, clearDueAt }
       );
     },
     onSuccess: async (result: unknown) => {
@@ -232,6 +270,7 @@ export function useManagementSignupActions({
               new_balance?: number;
               refunded_amount?: number;
               payment_status?: string;
+              signup_status?: string;
             })
           : null;
 
@@ -248,7 +287,11 @@ export function useManagementSignupActions({
           typeof resObj.new_balance === "number"
             ? `, остаток: ${resObj.new_balance}`
             : "";
-        setPaymentNotice(`Оплата списана с депозита${balanceSuffix}.`);
+        const promotedSuffix =
+          resObj.signup_status === "confirmed" ? " Запись подтверждена." : "";
+        setPaymentNotice(
+          `Оплата списана с депозита${balanceSuffix}.${promotedSuffix}`
+        );
       } else {
         setPaymentNotice(null);
       }
@@ -264,12 +307,19 @@ export function useManagementSignupActions({
   });
 
   const removeEntryMutation = useMutation({
-    mutationFn: (signupId: string) =>
+    mutationFn: ({
+      signupId,
+      rejectPlusOne,
+    }: {
+      signupId: string;
+      rejectPlusOne?: boolean;
+    }) =>
       deleteAdminSignupEntry(
         gameId,
         signupId,
         effectiveApiBaseUrl,
-        effectiveToken
+        effectiveToken,
+        { rejectPlusOne }
       ),
     onSuccess: async () => {
       setAdminError(null);
@@ -323,9 +373,29 @@ export function useManagementSignupActions({
     );
   };
 
+  const handleAdminSetSkipPromotion = async (
+    participant: SignupParticipant,
+    skipNextPromotion: boolean
+  ) => {
+    if (!canManage) return;
+    setAdminError(null);
+    setBusyEntryId(participant.id);
+    try {
+      await skipPromotionMutation.mutateAsync({
+        signupId: participant.id,
+        skipNextPromotion,
+      });
+    } catch {
+      // Ошибка уже записана в adminError через onError
+    } finally {
+      setBusyEntryId((prev) => (prev === participant.id ? null : prev));
+    }
+  };
+
   const handleAdminChangePayment = async (
     participant: SignupParticipant,
-    nextStatus: PaymentStatus
+    nextStatus: PaymentStatus,
+    options?: { paymentDueAt?: string | null; clearDueAt?: boolean }
   ) => {
     if (!canManage) return;
     setAdminError(null);
@@ -335,6 +405,8 @@ export function useManagementSignupActions({
       await paymentMutation.mutateAsync({
         signupId: participant.id,
         paymentStatus: nextStatus,
+        paymentDueAt: options?.paymentDueAt,
+        clearDueAt: options?.clearDueAt,
       });
     } catch {
       // Ошибка уже записана в adminError через onError
@@ -344,13 +416,17 @@ export function useManagementSignupActions({
   };
 
   const handleAdminRemoveParticipant = async (
-    participant: SignupParticipant
+    participant: SignupParticipant,
+    options?: { rejectPlusOne?: boolean }
   ) => {
     if (!canManage) return;
     setAdminError(null);
     setBusyEntryId(participant.id);
     try {
-      await removeEntryMutation.mutateAsync(participant.id);
+      await removeEntryMutation.mutateAsync({
+        signupId: participant.id,
+        rejectPlusOne: options?.rejectPlusOne,
+      });
     } catch {
       // Ошибка уже записана в adminError через onError
     } finally {
@@ -374,12 +450,14 @@ export function useManagementSignupActions({
     cancelMutation,
     addPlayersMutation,
     statusMutation,
+    skipPromotionMutation,
     paymentMutation,
     removeEntryMutation,
     clearNotices,
     handleAddPlayersManual,
     handleAdminSetStatus,
     handleAdminToggleStatus,
+    handleAdminSetSkipPromotion,
     handleAdminChangePayment,
     handleAdminRemoveParticipant,
   };

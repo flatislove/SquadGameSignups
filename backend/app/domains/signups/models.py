@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from enum import StrEnum
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -13,6 +15,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +42,19 @@ NON_SIGNUP_GAME_STATUSES: frozenset[str] = frozenset({
     GameStatus.LIVE.value,
     GameStatus.CLOSED.value,
     GameStatus.CANCELLED.value,
+})
+
+
+class SignupKind(StrEnum):
+    MEMBER = "member"
+    GUEST_PLUS_ONE = "guest_plus_one"
+    INVITED = "invited"
+
+
+SIGNUP_KINDS: frozenset[str] = frozenset({
+    SignupKind.MEMBER.value,
+    SignupKind.GUEST_PLUS_ONE.value,
+    SignupKind.INVITED.value,
 })
 
 
@@ -72,6 +88,12 @@ class GameSignupModel(Base):
         PG_UUID(as_uuid=True),
         nullable=True,
     )
+    signup_kind: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default=SignupKind.MEMBER.value,
+        server_default=text("'member'"),
+    )
     signup_status: Mapped[str] = mapped_column(
         signup_status_enum,
         nullable=False,
@@ -89,6 +111,35 @@ class GameSignupModel(Base):
         nullable=False,
         default=False,
         server_default=text("false"),
+    )
+    is_voluntary_reserve: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    skip_next_promotion: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    payment_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    promo_response_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=_utc_now_expr(),
+    )
+    promoted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     cancelled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
@@ -149,6 +200,12 @@ class GameReadModel(Base):
         nullable=False,
         default=GameStatus.OPEN.value,
         server_default=text("'open'"),
+    )
+    settings_override: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -215,6 +272,12 @@ class CommunityReadModel(Base):
         default=False,
         server_default=text("false"),
     )
+    settings: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -256,6 +319,8 @@ __all__ = [
     "NON_SIGNUP_GAME_STATUSES",
     "NOT_STARTED_GAME_STATUSES",
     "PlayerReadModel",
+    "SIGNUP_KINDS",
+    "SignupKind",
     "UserReadModel",
     "VenueReadModel",
 ]

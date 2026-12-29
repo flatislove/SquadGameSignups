@@ -26,14 +26,31 @@ BEGIN
         SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
         WHERE n.nspname = 'public' AND t.typname = 'signup_status'
     ) THEN
-        CREATE TYPE public.signup_status AS ENUM ('confirmed', 'reserve', 'suggested', 'cancelled');
+        CREATE TYPE public.signup_status AS ENUM (
+            'confirmed',
+            'reserve',
+            'suggested',
+            'cancelled',
+            'pending_approval',
+            'pending_payment',
+            'wildcard'
+        );
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
         WHERE n.nspname = 'public' AND t.typname = 'payment_status'
     ) THEN
-        CREATE TYPE public.payment_status AS ENUM ('unpaid', 'pending', 'approved', 'rejected', 'refund_pending', 'refunded');
+        CREATE TYPE public.payment_status AS ENUM (
+            'unpaid',
+            'pending',
+            'approved',
+            'rejected',
+            'refund_pending',
+            'refunded',
+            'deposit',
+            'waived'
+        );
     END IF;
 
     IF NOT EXISTS (
@@ -94,6 +111,13 @@ BEGIN
 END
 $$;
 
+ALTER TYPE public.signup_status ADD VALUE IF NOT EXISTS 'pending_approval';
+ALTER TYPE public.signup_status ADD VALUE IF NOT EXISTS 'pending_payment';
+ALTER TYPE public.signup_status ADD VALUE IF NOT EXISTS 'wildcard';
+
+ALTER TYPE public.payment_status ADD VALUE IF NOT EXISTS 'deposit';
+ALTER TYPE public.payment_status ADD VALUE IF NOT EXISTS 'waived';
+
 -- ============================================================================
 -- 2. SHARED TRIGGER FUNCTIONS
 -- ============================================================================
@@ -139,6 +163,7 @@ CREATE TABLE IF NOT EXISTS public.communities (
     chat_type text NOT NULL DEFAULT 'group',
     title text NOT NULL,
     use_scoreboard boolean NOT NULL DEFAULT false,
+    settings jsonb NOT NULL DEFAULT '{}'::jsonb,
     is_active boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now())
@@ -146,11 +171,11 @@ CREATE TABLE IF NOT EXISTS public.communities (
 
 ALTER TABLE public.communities
     ADD COLUMN IF NOT EXISTS use_scoreboard boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb,
     DROP COLUMN IF EXISTS default_player_limit,
     DROP COLUMN IF EXISTS default_start_time,
     DROP COLUMN IF EXISTS default_venue_id,
-    DROP COLUMN IF EXISTS game_day_weekday,
-    DROP COLUMN IF EXISTS settings;
+    DROP COLUMN IF EXISTS game_day_weekday;
 
 CREATE TABLE IF NOT EXISTS public.venues (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -176,6 +201,7 @@ CREATE TABLE IF NOT EXISTS public.community_game_presets (
     game_day_weekday smallint CHECK (game_day_weekday BETWEEN 0 AND 6),
     organizer_name text NOT NULL DEFAULT '',
     payment_details text NOT NULL DEFAULT '',
+    settings jsonb NOT NULL DEFAULT '{}'::jsonb,
     is_default boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -185,10 +211,10 @@ CREATE TABLE IF NOT EXISTS public.community_game_presets (
 );
 
 ALTER TABLE public.community_game_presets
-    DROP COLUMN IF EXISTS settings,
     ADD COLUMN IF NOT EXISTS default_entry_fee numeric(12, 2) NOT NULL DEFAULT 0.00,
     ADD COLUMN IF NOT EXISTS organizer_name text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS payment_details text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb,
     ADD COLUMN IF NOT EXISTS is_default boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.community_game_presets
@@ -323,6 +349,7 @@ CREATE TABLE IF NOT EXISTS public.games (
     status public.game_status NOT NULL DEFAULT 'open',
     publish_at timestamptz,
     payment_reminders jsonb NOT NULL DEFAULT '[]'::jsonb,
+    settings_override jsonb NOT NULL DEFAULT '{}'::jsonb,
     is_editing_closed boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
     finished_at timestamptz,
@@ -333,6 +360,7 @@ CREATE TABLE IF NOT EXISTS public.games (
 
 ALTER TABLE public.games
     ADD COLUMN IF NOT EXISTS preset_id uuid REFERENCES public.community_game_presets(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS settings_override jsonb NOT NULL DEFAULT '{}'::jsonb,
     DROP COLUMN IF EXISTS entry_fee,
     DROP COLUMN IF EXISTS player_limit,
     DROP COLUMN IF EXISTS organizer_name,
@@ -377,9 +405,16 @@ CREATE TABLE IF NOT EXISTS public.game_signups (
     game_id uuid NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
     player_id uuid NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
     suggested_by_player_id uuid REFERENCES public.players(id) ON DELETE SET NULL,
+    signup_kind text NOT NULL DEFAULT 'member' CHECK (signup_kind IN ('member', 'guest_plus_one', 'invited')),
     signup_status public.signup_status NOT NULL DEFAULT 'confirmed',
     payment_status public.payment_status NOT NULL DEFAULT 'unpaid',
     paid_via_deposit boolean NOT NULL DEFAULT false,
+    is_voluntary_reserve boolean NOT NULL DEFAULT false,
+    skip_next_promotion boolean NOT NULL DEFAULT false,
+    payment_due_at timestamptz,
+    promo_response_due_at timestamptz,
+    queued_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+    promoted_at timestamptz,
     cancelled_at timestamptz,
     late_cancel boolean NOT NULL DEFAULT false,
     refund_resolution public.refund_resolution_type NOT NULL DEFAULT 'pending',
@@ -392,12 +427,39 @@ CREATE TABLE IF NOT EXISTS public.game_signups (
 ALTER TABLE public.game_signups
     DROP COLUMN IF EXISTS community_id,
     ADD COLUMN IF NOT EXISTS suggested_by_player_id uuid REFERENCES public.players(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS signup_kind text NOT NULL DEFAULT 'member',
     ADD COLUMN IF NOT EXISTS paid_via_deposit boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS is_voluntary_reserve boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS skip_next_promotion boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS payment_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS promo_response_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS queued_at timestamptz NOT NULL DEFAULT timezone('utc'::text, now()),
+    ADD COLUMN IF NOT EXISTS promoted_at timestamptz,
     ADD COLUMN IF NOT EXISTS cancelled_at timestamptz,
     ADD COLUMN IF NOT EXISTS late_cancel boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS refund_resolution public.refund_resolution_type NOT NULL DEFAULT 'pending',
     ADD COLUMN IF NOT EXISTS refund_resolved_by_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS refund_resolved_at timestamptz;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_game_signups_signup_kind'
+    ) THEN
+        ALTER TABLE public.game_signups
+            ADD CONSTRAINT chk_game_signups_signup_kind
+            CHECK (signup_kind IN ('member', 'guest_plus_one', 'invited'));
+    END IF;
+END
+$$;
+
+ALTER TABLE public.game_signups
+    DROP CONSTRAINT IF EXISTS game_signups_suggested_by_player_id_fkey,
+    ADD CONSTRAINT game_signups_suggested_by_player_id_fkey
+        FOREIGN KEY (suggested_by_player_id)
+        REFERENCES public.players(id)
+        ON DELETE SET NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_game_signups_active_game_player
     ON public.game_signups (game_id, player_id)
@@ -408,6 +470,14 @@ CREATE INDEX IF NOT EXISTS ix_game_signups_game_status
 
 CREATE INDEX IF NOT EXISTS ix_game_signups_player_id
     ON public.game_signups (player_id);
+
+CREATE INDEX IF NOT EXISTS ix_game_signups_payment_due_at
+    ON public.game_signups (payment_due_at)
+    WHERE payment_due_at IS NOT NULL AND signup_status <> 'cancelled';
+
+CREATE INDEX IF NOT EXISTS ix_game_signups_promo_response_due_at
+    ON public.game_signups (promo_response_due_at)
+    WHERE promo_response_due_at IS NOT NULL AND signup_status = 'reserve';
 
 -- ============================================================================
 -- 6. TEAMS, LINEUPS, MATCHES, SUBSTITUTIONS & ACTION LOGS

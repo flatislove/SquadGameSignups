@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PaymentStatus, SignupParticipant } from "../../features/signups/signups.api";
+import { createIdempotencyKey } from "../../shared/api/http-client";
 import type { ConfirmedReceiptPayload, ReceiptCheckResponse } from "./PaymentReceiptModal";
 import {
   buildAuthHeaders,
@@ -155,18 +156,25 @@ export function useSignupGamePayment({
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            "Idempotency-Key": createIdempotencyKey(),
             ...buildAuthHeaders(token, initData),
           },
           body: JSON.stringify({
             signup_id: target.id,
             target_player_id: target.player_id,
+            signup_kind: target.signup_kind,
             community_id: communityId !== "all" ? communityId : undefined,
           }),
         },
       );
       if (!res.ok) throw new Error((await res.text()) || "Не удалось списать депозит");
 
-      await onPaymentStatusUpdated(target.id, "approved", {
+      const body = (await res.json().catch(() => ({}))) as {
+        payment_status?: PaymentStatus;
+      };
+      const nextStatus: PaymentStatus = body.payment_status ?? "deposit";
+
+      await onPaymentStatusUpdated(target.id, nextStatus, {
         signupId: target.id,
         playerId: target.player_id,
       });
@@ -201,6 +209,9 @@ export function useSignupGamePayment({
       formData.append("mode", payload.mode);
       formData.append("signup_id", payload.target.id);
       formData.append("target_player_id", payload.target.player_id);
+      if (payload.target.signup_kind) {
+        formData.append("signup_kind", payload.target.signup_kind);
+      }
       if (payload.amount !== undefined) formData.append("amount", String(payload.amount));
       if (communityId !== "all") formData.append("community_id", communityId);
 
@@ -257,12 +268,14 @@ export function useSignupGamePayment({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": createIdempotencyKey(),
           ...buildAuthHeaders(token, initData),
         },
         body: JSON.stringify({
           mode: receiptMode,
           signup_id: target.id,
           target_player_id: targetPlayerId,
+          signup_kind: target.signup_kind,
           community_id: communityId !== "all" ? communityId : undefined,
           amount: payload.amount,
           receipt_number: payload.receiptNumber,
@@ -271,7 +284,9 @@ export function useSignupGamePayment({
       });
       if (!res.ok) throw new Error((await res.text()) || "Не удалось применить чек");
 
-      const body = (await res.json().catch(() => ({}))) as { payment_status?: PaymentStatus };
+      const body = (await res.json().catch(() => ({}))) as {
+        payment_status?: PaymentStatus;
+      };
       const nextStatus: PaymentStatus = body.payment_status ?? "approved";
 
       if (receiptMode === "game") {

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 from typing import Any
@@ -24,11 +24,11 @@ from backend.app.domains.games.presets import resolve_community_preset
 from backend.app.domains.players.models import Player
 from backend.app.domains.signups.admin_service import SignupAdminService
 from backend.app.domains.signups.formatters import (
-    format_user_mention,
     game_start_utc,
     parse_decimal_or_default,
     parse_int_or_default,
 )
+from backend.app.domains.signups.models import SignupKind
 from backend.app.domains.signups.notifications import SignupNotifier
 from backend.app.domains.signups.payment_service import SignupPaymentService
 from backend.app.domains.signups.repository import SignupsRepository
@@ -42,7 +42,8 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_PLAYER_LIMIT = 18
 _DEFAULT_ENTRY_FEE = Decimal("0.00")
-_LATE_CANCEL_WINDOW_SECONDS = 3 * 3600
+_DEFAULT_PAYMENT_DEADLINE_HOURS = 12
+_DEFAULT_LATE_PAYMENT_GRACE_MINUTES = 60
 _CLOSED_GAME_STATUSES = frozenset({
     GameStatus.CLOSED.value,
     GameStatus.CANCELLED.value,
@@ -82,15 +83,53 @@ class SignupsService:
     @staticmethod
     def _extract_preset_fields(
         preset: dict[str, Any] | None,
-    ) -> tuple[Decimal, int, str, str]:
+    ) -> tuple[Decimal, int, int, str, str, dict[str, Any]]:
         raw_fee = preset.get("default_entry_fee") if preset else None
         raw_limit = preset.get("default_player_limit") if preset else None
+        preset_settings = dict((preset.get("settings") if preset else None) or {})
+        wildcard_slots = parse_int_or_default(preset_settings.get("wildcard_slots"), 0)
         organizer_name = str((preset.get("organizer_name") if preset else None) or "").strip()
         payment_details = str((preset.get("payment_details") if preset else None) or "").strip()
 
         entry_fee = parse_decimal_or_default(raw_fee, _DEFAULT_ENTRY_FEE)
         player_limit = parse_int_or_default(raw_limit, _DEFAULT_PLAYER_LIMIT)
-        return entry_fee, player_limit, organizer_name, payment_details
+        if wildcard_slots >= player_limit:
+            wildcard_slots = max(0, player_limit - 1)
+        return entry_fee, player_limit, wildcard_slots, organizer_name, payment_details, preset_settings
+
+    @staticmethod
+    def _merged_game_settings(game: Any, preset_settings: dict[str, Any]) -> dict[str, Any]:
+        override = getattr(game, "settings_override", None)
+        merged = dict(preset_settings)
+        if isinstance(override, dict):
+            merged.update(override)
+        return merged
+
+    @staticmethod
+    def _compute_payment_due_at(
+        *,
+        game: Any,
+        settings: dict[str, Any],
+        now_utc: datetime,
+    ) -> datetime | None:
+        deadline_hours = parse_int_or_default(
+            settings.get("payment_deadline_hours"),
+            _DEFAULT_PAYMENT_DEADLINE_HOURS,
+        )
+        grace_minutes = parse_int_or_default(
+            settings.get("late_payment_grace_minutes"),
+            _DEFAULT_LATE_PAYMENT_GRACE_MINUTES,
+        )
+        start_utc = game_start_utc(game)
+        if start_utc is None:
+            return now_utc + timedelta(minutes=max(1, grace_minutes))
+
+        deadline_at = start_utc - timedelta(hours=max(0, deadline_hours))
+        if now_utc <= deadline_at:
+            return deadline_at
+
+        grace_due = now_utc + timedelta(minutes=max(1, grace_minutes))
+        return min(grace_due, start_utc)
 
     async def _resolve_and_sync_player(
         self,
@@ -123,8 +162,11 @@ class SignupsService:
             game.preset_id,
             raise_if_missing=False,
         )
-        _, player_limit, _, _ = self._extract_preset_fields(preset)
-        return player_limit
+        _, player_limit, wildcard_slots, _, _, _ = self._extract_preset_fields(preset)
+        merged = self._merged_game_settings(game, (preset.get("settings") if preset else None) or {})
+        override_wildcard = parse_int_or_default(merged.get("wildcard_slots"), wildcard_slots)
+        effective_wildcard = min(max(0, override_wildcard), max(0, player_limit - 1))
+        return max(0, player_limit - effective_wildcard)
 
     async def _get_signup_counts(self, game_id: UUID) -> tuple[int, int]:
         signups = await self.repo.list_game_signups(game_id)
@@ -146,12 +188,6 @@ class SignupsService:
         confirmed, _ = await self._get_signup_counts(game_id)
         return confirmed
 
-    async def _is_late_cancel(self, game: Any, now_utc: datetime) -> bool:
-        start_utc = game_start_utc(game)
-        if start_utc is None:
-            return False
-        return (start_utc - now_utc).total_seconds() <= _LATE_CANCEL_WINDOW_SECONDS
-
     async def _create_signup_with_status(
         self,
         *,
@@ -159,19 +195,30 @@ class SignupsService:
         community_id: UUID,
         player_id: UUID,
         target_status: str,
+        signup_kind: str = SignupKind.MEMBER.value,
         suggested_by_player_id: UUID | None = None,
+        is_voluntary_reserve: bool = False,
+        payment_due_at: datetime | None = None,
     ) -> Any:
         created = await self.repo.create_signup(
             game_id=game_id,
             community_id=community_id,
             player_id=player_id,
+            signup_kind=signup_kind,
             signup_status=target_status,
             suggested_by_player_id=suggested_by_player_id,
+            is_voluntary_reserve=is_voluntary_reserve,
+            payment_due_at=payment_due_at,
         )
         signup_id = getattr(created, "id", None)
         current_status = getattr(created, "signup_status", None)
         if signup_id and current_status != target_status:
-            await self.repo.update_signup_status(game_id, signup_id, target_status)
+            await self.repo.update_signup_status(
+                game_id,
+                signup_id,
+                target_status,
+                payment_due_at=payment_due_at,
+            )
         return created
 
     async def get_or_create_current_user(self, tg_user_id: int) -> User:
@@ -276,8 +323,8 @@ class SignupsService:
             game.preset_id,
             raise_if_missing=False,
         )
-        entry_fee, player_limit, organizer_name, payment_details = self._extract_preset_fields(
-            preset
+        entry_fee, player_limit, wildcard_slots, organizer_name, payment_details, _ = (
+            self._extract_preset_fields(preset)
         )
 
         signups = await self.repo.list_game_signups(game.id)
@@ -293,6 +340,7 @@ class SignupsService:
             organizer_name=organizer_name,
             payment_details=payment_details,
             player_limit=player_limit,
+            wildcard_slots=wildcard_slots,
             signups_count=len(signups),
         )
 
@@ -311,6 +359,7 @@ class SignupsService:
         tg_user_id: int,
         telegram_username: str | None,
         display_name: str,
+        voluntary_reserve: bool = False,
     ) -> None:
         loaded = await self.repo.get_game_context(game_id, for_update=True)
         if not loaded:
@@ -343,20 +392,64 @@ class SignupsService:
             await self.session.commit()
             return
 
-        before_counts = await self._get_signup_counts(game.id)
-        player_limit = await self._get_game_player_limit(game, community.id)
-        confirmed_count, _ = before_counts
-        target_status = (
-            SignupStatus.RESERVE.value
-            if confirmed_count >= player_limit
-            else SignupStatus.CONFIRMED.value
+        preset = await resolve_community_preset(
+            self.session,
+            community.id,
+            game.preset_id,
+            raise_if_missing=False,
         )
+        _, _, _, _, _, preset_settings = self._extract_preset_fields(preset)
+        merged_settings = self._merged_game_settings(game, preset_settings)
+        community_settings = getattr(community, "settings", None) or {}
+
+        payment_mode = str(
+            community_settings.get("payment_policy_mode")
+            or merged_settings.get("payment_policy_mode")
+            or "none"
+        ).strip().lower()
+        allow_voluntary_reserve = bool(
+            community_settings.get("allow_voluntary_reserve", True)
+        )
+
+        before_counts = await self._get_signup_counts(game.id)
+        open_main_limit = await self._get_game_player_limit(game, community.id)
+        confirmed_count, _ = before_counts
+        now_utc = datetime.now(timezone.utc)
+
+        is_vol_reserve = bool(voluntary_reserve and allow_voluntary_reserve)
+        if is_vol_reserve:
+            target_status = SignupStatus.RESERVE.value
+            payment_due_at = None
+        elif payment_mode == "prepay_only" and hasattr(SignupStatus, "PENDING_PAYMENT"):
+            target_status = SignupStatus.PENDING_PAYMENT.value
+            payment_due_at = self._compute_payment_due_at(
+                game=game,
+                settings=merged_settings,
+                now_utc=now_utc,
+            )
+        elif confirmed_count >= open_main_limit:
+            target_status = SignupStatus.RESERVE.value
+            payment_due_at = None
+        else:
+            target_status = SignupStatus.CONFIRMED.value
+            payment_due_at = (
+                self._compute_payment_due_at(
+                    game=game,
+                    settings=merged_settings,
+                    now_utc=now_utc,
+                )
+                if payment_mode == "deadline"
+                else None
+            )
 
         await self._create_signup_with_status(
             game_id=game.id,
             community_id=community.id,
             player_id=player.id,
             target_status=target_status,
+            signup_kind=SignupKind.MEMBER.value,
+            is_voluntary_reserve=is_vol_reserve,
+            payment_due_at=payment_due_at,
         )
         after_counts = await self._get_signup_counts(game.id)
         await self.notifier.enqueue_announcement_refresh_if_changed(
@@ -387,6 +480,16 @@ class SignupsService:
         game_status = str(getattr(game, "status", "") or "").strip().lower()
         if game_status in _CLOSED_GAME_STATUSES:
             raise ConflictError("Предложение игроков для закрытой игры недоступно")
+
+        community_settings = getattr(community, "settings", None) or {}
+        max_suggested = parse_int_or_default(
+            community_settings.get("max_suggested_players"),
+            0,
+        )
+        if max_suggested > 0 and hasattr(self.repo, "count_suggested_signups"):
+            current_suggested = await self.repo.count_suggested_signups(game.id)
+            if current_suggested >= max_suggested:
+                raise ConflictError("Достигнут лимит предложенных игроков (+1) на игру")
 
         suggester = await self._resolve_and_sync_player(
             community_id=community.id,
@@ -466,11 +569,19 @@ class SignupsService:
         if existing:
             raise ConflictError("Игрок уже присутствует в списке этой игры")
 
+        require_approval = bool(community_settings.get("require_guest_approval", False))
+        target_status = (
+            SignupStatus.PENDING_APPROVAL.value
+            if require_approval and hasattr(SignupStatus, "PENDING_APPROVAL")
+            else SignupStatus.SUGGESTED.value
+        )
+
         await self._create_signup_with_status(
             game_id=game.id,
             community_id=community.id,
             player_id=target_player.id,
-            target_status=SignupStatus.SUGGESTED.value,
+            target_status=target_status,
+            signup_kind=SignupKind.GUEST_PLUS_ONE.value,
             suggested_by_player_id=suggester.id,
         )
         await self.notifier.enqueue_outbox_event(
@@ -522,78 +633,53 @@ class SignupsService:
             player.id,
             for_update=True,
         )
+        if existing is None:
+            await self.session.commit()
+            return
+
+        if getattr(existing, "signup_kind", None) == SignupKind.GUEST_PLUS_ONE.value:
+            raise ForbiddenError("Независимый +1 может отменить или удалить только администратор")
+
         existing_status = getattr(existing, "signup_status", None)
         was_confirmed = existing_status == SignupStatus.CONFIRMED.value
         payment_status = str(getattr(existing, "payment_status", "") or "").lower()
-        was_paid = payment_status in {"approved", "paid"}
+        was_paid = payment_status in {"approved", "paid", "deposit"}
 
         now_utc = datetime.now(timezone.utc)
-        is_late = was_confirmed and await self._is_late_cancel(game, now_utc)
+        await self.repo.cancel_signup(game.id, player.id)
 
-        await self.repo.cancel_signup(
-            game.id,
-            player.id,
-            late_cancel_penalty=is_late,
-        )
-
-        if existing is not None:
-            signup_id = getattr(existing, "id", None)
-            try:
-                async with self.session.begin_nested():
-                    await self.session.execute(
-                        text("""
-                            UPDATE public.game_signups
-                            SET
-                                cancelled_at = :cancelled_at,
-                                late_cancel = :late_cancel,
-                                refund_resolution = CASE
-                                    WHEN :was_paid THEN 'pending'::public.refund_resolution_type
-                                    ELSE refund_resolution
-                                END,
-                                payment_status = CASE
-                                    WHEN :was_paid THEN :refund_pending::public.payment_status
-                                    ELSE payment_status
-                                END
-                            WHERE id = :signup_id
-                        """),
-                        {
-                            "signup_id": signup_id,
-                            "cancelled_at": now_utc,
-                            "late_cancel": is_late,
-                            "was_paid": was_paid,
-                            "refund_pending": PaymentStatus.REFUND_PENDING.value,
-                        },
-                    )
-            except Exception:
-                logger.debug(
-                    "Доп. поля отмены отсутствуют в public.game_signups, пропускаем",
-                    exc_info=True,
+        signup_id = getattr(existing, "id", None)
+        try:
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    text("""
+                        UPDATE public.game_signups
+                        SET
+                            cancelled_at = :cancelled_at,
+                            late_cancel = false,
+                            payment_due_at = NULL,
+                            promo_response_due_at = NULL,
+                            refund_resolution = CASE
+                                WHEN :was_paid THEN 'pending'::public.refund_resolution_type
+                                ELSE refund_resolution
+                            END,
+                            payment_status = CASE
+                                WHEN :was_paid THEN :refund_pending::public.payment_status
+                                ELSE payment_status
+                            END
+                        WHERE id = :signup_id
+                    """),
+                    {
+                        "signup_id": signup_id,
+                        "cancelled_at": now_utc,
+                        "was_paid": was_paid,
+                        "refund_pending": PaymentStatus.REFUND_PENDING.value,
+                    },
                 )
-
-        if is_late:
-            try:
-                async with self.session.begin_nested():
-                    await self.session.execute(
-                        text("""
-                            UPDATE public.players
-                            SET late_cancels_count = late_cancels_count + 1
-                            WHERE id = :player_id
-                        """),
-                        {"player_id": player.id},
-                    )
-            except Exception:
-                logger.debug(
-                    "Колонка late_cancels_count отсутствует в public.players, пропускаем",
-                    exc_info=True,
-                )
-            mention = format_user_mention(
-                tg_user_id=tg_user_id,
-                username=telegram_username,
-                display_name=display_name,
-            )
-            await self.notifier.notify_admins_dm(
-                community_id=community.id,
-                text_html=f"⚠️ Поздняя отмена записи: {mention}.",
+        except Exception:
+            logger.debug(
+                "Доп. поля отмены отсутствуют в public.game_signups, пропускаем",
+                exc_info=True,
             )
 
         if was_paid:
@@ -603,8 +689,7 @@ class SignupsService:
                 payload={
                     "game_id": str(game.id),
                     "player_id": str(player.id),
-                    "signup_id": str(getattr(existing, "id", "")),
-                    "late_cancel": is_late,
+                    "signup_id": str(signup_id or ""),
                 },
             )
 
@@ -694,11 +779,15 @@ class SignupsService:
         game_id: UUID,
         signup_id: UUID,
         payment_status: str,
+        payment_due_at: datetime | None = None,
+        clear_due_at: bool = False,
         actor_tg_user_id: int | None = None,
     ) -> None:
         return await self.payment_service.change_payment_status(
             game_id=game_id,
             signup_id=signup_id,
             payment_status=payment_status,
+            payment_due_at=payment_due_at,
+            clear_due_at=clear_due_at,
             actor_tg_user_id=actor_tg_user_id,
         )

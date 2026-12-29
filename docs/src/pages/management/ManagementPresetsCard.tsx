@@ -40,6 +40,7 @@ interface ManagementPresetsCardProps {
   presetRaw: Record<string, unknown> | null;
   presets: Array<Record<string, unknown>>;
   venues?: PresetVenueOption[];
+  venuesLoading?: boolean;
   presetsLoading: boolean;
   onSelectPreset: (preset: Record<string, unknown>) => void;
   onSavePreset: (payload: PresetSavePayload) => Promise<void>;
@@ -81,6 +82,13 @@ function readPresetField(
     }
   }
   return fallback;
+}
+
+function readPresetId(preset: Record<string, unknown>): string | null {
+  const raw = preset.id ?? preset.preset_id ?? preset.presetId;
+  if (raw === undefined || raw === null) return null;
+  const normalized = String(raw).trim();
+  return normalized !== "" ? normalized : null;
 }
 
 function readWeekday(preset: Record<string, unknown>): number | null {
@@ -167,6 +175,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
   presetRaw,
   presets,
   venues = [],
+  venuesLoading = false,
   presetsLoading,
   onSelectPreset,
   onSavePreset,
@@ -174,22 +183,25 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
 }) => {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PresetDraft>(EMPTY_PRESET_DRAFT);
 
-  const venueNameById = new Map(venues.map((v) => [v.id, v.name]));
+  const venueNameById = new Map(venues.map((v) => [String(v.id), v.name]));
 
   const openNewEditor = () => {
+    setConfirmDeleteId(null);
     setEditingId(null);
     setDraft({
       ...EMPTY_PRESET_DRAFT,
-      venue_id: venues[0]?.id ?? "",
+      venue_id: venues[0] ? String(venues[0].id) : "",
       is_default: presets.length === 0,
     });
     setEditorOpen(true);
   };
 
   const openEditEditor = (preset: Record<string, unknown>) => {
-    const id = typeof preset.id === "string" ? preset.id : null;
+    setConfirmDeleteId(null);
+    const id = readPresetId(preset);
     const weekday = readWeekday(preset);
     setEditingId(id);
     setDraft({
@@ -260,7 +272,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
 
   const activePresetRecord =
     presetRaw ??
-    presets.find((item) => String(item.id) === String(presetId)) ??
+    presets.find((item) => readPresetId(item) === String(presetId)) ??
     null;
 
   return (
@@ -303,12 +315,10 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
       ) : (
         <div className="d-grid gap-2">
           {presets.map((item, idx) => {
-            const itemId =
-              typeof item.id === "string" && item.id.trim()
-                ? item.id
-                : `preset-${idx}`;
+            const rawId = readPresetId(item);
+            const itemId = rawId ?? `preset-${idx}`;
             const isActive =
-              presetId !== null && String(item.id) === String(presetId);
+              presetId !== null && rawId !== null && rawId === String(presetId);
             const isDefault = Boolean(item.is_default);
             const title = readPresetField(item, ["name", "title"], "Пресет");
             const venueId = readPresetField(
@@ -318,7 +328,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
             );
             const venueLabel =
               venueNameById.get(venueId) ??
-              readPresetField(item, ["venue_name"], venueId);
+              readPresetField(item, ["venue_name"], "");
             const weekday = readWeekday(item);
             const start = readPresetField(
               item,
@@ -389,6 +399,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                         Выбрать
                       </button>
                     )}
+
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-secondary text-light d-inline-flex align-items-center justify-content-center"
@@ -399,6 +410,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                     >
                       <EditIcon />
                     </button>
+
                     {!isDefault && (
                       <button
                         type="button"
@@ -406,7 +418,7 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                         disabled={isLocked}
                         onClick={() =>
                           void onSavePreset({
-                            id: typeof item.id === "string" ? item.id : null,
+                            id: rawId,
                             name: title,
                             venue_id: venueId || null,
                             game_day_weekday: weekday,
@@ -434,18 +446,46 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
                         По умолч.
                       </button>
                     )}
-                    {typeof item.id === "string" && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center"
-                        disabled={isLocked || presets.length <= 1}
-                        aria-label={`Удалить предустановку ${title}`}
-                        title="Удалить"
-                        onClick={() => void onDeletePreset(String(item.id))}
-                      >
-                        <DeleteIcon />
-                      </button>
-                    )}
+
+                    {rawId !== null &&
+                      (confirmDeleteId === rawId ? (
+                        <div className="d-inline-flex align-items-center gap-1">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={isLocked}
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              if (editingId === rawId) {
+                                setEditorOpen(false);
+                                setEditingId(null);
+                              }
+                              void onDeletePreset(rawId);
+                            }}
+                          >
+                            Да
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary text-light"
+                            disabled={isLocked}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Нет
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center"
+                          disabled={isLocked}
+                          aria-label={`Удалить предустановку ${title}`}
+                          title="Удалить"
+                          onClick={() => setConfirmDeleteId(rawId)}
+                        >
+                          <DeleteIcon />
+                        </button>
+                      ))}
                   </div>
                 )}
               </div>
@@ -476,34 +516,27 @@ export const ManagementPresetsCard: React.FC<ManagementPresetsCardProps> = ({
           <div className="row g-2">
             <div className="col-6">
               <label className="form-label small mb-1">Площадка</label>
-              {venues.length > 0 ? (
-                <select
-                  className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
-                  value={draft.venue_id}
-                  disabled={isLocked}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, venue_id: e.target.value }))
-                  }
-                >
-                  <option value="">Не выбрана</option>
-                  {venues.map((venue) => (
-                    <option key={venue.id} value={venue.id}>
-                      {venue.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  placeholder="ID площадки"
-                  className="form-control form-control-sm bg-body-tertiary text-light border-secondary"
-                  value={draft.venue_id}
-                  disabled={isLocked}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, venue_id: e.target.value }))
-                  }
-                />
-              )}
+              <select
+                className="form-select form-select-sm bg-body-tertiary text-light border-secondary"
+                value={draft.venue_id}
+                disabled={isLocked || venuesLoading}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, venue_id: e.target.value }))
+                }
+              >
+                <option value="">
+                  {venuesLoading
+                    ? "Загрузка площадок..."
+                    : venues.length === 0
+                      ? "Нет площадок в группе"
+                      : "Не выбрана"}
+                </option>
+                {venues.map((venue) => (
+                  <option key={venue.id} value={String(venue.id)}>
+                    {venue.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="col-6">

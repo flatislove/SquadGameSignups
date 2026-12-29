@@ -7,6 +7,8 @@ import {
 import {
   DEFAULT_CUSTOM_STRATEGY,
   type CustomStrategySettings,
+  type PaymentEnforcementMode,
+  type ReserveSkipBehavior,
   type SettingsFormState,
   type SignupStrategyPreset,
 } from "./ManagementSettingsPage.types";
@@ -54,6 +56,38 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function parseNonNegativeNumber(raw: unknown, fallback: number): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(0, raw);
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, parsed);
+    }
+  }
+  return fallback;
+}
+
+function parsePaymentEnforcement(raw: unknown): PaymentEnforcementMode {
+  if (
+    raw === "none" ||
+    raw === "soft_priority" ||
+    raw === "move_to_reserve" ||
+    raw === "remove_and_promote"
+  ) {
+    return raw;
+  }
+  return "none";
+}
+
+function parseReserveSkipBehavior(raw: unknown): ReserveSkipBehavior {
+  if (raw === "stay_first" || raw === "move_to_end" || raw === "drop") {
+    return raw;
+  }
+  return "move_to_end";
+}
+
 function resolvePresetsCollectionUrl(
   effectiveBaseUrl: string | undefined,
   communityId: string
@@ -98,18 +132,14 @@ function parseSavedStrategies(raw: unknown): SavedGroupStrategy[] {
         "boolean"
           ? Boolean(rec.memberPriorityEnabled ?? rec.member_priority_enabled)
           : customStrategy.prioritize_members,
-      memberPriorityWindowHours:
-        typeof (rec.memberPriorityWindowHours ??
-          rec.member_priority_window_hours) === "number"
-          ? Number(
-              rec.memberPriorityWindowHours ?? rec.member_priority_window_hours
-            )
-          : 24,
-      signupDeadlineHours:
-        typeof (rec.signupDeadlineHours ?? rec.signup_deadline_hours) ===
-        "number"
-          ? Number(rec.signupDeadlineHours ?? rec.signup_deadline_hours)
-          : 2,
+      memberPriorityWindowHours: parseNonNegativeNumber(
+        rec.memberPriorityWindowHours ?? rec.member_priority_window_hours,
+        24
+      ),
+      signupDeadlineHours: parseNonNegativeNumber(
+        rec.signupDeadlineHours ?? rec.signup_deadline_hours,
+        2
+      ),
     });
   }
   return result;
@@ -160,6 +190,11 @@ export function useManagementSettings({
     memberPriorityEnabled: true,
     memberPriorityWindowHours: 24,
     signupDeadlineHours: 2,
+    wildcardSlotsDefault: 0,
+    wildcardReleaseHours: 6,
+    paymentEnforcement: "none",
+    paymentDeadlineHours: 12,
+    reserveSkipBehavior: "move_to_end",
     auto_reserve: true,
     auto_promote_from_reserve: true,
     use_scoreboard: getInitialUseScoreboard(community),
@@ -191,7 +226,9 @@ export function useManagementSettings({
     currentCommunity: UserCommunity
   ) => {
     setPresetRaw(data);
-    setPresetId(typeof data.id === "string" ? data.id : null);
+    setPresetId(
+      data.id !== undefined && data.id !== null ? String(data.id) : null
+    );
 
     const settingsObj = asRecord(data.settings) ?? {};
     const loadedAutoReserve =
@@ -230,7 +267,8 @@ export function useManagementSettings({
       loadedUseScoreboard,
       loadedStrategy,
       loadedCustom,
-      false
+      false,
+      activeId
     );
 
     setForm({
@@ -242,20 +280,34 @@ export function useManagementSettings({
           : typeof settingsObj.member_priority_enabled === "boolean"
             ? settingsObj.member_priority_enabled
             : true,
-      memberPriorityWindowHours:
-        typeof settingsObj.member_priority_window_hours === "number" &&
-        Number.isFinite(settingsObj.member_priority_window_hours)
-          ? settingsObj.member_priority_window_hours
-          : 24,
-      signupDeadlineHours:
-        typeof settingsObj.signup_deadline_hours === "number" &&
-        Number.isFinite(settingsObj.signup_deadline_hours)
-          ? settingsObj.signup_deadline_hours
-          : 2,
+      memberPriorityWindowHours: parseNonNegativeNumber(
+        settingsObj.member_priority_window_hours,
+        24
+      ),
+      signupDeadlineHours: parseNonNegativeNumber(
+        settingsObj.signup_deadline_hours,
+        2
+      ),
+      wildcardSlotsDefault: parseNonNegativeNumber(
+        settingsObj.wildcard_slots_default,
+        0
+      ),
+      wildcardReleaseHours: parseNonNegativeNumber(
+        settingsObj.wildcard_release_hours,
+        6
+      ),
+      paymentEnforcement: parsePaymentEnforcement(
+        settingsObj.payment_enforcement
+      ),
+      paymentDeadlineHours: parseNonNegativeNumber(
+        settingsObj.payment_deadline_hours,
+        12
+      ),
+      reserveSkipBehavior: parseReserveSkipBehavior(
+        settingsObj.reserve_skip_behavior
+      ),
       auto_reserve: loadedAutoReserve,
-      auto_promote_from_reserve: loadedAutoReserve
-        ? loadedAutoPromote
-        : false,
+      auto_promote_from_reserve: loadedAutoReserve ? loadedAutoPromote : false,
       use_scoreboard: loadedUseScoreboard,
       update_score_from_actions:
         typeof settingsObj.update_score_from_actions === "boolean"
@@ -475,6 +527,11 @@ export function useManagementSettings({
       member_priority_enabled: effectiveMemberPriority,
       member_priority_window_hours: form.memberPriorityWindowHours,
       signup_deadline_hours: form.signupDeadlineHours,
+      wildcard_slots_default: form.wildcardSlotsDefault,
+      wildcard_release_hours: form.wildcardReleaseHours,
+      payment_enforcement: form.paymentEnforcement,
+      payment_deadline_hours: form.paymentDeadlineHours,
+      reserve_skip_behavior: form.reserveSkipBehavior,
       auto_reserve: form.auto_reserve,
       auto_promote_from_reserve: effectiveAutoPromote,
       use_scoreboard: form.use_scoreboard,
@@ -512,6 +569,7 @@ export function useManagementSettings({
         community_id: communityId,
         name: payload.name,
         venue_id: payload.venue_id,
+        default_venue_id: payload.venue_id,
         game_day_weekday: payload.game_day_weekday,
         default_player_limit: payload.default_player_limit,
         default_entry_fee: payload.default_entry_fee,
@@ -542,8 +600,17 @@ export function useManagementSettings({
       }
 
       const saved = asRecord(await parseJsonSafe(res)) ?? presetBody;
-      const savedId = typeof saved.id === "string" ? saved.id : payload.id;
-      const normalizedSaved = { ...saved, id: savedId ?? saved.id };
+      const savedId =
+        saved.id !== undefined && saved.id !== null
+          ? String(saved.id)
+          : payload.id;
+      const normalizedSaved = {
+        ...saved,
+        id: savedId ?? saved.id,
+        venue_id: saved.venue_id ?? saved.default_venue_id ?? payload.venue_id,
+        default_venue_id:
+          saved.default_venue_id ?? saved.venue_id ?? payload.venue_id,
+      };
 
       setPresets((prev) => {
         const mapped = prev.map((item) => {
@@ -563,6 +630,14 @@ export function useManagementSettings({
 
       setPresetRaw(normalizedSaved);
       setPresetId(savedId ?? null);
+      syncScoreboardLocalStorage(
+        communityId,
+        form.use_scoreboard,
+        form.signupStrategy,
+        form.customStrategy,
+        true,
+        activeSavedStrategyId
+      );
 
       try {
         await queryClient.invalidateQueries({ queryKey: ["communities"] });
@@ -613,15 +688,17 @@ export function useManagementSettings({
       );
       setPresets(remaining);
 
-      if (presetId === targetPresetId) {
+      if (presetId !== null && String(presetId) === String(targetPresetId)) {
         const nextPreset =
           remaining.find((item) => Boolean(item.is_default)) ??
           remaining[0] ??
           null;
-        setPresetRaw(nextPreset);
-        setPresetId(
-          nextPreset && typeof nextPreset.id === "string" ? nextPreset.id : null
-        );
+        if (nextPreset) {
+          applyPresetData(nextPreset, community);
+        } else {
+          setPresetRaw(null);
+          setPresetId(null);
+        }
       }
 
       try {
@@ -656,8 +733,13 @@ export function useManagementSettings({
     try {
       const basePreset = presetRaw ?? {};
       const resolvedPresetId =
-        presetId ?? (typeof basePreset.id === "string" ? basePreset.id : null);
+        presetId ??
+        (basePreset.id !== undefined && basePreset.id !== null
+          ? String(basePreset.id)
+          : null);
       const mergedSettings = buildMergedSettings(basePreset);
+      const resolvedVenueId =
+        basePreset.venue_id ?? basePreset.default_venue_id ?? null;
 
       const presetPayload = {
         id: resolvedPresetId,
@@ -666,7 +748,8 @@ export function useManagementSettings({
           typeof basePreset.name === "string"
             ? basePreset.name
             : "Основной пресет",
-        venue_id: basePreset.venue_id ?? null,
+        venue_id: resolvedVenueId,
+        default_venue_id: resolvedVenueId,
         default_player_limit: Number(basePreset.default_player_limit ?? 18),
         default_entry_fee: Number(basePreset.default_entry_fee ?? 0),
         default_start_time: String(basePreset.default_start_time ?? "19:00"),
@@ -699,7 +782,9 @@ export function useManagementSettings({
 
       const savedPreset = asRecord(await parseJsonSafe(presetRes)) ?? {};
       const resolvedSavedId =
-        typeof savedPreset.id === "string" ? savedPreset.id : resolvedPresetId;
+        savedPreset.id !== undefined && savedPreset.id !== null
+          ? String(savedPreset.id)
+          : resolvedPresetId;
       if (resolvedSavedId) {
         setPresetId(resolvedSavedId);
       }
@@ -747,7 +832,8 @@ export function useManagementSettings({
         form.use_scoreboard,
         form.signupStrategy,
         form.customStrategy,
-        true
+        true,
+        activeSavedStrategyId
       );
       try {
         await queryClient.invalidateQueries({ queryKey: ["communities"] });

@@ -3,6 +3,7 @@ import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
 import { useSignupSession } from "../../app/providers";
+import { fetchVenues, type Venue } from "../../features/venues/venues.api";
 import {
   ACCENT_COLOR,
   PRIMARY_BTN_STYLE,
@@ -10,7 +11,11 @@ import {
   ensureRussoOneFontLoaded,
 } from "../../pages/live_match/matchPage.types";
 import type { ManagementSettingsPageProps } from "./ManagementSettingsPage.types";
-import { ManagementPresetsCard } from "./ManagementPresetsCard";
+import {
+  ManagementPresetsCard,
+  type PresetVenueOption,
+} from "./ManagementPresetsCard";
+import { resolveAuthToken } from "./managementSettings.storage";
 import { useManagementSettings } from "./useManagementSettings";
 
 export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
@@ -57,8 +62,47 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     isManager,
   });
 
+  const [venues, setVenues] = useState<PresetVenueOption[]>([]);
+  const [venuesLoading, setVenuesLoading] = useState<boolean>(false);
   const [strategyName, setStrategyName] = useState("");
   const [selectedStrategyId, setSelectedStrategyId] = useState("");
+
+  useEffect(() => {
+    if (!communityId) {
+      setVenues([]);
+      return;
+    }
+    let cancelled = false;
+
+    const loadVenues = async () => {
+      setVenuesLoading(true);
+      try {
+        const authToken = resolveAuthToken(token);
+        const list: Venue[] = await fetchVenues(communityId, authToken);
+        if (cancelled) return;
+        const activeOptions = list
+          .filter((venue) => venue.is_active !== false)
+          .map((venue) => ({
+            id: String(venue.id),
+            name: venue.name,
+          }));
+        setVenues(activeOptions);
+      } catch {
+        if (!cancelled) {
+          setVenues([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setVenuesLoading(false);
+        }
+      }
+    };
+
+    void loadVenues();
+    return () => {
+      cancelled = true;
+    };
+  }, [communityId, token, effectiveBaseUrl]);
 
   const isLocked = !isManager || loading || saving || presetsSaving;
 
@@ -121,6 +165,8 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
             presetId={presetId}
             presetRaw={presetRaw}
             presets={presets}
+            venues={venues}
+            venuesLoading={venuesLoading}
             presetsLoading={presetsLoading}
             onSelectPreset={selectPreset}
             onSavePreset={savePreset}

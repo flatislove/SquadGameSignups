@@ -49,7 +49,8 @@ export function resolveDefaultPresetUrl(
   communityId: string
 ): string {
   const cleanBase = (baseUrl ?? "").trim().replace(/\/+$/, "");
-  const encodedId = encodeURIComponent(communityId.trim());
+  const cleanId = communityId.trim();
+  const encodedId = encodeURIComponent(cleanId);
   const path = `/communities/${encodedId}/presets/default`;
   const hasApiInBase = /\/api$/i.test(cleanBase);
   const normalizedPath = hasApiInBase ? path : `/api${path}`;
@@ -112,7 +113,7 @@ export function parseStrategy(raw: unknown): SignupStrategyPreset {
 }
 
 export function parseCustomStrategy(raw: unknown): CustomStrategyConfig {
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ...DEFAULT_CUSTOM_STRATEGY };
   }
   const obj = raw as Record<string, unknown>;
@@ -133,6 +134,10 @@ export function parseCustomStrategy(raw: unknown): CustomStrategyConfig {
       typeof obj.suggested_enter_main_if_earlier === "boolean"
         ? obj.suggested_enter_main_if_earlier
         : DEFAULT_CUSTOM_STRATEGY.suggested_enter_main_if_earlier,
+    require_guest_approval:
+      typeof obj.require_guest_approval === "boolean"
+        ? obj.require_guest_approval
+        : DEFAULT_CUSTOM_STRATEGY.require_guest_approval,
     promote_order:
       obj.promote_order === "priority" ? "priority" : "fifo",
     overflow_target:

@@ -4,7 +4,6 @@ import { isManagerRole } from "../shared/community-role";
 import { SubScreen } from "../components/SubScreen";
 import { SettingsParticipantsPage } from "./settings/SettingsParticipantsPage";
 import { SettingsVenuesPage } from "./settings/SettingsVenuesPage";
-import { SettingsDataPage } from "./settings/SettingsDataPage";
 import { SettingsActivityPage } from "./settings/SettingsActivityPage";
 import {
   DARK_INK_COLOR,
@@ -12,7 +11,7 @@ import {
   ensureRussoOneFontLoaded,
 } from "./live_match/matchPage.types";
 
-type SettingsSection = "participants" | "venues" | "activities" | "data";
+type SettingsSection = "participants" | "venues" | "activities";
 
 interface SettingsPageProps {
   community: UserCommunity;
@@ -75,26 +74,6 @@ const ActivitiesIcon: React.FC = () => (
     aria-hidden="true"
   >
     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-  </svg>
-);
-
-const DataIcon: React.FC = () => (
-  <svg
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2.6"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className="flex-shrink-0"
-    style={{ color: DARK_INK_COLOR }}
-    aria-hidden="true"
-  >
-    <ellipse cx="12" cy="5" rx="9" ry="3" />
-    <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
-    <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
   </svg>
 );
 
@@ -164,15 +143,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       />
     );
   }
-  if (section === "data") {
-    return (
-      <SettingsDataPage
-        community={community}
-        apiBaseUrl={apiBaseUrl}
-        onBack={() => setSection(null)}
-      />
-    );
-  }
 
   const sectionItems: Array<{
     key: SettingsSection;
@@ -182,7 +152,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { key: "participants", label: "Участники", icon: <ParticipantsIcon /> },
     { key: "venues", label: "Площадки", icon: <VenuesIcon /> },
     { key: "activities", label: "Активности", icon: <ActivitiesIcon /> },
-    { key: "data", label: "Данные", icon: <DataIcon /> },
   ];
 
   return (

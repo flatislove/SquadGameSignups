@@ -6,6 +6,7 @@ import {
 } from "../../features/communities/communities.api";
 import {
   DEFAULT_CUSTOM_STRATEGY,
+  type CustomStrategySettings,
   type SettingsFormState,
   type SignupStrategyPreset,
 } from "./ManagementSettingsPage.types";
@@ -18,6 +19,15 @@ import {
   resolveDefaultPresetUrl,
   syncScoreboardLocalStorage,
 } from "./managementSettings.storage";
+
+export interface SavedGroupStrategy {
+  id: string;
+  name: string;
+  customStrategy: CustomStrategySettings;
+  memberPriorityEnabled: boolean;
+  memberPriorityWindowHours: number;
+  signupDeadlineHours: number;
+}
 
 interface UseManagementSettingsParams {
   community: UserCommunity;
@@ -62,6 +72,79 @@ function resolvePresetItemUrl(
   return `${resolvePresetsCollectionUrl(effectiveBaseUrl, communityId)}/${encodeURIComponent(presetId)}`;
 }
 
+function getSavedStrategiesStorageKey(communityId: string): string {
+  return `squadgame_saved_strategies_${communityId}`;
+}
+
+function parseSavedStrategies(raw: unknown): SavedGroupStrategy[] {
+  if (!Array.isArray(raw)) return [];
+  const result: SavedGroupStrategy[] = [];
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id : null;
+    const name =
+      typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : null;
+    if (!id || !name) continue;
+    const customStrategy = parseCustomStrategy(
+      rec.customStrategy ?? rec.custom_strategy
+    );
+    result.push({
+      id,
+      name,
+      customStrategy,
+      memberPriorityEnabled:
+        typeof (rec.memberPriorityEnabled ?? rec.member_priority_enabled) ===
+        "boolean"
+          ? Boolean(rec.memberPriorityEnabled ?? rec.member_priority_enabled)
+          : customStrategy.prioritize_members,
+      memberPriorityWindowHours:
+        typeof (rec.memberPriorityWindowHours ??
+          rec.member_priority_window_hours) === "number"
+          ? Number(
+              rec.memberPriorityWindowHours ?? rec.member_priority_window_hours
+            )
+          : 24,
+      signupDeadlineHours:
+        typeof (rec.signupDeadlineHours ?? rec.signup_deadline_hours) ===
+        "number"
+          ? Number(rec.signupDeadlineHours ?? rec.signup_deadline_hours)
+          : 2,
+    });
+  }
+  return result;
+}
+
+function readSavedStrategiesLocalStorage(
+  communityId: string
+): SavedGroupStrategy[] {
+  if (!communityId || typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(
+      getSavedStrategiesStorageKey(communityId)
+    );
+    if (!raw) return [];
+    return parseSavedStrategies(JSON.parse(raw) as unknown);
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedStrategiesLocalStorage(
+  communityId: string,
+  strategies: SavedGroupStrategy[]
+): void {
+  if (!communityId || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      getSavedStrategiesStorageKey(communityId),
+      JSON.stringify(strategies)
+    );
+  } catch {
+    // Игнорируем ошибки квоты/приватного режима
+  }
+}
+
 export function useManagementSettings({
   community,
   communityId,
@@ -92,6 +175,12 @@ export function useManagementSettings({
   const [presets, setPresets] = useState<Array<Record<string, unknown>>>([]);
   const [presetsLoading, setPresetsLoading] = useState<boolean>(false);
   const [presetsSaving, setPresetsSaving] = useState<boolean>(false);
+  const [savedStrategies, setSavedStrategies] = useState<SavedGroupStrategy[]>(
+    () => readSavedStrategiesLocalStorage(communityId)
+  );
+  const [activeSavedStrategyId, setActiveSavedStrategyId] = useState<
+    string | null
+  >(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +211,19 @@ export function useManagementSettings({
 
     const loadedStrategy = parseStrategy(settingsObj.signup_strategy);
     const loadedCustom = parseCustomStrategy(settingsObj.custom_strategy);
+
+    const remoteStrategies = parseSavedStrategies(settingsObj.saved_strategies);
+    const localStrategies = readSavedStrategiesLocalStorage(communityId);
+    const mergedStrategies =
+      remoteStrategies.length > 0 ? remoteStrategies : localStrategies;
+    setSavedStrategies(mergedStrategies);
+    writeSavedStrategiesLocalStorage(communityId, mergedStrategies);
+
+    const activeId =
+      typeof settingsObj.active_strategy_id === "string"
+        ? settingsObj.active_strategy_id
+        : null;
+    setActiveSavedStrategyId(activeId);
 
     syncScoreboardLocalStorage(
       communityId,
@@ -174,6 +276,8 @@ export function useManagementSettings({
     setPresetId(null);
     setPresetRaw(null);
     setPresets([]);
+    setActiveSavedStrategyId(null);
+    setSavedStrategies(readSavedStrategiesLocalStorage(communityId));
     setError(null);
     setSavedMessage(null);
     setForm((prev) => ({
@@ -301,6 +405,51 @@ export function useManagementSettings({
     }));
   };
 
+  const saveStrategyToGroup = (name: string): SavedGroupStrategy | null => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Введите название стратегии");
+      return null;
+    }
+    setError(null);
+    const id = `strategy_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const entry: SavedGroupStrategy = {
+      id,
+      name: trimmed,
+      customStrategy: { ...form.customStrategy },
+      memberPriorityEnabled: form.customStrategy.prioritize_members,
+      memberPriorityWindowHours: form.memberPriorityWindowHours,
+      signupDeadlineHours: form.signupDeadlineHours,
+    };
+    const next = [...savedStrategies, entry];
+    setSavedStrategies(next);
+    setActiveSavedStrategyId(id);
+    writeSavedStrategiesLocalStorage(communityId, next);
+    setForm((prev) => ({
+      ...prev,
+      signupStrategy: "custom",
+      memberPriorityEnabled: prev.customStrategy.prioritize_members,
+    }));
+    setSavedMessage(`Стратегия «${trimmed}» сохранена`);
+    return entry;
+  };
+
+  const applySavedStrategy = (strategyId: string) => {
+    const found = savedStrategies.find((item) => item.id === strategyId);
+    if (!found) return;
+    setError(null);
+    setActiveSavedStrategyId(found.id);
+    setForm((prev) => ({
+      ...prev,
+      signupStrategy: "custom",
+      customStrategy: { ...found.customStrategy },
+      memberPriorityEnabled: found.customStrategy.prioritize_members,
+      memberPriorityWindowHours: found.memberPriorityWindowHours,
+      signupDeadlineHours: found.signupDeadlineHours,
+    }));
+    setSavedMessage(`Применена стратегия «${found.name}»`);
+  };
+
   const selectPreset = (preset: Record<string, unknown>) => {
     setError(null);
     setSavedMessage(null);
@@ -321,6 +470,8 @@ export function useManagementSettings({
       ...(asRecord(basePreset.settings) ?? {}),
       signup_strategy: form.signupStrategy,
       custom_strategy: form.customStrategy,
+      saved_strategies: savedStrategies,
+      active_strategy_id: activeSavedStrategyId,
       member_priority_enabled: effectiveMemberPriority,
       member_priority_window_hours: form.memberPriorityWindowHours,
       signup_deadline_hours: form.signupDeadlineHours,
@@ -360,6 +511,8 @@ export function useManagementSettings({
         id: payload.id,
         community_id: communityId,
         name: payload.name,
+        venue_id: payload.venue_id,
+        game_day_weekday: payload.game_day_weekday,
         default_player_limit: payload.default_player_limit,
         default_entry_fee: payload.default_entry_fee,
         default_start_time: payload.default_start_time,
@@ -513,6 +666,7 @@ export function useManagementSettings({
           typeof basePreset.name === "string"
             ? basePreset.name
             : "Основной пресет",
+        venue_id: basePreset.venue_id ?? null,
         default_player_limit: Number(basePreset.default_player_limit ?? 18),
         default_entry_fee: Number(basePreset.default_entry_fee ?? 0),
         default_start_time: String(basePreset.default_start_time ?? "19:00"),
@@ -618,6 +772,8 @@ export function useManagementSettings({
     presets,
     presetsLoading,
     presetsSaving,
+    savedStrategies,
+    activeSavedStrategyId,
     loading,
     saving,
     error,
@@ -627,6 +783,8 @@ export function useManagementSettings({
     selectPreset,
     savePreset,
     deletePreset,
+    saveStrategyToGroup,
+    applySavedStrategy,
     saveSettings,
   };
 }

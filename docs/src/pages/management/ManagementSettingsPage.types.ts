@@ -21,6 +21,8 @@ export interface CustomStrategyConfig {
   enforce_role_balance: boolean;
 }
 
+export type CustomStrategySettings = CustomStrategyConfig;
+
 export interface SettingsFormState {
   signupStrategy: SignupStrategyPreset;
   customStrategy: CustomStrategyConfig;

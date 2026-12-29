@@ -61,7 +61,8 @@ export function syncScoreboardLocalStorage(
   useScoreboard: boolean,
   strategy: SignupStrategyPreset,
   customStrategy: CustomStrategyConfig,
-  notify = true
+  notify = true,
+  activeStrategyId: string | null = null
 ): void {
   if (typeof window === "undefined" || !targetCommunityId) return;
   const storageKey = `community_settings_${targetCommunityId}`;
@@ -76,15 +77,19 @@ export function syncScoreboardLocalStorage(
     }
     const prevCustom = JSON.stringify(prev.customStrategy ?? null);
     const nextCustom = JSON.stringify(customStrategy);
+    const prevActiveId =
+      typeof prev.activeStrategyId === "string" ? prev.activeStrategyId : null;
     const changed =
       prev.scoreboardEnabled !== useScoreboard ||
       prev.signupStrategy !== strategy ||
-      prevCustom !== nextCustom;
+      prevCustom !== nextCustom ||
+      prevActiveId !== activeStrategyId;
     const next = {
       ...prev,
       scoreboardEnabled: useScoreboard,
       signupStrategy: strategy,
       customStrategy,
+      activeStrategyId,
     };
     window.localStorage.setItem(storageKey, JSON.stringify(next));
     if (notify && changed) {

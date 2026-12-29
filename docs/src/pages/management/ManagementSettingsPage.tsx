@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { isManagerRole } from "../../shared/community-role";
 import { SubScreen } from "../../components/SubScreen";
 import { getSelectedCommunityId } from "../../features/auth/session-store";
@@ -36,15 +36,18 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     presets,
     presetsLoading,
     presetsSaving,
+    savedStrategies,
+    activeSavedStrategyId,
     loading,
     saving,
     error,
     savedMessage,
-    handleStrategySelect,
     handleAutoReserveChange,
     selectPreset,
     savePreset,
     deletePreset,
+    saveStrategyToGroup,
+    applySavedStrategy,
     saveSettings,
   } = useManagementSettings({
     community,
@@ -54,7 +57,24 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
     isManager,
   });
 
+  const [strategyName, setStrategyName] = useState("");
+  const [selectedStrategyId, setSelectedStrategyId] = useState("");
+
   const isLocked = !isManager || loading || saving || presetsSaving;
+
+  const handleSaveStrategy = () => {
+    if (isLocked) return;
+    const saved = saveStrategyToGroup(strategyName);
+    if (saved) {
+      setSelectedStrategyId(saved.id);
+      setStrategyName("");
+    }
+  };
+
+  const handleApplySelectedStrategy = () => {
+    if (isLocked || !selectedStrategyId) return;
+    applySavedStrategy(selectedStrategyId);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,242 +135,258 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
               Запись, приоритет и резерв
             </div>
 
-            <div className="d-grid gap-2 mb-3">
-              <div className="small text-body-secondary">Стратегия записи</div>
-              <div
-                className="btn-group w-100"
-                role="group"
-                aria-label="Стратегия записи"
-              >
-                <button
-                  type="button"
-                  disabled={isLocked}
-                  className={`btn btn-sm ${
-                    form.signupStrategy === "fifo"
-                      ? "btn-primary"
-                      : "btn-outline-secondary text-light"
-                  }`}
-                  onClick={() => handleStrategySelect("fifo")}
+            <div className="border border-secondary-subtle rounded-2 p-2 mb-3 d-grid gap-2 bg-dark bg-opacity-50">
+              <div>
+                <label
+                  htmlFor="strategy-name-input"
+                  className="form-label small mb-1"
                 >
-                  Живая очередь
-                </button>
-                <button
-                  type="button"
-                  disabled={isLocked}
-                  className={`btn btn-sm ${
-                    form.signupStrategy === "members_first"
-                      ? "btn-primary"
-                      : "btn-outline-secondary text-light"
-                  }`}
-                  onClick={() => handleStrategySelect("members_first")}
-                >
-                  Свои первыми
-                </button>
-                <button
-                  type="button"
-                  disabled={isLocked}
-                  className={`btn btn-sm ${
-                    form.signupStrategy === "custom"
-                      ? "btn-primary"
-                      : "btn-outline-secondary text-light"
-                  }`}
-                  onClick={() => handleStrategySelect("custom")}
-                >
-                  Кастом
-                </button>
+                  Название стратегии группы
+                </label>
+                <div className="input-group input-group-sm">
+                  <input
+                    id="strategy-name-input"
+                    type="text"
+                    className="form-control bg-body-tertiary text-light border-secondary"
+                    placeholder="Например: Основа + оплата"
+                    value={strategyName}
+                    disabled={isLocked}
+                    onChange={(e) => setStrategyName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline-light"
+                    disabled={isLocked}
+                    onClick={handleSaveStrategy}
+                  >
+                    Сохранить стратегию
+                  </button>
+                </div>
               </div>
 
-              <div className="small text-body-secondary">
-                {form.signupStrategy === "fifo" &&
-                  "Без приоритетов: кто раньше записался (включая предложенных), тот в основе."}
-                {form.signupStrategy === "members_first" &&
-                  "Участники группы имеют приоритет над игроками не из группы."}
-                {form.signupStrategy === "custom" &&
-                  "Гибкие правила распределения в основу, резерв и промоута."}
+              <div className="form-check form-switch m-0">
+                <input
+                  id="custom-prioritize-members"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={isLocked}
+                  checked={form.customStrategy.prioritize_members}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      memberPriorityEnabled: e.target.checked,
+                      customStrategy: {
+                        ...prev.customStrategy,
+                        prioritize_members: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <label
+                  htmlFor="custom-prioritize-members"
+                  className="form-check-label small"
+                >
+                  Приоритет участникам группы
+                </label>
+              </div>
+
+              <div className="form-check form-switch m-0">
+                <input
+                  id="custom-prioritize-paid"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={isLocked}
+                  checked={form.customStrategy.prioritize_paid_or_deposit}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      customStrategy: {
+                        ...prev.customStrategy,
+                        prioritize_paid_or_deposit: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <label
+                  htmlFor="custom-prioritize-paid"
+                  className="form-check-label small"
+                >
+                  Выше при оплате или депозите от суммы взноса
+                </label>
+              </div>
+
+              <div className="form-check form-switch m-0">
+                <input
+                  id="custom-penalize-late"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={isLocked}
+                  checked={form.customStrategy.penalize_late_cancels}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      customStrategy: {
+                        ...prev.customStrategy,
+                        penalize_late_cancels: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <label
+                  htmlFor="custom-penalize-late"
+                  className="form-check-label small"
+                >
+                  Понижать за историю поздних отмен
+                </label>
+              </div>
+
+              <div className="form-check form-switch m-0">
+                <input
+                  id="custom-suggested-earlier"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={isLocked}
+                  checked={form.customStrategy.suggested_enter_main_if_earlier}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      customStrategy: {
+                        ...prev.customStrategy,
+                        suggested_enter_main_if_earlier: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <label
+                  htmlFor="custom-suggested-earlier"
+                  className="form-check-label small"
+                >
+                  Предложенные идут в основу по времени заявки
+                </label>
+              </div>
+
+              <div className="form-check form-switch m-0">
+                <input
+                  id="custom-role-balance"
+                  type="checkbox"
+                  className="form-check-input"
+                  disabled={isLocked}
+                  checked={form.customStrategy.enforce_role_balance}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      customStrategy: {
+                        ...prev.customStrategy,
+                        enforce_role_balance: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <label
+                  htmlFor="custom-role-balance"
+                  className="form-check-label small"
+                >
+                  Учитывать квоты/роли при наборе состава
+                </label>
+              </div>
+
+              <div className="row g-2 pt-1">
+                <div className="col-6">
+                  <label className="form-label small mb-1">
+                    Промоут из резерва
+                  </label>
+                  <select
+                    className="form-select form-select-sm bg-dark text-light border-secondary"
+                    disabled={isLocked}
+                    value={form.customStrategy.promote_order}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          promote_order:
+                            e.target.value === "priority" ? "priority" : "fifo",
+                        },
+                      }))
+                    }
+                  >
+                    <option value="fifo">Строго FIFO</option>
+                    <option value="priority">По приоритету</option>
+                  </select>
+                </div>
+
+                <div className="col-6">
+                  <label className="form-label small mb-1">
+                    При переполнении
+                  </label>
+                  <select
+                    className="form-select form-select-sm bg-dark text-light border-secondary"
+                    disabled={isLocked}
+                    value={form.customStrategy.overflow_target}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customStrategy: {
+                          ...prev.customStrategy,
+                          overflow_target:
+                            e.target.value === "suggested"
+                              ? "suggested"
+                              : "reserve",
+                        },
+                      }))
+                    }
+                  >
+                    <option value="reserve">В резерв</option>
+                    <option value="suggested">На согласование</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 border-top border-secondary-subtle">
+                <label
+                  htmlFor="saved-strategy-select"
+                  className="form-label small mb-1"
+                >
+                  Сохранённые стратегии группы
+                </label>
+                {savedStrategies.length === 0 ? (
+                  <div className="small text-body-secondary">
+                    Добавьте и сохраните стратегию, чтобы применить её к группе.
+                  </div>
+                ) : (
+                  <div className="input-group input-group-sm">
+                    <select
+                      id="saved-strategy-select"
+                      className="form-select bg-body-tertiary text-light border-secondary"
+                      value={selectedStrategyId || activeSavedStrategyId || ""}
+                      disabled={isLocked}
+                      onChange={(e) => setSelectedStrategyId(e.target.value)}
+                    >
+                      <option value="">Выберите стратегию</option>
+                      {savedStrategies.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                          {item.id === activeSavedStrategyId
+                            ? " (активна)"
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={
+                        isLocked ||
+                        !(selectedStrategyId || activeSavedStrategyId)
+                      }
+                      onClick={handleApplySelectedStrategy}
+                    >
+                      Применить
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
-
-            {form.signupStrategy === "custom" && (
-              <div className="border border-secondary-subtle rounded-2 p-2 mb-3 d-grid gap-2 bg-dark bg-opacity-50">
-                <div className="form-check form-switch m-0">
-                  <input
-                    id="custom-prioritize-members"
-                    type="checkbox"
-                    className="form-check-input"
-                    disabled={isLocked}
-                    checked={form.customStrategy.prioritize_members}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        memberPriorityEnabled: e.target.checked,
-                        customStrategy: {
-                          ...prev.customStrategy,
-                          prioritize_members: e.target.checked,
-                        },
-                      }))
-                    }
-                  />
-                  <label
-                    htmlFor="custom-prioritize-members"
-                    className="form-check-label small"
-                  >
-                    Приоритет участникам группы
-                  </label>
-                </div>
-
-                <div className="form-check form-switch m-0">
-                  <input
-                    id="custom-prioritize-paid"
-                    type="checkbox"
-                    className="form-check-input"
-                    disabled={isLocked}
-                    checked={form.customStrategy.prioritize_paid_or_deposit}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        customStrategy: {
-                          ...prev.customStrategy,
-                          prioritize_paid_or_deposit: e.target.checked,
-                        },
-                      }))
-                    }
-                  />
-                  <label
-                    htmlFor="custom-prioritize-paid"
-                    className="form-check-label small"
-                  >
-                    Выше при оплате или депозите от суммы взноса
-                  </label>
-                </div>
-
-                <div className="form-check form-switch m-0">
-                  <input
-                    id="custom-penalize-late"
-                    type="checkbox"
-                    className="form-check-input"
-                    disabled={isLocked}
-                    checked={form.customStrategy.penalize_late_cancels}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        customStrategy: {
-                          ...prev.customStrategy,
-                          penalize_late_cancels: e.target.checked,
-                        },
-                      }))
-                    }
-                  />
-                  <label
-                    htmlFor="custom-penalize-late"
-                    className="form-check-label small"
-                  >
-                    Понижать за историю поздних отмен
-                  </label>
-                </div>
-
-                <div className="form-check form-switch m-0">
-                  <input
-                    id="custom-suggested-earlier"
-                    type="checkbox"
-                    className="form-check-input"
-                    disabled={isLocked}
-                    checked={form.customStrategy.suggested_enter_main_if_earlier}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        customStrategy: {
-                          ...prev.customStrategy,
-                          suggested_enter_main_if_earlier: e.target.checked,
-                        },
-                      }))
-                    }
-                  />
-                  <label
-                    htmlFor="custom-suggested-earlier"
-                    className="form-check-label small"
-                  >
-                    Предложенные идут в основу по времени заявки
-                  </label>
-                </div>
-
-                <div className="form-check form-switch m-0">
-                  <input
-                    id="custom-role-balance"
-                    type="checkbox"
-                    className="form-check-input"
-                    disabled={isLocked}
-                    checked={form.customStrategy.enforce_role_balance}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        customStrategy: {
-                          ...prev.customStrategy,
-                          enforce_role_balance: e.target.checked,
-                        },
-                      }))
-                    }
-                  />
-                  <label
-                    htmlFor="custom-role-balance"
-                    className="form-check-label small"
-                  >
-                    Учитывать квоты/роли при наборе состава
-                  </label>
-                </div>
-
-                <div className="row g-2 pt-1">
-                  <div className="col-6">
-                    <label className="form-label small mb-1">
-                      Промоут из резерва
-                    </label>
-                    <select
-                      className="form-select form-select-sm bg-dark text-light border-secondary"
-                      disabled={isLocked}
-                      value={form.customStrategy.promote_order}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          customStrategy: {
-                            ...prev.customStrategy,
-                            promote_order:
-                              e.target.value === "priority" ? "priority" : "fifo",
-                          },
-                        }))
-                      }
-                    >
-                      <option value="fifo">Строго FIFO</option>
-                      <option value="priority">По приоритету</option>
-                    </select>
-                  </div>
-
-                  <div className="col-6">
-                    <label className="form-label small mb-1">
-                      При переполнении
-                    </label>
-                    <select
-                      className="form-select form-select-sm bg-dark text-light border-secondary"
-                      disabled={isLocked}
-                      value={form.customStrategy.overflow_target}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          customStrategy: {
-                            ...prev.customStrategy,
-                            overflow_target:
-                              e.target.value === "suggested"
-                                ? "suggested"
-                                : "reserve",
-                          },
-                        }))
-                      }
-                    >
-                      <option value="reserve">В резерв</option>
-                      <option value="suggested">На согласование</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            )}
 
             <div className="d-grid gap-3">
               <div>
@@ -378,7 +414,7 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   min={0}
                   max={72}
                   step={1}
-                  disabled={isLocked || form.signupStrategy === "fifo"}
+                  disabled={isLocked}
                   value={form.memberPriorityWindowHours}
                   onChange={(e) => {
                     const nextHours = Number(e.target.value);
@@ -517,28 +553,6 @@ export const ManagementSettingsPage: React.FC<ManagementSettingsPageProps> = ({
                   className="form-check-label small"
                 >
                   Автообновление счёта по игровым действиям
-                </label>
-              </div>
-
-              <div className="form-check form-switch">
-                <input
-                  id="setting-trueskill-substitutes"
-                  type="checkbox"
-                  className="form-check-input"
-                  disabled={isLocked}
-                  checked={form.trueskill_include_substitutes}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      trueskill_include_substitutes: e.target.checked,
-                    }))
-                  }
-                />
-                <label
-                  htmlFor="setting-trueskill-substitutes"
-                  className="form-check-label small"
-                >
-                  Учитывать замены в расчёте рейтинга TrueSkill
                 </label>
               </div>
 
